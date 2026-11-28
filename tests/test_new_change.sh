@@ -817,6 +817,7 @@ mkdir -p "$archive_current/.prdkit/history"
 printf '**Log condensed through**: 020; those entries: `git show abc1234:.prdkit/history/log.md`.\n' > "$PROJ2/.prdkit/history/archive.md"
 # shellcheck disable=SC2016 # Markdown code span
 printf '**Log condensed through**: 040; those entries: `git show abc1234:.prdkit/history/log.md`.\n' > "$archive_current/.prdkit/history/archive.md"
+# shellcheck disable=SC2016 # The child shell expands its own argument.
 run capture_diagnostics bash -c 'cd "$1" && exec bash .prdkit/scripts/bash/new-change.sh --json --no-branch --number 15 --short-name old-number desc' _ "$archive_current"
 assert_eq 1 "$STATUS"
 assert_eq '' "$OUTPUT" 'archive refusal emits no result'
@@ -1005,7 +1006,7 @@ run capture_diagnostics bash "$SCRIPT2" --json --no-worktree --number 60 --short
 assert_eq 0 "$STATUS" 'a current-layout plan for another slug can still be overridden'
 assert_contains "$OUTPUT" '"CHANGE_ID":"060-other"'
 run cmp -s "$diag" - <<EOF
-[prdkit] Notice: change number 060 is also held by planned in the spec 060-export; --number overrides it
+[prdkit] Notice: change number 060 is also held by planned in the spec 060-export; local branch 060-export; --number overrides it
 [prdkit] Continue all work for this change inside: $PROJ2
 EOF
 assert_eq 0 "$STATUS" 'the current-layout override diagnostic is byte-identical'
