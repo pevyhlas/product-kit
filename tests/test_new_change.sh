@@ -605,6 +605,21 @@ for number in 009 039 055; do
     assert_eq 1 "$STATUS" "$number is already allocated"
     assert_contains "$(cat "$diag")" "change number $number is "
 done
+
+it "an explicit number cannot displace an old-layout checkout's plan for another slug"
+run capture_diagnostics bash .prdkit/scripts/bash/new-change.sh --json --no-worktree --number 60 --short-name another "desc"
+assert_eq 1 "$STATUS"
+assert_eq '' "$OUTPUT" 'the old plan collision emits no result'
+assert_contains "$(cat "$diag")" 'change number 060 is reserved by an old-layout plan: 060-planned'
+assert_not_contains "$(cat "$diag")" '--number overrides it'
+assert_eq '' "$(git branch --list 060-another)" 'the old plan collision creates no branch'
+assert_eq absent "$([ -e specs/changes/060-another.md ] && echo present || echo absent)" 'the old plan collision writes no record'
+if [ "$STATUS" -eq 0 ]; then
+    git checkout -q "$MAIN_BRANCH" && git branch -qD 060-another || exit 1
+    rm -f specs/changes/060-another.md
+fi
+
+it "automatic numbering still skips the old plan and warns once per checkout"
 ln -s "$outside" .worktrees/alias
 run capture_diagnostics bash .prdkit/scripts/bash/new-change.sh --json --short-name legacy-next "desc"
 assert_eq 0 "$STATUS" 'default allocation proceeds past the old plan'
@@ -639,6 +654,33 @@ for problem in missing-target duplicate; do
     rm "$bad_sibling/specs/archive.md"
 done
 assert_eq '' "$(git branch --list '*-refused')"
+
+it "an ambiguous old folded-log row cannot hide a later claim"
+printf '%s\n' '- 2026-10-17 094-ambiguous:' '- 2026-10-17 095-closed: completed' > "$bad_sibling/specs/log.md"
+run capture_diagnostics bash .prdkit/scripts/bash/new-change.sh --json --no-branch --number 95 --short-name folded-collision "desc"
+assert_eq 1 "$STATUS"
+assert_eq '' "$OUTPUT" 'a partial folded-log scan emits no result'
+assert_contains "$(cat "$diag")" "$bad_sibling/specs/log.md:1: ambiguous closed-change row"
+assert_contains "$(cat "$diag")" 'cannot read old-layout numbering inputs'
+assert_eq absent "$([ -e specs/changes/095-folded-collision.md ] && echo present || echo absent)" 'a partial scan does not allocate a record'
+rm -f specs/changes/095-folded-collision.md
+
+it "unreadable specs in an unrelated checkout cannot hide its old history"
+if [ "$(id -u)" -ne 0 ]; then
+    printf '%s\n' '- 2026-10-17 095-closed: completed' > "$bad_sibling/specs/log.md"
+    chmod 000 "$bad_sibling/specs" || exit 1
+    run capture_diagnostics bash .prdkit/scripts/bash/new-change.sh --json --no-branch --number 95 --short-name hidden-claim "desc"
+    chmod 700 "$bad_sibling/specs" || exit 1
+    assert_eq 1 "$STATUS"
+    assert_eq '' "$OUTPUT" 'unreadable specs emit no result'
+    assert_contains "$(cat "$diag")" "cannot read numbering inputs in; use git worktree remove '$bad_sibling'"
+    assert_contains "$(cat "$diag")" 'cleanup-change.sh --closed'
+    assert_eq absent "$([ -e specs/changes/095-hidden-claim.md ] && echo present || echo absent)" 'unreadable specs do not allocate a record'
+    rm -f specs/changes/095-hidden-claim.md
+else
+    printf '%s\n' 'SKIP: root can read a mode-000 specs directory'
+fi
+rm "$bad_sibling/specs/log.md"
 cd "$PROJ2" || exit 1
 
 it "only committed integration policy adds trusted un-checked-out tips to the history snapshot"
@@ -766,6 +808,24 @@ for value in '040 — entries at `git show 9f81234:.prdkit/history/log.md`' '040
     git -C "$PROJ2" checkout -q "$MAIN_BRANCH"; git -C "$PROJ2" branch -qD 041-after-mark; rm -rf "$PROJ2/specs/changes"
 done
 rm -f "$PROJ2/.prdkit/history/archive.md"
+
+it "the first covering current-layout archive is selected in sorted checkout order"
+archive_current="$PROJ2/.worktrees/current-cutoff"
+git worktree add -qb current-cutoff "$archive_current" HEAD || exit 1
+mkdir -p "$archive_current/.prdkit/history"
+# shellcheck disable=SC2016 # Markdown code span
+printf '**Log condensed through**: 020; those entries: `git show abc1234:.prdkit/history/log.md`.\n' > "$PROJ2/.prdkit/history/archive.md"
+# shellcheck disable=SC2016 # Markdown code span
+printf '**Log condensed through**: 040; those entries: `git show abc1234:.prdkit/history/log.md`.\n' > "$archive_current/.prdkit/history/archive.md"
+run capture_diagnostics bash -c 'cd "$1" && exec bash .prdkit/scripts/bash/new-change.sh --json --no-branch --number 15 --short-name old-number desc' _ "$archive_current"
+assert_eq 1 "$STATUS"
+assert_eq '' "$OUTPUT" 'archive refusal emits no result'
+expected='[prdkit] Error: change number 015 is reserved: .prdkit/history/archive.md condenses the log through 020; omit --number or use a number above 040.'
+assert_eq "$expected" "$(cat "$diag")" 'the sorted archive diagnostic matches main'
+run cmp -s "$diag" - <<< "$expected"
+assert_eq 0 "$STATUS" 'the archive diagnostic is byte-identical including its newline'
+rm "$PROJ2/.prdkit/history/archive.md" "$archive_current/.prdkit/history/archive.md"
+git worktree remove "$archive_current" && git branch -qD current-cutoff || exit 1
 
 it "sparse archive bounds automatic numbering and forbids filling earlier gaps"
 sparse_project="$(make_inited_project)" || exit 1
@@ -941,8 +1001,14 @@ run bash "$SCRIPT2" --json --no-worktree --number 12 --short-name other "desc"
 assert_eq 1 "$STATUS" "a closed change cannot be overridden"
 assert_contains "$OUTPUT" "high-water mark 012"
 git -C "$PROJ2" checkout -q "$MAIN_BRANCH"; rm -rf "$PROJ2/specs/changes"
-run bash "$SCRIPT2" --json --no-worktree --number 60 --short-name other "desc"
-assert_contains "$OUTPUT" "Notice: change number 060 is also held by planned in the spec 060-export" "another planned slug"
+run capture_diagnostics bash "$SCRIPT2" --json --no-worktree --number 60 --short-name other "desc"
+assert_eq 0 "$STATUS" 'a current-layout plan for another slug can still be overridden'
+assert_contains "$OUTPUT" '"CHANGE_ID":"060-other"'
+run cmp -s "$diag" - <<EOF
+[prdkit] Notice: change number 060 is also held by planned in the spec 060-export; --number overrides it
+[prdkit] Continue all work for this change inside: $PROJ2
+EOF
+assert_eq 0 "$STATUS" 'the current-layout override diagnostic is byte-identical'
 git -C "$PROJ2" checkout -q "$MAIN_BRANCH"; rm -rf "$PROJ2/specs/changes"
 
 it "retired counters in bold, inline code and table cells all block allocation"

@@ -174,11 +174,12 @@ legacy_checkout_notice() { # severity message path
 }
 
 list_archive_details() {
-    local checkout
+    local checkouts checkout
+    checkouts="$(sort -u <<< "$CHECKOUTS")" || return 1
     while IFS= read -r checkout; do
         is_legacy_checkout "$checkout" && continue
         spec_archive_log_details "$checkout" "$checkout/.prdkit/history/archive.md" || return 1
-    done <<< "$CHECKOUTS"
+    done <<< "$checkouts"
     [ -z "$LEGACY_ARCHIVES" ] || printf '%s\n' "$LEGACY_ARCHIVES" || return 1
     [ "$HAS_GIT" = true ] || return 0
     spec_archive_log_integration "$REPO_ROOT" "$INTEGRATION_TIPS" details
@@ -327,6 +328,15 @@ while IFS= read -r checkout; do
         legacy_checkout_notice Error 'cannot read numbering inputs in' "$checkout"
         exit 1
     fi
+    # The layout probe looks under specs/. An inaccessible parent can make old
+    # paths look absent, especially in a checkout without a Git index or HEAD.
+    specs_dir="$checkout/specs"
+    if { [ -e "$specs_dir" ] || [ -L "$specs_dir" ]; } &&
+        { [ ! -d "$specs_dir" ] || [ ! -r "$specs_dir" ] || [ ! -x "$specs_dir" ]; }; then
+        printf '%s: expected a readable and searchable directory\n' "$specs_dir" >&2
+        legacy_checkout_notice Error 'cannot read numbering inputs in' "$checkout"
+        exit 1
+    fi
     checkout_mode=--filesystem
     if [ -e "$checkout/.git" ] || [ -L "$checkout/.git" ]; then checkout_mode=--git; fi
     if [ "$checkout_mode" = --git ]; then
@@ -400,8 +410,8 @@ if [ "$AUTO_NUMBER" = false ]; then
         printf '[prdkit] Error: change number %s is at or below the allocated high-water mark %03d; omit --number or use a number above %03d.\n' "$NUM" "$HIGH_WATER" "$HIGH_WATER" >&2
         exit 1
     fi
-    # Branch and planned reservations can still be overridden; name their holders.
-    # The new change's own planned marker does not count.
+    # Branch and current-layout planned reservations can still be overridden.
+    # An old-layout plan cannot be reassigned to a different change.
     HOLDERS=""
     while IFS= read -r held_line; do
         [ -n "$held_line" ] || continue
@@ -409,6 +419,12 @@ if [ "$AUTO_NUMBER" = false ]; then
         case "$held_line" in
             "planned in the spec $NUM-$SLUG"|"planned in the spec $NUM-") continue ;;
             *) [ "$((10#${held%%-*}))" -eq "$((10#$NUM))" ] || continue ;;
+        esac
+        case "$held_line" in
+            'old-layout plan '*)
+                [ "${held#*-}" = "$SLUG" ] && continue
+                printf '[prdkit] Error: change number %s is reserved by an old-layout plan: %s; choose a different number.\n' "$NUM" "$held" >&2
+                exit 1 ;;
         esac
         case "; $HOLDERS; " in *"; $held_line; "*) continue ;; esac
         HOLDERS="${HOLDERS:+$HOLDERS; }$held_line"

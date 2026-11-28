@@ -779,7 +779,7 @@ _spec_legacy_numbering_file() { # file relative-path diagnostic-path
                     }
                     sub(/:$/, "", $3); print "closed change", $3
                 }
-            ' "$1" ;;
+            ' "$1" || return 1 ;;
         */log/*)
             id="${2##*/}"; id="${id%.md}"; row="${id%%-*}"
             if [ "${#row}" -gt 9 ] || ! spec_log_entry_valid "$1" "$id"; then
@@ -794,7 +794,7 @@ _spec_legacy_numbering_file() { # file relative-path diagnostic-path
 _spec_legacy_plan_claims() {
     local id
     while IFS= read -r id; do
-        [ -z "$id" ] || printf 'planned in the spec %s\n' "$id" || return 1
+        [ -z "$id" ] || printf 'old-layout plan %s\n' "$id" || return 1
     done
 }
 
