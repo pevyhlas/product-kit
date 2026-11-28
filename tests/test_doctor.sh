@@ -79,6 +79,13 @@ run bash "$DOCTOR" --json
 assert_eq 0 "$STATUS"
 assert_contains "$OUTPUT" 'Merged without closing: 003-legacy records'
 git replace -d "$legacy_oid" >/dev/null || exit 1
+# Without an opt-in, legacy reads still honour local replacements, as before.
+replacement_oid="$(printf '# Change: Merged plan\n\n## State\n**Step**: review\n\n### Outcome checkpoint\n' | git hash-object -w --stdin)" || exit 1
+git replace "$legacy_oid" "$replacement_oid" || exit 1
+run bash "$DOCTOR" --json
+assert_eq 0 "$STATUS"
+assert_not_contains "$OUTPUT" 'Merged without closing: 003-legacy' "a legacy replacement read is unchanged"
+git replace -d "$legacy_oid" >/dev/null || exit 1
 git symbolic-ref --delete refs/remotes/origin/HEAD
 git update-ref -d refs/remotes/origin/spec-test
 rm "$empty_record" "$legacy_record"

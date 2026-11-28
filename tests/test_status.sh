@@ -101,6 +101,14 @@ git replace "$legacy_oid" "$replacement_oid" || exit 1
 run bash "$STATUS_SH" --json
 assert_eq 0 "$STATUS"
 assert_eq '[true]' "$(jq -c '[.changes[] | select(.id == "001-plan") | .merged_unclosed]' <<< "$OUTPUT")"
+git replace -d "$legacy_oid" >/dev/null || exit 1
+# Without an opt-in, legacy reads still honour local replacements, as before.
+replacement_oid="$(printf '# Change: Merged plan\n\n## State\n**Step**: review\n\n### Outcome checkpoint\n' | git hash-object -w --stdin)" || exit 1
+git replace "$legacy_oid" "$replacement_oid" || exit 1
+run bash "$STATUS_SH" --json
+assert_eq 0 "$STATUS"
+assert_eq '[false]' "$(jq -c '[.changes[] | select(.id == "001-plan") | .merged_unclosed]' <<< "$OUTPUT")" \
+    "a legacy replacement read is unchanged"
 git replace -d "$legacy_oid" >/dev/null &&
     git symbolic-ref --delete refs/remotes/origin/HEAD &&
     git update-ref -d "$default_ref" || exit 1

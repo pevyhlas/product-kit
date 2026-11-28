@@ -2269,13 +2269,20 @@ spec_objects_local() { # root -> 0 safe in place, 1 probe error, 2 old Git in a 
     [ "$((10#${BASH_REMATCH[1]} * 1000 + 10#${BASH_REMATCH[2]}))" -ge 2045 ] || return 2
 }
 
+spec_git_unreplaced() { # git args -> checked lines, ignoring local replacement objects
+    local GIT_NO_REPLACE_OBJECTS=1
+    export GIT_NO_REPLACE_OBJECTS
+    verify_lines git "$@"
+}
+
 # Committed objects only. An unclosed record has no child, outcome checkpoint
 # or explicit specified Step keeping it open. T0 and not-yet-reviewed records
 # qualify too. Doctor also requests typed rows for zero-task specified records.
 spec_unclosed_changes() ( # root rev [--rows]
     set -o pipefail
-    local root="$1" rev="$2" mode="${3:-}" path paths row meta regular record_text parsed pinned
-    export GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1
+    local root="$1" rev="$2" mode="${3:-}" path paths row meta regular record_text parsed pinned entry
+    # Legacy reads keep honouring local replacements; only the opt-in is pinned without them.
+    export GIT_NO_LAZY_FETCH=1
     paths="$(verify_lines git -C "$root" ls-tree "$rev" -- specs/changes/)" || return 1
     while IFS= read -r row; do
         path="${row#*$'\t'}"; meta="${row%%$'\t'*}"
@@ -2302,10 +2309,15 @@ spec_unclosed_changes() ( # root rev [--rows]
                 print id "\037" parent "\037" (!checkpoint) "\037" specified_tasks()
             }')" || return 1
         if [ "${parsed##*"$SPEC_SEP"}" != - ]; then
-            # Tie the exemption to the regular blob from ls-tree, even if rev moved.
-            pinned="$(verify_lines git -C "$root" cat-file blob "${meta##* }")" || return 1
-            [ "$record_text" = "$pinned" ] ||
-                { printf 'Committed change record changed while reading: %s\n' "$path" >&2; return 1; }
+            # Tie the exemption to the regular blob committed at rev, ignoring replacements.
+            pinned=""
+            entry="$(spec_git_unreplaced -C "$root" ls-tree "$rev" -- ":(literal)$path")" ||
+                return 1
+            if [ "$entry" = "$row" ]; then
+                pinned="$(spec_git_unreplaced -C "$root" cat-file blob "${meta##* }")" || return 1
+            fi
+            # A replaced or moved record never opts in; it keeps its legacy result.
+            [ "$pinned" = "$record_text" ] || parsed="${parsed%"$SPEC_SEP"*}$SPEC_SEP-"
         fi
         printf '%s\n' "$parsed"
     done <<< "$paths" | awk -F '\037' -v mode="$mode" '
