@@ -11,6 +11,8 @@ change by change.
 
 ## [Unreleased]
 
+## [3.3.3] — 2026-11-28 — specified changes and opt-in owner carry
+
 ### Added
 
 - Spec-first changes can merge a spec with `**Step**: specified` and keep their tasks and
