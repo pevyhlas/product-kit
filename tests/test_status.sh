@@ -92,8 +92,9 @@ it "a replacement blob cannot exempt a merged legacy record"
 printf '# Change: Merged plan\n\n## State\n**Step**: review\n' > specs/changes/001-plan.md
 default_ref=refs/remotes/origin/spec-test
 git update-ref "$default_ref" HEAD &&
-    git symbolic-ref refs/remotes/origin/HEAD "$default_ref" &&
-    trusted_edit "$default_ref" specs/changes/001-plan.md < specs/changes/001-plan.md || exit 1
+    git symbolic-ref refs/remotes/origin/HEAD "$default_ref" || exit 1
+# shellcheck disable=SC2094 # trusted_edit changes only Git objects and the remote ref
+trusted_edit "$default_ref" specs/changes/001-plan.md < specs/changes/001-plan.md || exit 1
 legacy_oid="$(git rev-parse "$default_ref:specs/changes/001-plan.md")" || exit 1
 replacement_oid="$(printf '# Change: Merged plan\n\n## State\n**Step**: specified\n' | git hash-object -w --stdin)" || exit 1
 git replace "$legacy_oid" "$replacement_oid" || exit 1
