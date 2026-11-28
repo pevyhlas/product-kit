@@ -28,6 +28,11 @@ change by change.
   resolution that differs from the base (including one combining a PR edit and a base edit to the
   same path), multiple merge bases and unreadable trees still require a fresh owner approval on the
   exact head; the gate names the oldest commit and path when it can read them.
+- `new-change.sh` no longer blocks numbering because an unrelated checkout uses the old history
+  layout. It warns once per checkout and still counts its claims without changing it. An explicit
+  number cannot take an old-layout plan reserved for another slug. Unreadable or ambiguous
+  numbering inputs, and old layouts in the current checkout or integration tips, still block
+  allocation.
 
 ## [3.3.2] — 2026-11-27 — per-PR approval policy guard
 
