@@ -175,6 +175,7 @@ function specified_tasks() {
 
 # A checked count, or "-" when the record does not opt in. With no file
 # argument, the caller supplies an already checked committed blob on stdin.
+# shellcheck disable=SC2120 # doctor and close-change pass a file
 spec_specified_tasks() {
     local expected="" tasks
     if [ "$#" -gt 0 ]; then
@@ -2453,22 +2454,19 @@ spec_git_unreplaced() { # git args -> checked lines, ignoring local replacement 
 # qualify too. Doctor also requests typed rows for zero-task specified records.
 spec_unclosed_changes() ( # root rev [--rows]
     set -o pipefail
-    local root="$1" rev="$2" mode="${3:-}" path paths row meta regular record_text parsed pinned entry
+    local root="$1" rev="$2" mode="${3:-}" path paths row record_text parsed tasks entry
     # Legacy reads keep honouring local replacements; only the opt-in is pinned without them.
     export GIT_NO_LAZY_FETCH=1
     paths="$(verify_lines git -C "$root" ls-tree "$rev" -- specs/changes/)" || return 1
     while IFS= read -r row; do
-        path="${row#*$'\t'}"; meta="${row%%$'\t'*}"
+        path="${row#*$'\t'}"
         case "$path" in specs/changes/*.md) ;; *) continue ;; esac
-        regular=0
-        if [[ "$meta" =~ ^100(644|755)\ blob\ [0-9a-f]{40}([0-9a-f]{24})?$ ]]; then regular=1; fi
         # Keep the legacy read (and Git diagnostics for non-blobs such as gitlinks).
         record_text="$(verify_lines git -C "$root" cat-file blob "$rev:$path")" || return 1
         [ -n "$record_text" ] || { printf 'Empty committed change record: %s\n' "$path" >&2; return 1; }
         parsed="$(printf '%s\n' "$record_text" |
-            awk -v id="$(spec_field "$(basename "$path" .md)")" -v regular="$regular" "$SPEC_SKIP_AWK $SPEC_CHANGE_TAG_AWK $SPEC_SPECIFIED_LINES_AWK"'
+            awk -v id="$(spec_field "$(basename "$path" .md)")" "$SPEC_SKIP_AWK $SPEC_CHANGE_TAG_AWK"'
             function trim(s) { gsub(/`/, "", s); gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); return s }
-            { if (regular) specified_line($0) }
             { $0 = change_without_tags($0) }
             { gsub(/\037/, " "); if (spec_skip($0)) next }
             /\*\*Parent\*\*:/ && !seen_parent {
@@ -2478,21 +2476,18 @@ spec_unclosed_changes() ( # root rev [--rows]
             /^## / { sec = $0; next }
             sec != "## State" { next }
             /^### Outcome checkpoint[[:space:]]*$/ { checkpoint = 1 }
-            END {
-                print id "\037" parent "\037" (!checkpoint) "\037" specified_tasks()
-            }')" || return 1
-        if [ "${parsed##*"$SPEC_SEP"}" != - ]; then
-            # Tie the exemption to the regular blob committed at rev, ignoring replacements.
-            pinned=""
-            entry="$(spec_git_unreplaced -C "$root" ls-tree "$rev" -- ":(literal)$path")" ||
-                return 1
-            if [ "$entry" = "$row" ]; then
-                pinned="$(spec_git_unreplaced -C "$root" cat-file blob "${meta##* }")" || return 1
-            fi
-            # A replaced or moved record never opts in; it keeps its legacy result.
-            [ "$pinned" = "$record_text" ] || parsed="${parsed%"$SPEC_SEP"*}$SPEC_SEP-"
+            END { print id "\037" parent "\037" (!checkpoint) }')" || return 1
+        # The opt-in and its task count come only from the regular blob committed at
+        # this path, ignoring replacements; anything else never opts in.
+        tasks=-
+        entry="$(spec_git_unreplaced -C "$root" ls-tree "$rev" -- ":(literal)$path")" || return 1
+        if [[ "$entry" =~ ^100(644|755)\ blob\ ([0-9a-f]{40}([0-9a-f]{24})?)$'\t'(.*)$ ]] &&
+            [ "${BASH_REMATCH[4]}" = "$path" ]; then
+            # shellcheck disable=SC2119 # stdin form
+            tasks="$(spec_git_unreplaced -C "$root" cat-file blob "${BASH_REMATCH[2]}" |
+                spec_specified_tasks)" || return 1
         fi
-        printf '%s\n' "$parsed"
+        printf '%s\037%s\n' "$parsed" "$tasks"
     done <<< "$paths" | awk -F '\037' -v mode="$mode" '
         { id[++n] = $1; flagged[n] = $3; tasks[n] = $4; if ($2 != "") named[$2] = 1 }
         END {

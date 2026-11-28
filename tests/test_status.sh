@@ -109,7 +109,19 @@ run bash "$STATUS_SH" --json
 assert_eq 0 "$STATUS"
 assert_eq '[false]' "$(jq -c '[.changes[] | select(.id == "001-plan") | .merged_unclosed]' <<< "$OUTPUT")" \
     "a legacy replacement read is unchanged"
-git replace -d "$legacy_oid" >/dev/null &&
+git replace -d "$legacy_oid" >/dev/null || exit 1
+# A committed opt-in holds even when a local replacement hides it.
+printf '# Change: Merged plan\n\n## State\n**Step**: specified\n\n- [ ] Deliver\n' > specs/changes/001-plan.md
+# shellcheck disable=SC2094 # trusted_edit changes only Git objects and the remote ref
+trusted_edit "$default_ref" specs/changes/001-plan.md < specs/changes/001-plan.md || exit 1
+specified_oid="$(git rev-parse "$default_ref:specs/changes/001-plan.md")" || exit 1
+replacement_oid="$(printf '# Change: Merged plan\n\n## State\n**Step**: review\n' | git hash-object -w --stdin)" || exit 1
+git replace "$specified_oid" "$replacement_oid" || exit 1
+run bash "$STATUS_SH" --json
+assert_eq 0 "$STATUS"
+assert_eq '[false]' "$(jq -c '[.changes[] | select(.id == "001-plan") | .merged_unclosed]' <<< "$OUTPUT")" \
+    "a replacement cannot hide a committed opt-in"
+git replace -d "$specified_oid" >/dev/null &&
     git symbolic-ref --delete refs/remotes/origin/HEAD &&
     git update-ref -d "$default_ref" || exit 1
 rm specs/changes/001-plan.md
