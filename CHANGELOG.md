@@ -11,6 +11,8 @@ change by change.
 
 ## [Unreleased]
 
+## [3.3.4] — 2026-11-29 — owner carry survives closing the change
+
 ### Fixed
 
 - A carried T3 owner approval (`owner-approval: per-pr` or an `exact-head-opt-in` opt-in) now survives
