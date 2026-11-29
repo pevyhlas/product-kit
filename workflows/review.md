@@ -145,7 +145,8 @@ review decides. Approval can carry on this PR only from an ancestor of the curre
 with a readable diff and one readable merge base with the trusted target.
 Each net change to the policy surface (`.prdkit`, `.product-kit`,
 their descendants, or paths under `.github/workflows/`) must leave the same tree entry
-as that merge base (mode and object ID, or absent in both). A Git-quoted path or an unreadable
+as that merge base (mode and object ID, or absent in both); the change's own log entry
+`.prdkit/history/log/<id>.md` is exempt, so closing the change keeps carry. A Git-quoted path or an unreadable
 entry stops carry. Obtain fresh exact-head owner approval if the merged result differs
 from the base, even when the approved PR and base edited the same path and merged cleanly.
 When approval carries, the live gate names the approved commit and lists what followed it.
