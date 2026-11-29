@@ -246,7 +246,9 @@ The gate needs a single readable merge base between the trusted `--base` and the
 (the change start, not the target branch's current tip). For each net change since approval
 to `.prdkit`, `.product-kit` (including the gitlink), anything under either, or a path under
 `.github/workflows/`, the head's tree entry must match that merge base: same mode and Git
-object ID, or absent in both. Paths Git quotes in the raw diff, an unreadable diff, and an
+object ID, or absent in both. The change's own log entry, `.prdkit/history/log/<id>.md` as
+`close-change.sh` writes it, is exempt: the gate checks its format at the head, so closing the
+change does not stop carry. Paths Git quotes in the raw diff, an unreadable diff, and an
 unreadable tree entry also stop carry. If the approved PR and the base edit the same path
 and the merged result differs from the base, the owner must approve the exact head again,
 even if the merge was clean. For a path that stops carry, the gate reports the oldest

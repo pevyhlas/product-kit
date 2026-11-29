@@ -414,6 +414,44 @@ git config core.quotePath false
 assert_policy_carry_refused "$h" '"odd-\303\251.txt"'
 git config --unset core.quotePath
 
+close_reviewed() { # write the close commit as close-change.sh does
+    mkdir -p .prdkit/history/log
+    printf -- '- 2026-01-03 001-reviewed: reviewed — delivered — %s\n' "$PR" > .prdkit/history/log/001-reviewed.md
+    git rm -q specs/changes/001-reviewed.md
+    git add .prdkit/history/log/001-reviewed.md; git commit -qm '001-reviewed: close (log entry, record deleted)'
+}
+
+it 'a carried approval survives review fixes and closing the change'
+git checkout -q --detach "$approved"
+printf 'fix a review finding\n' > source.txt
+git add source.txt; git commit -qm 'fix review finding'
+close_reviewed
+carry_reviews "$approved"
+online; assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq "per-pr $approved 2" \
+    "$(jq -r '.owner_approval | [.mode,.commit,(.commits_since|length)] | join(" ")' <<< "$OUTPUT")"
+assert_not_contains "$OUTPUT" '"owner_approval_policy_change"'
+
+it 'closing the change does not exempt other history paths'
+git checkout -q --detach "$approved"
+close_reviewed
+printf -- '- 2026-01-03 003-other: completed\n' > .prdkit/history/log/003-other.md
+git add .prdkit/history/log/003-other.md; git commit -qm 'record another change'
+carry_reviews "$approved"
+assert_policy_carry_refused "$h" .prdkit/history/log/003-other.md
+git checkout -q --detach "$approved"
+close_reviewed
+closed="$(git rev-parse HEAD)"
+printf -- '- 2026-01-03 003-other: completed\n' >> .prdkit/history/log.md
+git add .prdkit/history/log.md; git commit -qm 'edit the shared log'
+carry_reviews "$approved"
+assert_policy_carry_refused "$h" .prdkit/history/log.md
+git checkout -q --detach "$closed"
+printf -- '- 2026-01-03 001-reviewed: reviewed\n' > .prdkit/history/log/001-reviewed.md
+git add .prdkit/history/log/001-reviewed.md; git commit -qm 'edit own entry'
+carry_reviews "$approved"
+online; assert_eq 0 "$STATUS" "an edit to the change's own entry stays bookkeeping: $OUTPUT"
+
 it 'a carried approval accepts policy changes that match the merged trusted base, not its tip'
 per_pr_base="$(git rev-parse origin/main)"
 git checkout -q --detach "$per_pr_base"
@@ -795,6 +833,13 @@ printf 'name: PR workflow change\n' > .github/workflows/new.yml
 git add .github/workflows/new.yml; git commit -qm 'edit review policy'
 carry_reviews "$merge_approved"
 assert_policy_carry_refused "$h" .github/workflows/new.yml
+git checkout -q --detach "$merged_head"
+printf 'fix a review finding\n' > source.txt
+git add source.txt; git commit -qm 'fix review finding'
+close_reviewed
+reset_opt_in "$merge_approved"; owner_comment "$carry" "$t1"
+online; assert_eq 0 "$STATUS" "an opted-in carry survives review fixes and closing the change: $OUTPUT"
+assert_eq "exact-head-opt-in $merge_approved" "$(jq -r '.owner_approval|[.mode,.commit]|join(" ")' <<< "$OUTPUT")"
 
 it 'opt-in does not let an older owner approval clear an objection at T2'
 owner_policy '- owner-approval: exact-head-opt-in'

@@ -11,6 +11,13 @@ change by change.
 
 ## [Unreleased]
 
+### Fixed
+
+- A carried T3 owner approval (`owner-approval: per-pr` or an `exact-head-opt-in` opt-in) now survives
+  closing the change: the change's own log entry `.prdkit/history/log/<id>.md` no longer counts as a
+  policy-surface edit, since the gate already checks its format at the head. Other `.prdkit/` paths,
+  including `.prdkit/history/log.md` and other changes' entries, still require a fresh owner approval.
+
 ## [3.3.3] — 2026-11-28 — specified changes and opt-in owner carry
 
 ### Added

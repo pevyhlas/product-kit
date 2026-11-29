@@ -248,6 +248,8 @@ owner_policy_change_since() { # approved head merge-base (empty: no base) -> set
     raw="$(review_raw_diff diff "$approved" "$tip" --)" || return 1
     while IFS=$'\t' read -r meta file; do
         [ -n "$meta" ] || continue
+        # The change's own log entry is bookkeeping the gate validates at the head, not policy.
+        [ "$file" != ".prdkit/history/log/$id.md" ] || continue
         if kit_policy_path "$file" || [[ "$file" == .github/workflows/* ]]; then
             policy_diff=true
             # Git-quoted paths are never exempt. For everything else, a failed read is
