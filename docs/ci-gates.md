@@ -218,12 +218,26 @@ Policy comes from the current `origin/HEAD`, never the candidate or its merge ba
 `review-host: github`, numeric `review-publishers` or `review-lenses`, and `review-owner` on the default branch.
 `--base` must resolve to the default target or a listed `review-integration-branches` ref.
 The gate checks the change record, closure log, trusted Rigor, tier floor and T0 path rules.
-It rejects a `**Review**:` field in the State of an affected record, including at the fork
-or in a commit that later deleted the field. A close must have its own per-change entry at
-the closing commit; the shared log alone cannot establish a close.
+Use one `**Tier**:` field beginning with `T0`–`T3`, optionally in backticks. A reason can
+follow after whitespace or a separator such as `·` or `—`, but it must not name another
+tier: any second `T0`–`T3` in the field is a competing claim. The value runs to the end of
+the line or to a `·` that starts another `**Field**:`. A malformed field is reported
+separately from a missing one. In history, the floor keeps every tier a field names.
+Only top-level `specs/changes/<id>.md` files are change records. The gate rejects a
+`**Review**:` field in the State of the carrier record at the fork or of a record affected
+by the branch-side history or net diff, even if a later commit removes the field. Records
+imported unchanged by an adoption or target sync do not count as branch edits. A close
+must have its own per-change entry at the closing commit; the shared log alone cannot
+establish a close.
 See [the configuration template](../templates/config-template.md) for key syntax.
 
 ### Per-PR owner approval
+
+Any new commit, including the closing commit, voids an exact-head owner approval or an
+exception bound to that head. Since 3.3.4, an owner who wants their T3 approval to survive
+closing can use per-PR carry: opt in on this PR under `owner-approval: exact-head-opt-in`,
+or use the trusted `owner-approval: per-pr` policy. A head-bound exception still needs a
+fresh decision for the new head; carry applies to the approval.
 
 The gate reads `owner-approval` from `.prdkit/memory/config.md` on the trusted default
 branch, never from the PR. Changing it requires owner review.

@@ -16,4 +16,14 @@ events="$(awk '/^host-registered immutable required workflow W$/ { block=1; next
     block && /^  every applicable PR/ { exit }
     block { gsub(/[:,]/,""); for (i=2; i<=NF; i++) print $1, $i }' "$PK_ROOT/docs/ci-gates.md" | LC_ALL=C sort)"
 assert_eq "$(printf '%s\n' 'pull_request opened' 'pull_request reopened' 'pull_request synchronize')" "$events" 'native dispatch cannot refresh this workflow on review submission or dismissal'
+it "review and close guidance explains exact-head decisions and carry through closing"
+for doc in workflows/review.md docs/ci-gates.md; do
+    guidance="$(tr '\n' ' ' < "$PK_ROOT/$doc")"
+    run grep -Fq 'including the closing commit' <<< "$guidance"
+    assert_eq 0 "$STATUS" "$doc covers the close"
+    run grep -Fq 'exception bound to that head' <<< "$guidance"
+    assert_eq 0 "$STATUS" "$doc covers head-bound exceptions"
+    run grep -Fq 'Since 3.3.4' <<< "$guidance"
+    assert_eq 0 "$STATUS" "$doc tells owners when carry through the close became available"
+done
 finish

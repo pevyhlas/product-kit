@@ -856,7 +856,7 @@ fi
 if $in_git; then
     if $compaction_verified && $archive_verified && $has_head; then
         unlogged=""
-        history="$(verify_lines git -C "$root" log -M --diff-filter=D --name-only --format= -- 'specs/changes/*.md')"
+        history="$(verify_lines git -C "$root" log -M --diff-filter=D --name-only --format= -- ':(top,glob)specs/changes/*.md')"
         rows="$(printf '%s\n' "$history" | sed -n 's|^specs/changes/\(.*\)\.md$|\1|p' | sort -u)"
         while IFS= read -r id; do
             [ -n "$id" ] && [ ! -f "$root/specs/changes/$id.md" ] || continue

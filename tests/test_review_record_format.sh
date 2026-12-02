@@ -18,7 +18,7 @@ BASE="$(git rev-parse HEAD)"
 
 scan() { run review_record_history "$PROJECT" "$ID" "$1" HEAD "$WORK"; }
 refused() {
-    assert_eq 0 "$STATUS" 'scanner returns a format finding'
+    assert_eq 2 "$STATUS" 'scanner returns a format finding (2), distinct from unreadable history (1)'
     assert_contains "$OUTPUT" 'native GitHub reviews' 'current format named'
 }
 old_field() { printf '**Review**: round 1 · older · agent · FAIL\n' >> "$1"; }
@@ -63,12 +63,44 @@ git checkout -qb integration "$BASE"
 git merge -qs ours carrier
 scan "$BASE"; refused
 
+it 'a record blob introduced by a merge resolution is checked'
+git checkout -qb merge-left "$BASE"
+git commit --allow-empty -qm 'advance left'
+git checkout -qb merge-right "$BASE"
+git commit --allow-empty -qm 'advance right'
+git checkout -q merge-left
+git merge -q --no-ff --no-commit merge-right >/dev/null 2>&1 || exit 1
+old_field "$RECORD"
+git commit -qam 'introduce an unsupported field in the merge'
+RESOLUTION="$(git rev-parse HEAD)"
+git checkout -qb adopt-resolution "$BASE"
+git commit --allow-empty -qm 'advance before adopting the resolution'
+git merge -qs ours "$RESOLUTION"
+assert_eq '' "$(git diff --name-only "$BASE" HEAD)" "the format problem exists only at the merge resolution"
+scan "$BASE"; refused
+
+it 'adopting an old draft does not scan unrelated record blobs from the target'
+git checkout -qb old-draft "$SIBLING_BASE"
+printf '# Change: Draft\n\n**Tier**: T0\n' > "$RECORD"
+git commit -qam 'work on the old draft'
+git checkout -qb updated-target "$SIBLING_BASE"
+git show "$BASE:$RECORD" > "$SIBLING"
+git commit -qam 'target updates sibling to current format'
+UPDATED="$(git rev-parse HEAD)"
+git checkout -qb adopted
+git merge -qs ours old-draft
+printf '# Change: Adopted\n\n**Tier**: T0\n' > "$RECORD"
+git commit -qam 'work on the adopted change'
+scan "$UPDATED"
+assert_eq 0 "$STATUS"
+assert_eq '' "$OUTPUT" "neither the target's updated sibling nor its older blob came from the branch"
+
 it 'binary blobs cannot obscure an unsupported review field'
 git checkout -qb binary "$BASE"
 printf '**Review**:\000undecodable\n' >> "$RECORD"
 git commit -qam binary
 scan "$BASE"
-assert_eq 0 "$STATUS"
+assert_eq 2 "$STATUS"
 assert_contains "$OUTPUT" 'expected LF-terminated Markdown'
 
 it 'criss-cross history refuses to guess a fork'

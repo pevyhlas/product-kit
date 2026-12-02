@@ -1312,6 +1312,19 @@ run bash "$DOCTOR"
 assert_eq 0 "$STATUS" "an entry file is a log entry: $OUTPUT"
 assert_not_contains "$OUTPUT" "Closed without" "its entry file clears it"
 assert_not_contains "$OUTPUT" "Malformed log entry" "a well-formed entry file is quiet"
+it "deleting supporting Markdown does not close a change record"
+notes_project="$(make_inited_project)"; track_tmp "$notes_project"
+run bash -ec '
+    cd "$1"
+    mkdir -p specs/changes/003-x
+    printf "# Supporting notes\n" > specs/changes/003-x/notes.md
+    git add specs/changes/003-x/notes.md; git commit -qm "add supporting notes"
+    git rm -q specs/changes/003-x/notes.md; git commit -qm "remove supporting notes"
+    bash .prdkit/scripts/bash/doctor.sh
+' _ "$notes_project"
+assert_eq 0 "$STATUS"
+assert_not_contains "$OUTPUT" "Closed without a log entry"
+it "malformed per-change log entries fail doctor"
 for bad in '- 2026-10-17 004-y: names another change' '- 2026-10-17 003-x: done
 - 2026-10-17 003-x: twice' 'done, no date' '- 2026-10-17 003-x: '; do
     printf '%s\n' "$bad" > .prdkit/history/log/003-x.md

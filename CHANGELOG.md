@@ -21,6 +21,15 @@ change by change.
   that blocks retirement and explains what to do (#249).
 - `cleanup-change.sh` pins the evidence publication destination so a moved staging directory
   cannot redirect the copy (#181).
+- Review tier fields accept a leading `T0`–`T3` followed by a separator or a reason that names no
+  other tier, and the gate distinguishes a malformed value from a missing field. Historical
+  floors keep every tier a field names. (#252)
+- Review history and tier checks ignore unchanged target imports from adoption or sync merges.
+  Supporting files below a change directory no longer count as change records. (#251)
+- `review_record_history` returns exit 2 with a record-format finding, distinct from clean history
+  (exit 0) and unreadable history (exit 1). (#250)
+- Review and closing guidance explains that the close commit voids exact-head owner decisions
+  and how per-PR carry can preserve a T3 approval through the close. (#247)
 
 ## [3.3.4] — 2026-11-29 — owner carry survives closing the change
 
