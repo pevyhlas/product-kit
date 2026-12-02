@@ -239,9 +239,11 @@ blob; edits in the candidate PR cannot change this decision. The legacy plain ma
 for evidence only. Without a trusted map the gate makes no check-run requests.
 
 The gate matches paths in the net diff from the trusted target's merge base to the exact
-head, including deletions and both sides of renames. The latest exact-head run for each
-mapped name must be `COMPLETED` with conclusion `SUCCESS`, from its bound App. The latest
-run from that App also has to succeed if it exists and no changed path maps to the name.
+head, including deletions and both sides of renames. A copy counts only its destination:
+Git records no copy source, so an unchanged source path never requires a check. The latest
+exact-head run for each mapped name must be `COMPLETED` with conclusion `SUCCESS`, from its
+bound App. The latest run from that App also has to succeed if it exists and no changed
+path maps to the name.
 An older head's run, or a status or check from another publisher, cannot satisfy a binding.
 Unreadable policy or diffs and incomplete or inconsistent host pages fail the gate.
 

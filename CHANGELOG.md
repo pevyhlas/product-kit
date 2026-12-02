@@ -14,7 +14,8 @@ change by change.
 ### Added
 
 - Opt in to path-conditional review gating with a version 2 `review-checks.json` on the trusted
-  policy branch. The gate requires successful exact-head runs from the configured GitHub Apps (#243).
+  policy branch. The gate requires successful exact-head runs from the configured GitHub Apps
+  (#243).
 
 ### Fixed
 
