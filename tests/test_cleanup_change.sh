@@ -601,6 +601,25 @@ run git -C "$PROJ2" worktree remove "$PROJ2/.worktrees/050-sub-control"
 assert_contains "$OUTPUT" "submodules" "fixture: git itself refuses a clean worktree with initialized submodules"
 git -C "$PROJ2" worktree remove --force "$PROJ2/.worktrees/050-sub-control" >/dev/null 2>&1
 
+it "names an ignored nested repository and refuses to copy its contents"
+id=119-nested
+path="$PROJ/.worktrees/$id"
+git -C "$PROJ" worktree add -qb "$id" "$path" || exit 1
+nested="$path/.prdkit/cache/evidence/$id/fixture work"
+mkdir -p "$nested"
+git -C "$nested" init -q
+git -C "$nested" -c user.email=t@example.com -c user.name=test commit -q --allow-empty -m fixture
+tip="$(git -C "$nested" rev-parse HEAD)"
+assert_eq '' "$(git -C "$path" status --porcelain)" "fixture is ignored"
+run bash "$CLEAN" --force "$id"
+assert_eq 1 "$STATUS" "nested repository refused even with --force"
+assert_contains "$OUTPUT" "nested repository at $nested/.git"
+assert_contains "$OUTPUT" "archive and move it outside the worktree"
+assert_eq "$tip" "$(git -C "$nested" rev-parse HEAD)" "nested commit kept"
+assert_file "$PROJ/.git/worktrees/$id/HEAD" "registration kept"
+run test ! -e "$PROJ/.prdkit/cache/evidence/$id"
+assert_eq 0 "$STATUS" "no evidence copied"
+
 it "refuses a redirected module gitfile before asking Git for checkout status"
 sub_worktree 118-layout
 path="$PROJ2/.worktrees/118-layout"
@@ -732,12 +751,29 @@ git clone -q "$SUBSRC" "$embedded/vendor/sub"
 embedded_tip="$(sub_commit 101-embedded)"
 run bash "$CLEAN2" --force 101-embedded
 assert_eq 1 "$STATUS" "embedded store refused"
-assert_contains "$OUTPUT" 'unsupported submodule layout'
+assert_contains "$OUTPUT" "nested repository at $embedded/vendor/sub/.git"
+assert_contains "$OUTPUT" 'git submodule absorbgitdirs'
 assert_eq "$embedded_tip" "$(git -C "$embedded/vendor/sub" rev-parse HEAD)" "local commit preserved"
 git -C "$embedded" submodule absorbgitdirs >/dev/null 2>&1
 run bash "$CLEAN2" 101-embedded
 assert_eq 0 "$STATUS" "absorbed store can move with the admin directory"
 module_retained 101-embedded "$embedded_tip" 'HEAD^{commit}'
+borrowing="$PROJ2/.worktrees/101-borrowing"
+git -C "$PROJ2" worktree add -qb 101-borrowing "$borrowing"
+git clone -q --shared "$SUBSRC" "$borrowing/vendor/sub"
+run bash "$CLEAN2" --force 101-borrowing
+assert_eq 1 "$STATUS" "embedded store that borrows objects refused"
+assert_contains "$OUTPUT" "uses alternates at $borrowing/vendor/sub/.git/objects/info/alternates"
+assert_not_contains "$OUTPUT" 'absorbgitdirs' "no advice to absorb a store that borrows objects"
+mixed="$PROJ2/.worktrees/101-mixed"
+git -C "$PROJ2" worktree add -qb 101-mixed "$mixed"
+git clone -q "$SUBSRC" "$mixed/a-self"
+git clone -q --shared "$SUBSRC" "$mixed/z-borrow"
+git clone -q "$SUBSRC" "$mixed/zz-self"
+run bash "$CLEAN2" --force 101-mixed
+assert_eq 1 "$STATUS" "a worktree with a borrowing store among embedded stores is refused"
+assert_contains "$OUTPUT" "uses alternates at $mixed/z-borrow/.git/objects/info/alternates"
+assert_not_contains "$OUTPUT" 'absorbgitdirs' "no absorb advice while any nested store borrows objects"
 
 it "a retiring submodule cannot strand its own linked worktree"
 sub_worktree 102-linked
@@ -771,13 +807,19 @@ run bash "$CLEAN2" 082-sub-ref
 assert_eq 0 "$STATUS" "clean module with fully reachable ref retires: $OUTPUT"
 module_retained 082-sub-ref "$tip82" 'refs/heads/commondir^{commit}'
 
-it "a retiring module that actually depends on alternates stays registered"
+it "names the alternates file and leaves the dependent module registered"
 sub_worktree 081-alternate
 mod="$(git -C "$PROJ2/.worktrees/081-alternate/vendor/sub" rev-parse --absolute-git-dir)"
 printf '%s\n' "$SUBSRC/.git/objects" > "$mod/objects/info/alternates"
-run bash "$CLEAN2" --force 081-alternate
+run bash "$CLEAN2" --json --force 081-alternate
 assert_eq 1 "$STATUS" "relative repository dependencies refused"
-assert_file "$mod/HEAD" "registration kept"
+assert_eq refused "$(jq -r .result <<< "$OUTPUT")"
+message="$(jq -r .message <<< "$OUTPUT")"
+assert_contains "$message" "uses alternates at $mod/objects/info/alternates"
+assert_contains "$message" "leave the worktree in place"
+assert_file "$mod/HEAD" "module store kept"
+assert_file "$PROJ2/.worktrees/081-alternate/vendor/sub/.git" "module checkout kept"
+
 
 it "ordinary cleanup captures a previously absent store born at retirement"
 late="$(mktemp -d)"; track_tmp "$late"
@@ -1023,6 +1065,30 @@ run env PATH="$race:$PATH" REAL_CP="$(command -v cp)" REAL_RM="$(command -v rm)"
 assert_eq 0 "$STATUS" 'M4: copy destination is relative to a pinned stage'
 assert_file "$PROJ/$rel"
 assert_file "$race/stage-cleaned" 'M4: exit trap cleans relative to the pinned stage'
+
+it "evidence publication uses the pinned destination when the link fails"
+id=134-publish; rel=".prdkit/cache/evidence/$id/report.txt"
+path="$PROJ/.worktrees/$id"
+git -C "$PROJ" worktree add -qb "$id" "$path" || exit 1
+mkdir -p "$path/${rel%/*}"
+printf 'retained\n' > "$path/$rel"
+publish_shim="$(mktemp -d)"; track_tmp "$publish_shim"
+cat > "$publish_shim/ln" <<'SH'
+#!/bin/sh
+pwd -P > "$PUBLISH_TRACE"
+printf '%s\n' "$2" >> "$PUBLISH_TRACE"
+# Model an unavailable link source without writing a link.
+exit 1
+SH
+chmod +x "$publish_shim/ln"
+run env PATH="$publish_shim:$PATH" PUBLISH_TRACE="$publish_shim/trace" bash "$CLEAN" "$id"
+assert_eq 1 "$STATUS" "failed publication refuses retirement"
+assert_contains "$OUTPUT" "could not preserve its evidence"
+assert_eq "$PROJ/${rel%/*}" "$(sed -n '1p' "$publish_shim/trace")" "link runs in the pinned destination"
+assert_eq . "$(sed -n '2p' "$publish_shim/trace")" "link targets that directory itself"
+assert_file "$path/$rel" "source evidence kept"
+run test ! -e "$PROJ/$rel"
+assert_eq 0 "$STATUS" "no evidence published"
 
 it "retirement rechecks the identity of previously published evidence"
 rm "$race/cp" "$race/rm"
