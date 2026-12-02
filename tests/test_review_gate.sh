@@ -917,6 +917,9 @@ owner_policy '- owner-approval: per-pr'
 publisher_review APPROVED "$moved" '{"submittedAt":"2026-01-05T00:00:00Z"}'
 online; assert_eq 0 "$STATUS" "a moved owner approval carries from the commit it was given on: $OUTPUT"
 assert_eq "per-pr $given" "$(jq -r '.owner_approval | "\(.mode) \(.commit)"' <<< "$OUTPUT")"
+pushed "$given" 2026-01-01T00:00:00Z "$moved" 2026-01-02T00:00:00Z # a push in the submission second
+online; assert_eq 1 "$STATUS" 'a review from the second of a push counts on no commit, not the earlier tip'
+assert_eq "unknown unknown" "$(jq -r '[.reviews_repointed[].given_on] | join(" ")' <<< "$OUTPUT")"
 pushed "$moved" 2026-01-02T00:00:00Z # the activity no longer shows the given head; a tie is not later
 online; assert_eq 1 "$STATUS" 'a review from the same second as the push is moved, to an unknown commit'
 assert_eq "unknown unknown" "$(jq -r '[.reviews_repointed[].given_on] | join(" ")' <<< "$OUTPUT")"
@@ -926,6 +929,9 @@ assert_contains "$OUTPUT" 'T3 also requires a review-owner APPROVED review under
 it 'the push activity of the head ref is required once a review is submitted'
 pushed "$given" 2026-01-01T00:00:00Z
 online; assert_eq 1 "$STATUS" 'activity that never shows the head fails closed'
+assert_contains "$OUTPUT" 'Cannot read the push activity of owner/repo update/moved'
+pushed "$given" 2026-01-01T00:00:00Z "$moved" 2026-02-30T00:00:00Z
+online; assert_eq 1 "$STATUS" 'an impossible activity date fails closed'
 assert_contains "$OUTPUT" 'Cannot read the push activity of owner/repo update/moved'
 pushed "$given" 2026-01-01T00:00:00Z "$moved" 2026-01-01T00:00:00Z
 GH_STUB_FAIL='activity?ref=refs%2Fheads%2Fupdate%2Fmoved&per_page=100' online

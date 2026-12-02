@@ -11,7 +11,7 @@ if [ "$*" = 'repo view --json nameWithOwner,url' ]; then
 fi
 [ "${1:-}" = api ] || { echo 'gh stub: expected api' >&2; exit 2; }
 shift
-endpoint=""; query=""; filter=""; paginate=false; method=GET; include=false; slurp=false; escapes=false
+endpoint=""; query=""; filter=""; paginate=false; method=GET; include=false; slurp=false; escapes=false; hostname=""
 owner=owner; name=repo; number=1; after=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -23,7 +23,7 @@ while [ "$#" -gt 0 ]; do
         --method) shift; method="$1" ;;
         --jq|-q) shift; filter="$1" ;;
         --header|-H) shift ;;
-        --hostname) shift; [ "$1" = github.com ] || exit 1 ;;
+        --hostname) shift; [ "$1" = github.com ] || exit 1; hostname="$1" ;;
         --field|-F|--raw-field|-f)
             shift
             key="${1%%=*}"; value="${1#*=}"
@@ -142,7 +142,7 @@ case "$route" in
     pulls/[0-9]*) emit < "$GH_STUB_DIR/$route.json" ;;
     activity\?ref=*\&per_page=100)
         # Push activity of a head ref: each matching PR's pushes, or its head pushed before any review.
-        $paginate && $slurp || exit 2
+        $paginate && $slurp && [ "$hostname" = github.com ] || exit 2
         ref="${route#activity?ref=}"; ref="${ref%%&*}"; repo="${endpoint#repos/}"; repo="${repo%%/activity*}"
         jq -s --arg ref "$ref" --arg repo "$repo" '
             [.[] | select(.head.repo.full_name==$repo and ("refs/heads/" + .head.ref | @uri)==$ref) |

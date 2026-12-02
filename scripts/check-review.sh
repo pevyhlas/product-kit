@@ -539,8 +539,10 @@ if ! $json; then
             "Per-PR owner approval on \(.) does not carry over: not a verified ancestor of \($head) (history may have been rewritten or be incomplete)."' \
             <<< "$rejected_owner_commits"
     fi
-    jq -r '.[] | "GitHub reports review \(.review) by \(.reviewer) on \(.reported), which was pushed after the review; " +
-        (if .given_on=="unknown" then "it counts on no commit." else "it counts on \(.given_on)." end)' <<< "$repointed"
+    if [ "$repointed" != '[]' ]; then
+        jq -r '.[] | "GitHub reports review \(.review) by \(.reviewer) on \(.reported), which was pushed after the review; " +
+            (if .given_on=="unknown" then "it counts on no commit." else "it counts on \(.given_on)." end)' <<< "$repointed"
+    fi
 fi
 [ "$result" = pass ] || exit 1
 [ "$authority" = host ] || exit 3

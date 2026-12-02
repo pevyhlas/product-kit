@@ -199,10 +199,11 @@ github_review_bind_pushes() { # private work directory and PR head
     [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || return 1
     encoded="$(printf 'refs/heads/%s' "$ref" | jq -sRr @uri)" || return 1
     RC_ERROR="Cannot read the push activity of $repo $ref, which shows which commit each review was given on"
-    (exec gh api --paginate --slurp "repos/$repo/activity?ref=$encoded&per_page=100") > "$work/activity" || return 1
+    (exec gh api --hostname github.com --paginate --slurp "repos/$repo/activity?ref=$encoded&per_page=100") > "$work/activity" || return 1
     bound="$(jq -sc --slurpfile activity "$work/activity" --arg ref "refs/heads/$ref" --arg head "$head" '
         def sha: type=="string" and test("^[0-9a-f]{40}\\z");
-        def timestamp: type=="string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z");
+        def timestamp: type=="string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z") and
+            (. as $at | try (fromdateiso8601 | todateiso8601 == $at) catch false);
         . as $reviews | ("0" * 40) as $none |
         if ($activity|length)!=1 or ($activity[0]|type)!="array" or any($activity[0][]; type!="array") then error("activity pages")
         else [$activity[0][][]] end |
@@ -212,8 +213,10 @@ github_review_bind_pushes() { # private work directory and PR head
         ($pushes | map(select(.after!=$none)) | group_by(.after) |
             map({key:.[0].after, value:(map(.timestamp)|min)}) | from_entries) as $arrived |
         if ($arrived|has($head)|not) then error("head arrival") else . end |
-        def tip($at): [$pushes[] | select(.timestamp < $at)] | last | .after // $none |
-            if .==$none then "unknown" else . end;
+        # A push in the submission second leaves the tip at submission unknown.
+        def tip($at): if any($pushes[]; .timestamp == $at) then "unknown" else
+            [$pushes[] | select(.timestamp < $at)] | last | .after // $none |
+            if .==$none then "unknown" else . end end;
         def moved: .state!="PENDING" and ($arrived[.commit.oid] // "") >= .submittedAt;
         {pages: ($reviews | map(.reviews.nodes |= map(if moved then .commit.oid = tip(.submittedAt) else . end))),
          repointed: [$reviews[].reviews.nodes[] | select(moved) |

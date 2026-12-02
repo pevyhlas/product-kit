@@ -177,10 +177,12 @@ A review counts on the commit it was given on. When an update from the base leav
 unchanged, GitHub moves existing reviews to the new head and reports that head as their commit. The
 gate reads the head ref's push activity (`repos/<head repo>/activity`; the token needs read access to
 the head repository) and finds when each commit arrived. A review reported on a commit that arrived
-only after the review was submitted (or in the same second) counts on the branch tip at submission,
-or on no commit when the activity does not show one. It is listed in the `--json` result's
-`reviews_repointed` (`review`, `reviewer`, `reported`, `given_on`). If the activity cannot be read or
-does not show the head, or the head repository is gone, the check fails.
+only after the review was submitted (or in the same second) counts on the branch tip at submission.
+It counts on no commit when the activity does not show that tip or the ref moved in the submission
+second. It is listed in the `--json` result's `reviews_repointed` (`review`, `reviewer`, `reported`,
+`given_on`, the literal `unknown` for no commit) and as one text line per review. If the activity
+cannot be read, has an invalid entry or does not show the head, or the head repository is gone, the
+check fails.
 
 With optional `review-lenses`, the publishers are the union of the accounts mapped to
 reviewer identities in trusted `agents.md`. For example, `code=bot:1001, design=bot:1004`
