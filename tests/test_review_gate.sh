@@ -879,4 +879,67 @@ for mode in exact-head per-pr; do
     assert_not_contains "$requests_before" PrdkitOwnerComments
     assert_not_contains "$requests_before" 'body createdAt url'
 done
+
+it 'a review GitHub moved to a later head counts on the commit it was given on'
+git checkout -q --detach "$BASE"; git update-ref refs/remotes/origin/main "$BASE"; owner_policy
+git checkout -q --detach refs/remotes/origin/main
+mkdir -p specs/changes
+printf '# Change\n**Tier**: T3\n## State\n' > specs/changes/001-reviewed.md
+git add -A; git commit -qm 'T3 implementation'
+given="$(git rev-parse HEAD)"
+printf 'later base work\n' | trusted_edit refs/remotes/origin/main base-notes.txt
+git merge -q --no-edit refs/remotes/origin/main # update-branch: the PR diff against the base is unchanged
+moved="$(git rev-parse HEAD)"
+pushed() { # PR head pushes as "commit at" pairs, oldest first
+    local pushes='[]'
+    while [ "$#" -gt 0 ]; do
+        pushes="$(jq -c --arg after "$1" --arg at "$2" '. + [{after:$after,timestamp:$at}]' <<< "$pushes")"; shift 2
+    done
+    fx_pr 7 "$moved" "$(jq -cn --argjson pushes "$pushes" '{head:{ref:"update/moved"},pushes:$pushes}')"
+}
+pushed "$given" 2026-01-01T00:00:00Z "$moved" 2026-01-03T00:00:00Z
+printf '[]\n' > "$f"
+publisher_review APPROVED "$moved" '{"submittedAt":"2026-01-04T00:00:00Z"}'
+fx_owner_review 7 APPROVED "$moved" '{"submittedAt":"2026-01-04T00:00:00Z"}'
+online; assert_eq 0 "$STATUS" "reviews submitted after the head arrived count: $OUTPUT"
+assert_not_contains "$OUTPUT" reviews_repointed
+printf '[]\n' > "$f" # GitHub re-points both approvals of the given head to the merge
+publisher_review APPROVED "$moved" '{"submittedAt":"2026-01-02T00:00:00Z"}'
+fx_owner_review 7 APPROVED "$moved" '{"submittedAt":"2026-01-02T00:00:00Z"}'
+online; assert_eq 1 "$STATUS" 'moved reviews do not count at a head nobody reviewed'
+assert_contains "$OUTPUT" "requires a review-owner APPROVED review on the exact PR head $moved"
+assert_contains "$OUTPUT" 'requires an independent review-publishers APPROVED review'
+assert_eq "1001 $moved $given|1003 $moved $given" \
+    "$(jq -r '[.reviews_repointed[] | "\(.reviewer) \(.reported) \(.given_on)"] | join("|")' <<< "$OUTPUT")"
+run bash "$CHECK" --pr "$PR" 001-reviewed
+assert_contains "$OUTPUT" "on $moved, which was pushed after the review; it counts on $given."
+owner_policy '- owner-approval: per-pr'
+publisher_review APPROVED "$moved" '{"submittedAt":"2026-01-05T00:00:00Z"}'
+online; assert_eq 0 "$STATUS" "a moved owner approval carries from the commit it was given on: $OUTPUT"
+assert_eq "per-pr $given" "$(jq -r '.owner_approval | "\(.mode) \(.commit)"' <<< "$OUTPUT")"
+pushed "$given" 2026-01-01T00:00:00Z "$moved" 2026-01-02T00:00:00Z # a push in the submission second
+online; assert_eq 1 "$STATUS" 'a review from the second of a push counts on no commit, not the earlier tip'
+assert_eq "unknown unknown" "$(jq -r '[.reviews_repointed[].given_on] | join(" ")' <<< "$OUTPUT")"
+pushed "$moved" 2026-01-02T00:00:00Z # the activity no longer shows the given head; a tie is not later
+online; assert_eq 1 "$STATUS" 'a review from the same second as the push is moved, to an unknown commit'
+assert_eq "unknown unknown" "$(jq -r '[.reviews_repointed[].given_on] | join(" ")' <<< "$OUTPUT")"
+assert_not_contains "$OUTPUT" owner_approval_not_ancestors
+assert_contains "$OUTPUT" 'T3 also requires a review-owner APPROVED review under per-PR policy'
+
+it 'the push activity of the head ref is required once a review is submitted'
+pushed "$given" 2026-01-01T00:00:00Z
+online; assert_eq 1 "$STATUS" 'activity that never shows the head fails closed'
+assert_contains "$OUTPUT" 'Cannot read the push activity of owner/repo update/moved'
+pushed "$given" 2026-01-01T00:00:00Z "$moved" 2026-02-30T00:00:00Z
+online; assert_eq 1 "$STATUS" 'an impossible activity date fails closed'
+assert_contains "$OUTPUT" 'Cannot read the push activity of owner/repo update/moved'
+pushed "$given" 2026-01-01T00:00:00Z "$moved" 2026-01-01T00:00:00Z
+GH_STUB_FAIL='activity?ref=refs%2Fheads%2Fupdate%2Fmoved&per_page=100' online
+assert_eq 1 "$STATUS" 'unavailable activity fails closed'
+assert_contains "$OUTPUT" 'Cannot read the push activity of owner/repo update/moved'
+fx_pr 7 "$moved" '{"head":{"ref":"update/moved","repo":null}}'
+online; assert_eq 1 "$STATUS" 'a deleted head repository fails closed'
+assert_contains "$OUTPUT" "the PR's head repository is unavailable"
+printf '[]\n' > "$f"; fx_review 7 draft '{"state":"PENDING","submittedAt":null}'
+online; assert_eq 1 "$STATUS"; assert_not_contains "$OUTPUT" 'head repository'
 finish

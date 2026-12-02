@@ -3,6 +3,8 @@
 #
 # Invariants:
 # Only the latest exact-head submission per eligible non-author account can grant approval by default.
+# A review counts on the commit that was the branch tip when it was submitted: GitHub can re-point
+# a review to a later head, so push activity on the head ref decides where it was given.
 # A T3 owner under per-PR policy (or with an active opt-in) needs a latest deciding approval
 # on a verified ancestor or the head. Opt-in markers apply only to their host-identified owner.
 # Undismissed objections on any PR commit require a later eligible approval by that account.
@@ -128,7 +130,8 @@ github_review_page() { # repo number cursor [connection [owner-approval mode]]; 
     fi
     query='query PrdkitReviews($owner:String!, $name:String!, $number:Int!, $endCursor:String) {
       repository(owner:$owner,name:$name) { nameWithOwner pullRequest(number:$number) {
-        number state headRefOid baseRefName author { ... on User { databaseId } ... on Bot { databaseId } }
+        number state headRefOid baseRefName headRefName headRepository { nameWithOwner }
+        author { ... on User { databaseId } ... on Bot { databaseId } }
         reviews(first:100,after:$endCursor) { totalCount nodes {
           fullDatabaseId state submittedAt commit { oid } author { '"$actor_type"'... on User { databaseId } ... on Bot { databaseId } }
         } pageInfo { hasNextPage endCursor } }
@@ -177,6 +180,50 @@ github_review_fetch() { # URL private-work expected-head expected-base
     pr_head="$(jq -r '.headRefOid' "$work/validated")" || return 1
     RC_ERROR='The PR head or target differs from the checked head and trusted base'
     [ "$pr_head" = "$expected" ] && [ "$(jq -r .baseRefName "$work/validated")" = "$base" ] || return 1
+    github_review_bind_pushes "$work" "$expected"
+}
+
+# GitHub moves an existing review to a new head when a base merge leaves the PR diff unchanged,
+# and then reports the new head as the review's commit. Server-side push activity on the head ref
+# shows when each commit arrived: a review reported on a commit that arrived only after the review
+# was submitted was moved there, and was given on the tip the ref had at submission (or on an
+# unknown commit when the activity does not show one). Rewrite such reviews to that commit.
+github_review_bind_pushes() { # private work directory and PR head
+    local work="$1" head="$2" submitted repo ref encoded bound
+    repointed='[]'
+    submitted="$(jq -s '[.[].reviews.nodes[] | select(.state!="PENDING")] | length' "$work/pages")" || return 1
+    [ "$submitted" -gt 0 ] || return 0
+    repo="$(jq -r '.headRepository.nameWithOwner // ""' "$work/validated")" || return 1
+    ref="$(jq -r '.headRefName' "$work/validated")" || return 1
+    RC_ERROR="Cannot tell which commit each review was given on: the PR's head repository is unavailable"
+    [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || return 1
+    encoded="$(printf 'refs/heads/%s' "$ref" | jq -sRr @uri)" || return 1
+    RC_ERROR="Cannot read the push activity of $repo $ref, which shows which commit each review was given on"
+    (exec gh api --hostname github.com --paginate --slurp "repos/$repo/activity?ref=$encoded&per_page=100") > "$work/activity" || return 1
+    bound="$(jq -sc --slurpfile activity "$work/activity" --arg ref "refs/heads/$ref" --arg head "$head" '
+        def sha: type=="string" and test("^[0-9a-f]{40}\\z");
+        def timestamp: type=="string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z") and
+            (. as $at | try (fromdateiso8601 | todateiso8601 == $at) catch false);
+        . as $reviews | ("0" * 40) as $none |
+        if ($activity|length)!=1 or ($activity[0]|type)!="array" or any($activity[0][]; type!="array") then error("activity pages")
+        else [$activity[0][][]] end |
+        if any(.[]; (.id|type)!="number" or (.timestamp|timestamp|not) or .ref!=$ref or
+            (.after|sha|not) or (.activity_type|type)!="string") then error("activity entry") else . end |
+        sort_by([.timestamp, .id]) as $pushes |
+        ($pushes | map(select(.after!=$none)) | group_by(.after) |
+            map({key:.[0].after, value:(map(.timestamp)|min)}) | from_entries) as $arrived |
+        if ($arrived|has($head)|not) then error("head arrival") else . end |
+        # A push in the submission second leaves the tip at submission unknown.
+        def tip($at): if any($pushes[]; .timestamp == $at) then "unknown" else
+            [$pushes[] | select(.timestamp < $at)] | last | .after // $none |
+            if .==$none then "unknown" else . end end;
+        def moved: .state!="PENDING" and ($arrived[.commit.oid] // "") >= .submittedAt;
+        {pages: ($reviews | map(.reviews.nodes |= map(if moved then .commit.oid = tip(.submittedAt) else . end))),
+         repointed: [$reviews[].reviews.nodes[] | select(moved) |
+            {review:(.fullDatabaseId|tostring), reviewer:.author.databaseId, reported:.commit.oid,
+             given_on:tip(.submittedAt)}]}' "$work/pages")" || return 1
+    jq -c '.pages[]' <<< "$bound" > "$work/pages" || return 1
+    repointed="$(jq -c .repointed <<< "$bound")" || return 1
 }
 
 github_review_fetch_pages() { # private work directory and GitHub connection (reviews or comments)
@@ -190,6 +237,8 @@ github_review_fetch_pages() { # private work directory and GitHub connection (re
           def timestamp: type=="string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z");
           if length==1 and (.[0].errors // [])==[] then .[0].data.repository.pullRequest else null end |
           select(.number==$number and .state=="OPEN" and (.headRefOid|sha) and (.baseRefName|type=="string") and
+            (if $connection=="reviews" then (.headRefName|type=="string" and length>0) and
+                (.headRepository==null or (.headRepository.nameWithOwner|type=="string")) else true end) and
             (.author.databaseId|id) and (.[$connection] as $r |
               ($r.totalCount|type=="number" and .>=0 and .==floor) and
               ($r.nodes|type=="array" and length<=100) and
@@ -302,7 +351,7 @@ github_review_decide() { # private-work head [file of verified owner approval co
         # Prefer exact-head evidence. Only select a carried approval if it is needed.
         carried_owner="$(jq -c '[.[].approval | select(.role=="owner")] |
             if any(.[]; .commit==null) then null else .[0] end' <<< "$decisions")" || return 1
-        rejected_owner_commits="$(jq -c '[.[].rejected | select(.!=null)] | unique' <<< "$decisions")" || return 1
+        rejected_owner_commits="$(jq -c '[.[].rejected | select(.!=null and .!="unknown")] | unique' <<< "$decisions")" || return 1
     fi
     RC_ERROR=""
 }
@@ -317,7 +366,7 @@ github_review_per_pr_owners() { # root private-work head
         [.[].reviews.nodes[] | select(.state=="APPROVED" and .author.databaseId!=$maker) |
          select($mode!="exact-head-opt-in" or .author.__typename=="User") |
          select((.author.databaseId|tostring) as $id | $own|index($id)!=null) |
-         .commit.oid | select(.!=$head)] | unique[]' "$work/pages")" || return 1
+         .commit.oid | select(.!=$head and .!="unknown")] | unique[]' "$work/pages")" || return 1
     : > "$work/owner-ancestors" || return 1
     if [ -n "$candidates" ] && spec_objects_local "$root"; then
         while IFS= read -r commit; do

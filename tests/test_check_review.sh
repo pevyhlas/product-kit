@@ -165,6 +165,9 @@ git reset -q --hard HEAD~1
 run bash "$CHECK" 003-docs
 assert_eq 3 "$STATUS" "docs under the trusted T0 paths pass"
 assert_contains "$OUTPUT" "PREVIEW" "says why"
+NO_JQ="$(mktemp -d)"; track_tmp "$NO_JQ"; printf '#!/bin/sh\nexit 127\n' > "$NO_JQ/jq"; chmod +x "$NO_JQ/jq"
+PATH="$NO_JQ:$PATH" run bash "$CHECK" 003-docs
+assert_eq 3 "$STATUS" "a text preview needs no jq"
 mkdir -p .prdkit/history/log; printf -- '- 2026-10-20 003-docs: docs — #3\n' > .prdkit/history/log/003-docs.md
 git add .prdkit/history/log/003-docs.md; git commit -qm "the change's log entry" >/dev/null
 run bash "$CHECK" 003-docs

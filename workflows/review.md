@@ -125,7 +125,9 @@ from a `review-owner` on the exact head by default (`owner-approval: exact-head`
 when unset).
 An account in both lists counts only as owner, and the PR author counts for neither role.
 These are minimums; cover every applicable concern in the review. For exact-head approval,
-only the latest submitted review by that account on the current SHA counts. As in 2.x, a push does
+only the latest submitted review by that account on the current SHA counts. A review that GitHub
+moved to a new head after a base update counts on the commit it was given on (`reviews_repointed`),
+so ask for a fresh review at the current head. As in 2.x, a push does
 not clear objections: stop at every tier for an outstanding `CHANGES_REQUESTED` on any
 commit of this PR. Address the finding and ask the same reviewer for a later qualifying
 approval. A comment or someone else’s approval cannot clear it. If an owner/maintainer

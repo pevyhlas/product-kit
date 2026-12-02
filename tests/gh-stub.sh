@@ -11,7 +11,7 @@ if [ "$*" = 'repo view --json nameWithOwner,url' ]; then
 fi
 [ "${1:-}" = api ] || { echo 'gh stub: expected api' >&2; exit 2; }
 shift
-endpoint=""; query=""; filter=""; paginate=false; method=GET; include=false; slurp=false; escapes=false
+endpoint=""; query=""; filter=""; paginate=false; method=GET; include=false; slurp=false; escapes=false; hostname=""
 owner=owner; name=repo; number=1; after=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -23,7 +23,7 @@ while [ "$#" -gt 0 ]; do
         --method) shift; method="$1" ;;
         --jq|-q) shift; filter="$1" ;;
         --header|-H) shift ;;
-        --hostname) shift; [ "$1" = github.com ] || exit 1 ;;
+        --hostname) shift; [ "$1" = github.com ] || exit 1; hostname="$1" ;;
         --field|-F|--raw-field|-f)
             shift
             key="${1%%=*}"; value="${1#*=}"
@@ -123,6 +123,7 @@ if [ "$endpoint" = graphql ]; then
                         number:$p.number, author:$p.author,
                         state:(if $p.merged_at!=null then "MERGED" else ($p.state|ascii_upcase) end),
                         headRefOid:$p.head.sha, headRefName:$p.head.ref, baseRefName:$p.base.ref,
+                        headRepository:(if $p.head.repo==null then null else {nameWithOwner:$p.head.repo.full_name} end),
                         createdAt:$p.created_at, merged:($p.merged_at != null),
                          ($connection):{totalCount:($items[0]|length),nodes:$items[0][$offset:($offset+$size)],
                             pageInfo:{hasNextPage:$more,endCursor:$cursor}}}}}}' | emit
@@ -139,5 +140,15 @@ case "${GH_STUB_PARTIAL:-}" in
 esac
 case "$route" in
     pulls/[0-9]*) emit < "$GH_STUB_DIR/$route.json" ;;
+    activity\?ref=*\&per_page=100)
+        # Push activity of a head ref: each matching PR's pushes, or its head pushed before any review.
+        $paginate && $slurp && [ "$hostname" = github.com ] || exit 2
+        ref="${route#activity?ref=}"; ref="${ref%%&*}"; repo="${endpoint#repos/}"; repo="${repo%%/activity*}"
+        jq -s --arg ref "$ref" --arg repo "$repo" '
+            [.[] | select(.head.repo.full_name==$repo and ("refs/heads/" + .head.ref | @uri)==$ref) |
+             ("refs/heads/" + .head.ref) as $name |
+             (.pushes // [{after:.head.sha, timestamp:"2026-01-01T00:00:00Z"}])[] |
+             {activity_type:"push", ref:$name, before:("0" * 40)} + .] |
+            to_entries | map(.value + {id:(.key + 1)}) | reverse | [.]' "$GH_STUB_DIR"/pulls/*.json | emit ;;
     *) echo "gh stub: no fixture route $route" >&2; exit 1 ;;
 esac
