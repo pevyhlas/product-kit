@@ -260,7 +260,12 @@ supported_layout() (
         while IFS= read -r -d '' file; do
             [ "$file" != "$path/.git" ] || continue
             if [ -d "$file" ] && [ ! -L "$file" ]; then
-                printf 'nested repository at %s: archive and move it outside the worktree before retrying. For an embedded submodule, use git submodule absorbgitdirs instead.\n' "$file"
+                # Absorbing a store that borrows objects does not rewrite its alternates.
+                if [ -e "$file/objects/info/alternates" ] || [ -L "$file/objects/info/alternates" ]; then
+                    printf 'nested repository at %s uses alternates at %s; leave the worktree in place to preserve access to its objects.\n' "$file" "$file/objects/info/alternates"
+                else
+                    printf 'nested repository at %s: archive and move it outside the worktree before retrying. For an embedded submodule, use git submodule absorbgitdirs instead.\n' "$file"
+                fi
                 return 1
             fi
             [ -f "$file" ] && [ ! -L "$file" ] &&

@@ -758,6 +758,13 @@ git -C "$embedded" submodule absorbgitdirs >/dev/null 2>&1
 run bash "$CLEAN2" 101-embedded
 assert_eq 0 "$STATUS" "absorbed store can move with the admin directory"
 module_retained 101-embedded "$embedded_tip" 'HEAD^{commit}'
+borrowing="$PROJ2/.worktrees/101-borrowing"
+git -C "$PROJ2" worktree add -qb 101-borrowing "$borrowing"
+git clone -q --shared "$SUBSRC" "$borrowing/vendor/sub"
+run bash "$CLEAN2" --force 101-borrowing
+assert_eq 1 "$STATUS" "embedded store that borrows objects refused"
+assert_contains "$OUTPUT" "uses alternates at $borrowing/vendor/sub/.git/objects/info/alternates"
+assert_not_contains "$OUTPUT" 'absorbgitdirs' "no advice to absorb a store that borrows objects"
 
 it "a retiring submodule cannot strand its own linked worktree"
 sub_worktree 102-linked

@@ -12,11 +12,12 @@ change by change.
 ## [Unreleased]
 
 ### Fixed
+
 - The review gate no longer counts a review that GitHub moved to a new head after a base update as a
   review of that head. It reads the head ref's push activity, counts each review on the commit it was
   given on, reports moved reviews as `reviews_repointed`, and fails when the activity cannot show when
   the head arrived.
-- `cleanup-change.sh` identifies the nested `.git` directory or the submodule's alternates file
+- `cleanup-change.sh` identifies the nested `.git` directory or `objects/info/alternates` file
   that blocks retirement and explains what to do (#249).
 - `cleanup-change.sh` pins the evidence publication destination so a moved staging directory
   cannot redirect the copy (#181).
