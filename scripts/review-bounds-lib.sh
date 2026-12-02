@@ -47,7 +47,8 @@ review_bounds_list() { # rev, spool, diagnostic callback; preflight names and en
     # Include directory rows and ASCII case variants of the root so aliases such as Specs/ are visible.
     # Unicode case-folding and normalization aliases are outside this check's threat model.
     if git -C "$REPO_ROOT" ls-tree -r -t -z "$rev" > "$paths.tree" &&
-        expected="$(verify_nul_count "$paths.tree")" && : > "$paths" && : > "$paths.names"; then
+        expected="$(verify_nul_count "$paths.tree")" && : > "$paths" && : > "$paths.names" &&
+        : > "$paths.blobs"; then
         while IFS= read -r -d '' entry; do
             meta="${entry%%$'\t'*}"; path="${entry#*$'\t'}"
             [[ "$entry" != "$path" && "$meta" =~ ^[0-7]{6}\ (tree|blob|commit)\ ([0-9a-f]{40}|[0-9a-f]{64})$ ]] || break
@@ -74,9 +75,17 @@ review_bounds_list() { # rev, spool, diagnostic callback; preflight names and en
             safe_path "$path" object || { problem="unsafe spec input $(printf '%q' "$path") at $rev"; break; }
             printf '%s\n' "$path" >> "$paths.names" || break
             case "$path" in
-                specs|specs/*) printf '%s\0' "$entry" >> "$paths" || break ;;
+                specs/*.md)
+                    presence=present
+                    if [[ "$meta" != '040000 tree '* ]]; then
+                        printf '%s\n' "${meta##* }" >> "$paths.blobs" || break
+                    fi
+                    printf '%s\0' "$entry" >> "$paths" || break ;;
+                specs|specs/*)
+                    if [[ "$meta" = '040000 tree '* ]]; then
+                        printf '%s\0' "$entry" >> "$paths" || break
+                    fi ;;
             esac
-            case "$path" in specs/*.md) presence=present ;; esac
             count=$((count+1))
         done < "$paths.tree" || count=-1
         if [ "$count" -eq "$expected" ] &&
@@ -92,6 +101,24 @@ review_bounds_list() { # rev, spool, diagnostic callback; preflight names and en
     : > "$paths.unsafe"
     "$note" canon "$problem"
     return 1
+}
+
+review_bounds_preflight_bytes() { # checked spool; count the expanded bytes once per path
+    local paths="$1"
+    git -C "$REPO_ROOT" cat-file --batch-check='%(objectname) %(objecttype) %(objectsize)' \
+        < "$paths.blobs" > "$paths.sizes" &&
+        verify_lf_file "$paths.sizes" allow-empty || return 1
+    awk -v limit=16777216 '
+        FILENAME == ARGV[1] { blob[++expected] = $0; next }
+        {
+            if (NF != 3 || $1 != blob[++checked] || $2 != "blob" || $3 !~ /^[0-9]+$/) {
+                bad = 1; exit
+            }
+            if ($3 > limit - total) { over = 1; exit }
+            total += $3
+        }
+        END { if (over) exit 3; if (bad || checked != expected) exit 1 }
+    ' "$paths.blobs" "$paths.sizes"
 }
 
 review_write_blob() ( # blob (or - to reserve an empty file), fresh destination
@@ -117,6 +144,13 @@ review_bounds_stage() { # rev, material dir, checked spool, diagnostic callback
     local LC_ALL=C
     export LC_ALL
     [ ! -f "$paths.unsafe" ] || return 1
+    review_bounds_preflight_bytes "$paths" || {
+        status=$?
+        : > "$paths.unsafe"
+        if [ "$status" -eq 3 ]; then "$note" canon "bounds staging byte budget exceeded (16 MiB) at $rev"
+        else "$note" canon "cannot verify bounds staging byte sizes at $rev"; fi
+        return 1
+    }
     if ! { mkdir -p "$material/.prdkit" && : > "$paths.captured" &&
         : > "$paths.reserved" && : > "$paths.identities"; }; then
         : > "$paths.unsafe"

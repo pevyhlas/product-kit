@@ -22,6 +22,48 @@ assert_eq '[10,1]' "$(jq -c '[.trace["template-placeholder"], .trace["unconfirme
 assert_eq 2 "$(jq '.findings | length' <<< "$OUTPUT")" "strict promotes both advisories"
 assert_eq '[]' "$(jq -c .advisories <<< "$OUTPUT")"
 
+it "manifest harness validation treats a glob as invalid text"
+harness_fixture="$(mktemp -d)" || exit 1
+track_tmp "$harness_fixture"
+touch "$harness_fixture/harness-fixture-name" || exit 1
+cp .prdkit/.manifest "$harness_fixture/manifest" || exit 1
+awk -v dir="$harness_fixture" '/^harnesses:/ { $0 = "harnesses: claude " dir "/*" } { print }' \
+    "$harness_fixture/manifest" > .prdkit/.manifest || exit 1
+run bash "$DOCTOR" --json
+cp "$harness_fixture/manifest" .prdkit/.manifest || exit 1
+assert_eq 1 "$STATUS"
+assert_contains "$OUTPUT" 'Manifest harnesses value is not a list of supported harness names'
+assert_not_contains "$OUTPUT" 'harness-fixture-name'
+
+it "template residue skips a symlink leaf without scanning the target"
+mkdir -p specs/observed residue-fixture
+printf '# Changed state\n' > residue-fixture/note.md
+ln -s ../../residue-fixture/note.md specs/observed/leaf.md || exit 1
+run bash "$DOCTOR" --json
+assert_eq 0 "$STATUS"
+assert_eq 1 "$(jq -r '.trace["template-residue-skipped"]' <<< "$OUTPUT")"
+assert_contains "$OUTPUT" 'specs/observed/leaf.md (symlink or unsafe path)'
+rm -f specs/observed/leaf.md
+rmdir specs/observed || exit 1
+
+it "template residue skips a symlink parent before expanding the glob"
+ln -s ../residue-fixture specs/observed || exit 1
+run bash "$DOCTOR" --json
+assert_eq 1 "$(jq -r '.trace["template-residue-skipped"]' <<< "$OUTPUT")"
+assert_contains "$OUTPUT" 'specs/observed (symlink or unsafe path)'
+rm -f specs/observed residue-fixture/note.md
+rmdir residue-fixture
+
+it "template residue skips inputs above its byte limit"
+mkdir -p specs/observed
+awk 'BEGIN { for (i = 0; i < 11000; i++) printf "%099d\n", 0 }' > specs/observed/large.md || exit 1
+run bash "$DOCTOR" --json
+assert_eq 0 "$STATUS"
+assert_eq 1 "$(jq -r '.trace["template-residue-skipped"]' <<< "$OUTPUT")"
+assert_contains "$OUTPUT" 'specs/observed/large.md (file byte limit)'
+rm -f specs/observed/large.md
+rmdir specs/observed
+
 it "doctor advises once per specified change with no open task lines, in a checkout or on default"
 mkdir -p specs/changes
 cat > specs/changes/001-empty.md <<'MD'
@@ -527,7 +569,7 @@ git add -A >/dev/null; git commit -qm spec >/dev/null
 it "a consistent 1.0 spec passes with no advisories"
 run bash "$DOCTOR" --json
 assert_eq 0 "$STATUS" "doctor passes"
-assert_contains "$OUTPUT" '"findings":[],"advisories":[],"trace":{"code-path":0,"planned-closed":0,"planned-unknown":0,"retired-cited":0,"unallocated":0,"part-need":0,"change-restates":0,"change-undefined":0,"template-placeholder":0,"unconfirmed-default":0}' "nothing to report; each trace check counted by its code"
+assert_contains "$OUTPUT" '"findings":[],"advisories":[],"trace":{"code-path":0,"planned-closed":0,"planned-unknown":0,"retired-cited":0,"unallocated":0,"part-need":0,"change-restates":0,"change-undefined":0,"template-placeholder":0,"unconfirmed-default":0,"template-residue-skipped":0}' "nothing to report; each trace check counted by its code"
 assert_contains "$OUTPUT" '"readiness":"not-evaluated"' "never a readiness claim"
 assert_eq 0 "$(printf '%s\n' "$OUTPUT" | jq '.budget_excess_reading_lines')" "no reading-budget excess"
 

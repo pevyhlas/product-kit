@@ -168,9 +168,10 @@ has_harness() {
 # Recorded harness set of an existing install (empty on a fresh one).
 RECORDED_HARNESSES=""
 if [ -f "$MANIFEST" ] && grep -q '^harnesses: ' "$MANIFEST"; then
-    RECORDED_HARNESSES="$(grep '^harnesses: ' "$MANIFEST" | head -n 1)"
-    RECORDED_HARNESSES="${RECORDED_HARNESSES#harnesses: }"
+    RECORDED_HARNESSES="$(install_manifest_harnesses "$MANIFEST")" ||
+        { echo 'Manifest harnesses value is not a list of supported harness names' >&2; exit 2; }
 fi
+IFS=' ' read -r -a recorded_harnesses <<< "$RECORDED_HARNESSES"
 
 if [ -n "$HARNESS_RAW" ]; then
     # Names separate on commas and/or whitespace. An unknown name fails the run: a typo
@@ -192,8 +193,7 @@ if [ -n "$HARNESS_RAW" ]; then
     # files unrecorded rather than removed. Removing a harness is a deliberate reinstall.
     has_harness codex && add_harness agents
     dropped=""
-    for h in $RECORDED_HARNESSES; do
-        harness_valid "$h" || continue
+    for h in ${recorded_harnesses[@]+"${recorded_harnesses[@]}"}; do
         has_harness "$h" || dropped="${dropped:+$dropped, }$h"
     done
     if [ -n "$dropped" ]; then
@@ -206,8 +206,8 @@ else
     # A previous install's harness set (recorded in the manifest) wins, so
     # --upgrade and --check keep serving the harnesses the consumer chose.
     if [ -n "$RECORDED_HARNESSES" ]; then
-        for h in $RECORDED_HARNESSES; do
-            harness_valid "$h" && add_harness "$h"
+        for h in "${recorded_harnesses[@]}"; do
+            add_harness "$h"
         done
     else
         add_harness claude

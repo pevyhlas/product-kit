@@ -70,6 +70,8 @@ assert_eq true "$(jq --arg base "$BASE" --arg head "$HEAD_SHA" '
     and .facts.adoption.details.source_verification == "not-requested"
     and .facts.bounds.exit_status == 0 and (.facts.bounds.details | contains("C-01 Example limit"))
     and .facts.bounds.state == "collected" and .facts.bounds.scope_revision == $head
+    and .facts.bounds.helper_pin.matches
+    and .facts.bounds.helper_pin.sha256 == .inputs.installed_bounds_tools_sha256
     and (.inputs.installed_bounds_tools_sha256["review-bounds-lib.sh"] | length == 64)
     and .facts.diff_check.exit_status == 0 and .facts.diff_check.result == "clean"
     and .inputs.config == {kind:"absent"} and .facts.path_checks.rules == null
@@ -90,6 +92,18 @@ else
 fi
 run bash "$BIN/facts.sh" --verify "$ID"
 assert_eq 0 "$STATUS" "$OUTPUT"
+
+it 'a one-byte helper edit cannot collect or verify pinned bounds'
+printf '\n' >> "$BIN/review-bounds-lib.sh"
+run bash "$BIN/facts.sh" --verify "$ID"
+assert_eq 1 "$STATUS"
+assert_contains "$OUTPUT" 'helper differs from pin'
+run bash "$BIN/facts.sh" "$ID"
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq true "$(jq '.facts.bounds | .state == "unavailable" and .exit_status == null
+    and (.result | contains("helper differs from pin"))' "$INDEX")"
+git restore -- "$BIN/review-bounds-lib.sh" || exit 1
+cp "$saved/index.json" "$saved/summary.md" "$CACHE/" || exit 1
 
 it 'an otherwise identical checkout at another path verifies the restored pack'
 relocated="$(mktemp -d)"; track_tmp "$relocated"
@@ -269,6 +283,7 @@ sed
 sha256sum
 shasum
 sort
+stat
 tail
 tr
 uniq
@@ -867,6 +882,37 @@ mkdir -p specs/product/limits.md
 printf 'Not a regular spec file.\n' > specs/product/limits.md/nested.txt
 git add -- specs/product/limits.md && git commit -qm 'obstruct a spec file glob' || exit 1
 compare_bounds unavailable 'unsafe spec input specs/product/limits.md'
+
+it 'Bounds byte preflight counts a shared blob once per selected path and writes no material'
+(
+    failed_before="$_FAIL"
+    git checkout -q --detach "$BASE" || exit 1
+    mkdir -p specs/product specs/assets
+    dd if=/dev/zero bs=1048576 count=8 2>/dev/null | tr '\000' '\n' > specs/product/one.md || exit 1
+    cp specs/product/one.md specs/assets/ignored.bin || exit 1
+    git add specs && git commit -qm 'one bounds input and an unrelated asset' || exit 1
+    capture="$(mktemp -d)" || exit 1
+    trap 'rm -rf "$capture"' EXIT
+    source "$BIN/bounds.sh"
+    source "$BIN/review-policy-lib.sh"
+    source "$BIN/review-bounds-lib.sh"
+    # shellcheck disable=SC2034 # consumed by the sourced bounds library
+    REPO_ROOT="$PWD"
+    review_bounds_list HEAD "$capture/paths" review_bounds_note || exit 1
+    run review_bounds_stage HEAD "$capture/material" "$capture/paths" review_bounds_note
+    assert_eq 0 "$STATUS" "$OUTPUT"
+    assert_eq absent "$([ ! -e "$capture/material/specs/assets/ignored.bin" ] && echo absent)" 'unrelated bytes are never staged'
+    cp specs/product/one.md specs/product/two.md || exit 1
+    git add specs && git commit -qm 'repeat the same bounds input' || exit 1
+    assert_eq "$(git rev-parse HEAD:specs/product/one.md)" "$(git rev-parse HEAD:specs/product/two.md)" 'the paths share one blob'
+    review_bounds_list HEAD "$capture/over" review_bounds_note || exit 1
+    run review_bounds_stage HEAD "$capture/over-material" "$capture/over" review_bounds_note
+    assert_eq 1 "$STATUS"
+    assert_contains "$OUTPUT" 'bounds staging byte budget exceeded'
+    assert_eq absent "$([ ! -e "$capture/over-material" ] && echo absent)" 'budget refusal happens before material creation'
+    [ "$_FAIL" -eq "$failed_before" ]
+) || _no 'bounds staging filters and preflights bytes'
+git checkout -q --detach "$BASE" || exit 1
 
 for path in specs/product/group specs/parts/group vendor/group; do
     it "An opaque gitlink is a bounds gap only under the spec root: $path"

@@ -24,6 +24,7 @@ SUMMARY_LIMIT = 60
 CONFIG = ".prdkit/memory/review-checks.json"
 CACHE = ".prdkit/cache/evidence"
 SCRIPTS = ".prdkit/scripts/bash"
+MANIFEST = ".prdkit/.manifest"
 FILES = ("index.json", "summary.md")
 BOUNDS_TOOLS = ("review-bounds-lib.sh", "bounds.sh", "review-policy-lib.sh",
                 "spec-lib.sh", "spec-navigation-lib.sh", "common.sh")
@@ -413,16 +414,56 @@ def ci_fact(collector, snapshot, pr, head, snapshot_gap):
     return fact
 
 
-def bounds_tools_stamp(collector):
-    return {name: digest(data) if (data := read_optional(collector.scripts / name)) is not None else None
-            for name in BOUNDS_TOOLS}
+def bounds_tools_read(collector):
+    paths = (collector.scripts / name for name in BOUNDS_TOOLS)
+    return {path.name: read_optional(path) if path.is_file() else None for path in paths}
 
 
-def bounds_fact(collector, snapshot, change_id, base, head, unsafe_path):
+def bounds_tools_pin(snapshot, head):
+    entry = snapshot.git("ls-tree", "-z", head, "--", f":(literal){MANIFEST}")
+    match = re.fullmatch(rb"100644 blob ([0-9a-f]{40}|[0-9a-f]{64})\t" +
+                         re.escape(MANIFEST.encode()) + b"\0", entry)
+    require(match, "expected a committed regular install manifest")
+    oid = match[1].decode()
+    raw = snapshot.git("cat-file", "blob", oid)
+    require(raw.endswith(b"\n") and b"\r" not in raw and b"\0" not in raw,
+            "expected LF-terminated install manifest text")
+    paths = {f"{SCRIPTS}/{name}".encode(): name for name in BOUNDS_TOOLS}
+    hashes = {}
+    for row in raw.split(b"\n"):
+        checksum, _, path = row.partition(b"  ")
+        if path in paths:
+            name = paths[path]
+            require(name not in hashes and re.fullmatch(rb"[0-9a-f]{64}", checksum),
+                    f"invalid or duplicate install manifest hash for {name}")
+            hashes[name] = checksum.decode()
+    require(len(hashes) == len(paths), "install manifest is missing bounds tool hashes")
+    return oid, hashes
+
+
+def bounds_fact(snapshot, change_id, base, head, unsafe_path, tools, stamps):
     # Use the package builder's implementation, but with the frozen BASE and HEAD objects.
     command = ["bash", f"{SCRIPTS}/{BOUNDS_TOOLS[0]}", ".", base, head, change_id]
-    bounds, raw = snapshot.capture(command, argv=[
-        command[0], str(collector.scripts / BOUNDS_TOOLS[0]), *command[2:], str(unsafe_path)])
+    unavailable = {"command": command, "exit_status": None, "details": None, "state": "unavailable",
+                   "scope_revision": None}
+    try:
+        oid, expected = bounds_tools_pin(snapshot, head)
+    except Refusal as exc:
+        return {**unavailable, "helper_pin": {"matches": None},
+                "result": f"bounds not collected: helper pin unavailable ({exc})"}
+    different = [name for name in BOUNDS_TOOLS if stamps[name] != expected[name]]
+    pin = {"manifest_blob": oid, "sha256": expected, "matches": not different}
+    if different:
+        return {**unavailable, "helper_pin": pin,
+                "result": f"bounds not collected: helper differs from pin ({', '.join(different)})"}
+    # Execute the checked bytes, including sourced dependencies, from private scratch.
+    with TemporaryDirectory(dir=snapshot.env["TMPDIR"], prefix="bounds-tools-") as scratch:
+        directory = Path(scratch)
+        for name, data in tools.items():
+            (directory / name).write_bytes(data)
+        bounds, raw = snapshot.capture(command, argv=[
+            command[0], str(directory / BOUNDS_TOOLS[0]), *command[2:], str(unsafe_path)])
+    bounds["helper_pin"] = pin
     bounds["details"] = snapshot.text(raw) if raw is not None else None
     state, _, payload = (bounds["details"] or "").partition("\n")
     scope, _, details = payload.partition("\n")
@@ -438,9 +479,10 @@ def bounds_fact(collector, snapshot, change_id, base, head, unsafe_path):
 
 def collect(collector, snapshot, change_id, base, head, pr):
     inputs = snapshot.inputs(base, head)
-    bounds_tools = bounds_tools_stamp(collector)
+    tools = bounds_tools_read(collector)
+    bounds_tools = {name: digest(data) if data is not None else None for name, data in tools.items()}
     unsafe_path = Path(snapshot.env["TMPDIR"]) / "unsafe-spec-capture"
-    bounds = bounds_fact(collector, snapshot, change_id, base, head, unsafe_path)
+    bounds = bounds_fact(snapshot, change_id, base, head, unsafe_path, tools, bounds_tools)
     snapshot_gap = None
     if unsafe_path.is_file():
         snapshot_gap = "BASE or HEAD spec inputs could not be verified"
@@ -475,7 +517,7 @@ def collect(collector, snapshot, change_id, base, head, pr):
     # Commands record collection provenance, not steps for the reviewer to execute.
     for fact in facts.values():
         fact["audience"] = "maintainer-rerun-only"
-    require(snapshot.inputs(base, head) == inputs and bounds_tools_stamp(collector) == bounds_tools,
+    require(snapshot.inputs(base, head) == inputs and bounds_tools_read(collector) == tools,
             "runtime inputs changed while collecting facts; retry")
     inputs["installed_bounds_tools_sha256"] = bounds_tools
     return {"change_id": change_id, "key": {"version": VERSION, "base": base, "head": head},

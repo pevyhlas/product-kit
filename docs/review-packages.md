@@ -198,9 +198,17 @@ no migration is needed.
 
 The summary covers captured collector results. The bounds collector lists constraints, non-goals
 and qualities; it does not assess compliance, spec or design fit, or correctness.
-Facts run the same installed bounds helper as the package against the snapshot's committed
-objects. The index hashes that helper and its shell dependencies. It records the state
+Facts run the same bounds helper as the package against the snapshot's committed objects.
+They compare the helper and all its shell dependencies with the SHA-256 entries in the install
+manifest committed at `HEAD`, then execute the checked bytes from scratch. The index records
+the manifest blob, expected hashes and comparison result. If the manifest pin is unavailable
+or the bytes differ, bounds are unavailable. This comparison does not establish
+[pinned-source installation proof](ci-gates.md#adoption-gate--check-adoptionsh).
+The index also records the state
 (`absent`, `collected`, or `unavailable`) and the selected scope revision when resolved.
+Bounds stages Markdown under `specs/` and checks each revision's expanded blob sizes
+before materializing any files. The 16 MiB budget counts each path separately,
+even when several paths reference one blob. Exceeding it makes bounds unavailable.
 The selected scope record must be a regular, non-executable, LF-terminated record with one
 valid tier and no unsupported State review field;
 the bounds collector also validates the scope fields. Missing scope or incomplete capture

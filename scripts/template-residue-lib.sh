@@ -2,17 +2,53 @@
 # Scan project-owned files for stock slots, not consumer-editable templates.
 # The maintainer generator supplies the narrow anchors for common tokens.
 
+template_residue_safe_path() { # normalized relative path under the physical root
+    local rest="$1" part prefix='' LC_ALL=C
+    case "$rest" in .prdkit/*|specs/*) ;; *) return 1 ;; esac
+    case "$rest" in ''|/*|*/|*//*|*[[:cntrl:]]*) return 1 ;; esac
+    while :; do
+        part="${rest%%/*}"
+        case "$part" in .|..) return 1 ;; esac
+        prefix="${prefix:+$prefix/}$part"
+        [ ! -L "$prefix" ] || return 1
+        [ "$part" != "$rest" ] || return 0
+        rest="${rest#*/}"
+    done
+}
+
 template_residue_rows() ( # root, followed by the already discovered spec and change paths
     local catalog
     catalog="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/template-residue.tsv" || return 1
-    cd "$1" || return 1
+    CDPATH='' cd -P "$1" || return 1
     shift
-    local path seen_path files=()
+    local path dir seen_path size total=0 files=() seen=()
+    shopt -s nullglob
+    for dir in .prdkit/agents specs/observed; do
+        if template_residue_safe_path "$dir"; then
+            set -- "$@" "$dir"/*.md
+        else
+            printf 'S\037%s (symlink or unsafe path)\n' "$dir"
+        fi
+    done
     for path in .prdkit/memory/constitution.md .prdkit/memory/agents.md .prdkit/memory/config.md \
-                .prdkit/history/archive.md .prdkit/agents/*.md specs/inbox.md specs/records.md specs/authority.md \
-                specs/observed.md specs/observed/*.md "$@"; do
+                .prdkit/history/archive.md specs/inbox.md specs/records.md specs/authority.md specs/observed.md "$@"; do
+        for seen_path in ${seen[@]+"${seen[@]}"}; do [ "$seen_path" != "$path" ] || continue 2; done
+        seen+=("$path")
+        if ! template_residue_safe_path "$path"; then
+            printf 'S\037%s (symlink or unsafe path)\n' "$(LC_ALL=C printf '%q' "$path")"
+            continue
+        fi
         [ -f "$path" ] || continue
-        for seen_path in ${files[@]+"${files[@]}"}; do [ "$seen_path" != "$path" ] || continue 2; done
+        size="$(stat -c '%s' "$path" 2>/dev/null || stat -f '%z' "$path")" || return 1
+        if [ "$size" -gt 1048576 ]; then
+            printf 'S\037%s (file byte limit)\n' "$path"
+            continue
+        fi
+        if [ "$((total + size))" -gt 8388608 ]; then
+            printf 'S\037%s (total byte limit)\n' "$path"
+            continue
+        fi
+        total=$((total + size))
         files+=("$path")
     done
     [ "${#files[@]}" -gt 0 ] || return 0

@@ -14,6 +14,9 @@ detects existing OpenCode/Codex markers on fresh install, and preserves the sele
 on upgrade. `--harness` takes names separated by commas and/or spaces; an unknown name
 (including a list glued together without separators) exits 2 instead of installing less.
 AGENTS.md-reading tools without a first-class target use `agents`.
+The manifest records literal supported harness names separated by commas or whitespace.
+Doctor and adoption checks reject an invalid list as a whole; patterns are never expanded
+against the filesystem.
 
 `/prdkit-inbox` uses the current client's native question interface when available, otherwise
 ordinary conversation, one question at a time. An AGENTS.md reader can follow

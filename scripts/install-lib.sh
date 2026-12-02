@@ -97,6 +97,20 @@ install_manifest_value() {
     } END { if(count != 1 || value == "") exit 1; print value }' "$1"
 }
 
+install_manifest_harnesses() { # normalize separators and validate every name before using any
+    local raw
+    raw="$(install_manifest_value "$1" harnesses)" || return 1
+    printf '%s\n' "$raw" | LC_ALL=C awk -F '[,[:space:]]+' '
+        {
+            for (i = 1; i <= NF; i++) {
+                if ($i == "") continue
+                if ($i !~ /^(claude|opencode|agents|codex)$/) { bad = 1; exit }
+                names = names (names == "" ? "" : " ") $i
+            }
+        }
+        END { if (bad || names == "") exit 1; print names }'
+}
+
 install_manifest_format() {
     local mode options
     verify_lf_file "$1" &&
@@ -140,8 +154,9 @@ install_findings() {
     if ! verify_lf_file "$manifest"; then printf 'Invalid install manifest: expected non-empty LF-terminated text\n'; return 0; fi
     expected="$(wc -l < "$manifest")" || return 1
     install_manifest_value "$manifest" version >/dev/null || printf 'Manifest must record exactly one version\n'
-    harnesses="$(install_manifest_value "$manifest" harnesses || true)"
-    [ -n "$harnesses" ] || printf 'Manifest must record configured harnesses\n'
+    if ! harnesses="$(install_manifest_harnesses "$manifest")"; then
+        printf 'Manifest harnesses value is not a list of supported harness names\n'
+    fi
     mode="$(install_manifest_value "$manifest" mode || true)"
     case "$mode" in copy|symlink) ;; *) printf 'Invalid manifest install mode: %s\n' "$mode" ;; esac
     install_manifest_format "$manifest" ||
@@ -175,10 +190,7 @@ install_findings() {
                 printf 'Unexpected kit-named command not recorded in the manifest: %s (if a harness was dropped, re-run init.sh --upgrade --harness with the full list)\n' "$path"
         done
     done
-    for path in $(printf '%s' "$harnesses" | tr ',' ' '); do
-        case "$path" in claude|opencode|agents|codex) ;; *) printf 'Unknown manifest harness: %s\n' "$path" ;; esac
-    done
-    case " $(printf '%s' "$harnesses" | tr ',' ' ') " in
+    case " $harnesses " in
         *' agents '*|*' codex '*)
             if section="$(managed_agents_section "$root/AGENTS.md" && printf x)"; then
                 section="${section%x}"

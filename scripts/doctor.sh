@@ -731,6 +731,7 @@ if ! rows="$(verify_lines template_residue_rows "$root" ${spec_list[@]+"${spec_l
 fi
 trace template-placeholder "Unfilled template placeholder" "replace the scaffold text with project details or remove unused slots" "$(pick "$rows" P)"
 trace unconfirmed-default "Unconfirmed init default" "have the owner choose the value, then remove $PRDKIT_UNCONFIRMED_DEFAULT" "$(pick "$rows" D)"
+trace template-residue-skipped "Template residue scan skipped input" "use regular in-repository files within the scan's byte limits" "$(pick "$rows" S)"
 
 # --- Records and inbox -----------------------------------------------------------------------
 rows="$(verify_lines spec_records "$root")"
