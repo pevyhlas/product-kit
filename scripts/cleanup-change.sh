@@ -20,8 +20,8 @@
 # data before reporting success. Without --force, a live checkout must pass the dirty check.
 # --prune targets only stale registrations; --closed requires the kit's worktree layout
 # and a missing record plus a log entry on a trusted integration ref.
-# The evidence copy does not follow source symlinks. It refuses linked roots and
-# linked or differing destinations it encounters when copying regular files.
+# The evidence copy does not follow source symlinks. It publishes into the pinned
+# destination directory and refuses linked roots and linked or differing files.
 #
 # Threat model:
 # Include overlapping cleanups and interruption: retirement locks the registration and
@@ -246,10 +246,11 @@ registration() (
     [ -n "$found" ] && printf '%s\n' "$found"
 )
 
-# Validate relocation dependencies only. Never use reachability to authorize
-# deletion. Inspect each repository's own metadata, not names inside its refs.
+# Validate relocation dependencies only. Print a specific reason when available.
+# Never use reachability to authorize deletion. Inspect each repository's own
+# metadata, not names inside its refs.
 supported_layout() (
-    local admin="$1" path="$2" list file repo
+    local admin="$1" path="$2" list file repo alternates
     list="$(mktemp)" || return 1
     trap 'rm -f "$list"' EXIT
     if [ -d "$path" ]; then
@@ -258,6 +259,10 @@ supported_layout() (
         find "$path" -iname .git -prune -print0 > "$list" || return 1
         while IFS= read -r -d '' file; do
             [ "$file" != "$path/.git" ] || continue
+            if [ -d "$file" ] && [ ! -L "$file" ]; then
+                printf 'nested repository at %s: archive and move it outside the worktree before retrying. For an embedded submodule, use git submodule absorbgitdirs instead.\n' "$file"
+                return 1
+            fi
             [ -f "$file" ] && [ ! -L "$file" ] &&
                 repo="$(git rev-parse --resolve-git-dir "$file")" &&
                 repo="$(CDPATH='' cd -P "$repo" && pwd -P)" || return 1
@@ -273,7 +278,12 @@ supported_layout() (
         [ ! -L "$file" ] || return 1
         repo="${file%/HEAD}"
         [ -d "$repo/objects" ] || [ -f "$repo/commondir" ] || continue
-        [ ! -e "$repo/commondir" ] && [ ! -e "$repo/objects/info/alternates" ] || return 1
+        [ ! -e "$repo/commondir" ] || return 1
+        alternates="$repo/objects/info/alternates"
+        if [ -e "$alternates" ]; then
+            printf 'submodule object store uses alternates at %s; leave the worktree in place to preserve access to its objects.\n' "$alternates"
+            return 1
+        fi
         if [ -e "$repo/worktrees" ]; then
             echo "[prdkit] $repo administers linked worktrees" >&2
             return 1
@@ -401,7 +411,7 @@ retain_refs() (
     rm -f "$slot"/{oids,unique,log-list,check,undo,expected,required,reachable,missing,roots}
 )
 retire() (
-    local path="$1" mode="$2" admin root="$common_dir/prdkit-retired" slot holding state=0 lock config_rc=0
+    local path="$1" mode="$2" admin root="$common_dir/prdkit-retired" slot holding state=0 lock config_rc=0 why
     admin="$(registration "$path")" || { echo "ambiguous worktree registration: $path"; return 1; }
     lock="$admin/prdkit-cleanup.lock"
     if [ "$mode" != preflight ]; then
@@ -410,7 +420,10 @@ retire() (
     elif [ -e "$lock" ]; then echo "another cleanup-change.sh run holds $lock"; return 1; fi
     if [ -e "$admin/locked" ]; then echo "cannot remove a locked working tree: $(cat "$admin/locked")"; return 1; fi
     [ ! -L "$path" ] || return 1
-    supported_layout "$admin" "$path" || { echo "unsupported submodule layout: $path"; return 1; }
+    if ! why="$(supported_layout "$admin" "$path")"; then
+        printf '%s\n' "${why:-unsupported submodule layout: $path}"
+        return 1
+    fi
     case "$mode" in
         stale|preflight) [ ! -e "$path" ] || { echo "checkout is no longer missing"; return 1; } ;;
         *) [ -d "$path" ] || return 1
@@ -546,11 +559,17 @@ preserve_file() ( # source destination; work beside the destination on its files
     cp -p "$file" "./$name" && cmp -s "$file" "./$name" || return 1
     unlinked_path "$dest" "$ROOT" && [ "$dir/$stage" -ef . ] && [ "$dir" -ef .. ] &&
         [ "$(file_identity ..)" = "$parent_id" ] || return 1
-    # Use the destination directory as the ln operand. An existing leaf, even an
-    # actual directory or symlink, cannot redirect the link to another name.
-    if ln "./$name" .. 2>/dev/null; then
-        [ ! -L "../$name" ] && [ "../$name" -ef "./$name" ] || return 1
-    fi
+    # Pin the publishing cwd separately: a moved stage can make the source
+    # disappear but cannot redirect the link. Using . also prevents an
+    # existing destination directory or symlink from redirecting the link.
+    (
+        cd -P "$dir" && [ "$(pwd -P)" = "$dir" ] &&
+            [ "$(file_identity .)" = "$parent_id" ] &&
+            [ "$(file_identity "./$stage")" = "$stage_id" ] || return 1
+        if ln "./$stage/$name" . 2>/dev/null; then
+            [ ! -L "./$name" ] && [ "./$name" -ef "./$stage/$name" ] || return 1
+        fi
+    ) || return 1
     # No replacement on publication. If someone else won, accept only the same bytes.
     [ -f "../$name" ] && [ ! -L "../$name" ] && published="$(file_identity "../$name")" &&
         cmp -s "./$name" "../$name" && cmp -s "$file" "../$name" &&
@@ -604,7 +623,7 @@ refuse_git() { # git's reason
 }
 
 remove_worktree() { # path label locked
-    local label="$2" locked="$3" state admin slot
+    local label="$2" locked="$3" state admin slot why
     local preserved_paths=() preserved_ids=()
     WT="$1"; PRESERVED=0; CONFLICT=""
     admin="$(registration "$WT")" || { refuse_git "cannot resolve worktree registration"; return 1; }
@@ -613,7 +632,11 @@ remove_worktree() { # path label locked
         refuse_git "cannot remove a locked working tree, lock reason: $(cat "$admin/locked")"; return 1
     fi
     # Refuse before copying anything, so a refused removal leaves this checkout's cache untouched.
-    if ! supported_layout "$admin" "$WT"; then refuse_git "unsupported submodule layout: $WT"; return 1; fi
+    if ! why="$(supported_layout "$admin" "$WT")"; then
+        why="${why:-unsupported submodule layout: $WT}"
+        refuse_with "$why" "Refusing to remove $WT: $why"
+        return 1
+    fi
     if [ "$FORCE" = false ]; then
         state=0; wt_dirty || state=$?
         case "$state" in
