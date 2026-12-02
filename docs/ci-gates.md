@@ -173,6 +173,15 @@ The PR author counts for neither role. An account listed in both keys counts **o
 commit authorship is irrelevant. By default, only the account’s latest submitted review
 on the exact current head counts. A new SHA needs fresh approvals, except for an owner under the opt-in.
 
+A review counts on the commit it was given on. When an update from the base leaves the PR diff
+unchanged, GitHub moves existing reviews to the new head and reports that head as their commit. The
+gate reads the head ref's push activity (`repos/<head repo>/activity`; the token needs read access to
+the head repository) and finds when each commit arrived. A review reported on a commit that arrived
+only after the review was submitted (or in the same second) counts on the branch tip at submission,
+or on no commit when the activity does not show one. It is listed in the `--json` result's
+`reviews_repointed` (`review`, `reviewer`, `reported`, `given_on`). If the activity cannot be read or
+does not show the head, or the head repository is gone, the check fails.
+
 With optional `review-lenses`, the publishers are the union of the accounts mapped to
 reviewer identities in trusted `agents.md`. For example, `code=bot:1001, design=bot:1004`
 lets either App meet the T1 or T2 minimum, but only `1004` can supply the T3 design

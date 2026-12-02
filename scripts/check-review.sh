@@ -71,7 +71,7 @@ $base_trusted || import_base=""
 problems=(); tier=""; record_at=""; record_only=false; start=""
 authority=none; pr_head=""; approvals='[]'; blocking='[]'; head_is_pr_head=false
 lenses=""; areas='[]'; reviews_fetched=false
-owner_approval=exact-head; owner_evidence=""; carried_owner=null; rejected_owner_commits='[]'
+owner_approval=exact-head; owner_evidence=""; carried_owner=null; rejected_owner_commits='[]'; repointed='[]'
 owner_policy_change=""; owner_policy_problem=""; owner_policy_base=""
 owner_opt_in='{}'; owner_opt_in_unavailable=false
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
@@ -513,6 +513,7 @@ if $json; then
     if [ "$rejected_owner_commits" != '[]' ]; then
         printf ',"owner_approval_not_ancestors":%s' "$rejected_owner_commits"
     fi
+    if [ "$repointed" != '[]' ]; then printf ',"reviews_repointed":%s' "$repointed"; fi
     if $diagnostics; then
         printf ',"diagnostics":{"base_ref":"%s","base_at":"%s","policy_ref":"%s","policy_at":"%s","head":"%s"}' \
             "$(json_escape "$base_canonical")" "$import_base" "$(json_escape "$trusted_default")" "$policy_at" "$head"
@@ -538,6 +539,8 @@ if ! $json; then
             "Per-PR owner approval on \(.) does not carry over: not a verified ancestor of \($head) (history may have been rewritten or be incomplete)."' \
             <<< "$rejected_owner_commits"
     fi
+    jq -r '.[] | "GitHub reports review \(.review) by \(.reviewer) on \(.reported), which was pushed after the review; " +
+        (if .given_on=="unknown" then "it counts on no commit." else "it counts on \(.given_on)." end)' <<< "$repointed"
 fi
 [ "$result" = pass ] || exit 1
 [ "$authority" = host ] || exit 3

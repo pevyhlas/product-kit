@@ -11,6 +11,12 @@ change by change.
 
 ## [Unreleased]
 
+### Fixed
+- The review gate no longer counts a review that GitHub moved to a new head after a base update as a
+  review of that head. It reads the head ref's push activity, counts each review on the commit it was
+  given on, reports moved reviews as `reviews_repointed`, and fails when the activity cannot show when
+  the head arrived.
+
 ## [3.3.4] — 2026-11-29 — owner carry survives closing the change
 
 ### Fixed
