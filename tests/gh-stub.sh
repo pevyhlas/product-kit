@@ -12,7 +12,7 @@ fi
 [ "${1:-}" = api ] || { echo 'gh stub: expected api' >&2; exit 2; }
 shift
 endpoint=""; query=""; filter=""; paginate=false; method=GET; include=false; slurp=false; escapes=false; hostname=""
-owner=owner; name=repo; number=1; after=""
+owner=owner; name=repo; number=1; after=""; head=""; suite=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
         graphql) endpoint=graphql ;;
@@ -31,6 +31,7 @@ while [ "$#" -gt 0 ]; do
                 query) query="$value" ;;
                 owner) owner="$value" ;; name) name="$value" ;;
                 number|pr) number="$value" ;; endCursor|after) after="$value" ;;
+                head) head="$value" ;; suite) suite="$value" ;;
                 *) echo "gh stub: unknown field $key" >&2; exit 2 ;;
             esac ;;
         --*) echo "gh stub: unknown option $1" >&2; exit 2 ;;
@@ -98,6 +99,40 @@ if [ "${GH_STUB_FULL_RULE_PAGES:-false}" = true ] && [[ "$route" == rules/branch
 fi
 if [ "$endpoint" = graphql ]; then
     case "$operation" in
+        PrdkitPathCheckSuites|PrdkitPathCheckRuns)
+            if [ "$operation" = PrdkitPathCheckRuns ]; then
+                for fixture in "$GH_STUB_DIR/check-suites/"*.json; do
+                    if jq -e --arg suite "$suite" 'has($suite)' "$fixture" >/dev/null; then
+                        head="${fixture##*/}"; head="${head%.json}"
+                        break
+                    fi
+                done
+            fi
+            [ "$owner/$name" = owner/repo ] && [[ "$head" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            page_size="${GH_STUB_PAGE_SIZE:-100}"; offset=0
+            if [ -n "$after" ]; then
+                [[ "$after" =~ ^cursor-([1-9][0-9]*)$ ]] || exit 1
+                offset="${BASH_REMATCH[1]}"
+            fi
+            items="$GH_STUB_DIR/check-suites/$head.json"
+            [ -f "$items" ] || items=/dev/null
+            printf 'page %s head=%s suite=%s after=%s\n' "$operation" "$head" "$suite" "$after" >> "$GH_STUB_DIR/requests"
+            jq -n --slurpfile fixture "$items" --arg head "$head" --arg suite "$suite" \
+                --argjson offset "$offset" --argjson size "$page_size" '
+                def page:
+                    length as $total | ($offset + $size) as $next |
+                    {totalCount:$total, nodes:.[$offset:$next],
+                     pageInfo:{hasNextPage:($next < $total),
+                               endCursor:(if length > $offset then "cursor-\($next)" else null end)}};
+                ($fixture[0] // {}) |
+                if $suite == "" then
+                    {data:{repository:{nameWithOwner:"owner/repo",object:{
+                        oid:$head,checkSuites:(to_entries | map({id:.key,app:.value.app}) | page)}}}}
+                else
+                    .[$suite] | {data:{node:{
+                        id:$suite,commit:{oid:$head},repository:{nameWithOwner:"owner/repo"},app,
+                        checkRuns:((.runs // []) | page)}}}
+                end' | emit ;;
         PrdkitReviews|PrdkitOwnerComments)
             [ "$owner/$name" = owner/repo ] || exit 1
             pr="$GH_STUB_DIR/pulls/$number.json"

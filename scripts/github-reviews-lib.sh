@@ -391,3 +391,39 @@ github_review_owner_evidence() { # root head carried-owner JSON
         $owner | del(.role) + {$mode, commits_since:$listed, more:($count - ($listed|length))} |
         if $mode=="exact-head-opt-in" then . + {opt_in:$opt_in[(.reviewer|tostring)]} else . end'
 }
+
+github_review_path_checks() { # root trusted-policy merge-base head private-work base-trusted authority
+    local root="$1" at="$2" start="$3" head="$4" work="$5" repo="" entry oid problem detail
+    local config=.prdkit/memory/review-checks.json
+    path_checks=""
+    [ -n "$at" ] || return 0
+    RC_ERROR="Cannot read trusted $config at $at"
+    local GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""
+    export GIT_NO_REPLACE_OBJECTS GIT_NO_LAZY_FETCH GIT_ALLOW_PROTOCOL
+    entry="$(git -C "$root" --literal-pathspecs ls-tree --full-tree "$at" -- "$config" 2>/dev/null)" || return 1
+    [ -n "$entry" ] || return 0
+    path_checks='[]'
+    case "$entry" in
+        '100644 blob '*|'100755 blob '*) ;;
+        *) RC_ERROR="$RC_ERROR: expected a regular JSON file"; return 1 ;;
+    esac
+    oid="${entry%%$'\t'*}"; oid="${oid##* }"
+    git -C "$root" cat-file blob "$oid" > "$work/path-check-config" 2>/dev/null || return 1
+
+    [ "$6" = true ] || start=""
+    [ "$7" != host ] || repo="$review_repo"
+    RC_ERROR="Cannot evaluate trusted $config: requires the installed review_checks.py and Python 3.11 or newer"
+    [ -f "$SCRIPT_DIR/review_checks.py" ] && command -v python3 >/dev/null || return 1
+    if ! python3 -I -B -X utf8 "$SCRIPT_DIR/review_checks.py" "$root" "$start" "$head" "$repo" "$work" \
+        2> "$work/path-checks-error"; then
+        detail="$(cat "$work/path-checks-error")"
+        [ -z "$detail" ] || RC_ERROR="$detail"
+        return 1
+    fi
+    path_checks=""
+    [ -f "$work/path-checks.json" ] || return 0 # legacy evidence map
+    RC_ERROR="Cannot read path check results for $head"
+    IFS= read -r path_checks < "$work/path-checks.json" || return 1
+    [ -f "$work/path-checks-text" ] && [ -f "$work/path-checks-problems" ] || return 1
+    while IFS= read -r problem; do problems+=("$problem"); done < "$work/path-checks-problems"
+}

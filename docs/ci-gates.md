@@ -231,6 +231,30 @@ must have its own per-change entry at the closing commit; the shared log alone c
 establish a close.
 See [the configuration template](../templates/config-template.md) for key syntax.
 
+### Path-conditional check runs
+
+Every tier enforces a [version 2 `review-checks.json`](review-packages.md#path-to-check-map)
+if present in the same trusted policy commit as `config.md`. The commit pins the map's
+blob; edits in the candidate PR cannot change this decision. The legacy plain map is
+for evidence only. Without a trusted map the gate makes no check-run requests.
+
+The gate matches paths in the net diff from the trusted target's merge base to the exact
+head, including deletions and both sides of renames. The latest exact-head run for each
+mapped name must be `COMPLETED` with conclusion `SUCCESS`, from its bound App. The latest
+run from that App also has to succeed if it exists and no changed path maps to the name.
+An older head's run, or a status or check from another publisher, cannot satisfy a binding.
+Unreadable policy or diffs and incomplete or inconsistent host pages fail the gate.
+
+With `--json`, version 2 adds `path_checks`: each row lists `name`, `app` (numeric App ID),
+`state` and the `paths` that required the check. Failure states include `not started`,
+`not finished`, `wrong publisher` and `failed`; they also appear in `problems`. A local
+preview reports mapped checks as `not checked`.
+
+A trusted map needs Python 3.11+ (standard library only). Before enabling version 2,
+upgrade the kit on the trusted policy branch. If you use the trusted all-PR launcher,
+upgrade its registered copy too, and give its read-scoped token access to checks
+(`checks: read` for a GitHub Actions token).
+
 ### Per-PR owner approval
 
 Any new commit, including the closing commit, voids an exact-head owner approval or an

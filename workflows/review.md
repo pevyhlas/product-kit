@@ -124,6 +124,9 @@ independent `review-publishers` account on the exact head. At T3 also obtain `AP
 from a `review-owner` on the exact head by default (`owner-approval: exact-head`, also
 when unset).
 An account in both lists counts only as owner, and the PR author counts for neither role.
+At every tier, the live gate also requires successful exact-head check runs from the bound
+GitHub Apps when the trusted policy commit enables a version 2 `.prdkit/memory/review-checks.json`.
+Inspect `path_checks` in the gate output for the run state and the paths requiring it.
 These are minimums; cover every applicable concern in the review. For exact-head approval,
 only the latest submitted review by that account on the current SHA counts. A review that GitHub
 moved to a new head after a base update counts on the commit it was given on (`reviews_repointed`),
