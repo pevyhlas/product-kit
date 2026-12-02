@@ -257,15 +257,20 @@ supported_layout() (
         [ ! -L "$path" ] && [ -f "$path/.git" ] && [ ! -L "$path/.git" ] &&
             [ "$(git -C "$path" rev-parse --absolute-git-dir)" = "$admin" ] || return 1
         find "$path" -iname .git -prune -print0 > "$list" || return 1
+        # Name any embedded store that borrows objects before advising a move: absorbing
+        # or moving a store does not rewrite its alternates, and absorption can reach
+        # stores other than the one named.
+        while IFS= read -r -d '' file; do
+            [ "$file" != "$path/.git" ] && [ -d "$file" ] && [ ! -L "$file" ] || continue
+            if [ -e "$file/objects/info/alternates" ] || [ -L "$file/objects/info/alternates" ]; then
+                printf 'nested repository at %s uses alternates at %s; leave the worktree in place to preserve access to its objects.\n' "$file" "$file/objects/info/alternates"
+                return 1
+            fi
+        done < "$list"
         while IFS= read -r -d '' file; do
             [ "$file" != "$path/.git" ] || continue
             if [ -d "$file" ] && [ ! -L "$file" ]; then
-                # Absorbing a store that borrows objects does not rewrite its alternates.
-                if [ -e "$file/objects/info/alternates" ] || [ -L "$file/objects/info/alternates" ]; then
-                    printf 'nested repository at %s uses alternates at %s; leave the worktree in place to preserve access to its objects.\n' "$file" "$file/objects/info/alternates"
-                else
-                    printf 'nested repository at %s: archive and move it outside the worktree before retrying. For an embedded submodule, use git submodule absorbgitdirs instead.\n' "$file"
-                fi
+                printf 'nested repository at %s: archive and move it outside the worktree before retrying. For an embedded submodule, run git submodule absorbgitdirs -- <its path> instead.\n' "$file"
                 return 1
             fi
             [ -f "$file" ] && [ ! -L "$file" ] &&

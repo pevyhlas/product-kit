@@ -765,6 +765,15 @@ run bash "$CLEAN2" --force 101-borrowing
 assert_eq 1 "$STATUS" "embedded store that borrows objects refused"
 assert_contains "$OUTPUT" "uses alternates at $borrowing/vendor/sub/.git/objects/info/alternates"
 assert_not_contains "$OUTPUT" 'absorbgitdirs' "no advice to absorb a store that borrows objects"
+mixed="$PROJ2/.worktrees/101-mixed"
+git -C "$PROJ2" worktree add -qb 101-mixed "$mixed"
+git clone -q "$SUBSRC" "$mixed/a-self"
+git clone -q --shared "$SUBSRC" "$mixed/z-borrow"
+git clone -q "$SUBSRC" "$mixed/zz-self"
+run bash "$CLEAN2" --force 101-mixed
+assert_eq 1 "$STATUS" "a worktree with a borrowing store among embedded stores is refused"
+assert_contains "$OUTPUT" "uses alternates at $mixed/z-borrow/.git/objects/info/alternates"
+assert_not_contains "$OUTPUT" 'absorbgitdirs' "no absorb advice while any nested store borrows objects"
 
 it "a retiring submodule cannot strand its own linked worktree"
 sub_worktree 102-linked
