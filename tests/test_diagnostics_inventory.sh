@@ -47,6 +47,18 @@ assert_eq "$before" "$(git status --porcelain --untracked-files=all)" 'inventory
 run bash .prdkit/scripts/bash/doctor.sh --json --inventory
 assert_eq "$json" "$OUTPUT" 'inventory has deterministic ordering and no wall-clock fields'
 
+it "inventory reads harnesses through the shared manifest validator"
+cp .prdkit/.manifest manifest.saved
+awk '/^harnesses:/ { $0 = "harnesses: claude\tagents" } { print }' manifest.saved > .prdkit/.manifest
+run bash .prdkit/scripts/bash/doctor.sh --json --inventory
+run jq -e '(.configuration.harnesses | map(select(.configured)) | map(.harness)) == ["claude", "agents"]' <<< "$OUTPUT"
+assert_eq 0 "$STATUS" 'tab-separated harness names are configured'
+awk '/^harnesses:/ { $0 = "harnesses: claude invalid" } { print }' manifest.saved > .prdkit/.manifest
+run bash .prdkit/scripts/bash/doctor.sh --json --inventory
+run jq -e '(.configuration.harnesses | map(select(.configured))) == []' <<< "$OUTPUT"
+assert_eq 0 "$STATUS" 'an invalid harness list configures no harness'
+mv manifest.saved .prdkit/.manifest
+
 it "source-less and malformed-manifest observations remain explicit"
 mv .product-kit kit-not-at-configured-source
 printf '\n# drift\n' >> .prdkit/workflows/change.md

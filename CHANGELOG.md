@@ -31,8 +31,8 @@ change by change.
 - Review and closing guidance explains that the close commit voids exact-head owner decisions
   and how per-PR carry can preserve a T3 approval through the close. (#247)
 - Doctor skips symlinked and oversized template-residue inputs, facts checks the bounds helper
-  and its dependencies against the committed install manifest, and review bounds stages only
-  Markdown within a preflight byte budget. (#236)
+  and its dependencies against the committed install manifest, and review bounds staging checks a
+  preflight byte budget before writing anything. (#236)
 - Doctor and installation checks validate manifest harness names without expanding filesystem
   patterns. (#193)
 - Change allocation rejects malformed or oversized number claims and invalid lock waits with a

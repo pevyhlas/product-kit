@@ -75,17 +75,14 @@ review_bounds_list() { # rev, spool, diagnostic callback; preflight names and en
             safe_path "$path" object || { problem="unsafe spec input $(printf '%q' "$path") at $rev"; break; }
             printf '%s\n' "$path" >> "$paths.names" || break
             case "$path" in
-                specs/*.md)
-                    presence=present
-                    if [[ "$meta" != '040000 tree '* ]]; then
+                specs|specs/*)
+                    # Every staged blob counts toward the byte budget, once per path.
+                    if [[ "$meta" = *' blob '* ]]; then
                         printf '%s\n' "${meta##* }" >> "$paths.blobs" || break
                     fi
                     printf '%s\0' "$entry" >> "$paths" || break ;;
-                specs|specs/*)
-                    if [[ "$meta" = '040000 tree '* ]]; then
-                        printf '%s\0' "$entry" >> "$paths" || break
-                    fi ;;
             esac
+            case "$path" in specs/*.md) presence=present ;; esac
             count=$((count+1))
         done < "$paths.tree" || count=-1
         if [ "$count" -eq "$expected" ] &&

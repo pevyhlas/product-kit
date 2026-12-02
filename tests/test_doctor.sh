@@ -37,12 +37,15 @@ assert_not_contains "$OUTPUT" 'harness-fixture-name'
 
 it "template residue skips a symlink leaf without scanning the target"
 mkdir -p specs/observed residue-fixture
-printf '# Changed state\n' > residue-fixture/note.md
+# A broken link in the target shows whether any doctor pass read through the symlink.
+printf '# Changed state\n\n[gone](link-through-target.md)\n' > residue-fixture/note.md
 ln -s ../../residue-fixture/note.md specs/observed/leaf.md || exit 1
 run bash "$DOCTOR" --json
 assert_eq 0 "$STATUS"
 assert_eq 1 "$(jq -r '.trace["template-residue-skipped"]' <<< "$OUTPUT")"
 assert_contains "$OUTPUT" 'specs/observed/leaf.md (symlink or unsafe path)'
+assert_not_contains "$OUTPUT" 'link-through-target.md' "no doctor pass reads the symlink target"
+assert_not_contains "$OUTPUT" 'leaf.md is not linked' "the skipped note is not checked for reachability"
 rm -f specs/observed/leaf.md
 rmdir specs/observed || exit 1
 
@@ -51,6 +54,7 @@ ln -s ../residue-fixture specs/observed || exit 1
 run bash "$DOCTOR" --json
 assert_eq 1 "$(jq -r '.trace["template-residue-skipped"]' <<< "$OUTPUT")"
 assert_contains "$OUTPUT" 'specs/observed (symlink or unsafe path)'
+assert_not_contains "$OUTPUT" 'link-through-target.md' "no doctor pass reads through a symlinked parent"
 rm -f specs/observed residue-fixture/note.md
 rmdir residue-fixture
 

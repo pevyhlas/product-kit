@@ -329,7 +329,11 @@ if [ -f "$root/$design" ]; then
     summaries="$summaries, design.md"
 fi
 links=""; [ "${#spec_list[@]}" -eq 0 ] || links="$(spec_links "$root" "${spec_list[@]}")"
-observed=(); for file in "$root"/specs/observed.md "$root"/specs/observed/*.md; do [ -f "$file" ] && observed+=("${file#"$root"/}"); done
+# Observed notes are read only where the residue scan would read them: no symlinked component.
+observed=(); for file in "$root"/specs/observed.md "$root"/specs/observed/*.md; do
+    file="${file#"$root"/}"
+    (CDPATH='' cd -P "$root" && template_residue_safe_path "$file") && [ -f "$root/$file" ] && observed+=("$file")
+done
 observed_links=""; [ "${#observed[@]}" -eq 0 ] || observed_links="$(spec_links "$root" "${observed[@]}")"
 archive_links=""; [ ! -f "$root/.prdkit/history/archive.md" ] || archive_links="$(spec_links "$root" .prdkit/history/archive.md)"
 while IFS="$SEP" read -r file line target; do
