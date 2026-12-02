@@ -74,7 +74,7 @@ git update-ref "refs/remotes/origin/$DEFAULT" "$TRUSTED_TIP"
 
 it "a malformed tier is different from a missing tier"
 for bad in '' T4 'T1/T3' 'T1-T3' 'T1x' 'T1, T3' 'T1; T3' 'T1 T3' '`T1' 'T1 / T3' 'T1 — T3/T2' \
-    'T1 because T3 does not apply'; do
+    'T1 because T3 does not apply' 'T1 · T3' 'T1·T3'; do
     record "$bad"
     run bash "$CHECK"
     assert_eq 1 "$STATUS" "**Tier**: $bad fails"
@@ -90,7 +90,8 @@ assert_not_contains "$OUTPUT" 'malformed **Tier** value'
 
 it "a single tier can be followed by a separator or reason"
 for claim in 'T1' "\`T1\`" 'T1 — a reason' "\`T1\`–a reason" 'T1-a reason' 'T1:a reason' \
-    'T1; a reason' 'T1(a reason)' 'T1 · a reason' 'T1 because tier three does not apply'; do
+    'T1; a reason' 'T1(a reason)' 'T1 · a reason' 'T1·a reason' 'T1 because tier three does not apply' \
+    'T1 · **Parent**: T3-notes' 'T1 · a reason · **Parent**: T3-notes'; do
     record "$claim"
     run bash "$CHECK" --json
     assert_eq 3 "$STATUS" "**Tier**: $claim passes preview"
@@ -247,7 +248,7 @@ assert_eq 1 "$STATUS" "a record-only T3-to-T1 commit does not drop the tier floo
 assert_contains "$OUTPUT" "The record claims T1, but its floor is T3, from commit" "names the lowering"
 assert_contains "$OUTPUT" '"tier":"T3"' "the effective tier is the floor"
 git reset -q --hard "$REVIEWED"
-for competing in 'T1/T3' 'T1 / T3' 'T1 — T3/T2' 'T1 because T3 does not apply'; do
+for competing in 'T1/T3' 'T1 / T3' 'T1 — T3/T2' 'T1 because T3 does not apply' 'T1 · T3'; do
     record "$competing"
     printf '# Repaired record\n\n**Tier**: T1\n' > specs/changes/001-greet.md
     git commit -qam "repair a malformed tier"

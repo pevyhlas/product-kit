@@ -220,7 +220,8 @@ Policy comes from the current `origin/HEAD`, never the candidate or its merge ba
 The gate checks the change record, closure log, trusted Rigor, tier floor and T0 path rules.
 Use one `**Tier**:` field beginning with `T0`–`T3`, optionally in backticks. A reason can
 follow after whitespace or a separator such as `·` or `—`, but it must not name another
-tier: any second `T0`–`T3` in the field is a competing claim. A malformed field is reported
+tier: any second `T0`–`T3` in the field is a competing claim. The value runs to the end of
+the line or to a `·` that starts another `**Field**:`. A malformed field is reported
 separately from a missing one. In history, the floor keeps every tier a field names.
 Only top-level `specs/changes/<id>.md` files are change records. The gate rejects a
 `**Review**:` field in the State of the carrier record at the fork or of a record affected

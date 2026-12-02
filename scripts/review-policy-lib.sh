@@ -52,7 +52,7 @@ record_tiers() { # stdin -> one entry per **Tier** field; '?' for malformed, or 
     awk -v mode="${1:-}" "$SPEC_CHANGE_TAG_AWK"'
         BEGIN {
             token = "(`T[0-3]`|T[0-3])"
-            separator = "([[:space:]:;(),.-]|—|–)"
+            separator = "([[:space:]:;(),.-]|—|–|·)"
         }
         function parse_tier(value,    tier, tail) {
             sub(/^[[:space:]]+/, "", value)
@@ -66,7 +66,9 @@ record_tiers() { # stdin -> one entry per **Tier** field; '?' for malformed, or 
         }
         { s = change_without_tags($0); sub(/\r$/, "", s)
           while ((i = index(s, "**Tier**:")) > 0) {
-              s = substr(s, i + 9); v = s; j = index(v, "·"); if (j) v = substr(v, 1, j - 1)
+              # The value ends where a "·" introduces another field; a "·" reason stays in it.
+              s = substr(s, i + 9); v = s
+              if (match(v, /·[[:space:]]*\*\*[^*]+\*\*:/)) v = substr(v, 1, RSTART - 1)
               if (mode != "--floor") print parse_tier(v)
               else {
                   # History keeps every tier it names, so no grammar can lower a later floor.
