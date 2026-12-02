@@ -213,6 +213,12 @@ helper invocation:
 GIT_AUTHOR_NAME='Agent' GIT_AUTHOR_EMAIL=agent@example.com GIT_COMMITTER_NAME='Agent' GIT_COMMITTER_EMAIL=agent@example.com bash .prdkit/scripts/bash/close-change.sh --pr https://github.com/owner/repo/pull/1 001-example 'Update behavior — R-01 — complete — #1'
 ```
 
+Any new commit, including the closing commit, voids an exact-head owner approval or an
+exception bound to that head. Since 3.3.4, use per-PR carry to keep a T3 owner approval
+through closing: the owner opts in on this PR under `owner-approval: exact-head-opt-in`,
+or trusted policy allows carry under `owner-approval: per-pr`. A head-bound exception
+still needs a fresh decision for the new head.
+
 Push the closing commit. Obtain any fresh approvals required for its tier and rerun the gate on that SHA.
 The PR, not the record,
 carries any handoff to whoever merges. Do not change scope,

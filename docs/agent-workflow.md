@@ -53,7 +53,9 @@ matching SHA proves availability, not acceptance. Closing removes built `planned
 keeps lasting decisions in L1/L2 and preserves useful context and evidence on the PR; after the
 current head passes, `close-change.sh --pr <url>` checks the host, writes one row of at most
 200 characters to `.prdkit/history/log/<id>.md` and deletes the record. Push the closing
-commit and obtain its tier's required approvals on that new SHA before merge. Non-gating
+commit and obtain any fresh approvals required on that SHA before merge.
+[Closing](../workflows/review.md#closing) explains when an owner approval can carry and
+when a head-bound exception needs a fresh decision. Non-gating
 runtime observations stay unverified and later findings use linked fixes, not cleanup PRs.
 `cleanup-change.sh <id>` removes the worktree after merge, and `cleanup-change.sh --closed` every
 closed change's worktree at once (branches are kept). See [feature delivery](feature-delivery.md).

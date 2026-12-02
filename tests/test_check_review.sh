@@ -72,16 +72,29 @@ run bash "$CHECK"
 assert_eq 3 "$STATUS" "a value followed by a note is still one Rigor"
 git update-ref "refs/remotes/origin/$DEFAULT" "$TRUSTED_TIP"
 
-it "a tier field must be exactly one tier"
-for bad in 'T1/T3' 'T1-T3' 'T1x' 'T1, T3' 'T1; T3' 'T1 T3'; do
+it "a malformed tier is different from a missing tier"
+for bad in '' T4 'T1/T3' 'T1-T3' 'T1x' 'T1, T3' 'T1; T3' 'T1 T3' '`T1'; do
     record "$bad"
     run bash "$CHECK"
     assert_eq 1 "$STATUS" "**Tier**: $bad fails"
-    assert_contains "$OUTPUT" "The record names no review tier" "says why"
+    assert_contains "$OUTPUT" 'malformed **Tier** value: expected **Tier**: T0–T3' "says why"
+    assert_not_contains "$OUTPUT" "The record names no review tier"
 done
-record "\`T1\`"
+printf '# Change: No tier\n' > specs/changes/001-greet.md
+git commit -qam 'record' --amend
 run bash "$CHECK"
-assert_eq 3 "$STATUS" "a tier in backticks reads the same"
+assert_eq 1 "$STATUS"
+assert_contains "$OUTPUT" 'The record names no review tier'
+assert_not_contains "$OUTPUT" 'malformed **Tier** value'
+
+it "a single tier can be followed by a separator or reason"
+for claim in 'T1' "\`T1\`" 'T1 — a reason' "\`T1\`–a reason" 'T1-a reason' 'T1:a reason' \
+    'T1; a reason' 'T1(a reason)' 'T1 · a reason' 'T1 because T3 does not apply'; do
+    record "$claim"
+    run bash "$CHECK" --json
+    assert_eq 3 "$STATUS" "**Tier**: $claim passes preview"
+    assert_contains "$OUTPUT" '"tier":"T1"' "only the leading tier counts"
+done
 
 it "a label inside a Tags value cannot supply a tier claim or floor"
 record T1
@@ -127,9 +140,16 @@ for bad in T4 TBD T1junk T4/T1 'TBD (formerly T1)' 'T1, T3' 'T1; T3' 'T1 T3'; do
         trusted_edit "refs/remotes/origin/$DEFAULT" specs/changes/001-greet.md
     run bash "$CHECK"
     assert_eq 1 "$STATUS" "a trusted record with **Tier**: $bad fails"
-    assert_contains "$OUTPUT" "The record at the trusted base (origin/$DEFAULT) names no readable tier" "says why"
+    assert_contains "$OUTPUT" "The record at the trusted base (origin/$DEFAULT) has a malformed **Tier** value" "says why"
+    assert_contains "$OUTPUT" "expected **Tier**: T0–T3"
     git update-ref "refs/remotes/origin/$DEFAULT" "$TRUSTED_TIP"
 done
+git show HEAD:specs/changes/001-greet.md | sed 's/\*\*Tier\*\*: T1/**Tier**: T3 — a reason/' |
+    trusted_edit "refs/remotes/origin/$DEFAULT" specs/changes/001-greet.md
+run bash "$CHECK"
+assert_eq 1 "$STATUS"
+assert_contains "$OUTPUT" "its floor is T3, from the trusted base (origin/$DEFAULT)"
+git update-ref "refs/remotes/origin/$DEFAULT" "$TRUSTED_TIP"
 
 it "a self-declared T0 on code fails: T0 is checked against the trusted review-t0-paths"
 record T0
@@ -208,18 +228,32 @@ run bash "$CHECK" 003-docs
 assert_eq 1 "$STATUS" "the UI spec is L1 even under a trusted T0 prefix"
 assert_contains "$OUTPUT" "or the L0/L1 spec): specs/design.md. Claim T1 or higher" "only the L1 path is rejected"
 git reset -q --hard HEAD~1
+mkdir -p specs/changes/003-docs
+printf '# Supporting notes\n' > specs/changes/003-docs/notes.md
+git add specs/changes/003-docs/notes.md; git commit -qm "add supporting docs under a trusted prefix"
+run bash "$CHECK" 003-docs
+assert_eq 3 "$STATUS" "supporting Markdown can qualify as T0 under review-t0-paths"
+git reset -q --hard HEAD~1
 git update-ref "refs/remotes/origin/$DEFAULT" "$TRUSTED_TIP"
 git checkout -q 001-greet; git branch -q -D 003-docs
 
 it "a branch may raise its tier but never lower it, even by a record-only commit after review"
-record T3
+record 'T3 — an earlier decision'
 sed -i.bak 's/\*\*Tier\*\*: T3/**Tier**: T1/' specs/changes/001-greet.md && rm -f specs/changes/001-greet.md.bak
 git commit -qam "lower the tier after review" >/dev/null
 run bash "$CHECK" --json
 assert_eq 1 "$STATUS" "a record-only T3-to-T1 commit does not drop the tier floor"
 assert_contains "$OUTPUT" "The record claims T1, but its floor is T3, from commit" "names the lowering"
 assert_contains "$OUTPUT" '"tier":"T3"' "the effective tier is the floor"
-git reset -q --hard HEAD~1
+git reset -q --hard "$REVIEWED"
+record 'T1/T3'
+printf '# Repaired record\n\n**Tier**: T1\n' > specs/changes/001-greet.md
+git commit -qam "repair a malformed tier"
+run bash "$CHECK"
+assert_eq 1 "$STATUS" "a malformed historical tier cannot drop the floor"
+assert_contains "$OUTPUT" "The record claims T1, but its floor is T3, from commit"
+git reset -q --hard "$REVIEWED"
+record T3
 sed -i.bak 's/\*\*Tier\*\*: T3/**Tier**: T1 <!-- **Tier**: T0 -->/' specs/changes/001-greet.md && rm -f specs/changes/001-greet.md.bak
 git commit -qam "a decoy tier" >/dev/null
 run bash "$CHECK"
@@ -267,15 +301,15 @@ assert_contains "$OUTPUT" '"tier":"T1"'
 assert_not_contains "$OUTPUT" "$SYNC"
 git reset -q --hard "$CARRIER_HEAD"
 
-it "target-sync imports still go through the broader format scan"
+it "a target sync does not scan the format of a record it imports unchanged"
 SYNC_TARGET="$(git rev-parse origin/HEAD)"
 printf '# Change: Target maintenance\n\n**Tier**: T3\n\n## State\n**Review**: old\n' |
     trusted_edit "refs/remotes/origin/$DEFAULT" "$SYNC" || exit 1
 git merge -qm "sync a record with obsolete format" origin/HEAD || exit 1
 run bash "$CHECK" --json 001-greet
-assert_eq 1 "$STATUS"
+assert_eq 3 "$STATUS"
 assert_contains "$OUTPUT" '"tier":"T1"'
-assert_contains "$OUTPUT" 'Unsupported **Review** field in change record history'
+assert_not_contains "$OUTPUT" 'Unsupported **Review** field in change record history'
 git reset -q --hard "$CARRIER_HEAD"
 git update-ref "refs/remotes/origin/$DEFAULT" "$SYNC_TARGET"
 
@@ -293,6 +327,20 @@ run bash "$CHECK" --json 001-greet
 assert_eq 1 "$STATUS"
 assert_contains "$OUTPUT" '"tier":"T3"'
 assert_contains "$OUTPUT" "its floor is T3, from the trusted base (origin/$DEFAULT) ($SYNC)"
+git reset -q --hard "$CARRIER_HEAD"
+git update-ref "refs/remotes/origin/$DEFAULT" "$MULTI_BASE"
+
+it "supporting Markdown under a change directory is not a change record"
+SUPPORT=specs/changes/001-greet/notes.md
+printf '# Supporting notes\n\n## State\n**Review**: notes, not a record field\n' |
+    trusted_edit "refs/remotes/origin/$DEFAULT" "$SUPPORT" || exit 1
+git merge -qm "sync supporting notes" origin/HEAD || exit 1
+printf '\nMore notes.\n' >> "$SUPPORT"
+git commit -qam "revise supporting notes"
+run bash "$CHECK" --json 001-greet
+assert_eq 3 "$STATUS"
+assert_not_contains "$OUTPUT" 'change record history'
+assert_not_contains "$OUTPUT" 'names no readable tier'
 git reset -q --hard "$CARRIER_HEAD"
 git update-ref "refs/remotes/origin/$DEFAULT" "$MULTI_BASE"
 

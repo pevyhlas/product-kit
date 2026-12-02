@@ -105,25 +105,18 @@ else problems+=("$RC_ERROR")
 fi
 record_history_available=false
 if $base_trusted; then
-    if ! record_problem="$(review_record_history "$root" "$id" "$import_base" "$head" "$work")"; then
-        problems+=("Cannot validate the change record format: fetch the complete local history, trees and record blobs")
-    else
-        record_history_available=true
-        [ -z "$record_problem" ] || problems+=("$record_problem")
-    fi
+    history_status=0
+    record_problem="$(review_record_history "$root" "$id" "$import_base" "$head" "$work")" || history_status=$?
+    case "$history_status" in
+        0) record_history_available=true ;;
+        2) record_history_available=true; problems+=("$record_problem") ;;
+        *) problems+=("Cannot validate the change record format: fetch the complete local history, trees and record blobs") ;;
+    esac
 fi
-# For a floor, every T0-T3 named in any **Tier** field value (up to the next ·), so that a
-# malformed earlier value such as T1/T3 still counts at its highest.
-floor_tiers() {
-    awk "$SPEC_CHANGE_TAG_AWK"'{ s = change_without_tags($0)
-        while ((i = index(s, "**Tier**:")) > 0) {
-            s = substr(s, i + 9); v = s; j = index(v, "·"); if (j) v = substr(v, 1, j - 1)
-            while (match(v, /T[0-3]/)) { print substr(v, RSTART, 2); v = substr(v, RSTART + 2) }
-        } }'
-}
+tier_expected='expected **Tier**: T0–T3 (for example **Tier**: T1 — reason)'
 highest_tier() { grep -x 'T[0-3]' | sort | tail -n 1; } # tiers on stdin -> the highest
 tier_floor_of() { # rev -> the highest tier the record names there, if any
-    { git -C "$root" show "$1:$path" 2>/dev/null || true; } | floor_tiers | highest_tier || true
+    { git -C "$root" show "$1:$path" 2>/dev/null || true; } | record_tiers --floor | highest_tier || true
 }
 raise_floor() { # tier where
     if [ -n "$1" ] && { [ -z "$floor" ] || [[ "$1" > "$floor" ]]; }; then floor="$1"; floor_at="$2"; fi
@@ -145,7 +138,11 @@ trusted_floor() { # rev where file: absence is fine; a record there must name ex
                 return 0
             fi
             if verify_lf_file "$work/floor-record" && named="$(record_tiers < "$work/floor-record")"; then
-                case "$named" in T[0-3]) raise_floor "$named" "$2 ($shown)"; return 0 ;; esac
+                case "$named" in
+                    T[0-3]) raise_floor "$named" "$2 ($shown)"; return 0 ;;
+                    \?) problems+=("The record at $2 has a malformed **Tier** value ($shown): $tier_expected; fix it there first")
+                        return 0 ;;
+                esac
             fi ;;
     esac
     problems+=("The record at $2 names no readable tier ($shown), so the trusted minimum is unknown; fix it there first")
@@ -210,7 +207,7 @@ t0_violations() { # from to
         old="${meta%% *}"; old="${old#:}"; new="${meta#* }"; new="${new%% *}"
         ok=false
         case "$old:$new" in 000000:100644|100644:100644|100644:000000) ok=true ;; esac
-        if kit_policy_path "$file" || [[ "$file" == specs/changes/* ]]; then ok=false; fi
+        if kit_policy_path "$file" || review_is_record_path "$file"; then ok=false; fi
         for entry in "${spec_l01[@]}"; do
             case "$file" in "$entry"|"$entry"/*) ok=false ;; esac
         done
@@ -334,12 +331,12 @@ else
             *) problems+=("$log_path at $head is not a regular file; the log and the change's entry are plain files") ;;
         esac
     done < <(GIT_NO_LAZY_FETCH=1 git -C "$root" ls-tree "$head" -- .prdkit/history/log.md ".prdkit/history/log/$id.md" 2>/dev/null)
-    record="$(cat "$work/selected-record")"
     # The tier is the record's single **Tier** field; a second one, even in a comment, is refused.
-    claims="$(printf '%s\n' "$record" | record_tiers)"
+    claims="$(record_tiers < "$work/selected-record")"
     case "$claims" in
         T[0-3]) tier="$claims" ;;
         *$'\n'*) problems+=("The record names more than one review tier ($(printf '%s' "$claims" | tr '\n' ' ')); keep exactly one **Tier** field") ;;
+        \?) problems+=("The record has a malformed **Tier** value: $tier_expected") ;;
         *) problems+=("The record names no review tier (**Tier**: T0–T3)") ;;
     esac
     # Use the same pinned import commit as the history scan for the effective tier and path checks.
