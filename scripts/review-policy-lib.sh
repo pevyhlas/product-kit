@@ -59,18 +59,17 @@ record_tiers() { # stdin -> one entry per **Tier** field; '?' for malformed, or 
             if (!match(value, "^" token)) return "?"
             tier = substr(value, 1, RLENGTH); tail = substr(value, RLENGTH + 1)
             if (tail != "" && !sub("^" separator "+", "", tail)) return "?"
-            # A second leading tier is a competing claim, not a reason.
-            if (tail ~ ("^" token "(" separator "|$)")) return "?"
+            # Any other tier in the field is a competing claim, never a reason.
+            if (tail ~ /T[0-3]/) return "?"
             gsub(/`/, "", tier)
             return tier
         }
         { s = change_without_tags($0); sub(/\r$/, "", s)
           while ((i = index(s, "**Tier**:")) > 0) {
               s = substr(s, i + 9); v = s; j = index(v, "·"); if (j) v = substr(v, 1, j - 1)
-              tier = parse_tier(v)
-              if (tier != "?" || mode != "--floor") print tier
+              if (mode != "--floor") print parse_tier(v)
               else {
-                  # Malformed history (e.g. T1/T3) cannot lower a later claim.
+                  # History keeps every tier it names, so no grammar can lower a later floor.
                   while (match(v, /T[0-3]/)) { print substr(v, RSTART, 2); v = substr(v, RSTART + 2) }
               }
           }
