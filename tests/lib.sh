@@ -170,6 +170,18 @@ fx_owner_review() { # PR APPROVED|CHANGES_REQUESTED|DISMISSED commit [overrides]
     fx_review "$1" 'Owner review.' "$overrides"
 }
 
+fx_check_run() { # head suite app database-id name status conclusion (or '' when pending)
+    local file="$GH_STUB_DIR/check-suites/$1.json"
+    mkdir -p "$GH_STUB_DIR/check-suites" || return 1
+    [ -f "$file" ] || printf '{}\n' > "$file"
+    jq --arg suite "$2" --argjson app "$3" --argjson id "$4" --arg name "$5" \
+        --arg status "$6" --arg conclusion "$7" '
+        .[$suite].app = {databaseId:$app} |
+        .[$suite].runs += [{id:("run-"+($id|tostring)),databaseId:$id,$name,$status,
+                           conclusion:($conclusion | select(length>0) // null)}]' "$file" > "$file.next" &&
+        mv "$file.next" "$file"
+}
+
 # Register cleanup of temp dirs created during the run.
 _TMPDIRS=()
 track_tmp() { _TMPDIRS+=("$1"); }

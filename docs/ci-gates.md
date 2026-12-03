@@ -231,6 +231,33 @@ must have its own per-change entry at the closing commit; the shared log alone c
 establish a close.
 See [the configuration template](../templates/config-template.md) for key syntax.
 
+### Path-conditional check runs
+
+Every tier enforces a [version 2 `review-checks.json`](review-packages.md#path-to-check-map)
+if present in the same trusted policy commit as `config.md`. The commit pins the map's
+blob; edits in the candidate PR cannot change this decision. The legacy plain map is
+for evidence only. Without a trusted map the gate makes no check-run requests.
+
+The gate matches paths in the net diff from the trusted target's merge base to the exact
+head, including deletions and both sides of renames. A copy counts only its destination:
+Git records no copy source, so an unchanged source path never requires a check. The latest
+exact-head run for each mapped name must be `COMPLETED` with conclusion `SUCCESS`, from its
+bound App. The latest run from that App also has to succeed if it exists and no changed
+path maps to the name.
+An older head's run, or a status or check from another publisher, cannot satisfy a binding.
+Unreadable policy or diffs and incomplete or inconsistent host pages fail the gate.
+
+With `--json`, version 2 adds `path_checks`: each row lists `name`, `app` (numeric App ID),
+`state` and the `paths` that required the check. Failure states include `not started`,
+`not finished`, `wrong publisher` and `failed`; they also appear in `problems`. A local
+preview reports mapped checks as `not checked`.
+
+A version 2 map needs Python 3.11+ (standard library only); a legacy evidence map does not.
+Where Python 3.11+ is available, the gate validates any trusted map and refuses a malformed one;
+without it, the gate reads no evidence map, as before version 2. Before enabling version 2, upgrade the kit on the trusted policy branch. If you use the trusted
+all-PR launcher, upgrade its registered copy too, and give its read-scoped token access to checks
+(`checks: read` for a GitHub Actions token).
+
 ### Per-PR owner approval
 
 Any new commit, including the closing commit, voids an exact-head owner approval or an
@@ -411,9 +438,12 @@ no tags, filters, submodules, shallow history or implicit object acquisition.
 
 The exact native gate/helper closure is extracted as regular blobs from P's installed
 `.prdkit/scripts/bash/`, not from H or the old merge base: `check-review.sh`, `common.sh`,
-`spec-lib.sh`, its required `spec-navigation-lib.sh`, and the `review-policy-lib.sh` and
-`github-reviews-lib.sh` helpers. Every entry must be a contained regular
-Git blob (mode 100644 or 100755); missing helpers, symlinks and gitlinks refuse before sourcing.
+`spec-lib.sh`, its required `spec-navigation-lib.sh`, the `review-policy-lib.sh` and
+`github-reviews-lib.sh` helpers, and the path-check evaluator `review_checks.py`. Every entry must
+be a contained regular Git blob (mode 100644 or 100755); missing helpers, symlinks and gitlinks
+refuse before sourcing. The one exception is `review_checks.py` at an older policy that predates
+it: the launcher runs that policy's gate without the evaluator, and a native gate that needs it
+for a version 2 map then refuses.
 The navigation parser is required even for the launcher's early policy-ref parsing; it is not
 loaded from adjacent candidate or workspace files. Native `spec_trusted_refs` at P must
 approve the actual target's origin ref; a non-origin/unresolved mapping cannot alias another SHA

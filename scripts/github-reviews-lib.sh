@@ -391,3 +391,72 @@ github_review_owner_evidence() { # root head carried-owner JSON
         $owner | del(.role) + {$mode, commits_since:$listed, more:($count - ($listed|length))} |
         if $mode=="exact-head-opt-in" then . + {opt_in:$opt_in[(.reviewer|tostring)]} else . end'
 }
+
+# True when the map cannot be version 2: a single object whose top-level values are all arrays,
+# with no nested object. The evaluator reads any such map as the original evidence map, which sets
+# no gate obligation. This only routes; it does not validate. Validation is the evaluator's job.
+github_review_legacy_map() { # file
+    LC_ALL=C awk '
+        { text = text $0 "\n" }
+        END {
+            n = length(text)
+            for (i = 1; i <= n; i++) {
+                c = substr(text, i, 1)
+                if (quoted) {
+                    if (escaped) escaped = 0; else if (c == "\\") escaped = 1; else if (c == "\"") quoted = 0
+                    continue
+                }
+                if (c == " " || c == "\t" || c == "\r" || c == "\n") continue
+                if (value) { if (c != "[") exit 1; value = 0 }
+                if (!opened) { if (c != "{") exit 1; opened = 1; depth = 1; continue }
+                if (depth == 0 || c == "{") exit 1
+                if (c == "\"") quoted = 1
+                else if (c == ":" && depth == 1) value = 1
+                else if (c == "[") depth++
+                else if (c == "]") depth--
+                else if (c == "}") { if (depth != 1) exit 1; depth = 0 }
+            }
+            exit !(opened && depth == 0 && !quoted)
+        }' "$1"
+}
+
+github_review_path_checks() { # root trusted-policy merge-base head private-work base-trusted authority
+    local root="$1" at="$2" start="$3" head="$4" work="$5" repo="" entry oid problem detail
+    local config=.prdkit/memory/review-checks.json
+    path_checks=""
+    [ -n "$at" ] || return 0
+    RC_ERROR="Cannot read trusted $config at $at"
+    local GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""
+    export GIT_NO_REPLACE_OBJECTS GIT_NO_LAZY_FETCH GIT_ALLOW_PROTOCOL
+    entry="$(git -C "$root" --literal-pathspecs ls-tree --full-tree "$at" -- "$config" 2>/dev/null)" || return 1
+    [ -n "$entry" ] || return 0
+    path_checks='[]'
+    case "$entry" in
+        '100644 blob '*|'100755 blob '*) ;;
+        *) RC_ERROR="$RC_ERROR: expected a regular JSON file"; return 1 ;;
+    esac
+    oid="${entry%%$'\t'*}"; oid="${oid##* }"
+    git -C "$root" cat-file blob "$oid" > "$work/path-check-config" 2>/dev/null || return 1
+
+    [ "$6" = true ] || start=""
+    [ "$7" != host ] || repo="$review_repo"
+    RC_ERROR="Cannot evaluate trusted $config: requires the installed review_checks.py and Python 3.11 or newer"
+    if ! { [ -f "$SCRIPT_DIR/review_checks.py" ] && command -v python3 >/dev/null &&
+        python3 -I -B -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; }; then
+        # Without the evaluator the gate reads no evidence map, as before version 2 existed.
+        github_review_legacy_map "$work/path-check-config" || return 1
+        path_checks=""; return 0
+    fi
+    if ! python3 -I -B -X utf8 "$SCRIPT_DIR/review_checks.py" "$root" "$start" "$head" "$repo" "$work" \
+        2> "$work/path-checks-error"; then
+        detail="$(cat "$work/path-checks-error")"
+        [ -z "$detail" ] || RC_ERROR="$detail"
+        return 1
+    fi
+    path_checks=""
+    [ -f "$work/path-checks.json" ] || return 0 # legacy evidence map
+    RC_ERROR="Cannot read path check results for $head"
+    IFS= read -r path_checks < "$work/path-checks.json" || return 1
+    [ -f "$work/path-checks-text" ] && [ -f "$work/path-checks-problems" ] || return 1
+    while IFS= read -r problem; do problems+=("$problem"); done < "$work/path-checks-problems"
+}

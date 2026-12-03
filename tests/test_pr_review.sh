@@ -68,6 +68,7 @@ ORIGINAL_PATH="$PATH"
     printf 'exec %q "$@"\n' "$REAL_RM"
 } > "$FIX/bin/rm"
 chmod +x "$FIX/bin/"*
+ln -s "$(command -v python3)" "$FIX/bin/python3"
 instrument() {
     # Fixed source substitutions, never installed or committed as production options.
     sed -e "s|^PATH=.*|PATH=$FIX/bin:/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin|" \
@@ -214,6 +215,21 @@ launch
 assert_eq 1 "$STATUS" 'an eligible objection fails the native T0 check'
 assert_eq complete "$(jq -r .launcher "$FIX/stdout")"
 assert_eq "[[1001,\"1001\",\"$BASE\"]]" "$(jq -c '[.native.blocking[] | [.reviewer,.review,.commit]]' "$FIX/stdout")"
+
+it 'the launcher extracts the path-check evaluator from trusted policy and transports its decision'
+trusted_edit refs/heads/main .prdkit/memory/review-checks.json <<'JSON'
+{"version":2,"checks":{"Guide":"app:321"},"paths":{"docs/**":["Guide"]}}
+JSON
+bindings "$HEAD_SHA"
+launch
+assert_eq 1 "$STATUS" 'missing conditional check refuses even at T0'
+assert_eq complete "$(jq -r .launcher "$FIX/stdout")"
+assert_eq 'not started' "$(jq -r '.native.path_checks[0].state' "$FIX/stdout")"
+fx_check_run "$HEAD_SHA" guide 321 100 Guide COMPLETED SUCCESS
+launch
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq true "$(jq '.native.path_checks == [{name:"Guide",app:321,state:"success",paths:["docs/guide.md"]}]' "$FIX/stdout")"
+git branch -f main "$BASE"
 
 it 'review events re-evaluate live approvals without a push or a top-level PR number'
 git checkout -q --detach "$HEAD_SHA"

@@ -186,6 +186,20 @@ assert_eq 60 "$(awk 'END {print NR}' "$SUMMARY")"
 assert_contains "$(cat "$SUMMARY")" 'more detail line(s): see [index.json](index.json).'
 assert_not_contains "$(cat "$SUMMARY")" 'C-85 Test limit 85'
 
+it 'a version 2 path map produces the same path evidence as its legacy paths'
+legacy_paths="$(jq -c '.facts.path_checks | {rules,paths}' "$INDEX")"
+jq '{version:2,checks:{Build:"app:12",Surface:"app:12",Verify:"app:13",Queue:"app:13",Optional:"app:14"},paths:.}' \
+    "$MAP" > "$MAP.v2"
+mv "$MAP.v2" "$MAP"
+git add "$MAP" && git commit -qm 'versioned path rules' || exit 1
+run bash "$BIN/facts.sh" "$ID"
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq "$legacy_paths" "$(jq -c '.facts.path_checks | {rules,paths}' "$INDEX")"
+git revert --no-edit HEAD >/dev/null || exit 1
+NEXT_SHA="$(git rev-parse HEAD)"
+run bash "$BIN/facts.sh" "$ID"
+assert_eq 0 "$STATUS" "$OUTPUT"
+
 it 'an ignored root .gitattributes cannot hide committed trailing whitespace'
 printf '\n/.gitattributes\n' >> .git/info/exclude
 printf 'src/*.txt whitespace=-blank-at-eol\n' > .gitattributes
@@ -450,7 +464,12 @@ with TemporaryDirectory(prefix="facts-pack-") as scratch:
     scripts = repo / ".prdkit/scripts/bash"
     scripts.mkdir(parents=True)
     script = scripts / "facts.py"
-    shutil.copyfile(sys.argv[1], script)
+    installed = Path(sys.argv[1])
+    shutil.copyfile(installed, script)
+    # The base version of the collector predates its shared path-check reader.
+    helper = installed.with_name("review_checks.py")
+    if helper.is_file():
+        shutil.copyfile(helper, scripts / helper.name)
 
     def git(*args, **kwargs):
         return subprocess.check_output(["git", "-C", str(repo), *args], **kwargs)

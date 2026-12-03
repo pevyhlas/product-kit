@@ -229,7 +229,7 @@ before snapshot-based collection use an older version key and should be regenera
 ### Path-to-check map
 
 Optionally commit `.prdkit/memory/review-checks.json` (a UTF-8 JSON object). The kit doesn't
-install a default map or name any checks. Example with consumer-defined check names:
+install a default map or name any checks. A plain glob-to-names map is evidence only:
 
 ```json
 {
@@ -239,10 +239,32 @@ install a default map or name any checks. Example with consumer-defined check na
 }
 ```
 
-Globs are case-sensitive, repository-relative and match the entire path. `*`, `?` and `[abc]`
-match within one component; a whole `**` component matches zero or more components. Check
-names are exact, nonempty strings. Matching rules are combined with duplicates removed.
-Deleted paths count; a rename contributes both its old and new paths. Each changed path is
-listed in the index even if no rule matches. A configured check absent from the PR's required
-inventory is marked **not reported as required**, with no inferred result. With no map the
-pack explicitly reports that it is absent.
+To also enforce these checks in the [review gate](ci-gates.md#path-conditional-check-runs),
+commit a version 2 map to the trusted policy branch:
+
+```json
+{
+  "version": 2,
+  "checks": {
+    "Documentation": "app:12345",
+    "Interface compatibility": "app:67890"
+  },
+  "paths": {
+    "docs/**": ["Documentation"],
+    "src/public/*": ["Interface compatibility"]
+  }
+}
+```
+
+In version 2, bind every name in `paths` to the numeric GitHub App ID in `checks` (the App ID,
+not the installation ID or bot account ID). Check names are exact, nonempty strings; duplicate
+keys, case variants of the same bound name, unknown version 2 fields and unbound names are invalid.
+Both formats use case-sensitive, repository-relative globs that match the entire path. `*`, `?`
+and `[abc]` match within one component; a whole `**` component matches zero or more components.
+Matching rules are combined with duplicates removed. The net diff includes deletions and both
+paths of a rename. A copy adds its destination; the source is included if it also changed.
+
+The facts pack reads either format from the collected head and uses version 2's `paths` as
+the evidence map. Each changed path is listed in the index even if no rule matches. A mapped check
+absent from the PR's required inventory is marked **not reported as required**, with no inferred
+result. With no map the pack reports that it is absent.

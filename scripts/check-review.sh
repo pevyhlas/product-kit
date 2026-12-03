@@ -8,6 +8,7 @@
 # Only trusted policy (per-PR or that owner's opt-in) lets a T3 owner approval carry from an ancestor. Net
 # changes on the policy surface must match the head's single merge base with the trusted target.
 # With lenses, only a mapped independent publisher covers an area; T3 requires design.
+# Trusted path-check bindings require the latest run of the named App on the exact head.
 # PR-authored record text does not grant approval.
 #
 # Threat model:
@@ -492,6 +493,8 @@ if [ "$authority" = host ]; then
         fi ;;
     esac
 fi
+github_review_path_checks "$root" "$policy_at" "$start" "$head" "$work" "$base_trusted" "$authority" ||
+    problems+=("$RC_ERROR")
 result=pass; [ "${#problems[@]}" -eq 0 ] || result=fail
 # Advisory: a reviewed PR-scoped record still at this head would merge open (review.md, Closing).
 record_open=false
@@ -505,6 +508,7 @@ if $json; then
     printf '"blocking":%s,"authority":"%s","pr":"%s","pr_head":"%s","head_is_pr_head":%s,"problems":%s' \
         "$blocking" "$authority" "$(json_escape "$pr_url")" "$pr_head" "$head_is_pr_head" "$(json_array ${problems[@]+"${problems[@]}"})"
     if [ -n "$lenses" ]; then printf ',"areas":%s' "$areas"; fi
+    if [ -n "$path_checks" ]; then printf ',"path_checks":%s' "$path_checks"; fi
     if [ -n "$owner_evidence" ]; then printf ',"owner_approval":%s' "$owner_evidence"; fi
     if [ -n "$owner_policy_change" ]; then printf ',"owner_approval_policy_change":%s' "$owner_policy_change"; fi
     if [ "$rejected_owner_commits" != '[]' ]; then
@@ -525,6 +529,7 @@ else
     printf '  %s\n' "${problems[@]}"
 fi
 if ! $json; then
+    if [ -s "$work/path-checks-text" ]; then cat "$work/path-checks-text"; fi
     if [ -n "$owner_evidence" ]; then
         jq -r '(if .mode=="exact-head-opt-in" then
                     "T3 owner approval opted in via \(.opt_in.kind) \(.opt_in.url), given on \(.commit). Commits since approval:"

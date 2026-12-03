@@ -4,7 +4,6 @@ import argparse
 from datetime import UTC, datetime
 from difflib import unified_diff
 import fcntl
-from fnmatch import fnmatchcase
 from hashlib import file_digest, new as hash_new, sha256
 import json
 import os
@@ -18,10 +17,15 @@ import subprocess
 import sys
 from tempfile import NamedTemporaryFile, TemporaryDirectory, TemporaryFile
 
+# The wrapper starts Python in isolated mode; explicitly load the installed sibling.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import review_checks
+sys.path.pop(0)
+
 
 VERSION = 5
 SUMMARY_LIMIT = 60
-CONFIG = ".prdkit/memory/review-checks.json"
+CONFIG = review_checks.CONFIG
 CACHE = ".prdkit/cache/evidence"
 SCRIPTS = ".prdkit/scripts/bash"
 MANIFEST = ".prdkit/.manifest"
@@ -57,14 +61,6 @@ def json_bytes(value):
     return (json.dumps(value, sort_keys=True, indent=2, allow_nan=False) + "\n").encode("ascii")
 
 
-def unique_object(pairs):
-    obj = {}
-    for key, value in pairs:
-        require(key not in obj, f"duplicate JSON key: {key!r}")
-        obj[key] = value
-    return obj
-
-
 def one_line(text, limit=220):
     text = " ".join(text.split())
     text = "".join(c if c.isprintable() else ascii(c)[1:-1] for c in text)
@@ -78,20 +74,6 @@ def mode(path):
         return 0
 
 
-def glob_matches(pattern, path):
-    # Match slash-separated components. Only an entire ** component crosses directories.
-    names = path.split("/")
-    positions = {0}
-    for part in pattern.split("/"):
-        if not positions:
-            return False
-        if part == "**":
-            positions = set(range(min(positions), len(names) + 1))
-        else:
-            positions = {i + 1 for i in positions if i < len(names) and fnmatchcase(names[i], part)}
-    return len(names) in positions
-
-
 def load_map(snapshot, head):
     entry = snapshot.git("ls-tree", "-z", head, "--", f":(literal){CONFIG}")
     if not entry:
@@ -102,18 +84,10 @@ def load_map(snapshot, head):
             f"{CONFIG}: expected a regular JSON file")
     raw = snapshot.git("cat-file", "blob", oid.decode())
     try:
-        rules = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
-        require(isinstance(rules, dict), "expected an object mapping globs to check names")
-        for pattern, checks in rules.items():
-            require(pattern.isprintable() and "\\" not in pattern and all(
-                part not in {"", ".", ".."} and ("**" not in part or part == "**")
-                for part in pattern.split("/")), f"invalid repository-relative glob {pattern!r}")
-            require(isinstance(checks, list) and checks and all(
-                isinstance(name, str) and name.strip() and name.isprintable() for name in checks
-            ) and len(set(checks)) == len(checks), f"{pattern!r}: expected distinct nonempty check names")
-        return {key: sorted(rules[key]) for key in sorted(rules)}, {"kind": "file", "sha256": digest(raw)}
-    except (ValueError, Refusal, RecursionError) as exc:
-        raise Refusal(f"{CONFIG}: {exc}") from exc
+        rules, _ = review_checks.parse_map(raw)
+        return rules, {"kind": "file", "sha256": digest(raw)}
+    except ValueError as exc:
+        raise Refusal(str(exc)) from exc
 
 
 class Collector:
@@ -232,7 +206,7 @@ class Snapshot(Collector):
                 tools[name] = None
         return {"base_tree": self.git("rev-parse", f"{base}^{{tree}}").decode().strip(),
                 "head_tree": self.git("rev-parse", f"{head}^{{tree}}").decode().strip(),
-                "collector_sha256": digest(Path(__file__).read_bytes()),
+                 "collector_sha256": digest(Path(__file__).read_bytes() + Path(review_checks.__file__).read_bytes()),
                 "shallow_sha256": digest(self.shallow) if self.shallow is not None else None,
                 "local_tools_sha256": digest(json_bytes(tools)),
                 "doctor_date_sha256": digest(self.env["PRDKIT_TODAY"].encode())}
@@ -352,7 +326,7 @@ def read_optional(path):
 def local_json(snapshot, command, *, doctor):
     fact, raw = snapshot.capture(command)
     try:
-        data = json.loads(raw, object_pairs_hook=unique_object)
+        data = json.loads(raw, object_pairs_hook=review_checks.unique_object)
         result = data["result"]
         findings = data["findings"]
         advisories = data["advisories"] if doctor else []
@@ -387,7 +361,7 @@ def ci_fact(collector, snapshot, pr, head, snapshot_gap):
         reason = one_line(fact.get("stderr", "")) or fact["result"]
     else:
         try:
-            data = json.loads(raw, object_pairs_hook=unique_object)
+            data = json.loads(raw, object_pairs_hook=review_checks.unique_object)
             observed = data["head_sha"]
             require(observed == head, f"PR head {observed!r} does not match the checkout head")
             require(data["number"] == pr, "PR number differs")
@@ -535,8 +509,7 @@ def map_paths(collector, span, rules, ci):
     mapped = {}
     reported = {check["name"]: check for check in (ci["details"] or {}).get("required_checks", [])}
     for path in paths:
-        names = sorted({name for pattern, checks in (rules or {}).items()
-                        if glob_matches(pattern, path) for name in checks})
+        names = review_checks.names_for_path(rules or {}, path)
         mapped[path] = [{"name": name, "state": ("reported" if name in reported else
                          "not reported as required" if ci["details"] is not None else "not collected"),
                          "status": reported.get(name, {}).get("status"),

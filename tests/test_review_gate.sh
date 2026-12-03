@@ -942,4 +942,229 @@ online; assert_eq 1 "$STATUS" 'a deleted head repository fails closed'
 assert_contains "$OUTPUT" "the PR's head repository is unavailable"
 printf '[]\n' > "$f"; fx_review 7 draft '{"state":"PENDING","submittedAt":null}'
 online; assert_eq 1 "$STATUS"; assert_not_contains "$OUTPUT" 'head repository'
+
+it 'a trusted version 2 path map requires an exact-head check from the configured App'
+git checkout -q --detach "$BASE"
+mkdir -p src/nested
+printf 'renamed\n' > src/nested/old.txt
+printf 'deleted\n' > src/deleted.txt
+printf 'copied\n' > src/copied.txt
+git add -A && git commit -qm 'baseline inputs' || exit 1
+path_base="$(git rev-parse HEAD)"
+git update-ref refs/remotes/origin/main "$path_base"
+map=.prdkit/memory/review-checks.json
+trusted_edit refs/remotes/origin/main "$map" <<'JSON'
+{
+    "version": 2,
+    "checks": {"Old": "app:12", "New": "app:12", "Delete": "app:13", "Other": "app:12", "Copy": "app:12"},
+    "paths": {"src/**/o?d.[t]xt": ["Old"], "dest/*": ["New"], "src/*.txt": ["Delete"],
+              "src/copied.txt": ["Copy"]}
+}
+JSON
+path_policy="$(git rev-parse origin/main)"
+mkdir -p specs/changes dest
+printf '# Change\n**Tier**: T1\n## State\n' > specs/changes/001-reviewed.md
+git mv src/nested/old.txt dest/new.txt
+git rm -q src/deleted.txt
+cp src/copied.txt dest/copy.txt
+printf '%s\n' '{"version":2,"checks":{},"paths":{}}' > "$map"
+git add -A && git commit -qm 'rename, delete, copy, and propose map removal' || exit 1
+h="$(git rev-parse HEAD)"
+fx_pr 7 "$h"
+printf '[]\n' > "$GH_STUB_DIR/reviews/7.json"
+publisher_review APPROVED "$h"
+fx_check_run "$path_base" suite-old 12 100 Old COMPLETED SUCCESS
+: > "$GH_STUB_DIR/requests"
+online
+assert_eq 1 "$STATUS" 'approval and candidate map cannot bypass trusted checks'
+assert_eq true "$(jq '.result == "fail" and .authority == "host" and .path_checks == [
+    {name:"Delete",app:13,state:"not started",paths:["src/deleted.txt"]},
+    {name:"New",app:12,state:"not started",paths:["dest/copy.txt","dest/new.txt"]},
+    {name:"Old",app:12,state:"not started",paths:["src/nested/old.txt"]}]' <<< "$OUTPUT")" 'net paths explain each obligation; an old-head pass supplies no evidence'
+
+fx_check_run "$h" suite-other 99 101 New COMPLETED SUCCESS
+fx_check_run "$h" suite-a 12 103 Old COMPLETED FAILURE
+fx_check_run "$h" suite-b 12 102 Old COMPLETED SUCCESS
+fx_check_run "$h" suite-c 13 104 Delete IN_PROGRESS ''
+GH_STUB_PAGE_SIZE=1 online
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'Old (app:12): failed'
+assert_contains "$OUTPUT" 'New (app:12): wrong publisher'
+assert_contains "$OUTPUT" 'Delete (app:13): not finished'
+assert_contains "$(cat "$GH_STUB_DIR/requests")" 'suite= after=cursor-1'
+
+fx_check_run "$h" suite-b 12 107 Old COMPLETED SUCCESS
+fx_check_run "$h" suite-b 12 106 New COMPLETED SUCCESS
+fx_check_run "$h" suite-c 13 105 Delete COMPLETED SUCCESS
+fx_check_run "$h" suite-other 99 108 Other COMPLETED FAILURE
+GH_STUB_PAGE_SIZE=1 online
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq true "$(jq '.path_checks | length == 3 and all(.state == "success")' <<< "$OUTPUT")"
+assert_contains "$(cat "$GH_STUB_DIR/requests")" 'suite=suite-b after=cursor-1'
+run bash "$CHECK" --pr "$PR" 001-reviewed
+assert_contains "$OUTPUT" 'Path check Old (app:12): success'
+run bash "$CHECK" --json 001-reviewed
+assert_eq 3 "$STATUS" 'offline is a preview, with no check result'
+assert_eq true "$(jq '.path_checks | length == 3 and all(.state == "not checked")' <<< "$OUTPUT")"
+
+it 'an unmapped run from its bound App must be green, including on retry'
+fx_check_run "$h" suite-b 12 109 Other COMPLETED NEUTRAL
+online
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'Other (app:12): failed'
+assert_eq true "$(jq 'any(.path_checks[]; .name == "Other" and .paths == [])' <<< "$OUTPUT")"
+fx_check_run "$h" suite-b 12 110 Other COMPLETED SUCCESS
+fx_check_run "$h" suite-b 12 111 Other QUEUED ''
+online
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'Other (app:12): not finished'
+fx_check_run "$h" suite-b 12 112 Other COMPLETED SUCCESS
+
+it 'incomplete, inconsistent or stale check pages cannot authorize a pass'
+GH_STUB_FAIL=graphql:PrdkitPathCheckRuns:cursor-1 GH_STUB_PAGE_SIZE=1 online
+assert_eq 1 "$STATUS"
+assert_contains "$OUTPUT" 'Incomplete or inconsistent GitHub check pages'
+route="$GH_STUB_DIR/routes/graphql_PrdkitPathCheckSuites.json"
+gh api graphql -f query='query PrdkitPathCheckSuites { fixture }' -f head="$h" > "$GH_STUB_DIR/check-page"
+for edit in '.data.repository.object.checkSuites.totalCount += 1' \
+    '.data.repository.object.checkSuites.nodes[0].app.databaseId = null' \
+    '.data.repository.object.checkSuites.nodes += [.data.repository.object.checkSuites.nodes[0]]' \
+    '.data.repository.object.checkSuites.pageInfo |= {hasNextPage:true,endCursor:null}' \
+    '.errors=[{"message":"partial"}]'; do
+    jq "$edit" "$GH_STUB_DIR/check-page" > "$route"
+    online
+    assert_eq 1 "$STATUS" "$edit"
+    assert_contains "$OUTPUT" 'Incomplete or inconsistent GitHub check pages'
+done
+jq --arg sha "$path_base" '.data.repository.object.oid = $sha' "$GH_STUB_DIR/check-page" > "$route"
+online
+assert_eq 1 "$STATUS"
+assert_contains "$OUTPUT" 'stale head'
+rm "$route"
+
+it 'unreadable or unrecognized net diff evidence refuses before querying check runs'
+git_tool="$(command -v git)"
+diff_tools="$(mktemp -d)"; track_tmp "$diff_tools"
+{
+    printf '#!/usr/bin/env bash\n'
+    cat <<'BASH'
+case "$*" in
+    *' diff --name-status -z --no-renames --no-ext-diff '*)
+        if [ "$BAD_DIFF" = unreadable ]; then exit 1; fi
+        printf 'X\000some-path\000'
+        exit 0 ;;
+esac
+BASH
+    printf 'exec %q "$@"\n' "$git_tool"
+} > "$diff_tools/git"
+chmod +x "$diff_tools/git"
+for bad in unreadable unknown; do
+    : > "$GH_STUB_DIR/requests"
+    BAD_DIFF="$bad" PATH="$diff_tools:$PATH" online
+    assert_eq 1 "$STATUS" "$bad net diff"
+    assert_contains "$OUTPUT" 'net diff for path checks'
+    assert_not_contains "$(cat "$GH_STUB_DIR/requests")" PrdkitPathCheck
+done
+
+it 'a malformed trusted map refuses before requesting check runs'
+for invalid in '{' '{"version":1,"checks":{},"paths":{}}' \
+    '{"version":2,"checks":{},"paths":{},"extra":[]}' \
+    '{"version":2,"checks":{"One":"app:0"},"paths":{}}' \
+    '{"version":2,"checks":{"One":"app:2147483648"},"paths":{}}' \
+    '{"version":2,"checks":{"One":"app:12","One":"app:13"},"paths":{}}' \
+    '{"version":2,"checks":{"One":"app:12","one":"app:13"},"paths":{}}' \
+    '{"version":2,"checks":{},"paths":{"src/**":["One"]}}'; do
+    git update-ref refs/remotes/origin/main "$path_policy"
+    printf '%s\n' "$invalid" | trusted_edit refs/remotes/origin/main "$map"
+    : > "$GH_STUB_DIR/requests"
+    online
+    assert_eq 1 "$STATUS" "$invalid"
+    assert_contains "$OUTPUT" 'review-checks.json'
+    assert_not_contains "$(cat "$GH_STUB_DIR/requests")" PrdkitPathCheck
+done
+
+it 'no trusted map and a legacy evidence map make no check requests and add no output fields'
+# A PATH with every tool but python3: the gate reads a legacy map without the Python helper.
+no_python="$(mktemp -d)"; track_tmp "$no_python"
+IFS=: read -r -a path_dirs <<< "$PATH"
+for dir in "${path_dirs[@]}"; do
+    for tool in "$dir"/*; do
+        name="${tool##*/}"
+        [[ "$name" != python3* && -x "$tool" && ! -d "$tool" && ! -e "$no_python/$name" ]] || continue
+        ln -s "$tool" "$no_python/$name"
+    done
+done
+for version in absent legacy legacy-without-python; do
+    git update-ref refs/remotes/origin/main "$path_base"
+    if [ "$version" != absent ]; then
+        printf '%s\n' '{"src/**":["No such run"],"version":["A literal glob"]}' |
+            trusted_edit refs/remotes/origin/main "$map"
+    fi
+    : > "$GH_STUB_DIR/requests"
+    if [ "$version" = legacy-without-python ]; then PATH="$no_python" online; else online; fi
+    assert_eq 0 "$STATUS" "$OUTPUT"
+    assert_not_contains "$OUTPUT" '"path_checks"'
+    assert_not_contains "$(cat "$GH_STUB_DIR/requests")" PrdkitPathCheck
+    if [ "$version" = absent ]; then
+        before="$(jq -c 'del(.policy_at)' <<< "$OUTPUT")"
+        requests_before="$(cat "$GH_STUB_DIR/requests")"
+    else
+        assert_eq "$before" "$(jq -c 'del(.policy_at)' <<< "$OUTPUT")"
+        assert_eq "$requests_before" "$(cat "$GH_STUB_DIR/requests")"
+    fi
+done
+# A python3 older than 3.11 counts as no evaluator.
+old_python="$(mktemp -d)"; track_tmp "$old_python"
+cp -P "$no_python"/* "$old_python"/
+printf '#!/bin/sh\nexit 1\n' > "$old_python/python3"; chmod +x "$old_python/python3"
+for runtime in "$no_python" "$old_python"; do
+    git update-ref refs/remotes/origin/main "$path_policy"
+    PATH="$runtime" online
+    assert_eq 1 "$STATUS" 'a version 2 map without Python 3.11 fails closed'
+    assert_contains "$OUTPUT" 'requires the installed review_checks.py and Python 3.11 or newer'
+done
+
+it 'the evaluator refuses a malformed map of arrays; without it the gate reads none, as before'
+for invalid in '{"src/**":["One"] "docs/**":["One"]}' '{"src/**":[]}' '{"src/**":["One","One"]}'; do
+    git update-ref refs/remotes/origin/main "$path_base"
+    printf '%s\n' "$invalid" | trusted_edit refs/remotes/origin/main "$map"
+    : > "$GH_STUB_DIR/requests"
+    online
+    assert_eq 1 "$STATUS" "$invalid"
+    assert_contains "$OUTPUT" 'review-checks.json'
+    assert_not_contains "$(cat "$GH_STUB_DIR/requests")" PrdkitPathCheck
+    PATH="$no_python" online
+    assert_eq 0 "$STATUS" "without Python: $invalid"
+    assert_not_contains "$OUTPUT" '"path_checks"'
+done
+
+it 'only a map the evaluator reads as legacy skips evaluation'
+# The Python parser is the oracle: the shape check may send a legacy map on to it, never the reverse.
+shape="$(mktemp -d)"; track_tmp "$shape"
+while IFS= read -r candidate; do
+    printf '%s\n' "$candidate" > "$shape/map.json"
+    if (source "$PK_ROOT/scripts/github-reviews-lib.sh"; github_review_legacy_map "$shape/map.json"); then
+        run python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import review_checks
+try: rules, apps = review_checks.parse_map(open(sys.argv[2], "rb").read())
+except ValueError: sys.exit(0)
+sys.exit(apps is not None)' "$PK_ROOT/scripts" "$shape/map.json"
+        assert_eq 0 "$STATUS" "skipped only as legacy: $candidate"
+    fi
+done <<'MAPS'
+{"src/**":["One"],"version":["A literal glob"]}
+{"a":[],"b":["x","y"]}
+{ "a" : [ "{" , "}" ] , "b\"" : ["\\"] }
+{"version":2,"checks":{"One":"app:12"},"paths":{"src/**":["One"]}}
+{"version":2,"checks":[],"paths":[]}
+{"version":"2","checks":["x"],"paths":["y"]}
+{"checks":{},"paths":{}}
+{"a":["x"]}{"b":["y"]}
+{"a":["x"]]
+["a"]
+{"a":"x"}
+{"a":[{"b":1}]}
+MAPS
+assert_eq 1 "$( (source "$PK_ROOT/scripts/github-reviews-lib.sh"
+    printf '%s\n' '{"version":2,"checks":{"One":"app:12"},"paths":{"src/**":["One"]}}' > "$shape/v2.json"
+    github_review_legacy_map "$shape/v2.json"); echo $?)" 'a version 2 map is never treated as legacy'
 finish
