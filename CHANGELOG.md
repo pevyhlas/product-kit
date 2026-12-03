@@ -11,6 +11,11 @@ change by change.
 
 ## [Unreleased]
 
+### Fixed
+
+- The review gate accepts `**Tier**` reasons that repeat the leading tier and names the
+  conflicting tier when a reason names a different one (#273).
+
 ## [3.3.5] — 2026-12-03 — path-conditional review checks and hardened review inputs
 
 ### Added
