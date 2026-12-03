@@ -1084,14 +1084,24 @@ for invalid in '{' '{"version":1,"checks":{},"paths":{}}' \
 done
 
 it 'no trusted map and a legacy evidence map make no check requests and add no output fields'
-for version in absent legacy; do
+# A PATH with every tool but python3: the gate reads a legacy map without the Python helper.
+no_python="$(mktemp -d)"; track_tmp "$no_python"
+IFS=: read -r -a path_dirs <<< "$PATH"
+for dir in "${path_dirs[@]}"; do
+    for tool in "$dir"/*; do
+        name="${tool##*/}"
+        [[ "$name" != python3* && -x "$tool" && ! -d "$tool" && ! -e "$no_python/$name" ]] || continue
+        ln -s "$tool" "$no_python/$name"
+    done
+done
+for version in absent legacy legacy-without-python; do
     git update-ref refs/remotes/origin/main "$path_base"
-    if [ "$version" = legacy ]; then
+    if [ "$version" != absent ]; then
         printf '%s\n' '{"src/**":["No such run"],"version":["A literal glob"]}' |
             trusted_edit refs/remotes/origin/main "$map"
     fi
     : > "$GH_STUB_DIR/requests"
-    online
+    if [ "$version" = legacy-without-python ]; then PATH="$no_python" online; else online; fi
     assert_eq 0 "$STATUS" "$OUTPUT"
     assert_not_contains "$OUTPUT" '"path_checks"'
     assert_not_contains "$(cat "$GH_STUB_DIR/requests")" PrdkitPathCheck
@@ -1103,4 +1113,38 @@ for version in absent legacy; do
         assert_eq "$requests_before" "$(cat "$GH_STUB_DIR/requests")"
     fi
 done
+git update-ref refs/remotes/origin/main "$path_policy"
+PATH="$no_python" online
+assert_eq 1 "$STATUS" 'a version 2 map without Python fails closed'
+assert_contains "$OUTPUT" 'requires the installed review_checks.py and Python 3.11 or newer'
+
+it 'only a map the evaluator reads as legacy skips evaluation'
+# The Python parser is the oracle: the shape check may send a legacy map on to it, never the reverse.
+shape="$(mktemp -d)"; track_tmp "$shape"
+while IFS= read -r candidate; do
+    printf '%s\n' "$candidate" > "$shape/map.json"
+    if (source "$PK_ROOT/scripts/github-reviews-lib.sh"; github_review_legacy_map "$shape/map.json"); then
+        run python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import review_checks
+try: rules, apps = review_checks.parse_map(open(sys.argv[2], "rb").read())
+except ValueError: sys.exit(0)
+sys.exit(apps is not None)' "$PK_ROOT/scripts" "$shape/map.json"
+        assert_eq 0 "$STATUS" "skipped only as legacy: $candidate"
+    fi
+done <<'MAPS'
+{"src/**":["One"],"version":["A literal glob"]}
+{"a":[],"b":["x","y"]}
+{ "a" : [ "{" , "}" ] , "b\"" : ["\\"] }
+{"version":2,"checks":{"One":"app:12"},"paths":{"src/**":["One"]}}
+{"version":2,"checks":[],"paths":[]}
+{"version":"2","checks":["x"],"paths":["y"]}
+{"checks":{},"paths":{}}
+{"a":["x"]}{"b":["y"]}
+{"a":["x"]]
+["a"]
+{"a":"x"}
+{"a":[{"b":1}]}
+MAPS
+assert_eq 1 "$( (source "$PK_ROOT/scripts/github-reviews-lib.sh"
+    printf '%s\n' '{"version":2,"checks":{"One":"app:12"},"paths":{"src/**":["One"]}}' > "$shape/v2.json"
+    github_review_legacy_map "$shape/v2.json"); echo $?)" 'a version 2 map is never treated as legacy'
 finish

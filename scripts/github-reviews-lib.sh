@@ -392,6 +392,33 @@ github_review_owner_evidence() { # root head carried-owner JSON
         if $mode=="exact-head-opt-in" then . + {opt_in:$opt_in[(.reviewer|tostring)]} else . end'
 }
 
+# True when the map cannot be version 2: a single object whose top-level values are all arrays,
+# with no nested object. That is the original evidence map, which only the facts pack reads.
+github_review_legacy_map() { # file
+    LC_ALL=C awk '
+        { text = text $0 "\n" }
+        END {
+            n = length(text)
+            for (i = 1; i <= n; i++) {
+                c = substr(text, i, 1)
+                if (quoted) {
+                    if (escaped) escaped = 0; else if (c == "\\") escaped = 1; else if (c == "\"") quoted = 0
+                    continue
+                }
+                if (c == " " || c == "\t" || c == "\r" || c == "\n") continue
+                if (value) { if (c != "[") exit 1; value = 0 }
+                if (!opened) { if (c != "{") exit 1; opened = 1; depth = 1; continue }
+                if (depth == 0 || c == "{") exit 1
+                if (c == "\"") quoted = 1
+                else if (c == ":" && depth == 1) value = 1
+                else if (c == "[") depth++
+                else if (c == "]") depth--
+                else if (c == "}") { if (depth != 1) exit 1; depth = 0 }
+            }
+            exit !(opened && depth == 0 && !quoted)
+        }' "$1"
+}
+
 github_review_path_checks() { # root trusted-policy merge-base head private-work base-trusted authority
     local root="$1" at="$2" start="$3" head="$4" work="$5" repo="" entry oid problem detail
     local config=.prdkit/memory/review-checks.json
@@ -409,6 +436,7 @@ github_review_path_checks() { # root trusted-policy merge-base head private-work
     esac
     oid="${entry%%$'\t'*}"; oid="${oid##* }"
     git -C "$root" cat-file blob "$oid" > "$work/path-check-config" 2>/dev/null || return 1
+    if github_review_legacy_map "$work/path-check-config"; then path_checks=""; return 0; fi
 
     [ "$6" = true ] || start=""
     [ "$7" != host ] || repo="$review_repo"

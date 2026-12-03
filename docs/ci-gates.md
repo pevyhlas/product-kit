@@ -252,9 +252,9 @@ With `--json`, version 2 adds `path_checks`: each row lists `name`, `app` (numer
 `not finished`, `wrong publisher` and `failed`; they also appear in `problems`. A local
 preview reports mapped checks as `not checked`.
 
-A trusted map needs Python 3.11+ (standard library only). Before enabling version 2,
-upgrade the kit on the trusted policy branch. If you use the trusted all-PR launcher,
-upgrade its registered copy too, and give its read-scoped token access to checks
+A version 2 map needs Python 3.11+ (standard library only); a legacy evidence map does not.
+Before enabling version 2, upgrade the kit on the trusted policy branch. If you use the trusted
+all-PR launcher, upgrade its registered copy too, and give its read-scoped token access to checks
 (`checks: read` for a GitHub Actions token).
 
 ### Per-PR owner approval
@@ -437,9 +437,12 @@ no tags, filters, submodules, shallow history or implicit object acquisition.
 
 The exact native gate/helper closure is extracted as regular blobs from P's installed
 `.prdkit/scripts/bash/`, not from H or the old merge base: `check-review.sh`, `common.sh`,
-`spec-lib.sh`, its required `spec-navigation-lib.sh`, and the `review-policy-lib.sh` and
-`github-reviews-lib.sh` helpers. Every entry must be a contained regular
-Git blob (mode 100644 or 100755); missing helpers, symlinks and gitlinks refuse before sourcing.
+`spec-lib.sh`, its required `spec-navigation-lib.sh`, the `review-policy-lib.sh` and
+`github-reviews-lib.sh` helpers, and the path-check evaluator `review_checks.py`. Every entry must
+be a contained regular Git blob (mode 100644 or 100755); missing helpers, symlinks and gitlinks
+refuse before sourcing. The one exception is `review_checks.py` at an older policy that predates
+it: the launcher runs that policy's gate without the evaluator, and a native gate that needs it
+for a version 2 map then refuses.
 The navigation parser is required even for the launcher's early policy-ref parsing; it is not
 loaded from adjacent candidate or workspace files. Native `spec_trusted_refs` at P must
 approve the actual target's origin ref; a non-origin/unresolved mapping cannot alias another SHA

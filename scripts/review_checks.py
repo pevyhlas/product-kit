@@ -51,7 +51,7 @@ def positive_id(value):
 
 
 def valid_app_id(value):
-    # App.databaseId is a GraphQL Int; CheckRun.databaseId is a BigInt.
+    # App.databaseId is a GraphQL Int (32-bit); check-run IDs are parsed at full width elsewhere.
     return positive_id(value) and value <= 2_147_483_647
 
 
