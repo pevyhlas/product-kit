@@ -187,7 +187,10 @@ check fails.
 
 Trusted `.prdkit/memory/config.md` on the default branch can set `publisher-approval: diff-carry`.
 An independent publisher's or mapped lens reviewer's latest submitted approval can then count
-from an ancestor that push activity confirms was the branch tip at submission. The reviewed
+from an ancestor that push activity confirms was the branch tip at submission. The last push
+strictly before submission must start a continuous, timestamp-ordered chain ending at the current
+head, with each later push starting from the previous push's tip. A gap, unreadable or out-of-order
+activity, a timestamp tie in the chain, or a push in the submission second prevents carry. The reviewed
 commit and the current head must each have one readable merge base with the trusted target,
 and their net PR diffs must be byte-identical. The gate compares the endpoints of each diff,
 so adding a temporary file and removing it before the head does not affect the comparison.

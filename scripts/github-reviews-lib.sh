@@ -7,6 +7,8 @@
 # a review to a later head, so push activity on the head ref decides where it was given.
 # Under trusted diff-carry policy, a publisher's latest submission can grant approval from a
 # verified submission-time tip with a byte-identical PR diff against its own trusted-target merge base.
+# Carry needs an unambiguous tip from the last push before submission and a continuous chain from
+# that event to the current head: each later push must start at the previous push's resulting tip.
 # A T3 owner under per-PR policy (or with an active opt-in) needs a latest deciding approval
 # on a verified ancestor or the head. Opt-in markers apply only to their host-identified owner.
 # Undismissed objections on any PR commit require a later eligible approval by that account.
@@ -219,6 +221,7 @@ github_review_bind_pushes() { # private work directory and PR head
         else [$activity[0][][]] end |
         if any(.[]; (.id|type)!="number" or (.timestamp|timestamp|not) or .ref!=$ref or
             (.after|sha|not) or (.activity_type|type)!="string") then error("activity entry") else . end |
+        . as $feed |
         sort_by([.timestamp, .id]) as $pushes |
         ($pushes | map(select(.after!=$none)) | group_by(.after) |
             map({key:.[0].after, value:(map(.timestamp)|min)}) | from_entries) as $arrived |
@@ -227,6 +230,15 @@ github_review_bind_pushes() { # private work directory and PR head
         def tip($at): if any($pushes[]; .timestamp == $at) then "unknown" else
             [$pushes[] | select(.timestamp < $at)] | last | .after // $none |
             if .==$none then "unknown" else . end end;
+        def carry_chain($at):
+            ($pushes | map(select(.timestamp < $at)) | last | .timestamp) as $start |
+            ($pushes | map(select(.timestamp >= $start))) as $chain |
+            # Sorting must not hide an out-of-order newest-first feed.
+            ($feed | reverse | map(.timestamp)) == ($pushes | map(.timestamp)) and
+            $chain[-1].after == $head and all($chain[]; (.before|sha)) and
+            all(range(1; $chain|length); . as $i |
+                $chain[$i].timestamp > $chain[$i-1].timestamp and
+                $chain[$i].before == $chain[$i-1].after);
         def moved: .state!="PENDING" and ($arrived[.commit.oid] // "") >= .submittedAt;
         # A SHA may have arrived earlier and then returned after submission. Keep the
         # existing binding for exact-head and owner decisions; require the tip for carry.
@@ -234,7 +246,8 @@ github_review_bind_pushes() { # private work directory and PR head
             if $mode=="diff-carry" and .state=="APPROVED" then
                 tip(.submittedAt) as $tip |
                 (if moved then .commit.oid = $tip else . end) |
-                .publisher_origin = (if $tip!="unknown" and $tip==.commit.oid then $tip else null end)
+                .publisher_origin = (if .commit.oid!=$head and $tip!="unknown" and $tip==.commit.oid and
+                    carry_chain(.submittedAt) then $tip else null end)
             elif moved then .commit.oid = tip(.submittedAt)
             else . end;
         {pages: ($reviews | map(.reviews.nodes |= map(bind))),

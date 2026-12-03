@@ -15,7 +15,8 @@ change by change.
 
 - Opt in to `publisher-approval: diff-carry` on the trusted default branch to keep publisher
   and lens approvals from a verified submission-time branch tip across a byte-identical PR
-  diff after a base update (#271). Explicit `exact-head` keeps the default output.
+  diff after a base update (#271). Carry requires an unbroken push history from submission to
+  the current head. Explicit `exact-head` keeps the default output.
 
 ### Changed
 

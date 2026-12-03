@@ -890,12 +890,18 @@ given="$(git rev-parse HEAD)"
 printf 'later base work\n' | trusted_edit refs/remotes/origin/main base-notes.txt
 git merge -q --no-edit refs/remotes/origin/main # update-branch: the PR diff against the base is unchanged
 moved="$(git rev-parse HEAD)"
+push_activity() { # publish the given activity for the fixture head
+    fx_pr 7 "$moved" "$(jq -cn --argjson pushes "$1" '{head:{ref:"update/moved"},pushes:$pushes}')"
+}
 pushed() { # PR head pushes as "commit at" pairs, oldest first
-    local pushes='[]'
+    local pushes='[]' before
+    printf -v before '%040d' 0
     while [ "$#" -gt 0 ]; do
-        pushes="$(jq -c --arg after "$1" --arg at "$2" '. + [{after:$after,timestamp:$at}]' <<< "$pushes")"; shift 2
+        pushes="$(jq -c --arg before "$before" --arg after "$1" --arg at "$2" \
+            '. + [{$before,$after,timestamp:$at}]' <<< "$pushes")"
+        before="$1"; shift 2
     done
-    fx_pr 7 "$moved" "$(jq -cn --argjson pushes "$pushes" '{head:{ref:"update/moved"},pushes:$pushes}')"
+    push_activity "$pushes"
 }
 pushed "$given" 2026-01-01T00:00:00Z "$moved" 2026-01-03T00:00:00Z
 printf '[]\n' > "$f"
@@ -1093,6 +1099,68 @@ pushed "$given" 2026-01-02T00:00:00Z "$reported" "$t1" \
 online; assert_eq 0 "$STATUS" 'an explicitly reviewed ancestor can carry with a verified submission tip'
 assert_eq "$reported" "$(jq -r '.reviews_carried[].given_on' <<< "$OUTPUT")"
 assert_not_contains "$OUTPUT" '"reviews_repointed"'
+
+it 'publisher carry agrees with the push-chain oracle across generated histories'
+side="$(git commit-tree "$changed^{tree}" -p "$given" -m 'divergent branch')"
+submission='2026-01-04T00:00:20Z'
+assert_eq "$(git diff "$unchanged_base" "$reported")" "$(git diff "$unchanged_base" "$moved")"
+printf '[]\n' > "$f"
+publisher_review APPROVED "$reported" "{\"submittedAt\":\"$submission\"}"
+fx_owner_review 7 APPROVED "$moved" '{"submittedAt":"2026-01-07T00:00:00Z"}'
+chain_fixtures="$(jq -cn --arg given "$given" --arg reviewed "$reported" --arg changed "$changed" \
+    --arg side "$side" --arg head "$moved" '
+    def push($second; $before; $after):
+        {$before,$after,timestamp:("2026-01-04T00:00:" + $second + "Z")};
+    [push("01"; "0"*40; $given), push("10"; $given; $reviewed),
+     push("30"; $reviewed; $changed), push("40"; $changed; $head)] as $chain |
+    {label:"transition after submission", events:$chain},
+    {label:"transition before submission", events:($chain | .[2].timestamp |= sub("30Z"; "18Z"))},
+    {label:"missing transition across submission", events:($chain | del(.[2]))},
+    {label:"gap before the submission-tip event", events:($chain | .[0].after = $side)},
+    {label:"gap after the first post-submission event", events:($chain | .[3].before = $given)},
+    {label:"unreadable submission-tip event", events:($chain | .[1].before = null)},
+    {label:"out-of-order feed", events:($chain[0:2] + [$chain[3],$chain[2]])},
+    {label:"duplicate submission-tip timestamp", events:($chain | .[0].timestamp = .[1].timestamp)},
+    {label:"duplicate post-submission timestamp", events:($chain | .[3].timestamp = .[2].timestamp)},
+    {label:"push in the submission second", events:($chain | .[2].timestamp |= sub("30Z"; "20Z"))},
+    {label:"feed does not reach head", events:$chain[0:3]},
+    {label:"feed no longer ends at head", events:($chain + [push("45"; $head; $changed)])},
+    (["15","18"], ["15","25"], ["25","28"]) as [$away,$back] |
+    ({kind:"rewind", tip:$given}, {kind:"force-push", tip:$side}) as $visit |
+    {label:"\($visit.kind) away at \($away) and back at \($back)",
+     events:($chain[0:2] + [push($away; $reviewed; $visit.tip), push($back; $visit.tip; $reviewed)] + $chain[2:])}
+')" || exit 1
+while IFS= read -r fixture; do
+    label="$(jq -r .label <<< "$fixture")"
+    events="$(jq -c .events <<< "$fixture")"
+    expected="$(jq -r --arg at "$submission" --arg review "$reported" --arg head "$moved" '
+        map(.timestamp) as $times |
+        ([$times[] | select(. < $at)] | max) as $start |
+        map(select(.timestamp >= $start)) as $window |
+        ($window | map(.timestamp)) as $seconds |
+        $start!=null and $times==($times|sort) and ($times|index($at))==null and
+        ($seconds|length)==($seconds|unique|length) and
+        all($window[]; .before | type=="string" and test("^[0-9a-f]{40}$")) and
+        $window[0].after==$review and $window[-1].after==$head and
+        ($window[1:]|map(.before))==($window[:-1]|map(.after))' <<< "$events")" || exit 1
+    push_activity "$events"
+    if [ "$expected" = true ]; then
+        online; assert_eq 0 "$STATUS" "$label"
+        assert_eq "$reported" "$(jq -r '.reviews_carried[].given_on' <<< "$OUTPUT")" "$label: carry origin"
+    elif jq -e --arg head "$moved" 'any(.[]; .after==$head)' <<< "$events" >/dev/null; then
+        assert_publisher_carry_refused "$label"
+    else
+        online; assert_eq 1 "$STATUS" "$label"
+        assert_contains "$OUTPUT" 'Cannot read the push activity' "$label"
+    fi
+done <<< "$chain_fixtures"
+
+it 'a fresh exact-head approval still qualifies when the publisher carry chain has a gap'
+push_activity "$(jq -c 'select(.label=="missing transition across submission") | .events' <<< "$chain_fixtures")"
+publisher_review APPROVED "$moved" '{"submittedAt":"2026-01-07T00:00:00Z"}'
+online; assert_eq 0 "$STATUS"
+assert_eq true "$(jq '.reviews_carried == [] and [.reviews[].role] == ["publisher","owner"]' <<< "$OUTPUT")"
+
 git checkout -q --detach "$reported"; moved="$reported"
 pushed "$given" "$t1" "$moved" "$t3"
 cp "$f.diff-carry" "$f"
