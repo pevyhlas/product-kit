@@ -5,9 +5,11 @@
 - **Rigor**: light [prdkit:unconfirmed]
 
 When the owner chooses `light` or `full`, set that value and remove the bracketed marker.
-`Rigor: full` also makes medium review findings block and requires independent review of every
-substantive change; `light` follows the tiers in `.prdkit/workflows/protocol.md`. The review
-check reads Rigor from the trusted integration branch, so a change to it applies after it merges.
+`Rigor: full` makes medium review findings block and requires independent review of every
+substantive change. `light` follows the tiers in `.prdkit/workflows/protocol.md`. To require
+independent review of every substantive change while keeping medium findings advisory, use
+`light` and state the extra review under **Review and checks**. The review check reads Rigor
+from the trusted integration branch, so a change to it applies after it merges.
 
 ## Action policy
 

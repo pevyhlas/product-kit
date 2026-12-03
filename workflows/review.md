@@ -194,8 +194,8 @@ Before final review: reconcile the approved spec delta with actual behavior. Rem
 explicit disposition and durable follow-up reference; never erase it with the plan. Cancellation
 withdraws, defers or rebinds unfinished planned intent instead of making it look built. If the
 project uses `specs/design.md`, fold durable owner UI decisions and corrections into **Decisions**
-as dated, sourced one-liners. Post
-scope/design references, useful implementation context, actual verification/review evidence and
+as dated, sourced one-liners. Replace superseded decisions so the list holds only those in force.
+Post scope/design references, useful implementation context, actual verification/review evidence and
 unknowns on the same PR using `.prdkit/templates/pr-summary-template.md`; do not depend on
 intermediate commits surviving squash. Remove any tracked auxiliary execution files before this
 review; ordinary review coverage applies to their changes/deletions. Ignored scratch may be

@@ -24,6 +24,11 @@ change by change.
 
 - The review gate accepts `**Tier**` reasons that repeat the leading tier and names the
   conflicting tier when a reason names a different one (#273).
+- Owner answers replace an item's source, and the UI design list keeps only decisions in force. (#266)
+- Hypotheses avoid strict input validation that could reject real use without waiving constraints,
+  non-goals, or named enforcement. (#267)
+- The constitution guidance explains how to require independent review for every substantive
+  change while keeping medium findings advisory. (#275)
 
 ## [3.3.5] — 2026-12-03 — path-conditional review checks and hardened review inputs
 
