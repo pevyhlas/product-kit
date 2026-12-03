@@ -18,16 +18,27 @@ change by change.
 - Opt in to `publisher-approval: diff-carry` on the trusted default branch to keep publisher
   and lens approvals from a verified submission-time branch tip across a byte-identical PR
   diff after a base update (#271). Carry requires an unbroken push history from submission to
-  the current head. Explicit `exact-head` keeps the default output.
+  the current head. Explicit `exact-head` keeps the default output; only `diff-carry` adds
+  `publisher_approval.mode` and `reviews_carried` to `check-review.sh --json`.
 
 ### Changed (breaking)
 
-These shipped in 3.3.5 without a minor bump. They are restated here, as they apply in 3.4.0;
-the Adoption steps in the 3.3.5 section below give the remedies.
+- The trusted `## Configuration` section now reserves `publisher-approval`. A malformed or
+  duplicate assignment, or a value other than `exact-head` or `diff-carry`, fails the gate
+  (v3.3.5 ignored the label). Before upgrading, remove or rename any unrelated setting with that
+  name on the trusted default branch and keep at most one canonical
+  `- publisher-approval: <value>` line.
+
+The entries below shipped in 3.3.5 without a minor bump. They are restated here as they apply
+in 3.4.0; the Adoption steps in the 3.3.5 section below give the remedies.
 
 - (shipped in 3.3.5) After a base update leaves the PR diff unchanged, a review GitHub moved
-  to the new head no longer counts as an exact-head review. Obtain a fresh approval, rely on
-  eligible T3 owner carry, or opt in to `publisher-approval: diff-carry` (added above).
+  to the new head no longer counts as an exact-head review. Obtain a fresh exact-head approval.
+  Alternatively, a T3 owner approval can carry under its own per-PR owner rules. Or opt in to
+  `publisher-approval: diff-carry` (added above). Diff-carry covers only the latest eligible
+  publisher or lens approval, given on a verified ancestor. It requires a byte-identical PR diff
+  and a continuous push history. When carry cannot be verified, a fresh exact-head approval is
+  still needed.
 - (shipped in 3.3.5) A review submitted in the same recorded second its reported commit first
   appeared on the head ref counts on no commit, even without a base update.
 - (shipped in 3.3.5) Once a review has been submitted, the gate requires the head ref's push
@@ -64,7 +75,8 @@ the Adoption steps in the 3.3.5 section below give the remedies.
 - The constitution guidance explains how to require independent review for every substantive
   change while keeping medium findings advisory. (#275)
 - Doctor shows merged change records held open only by an outcome checkpoint in a separate
-  informational row that never fails `--strict` (#268).
+  informational row that never fails `--strict` (#268). `doctor.sh --json` adds an optional
+  `information` array when such records exist; exit status is unchanged.
 
 ## [3.3.5] — 2026-12-03 — path-conditional review checks and hardened review inputs
 
