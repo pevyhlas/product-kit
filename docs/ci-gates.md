@@ -253,7 +253,8 @@ With `--json`, version 2 adds `path_checks`: each row lists `name`, `app` (numer
 preview reports mapped checks as `not checked`.
 
 A version 2 map needs Python 3.11+ (standard library only); a legacy evidence map does not.
-Before enabling version 2, upgrade the kit on the trusted policy branch. If you use the trusted
+Where Python 3.11+ is available, the gate validates any trusted map and refuses a malformed one;
+without it, the gate reads no evidence map, as before version 2. Before enabling version 2, upgrade the kit on the trusted policy branch. If you use the trusted
 all-PR launcher, upgrade its registered copy too, and give its read-scoped token access to checks
 (`checks: read` for a GitHub Actions token).
 

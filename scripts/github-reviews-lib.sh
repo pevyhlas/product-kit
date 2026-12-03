@@ -393,7 +393,8 @@ github_review_owner_evidence() { # root head carried-owner JSON
 }
 
 # True when the map cannot be version 2: a single object whose top-level values are all arrays,
-# with no nested object. That is the original evidence map, which only the facts pack reads.
+# with no nested object. The evaluator reads any such map as the original evidence map, which sets
+# no gate obligation. This only routes; it does not validate. Validation is the evaluator's job.
 github_review_legacy_map() { # file
     LC_ALL=C awk '
         { text = text $0 "\n" }
@@ -436,12 +437,16 @@ github_review_path_checks() { # root trusted-policy merge-base head private-work
     esac
     oid="${entry%%$'\t'*}"; oid="${oid##* }"
     git -C "$root" cat-file blob "$oid" > "$work/path-check-config" 2>/dev/null || return 1
-    if github_review_legacy_map "$work/path-check-config"; then path_checks=""; return 0; fi
 
     [ "$6" = true ] || start=""
     [ "$7" != host ] || repo="$review_repo"
     RC_ERROR="Cannot evaluate trusted $config: requires the installed review_checks.py and Python 3.11 or newer"
-    [ -f "$SCRIPT_DIR/review_checks.py" ] && command -v python3 >/dev/null || return 1
+    if ! { [ -f "$SCRIPT_DIR/review_checks.py" ] && command -v python3 >/dev/null &&
+        python3 -I -B -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; }; then
+        # Without the evaluator the gate reads no evidence map, as before version 2 existed.
+        github_review_legacy_map "$work/path-check-config" || return 1
+        path_checks=""; return 0
+    fi
     if ! python3 -I -B -X utf8 "$SCRIPT_DIR/review_checks.py" "$root" "$start" "$head" "$repo" "$work" \
         2> "$work/path-checks-error"; then
         detail="$(cat "$work/path-checks-error")"

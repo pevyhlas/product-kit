@@ -1113,10 +1113,30 @@ for version in absent legacy legacy-without-python; do
         assert_eq "$requests_before" "$(cat "$GH_STUB_DIR/requests")"
     fi
 done
-git update-ref refs/remotes/origin/main "$path_policy"
-PATH="$no_python" online
-assert_eq 1 "$STATUS" 'a version 2 map without Python fails closed'
-assert_contains "$OUTPUT" 'requires the installed review_checks.py and Python 3.11 or newer'
+# A python3 older than 3.11 counts as no evaluator.
+old_python="$(mktemp -d)"; track_tmp "$old_python"
+cp -P "$no_python"/* "$old_python"/
+printf '#!/bin/sh\nexit 1\n' > "$old_python/python3"; chmod +x "$old_python/python3"
+for runtime in "$no_python" "$old_python"; do
+    git update-ref refs/remotes/origin/main "$path_policy"
+    PATH="$runtime" online
+    assert_eq 1 "$STATUS" 'a version 2 map without Python 3.11 fails closed'
+    assert_contains "$OUTPUT" 'requires the installed review_checks.py and Python 3.11 or newer'
+done
+
+it 'the evaluator refuses a malformed map of arrays; without it the gate reads none, as before'
+for invalid in '{"src/**":["One"] "docs/**":["One"]}' '{"src/**":[]}' '{"src/**":["One","One"]}'; do
+    git update-ref refs/remotes/origin/main "$path_base"
+    printf '%s\n' "$invalid" | trusted_edit refs/remotes/origin/main "$map"
+    : > "$GH_STUB_DIR/requests"
+    online
+    assert_eq 1 "$STATUS" "$invalid"
+    assert_contains "$OUTPUT" 'review-checks.json'
+    assert_not_contains "$(cat "$GH_STUB_DIR/requests")" PrdkitPathCheck
+    PATH="$no_python" online
+    assert_eq 0 "$STATUS" "without Python: $invalid"
+    assert_not_contains "$OUTPUT" '"path_checks"'
+done
 
 it 'only a map the evaluator reads as legacy skips evaluation'
 # The Python parser is the oracle: the shape check may send a legacy map on to it, never the reverse.
