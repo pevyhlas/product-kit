@@ -261,6 +261,23 @@ Before enabling version 2, upgrade the kit on the trusted policy branch. If you 
 all-PR launcher, upgrade its registered copy too, and give its read-scoped token access to checks
 (`checks: read` for a GitHub Actions token).
 
+#### Generated input sets
+
+The gate never runs repository code: it reads the committed map and evaluates it with the
+kit's own code. A generator script would run on files the PR author controls, and build
+tooling it calls can execute code from those files. If a check's inputs come from a generator
+(a dependency graph, a build manifest), use one of these patterns instead:
+
+- **Commit the generated map.** Run the generator on the trusted policy branch and commit its
+  output as `review-checks.json`. A PR cannot change the map the gate reads, so regenerate it on
+  that branch whenever the inputs change.
+- **Let CI decide.** Run a job on every PR that works out whether the check applies and always
+  publishes a check run with a fixed name, succeeding when nothing applies. Make that run a
+  required check, or bind its name in the map to the paths that can change the generator's
+  answer. The gate then only verifies the run. A PR can edit that workflow and generator like
+  any other CI code, so protect them as you protect required checks, for example with code-owner
+  review or a ruleset.
+
 ### Per-PR owner approval
 
 Any new commit, including the closing commit, voids an exact-head owner approval or an
