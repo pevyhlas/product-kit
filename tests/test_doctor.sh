@@ -37,15 +37,21 @@ assert_not_contains "$OUTPUT" 'harness-fixture-name'
 
 it "template residue skips a symlink leaf without scanning the target"
 mkdir -p specs/observed residue-fixture
-# A broken link in the target shows whether any doctor pass read through the symlink.
-printf '# Changed state\n\n[gone](link-through-target.md)\n' > residue-fixture/note.md
+# A broken link, a machine path and an over-budget length in the target show whether any doctor
+# pass (links, local paths, reading budget) read through the symlink.
+{ printf '# Changed state\n\n[gone](link-through-target.md)\n/home/someone/target-path\n'
+  for i in $(seq 160); do printf 'line %s\n' "$i"; done; } > residue-fixture/note.md
 ln -s ../../residue-fixture/note.md specs/observed/leaf.md || exit 1
+git add specs/observed/leaf.md || exit 1
 run bash "$DOCTOR" --json
 assert_eq 0 "$STATUS"
 assert_eq 1 "$(jq -r '.trace["template-residue-skipped"]' <<< "$OUTPUT")"
 assert_contains "$OUTPUT" 'specs/observed/leaf.md (symlink or unsafe path)'
 assert_not_contains "$OUTPUT" 'link-through-target.md' "no doctor pass reads the symlink target"
+assert_not_contains "$OUTPUT" 'leaf.md:4' "the local path scan does not read the symlink target"
+assert_not_contains "$OUTPUT" 'Budget: specs/observed/leaf.md' "the reading budget does not read the symlink target"
 assert_not_contains "$OUTPUT" 'leaf.md is not linked' "the skipped note is not checked for reachability"
+git rm -q --cached specs/observed/leaf.md || exit 1
 rm -f specs/observed/leaf.md
 rmdir specs/observed || exit 1
 
@@ -55,6 +61,7 @@ run bash "$DOCTOR" --json
 assert_eq 1 "$(jq -r '.trace["template-residue-skipped"]' <<< "$OUTPUT")"
 assert_contains "$OUTPUT" 'specs/observed (symlink or unsafe path)'
 assert_not_contains "$OUTPUT" 'link-through-target.md' "no doctor pass reads through a symlinked parent"
+assert_not_contains "$OUTPUT" 'Budget: specs/observed/note.md' "the reading budget does not list a symlinked parent"
 rm -f specs/observed residue-fixture/note.md
 rmdir residue-fixture
 
