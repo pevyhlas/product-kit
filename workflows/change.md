@@ -16,9 +16,10 @@ Otherwise, open the change with a fresh number and update the marker. The worktr
 uncommitted `specs/` paths left behind (`UNCARRIED_SPECS`); record the owner direction and spec
 context the change needs in the worktree. Use `--no-branch` for project-authorized
 existing-branch delivery: it creates only the numbered record in the current checkout. Pass the
-change ID explicitly to later helpers when it differs from the branch. Add `--programme` only
-when opening a programme parent or continuing follow-up queue; it includes the commented outcome
-checkpoint scaffold even if a customized change template omits it.
+change ID explicitly to later helpers when it differs from the branch. If the PR only updates
+an existing record, the all-PR review launcher selects it only on a branch named exactly the
+change ID. Add `--programme` only when opening a programme parent or continuing follow-up queue;
+it includes the commented outcome checkpoint scaffold even if a customized change template omits it.
 
 Numbering requires the current history layout in the current checkout, the base of any new
 worktree, and the integration tips it reads. An unrelated checkout with the old layout is a
@@ -107,6 +108,8 @@ The spec-only PR lands the authorized delta with the record, its tasks and its `
 still open: no close commit or log entry. Review the delta at the level it edits; review proof of
 delivery in the implementing PRs.
 
+When a PR updates an existing record without introducing one, the all-PR review launcher
+requires a branch named exactly the change ID. Open implementing PRs one at a time on that branch.
 Each implementing PR uses the same record and deletes only the task lines it delivers (or
 records an authorized drop as above). Keep Step `specified` while delivery remains. The last PR
 removes the remaining tasks, reconciles the markers and [closes the change](review.md#closing).

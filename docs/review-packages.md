@@ -259,6 +259,12 @@ commit a version 2 map to the trusted policy branch:
 In version 2, bind every name in `paths` to the numeric GitHub App ID in `checks` (the App ID,
 not the installation ID or bot account ID). Check names are exact, nonempty strings; duplicate
 keys, case variants of the same bound name, unknown version 2 fields and unbound names are invalid.
+For GitHub Actions, the App ID filters out other Apps and commit statuses; it does not identify
+the workflow. Any workflow, including one the PR adds or edits, can publish the bound name.
+Same-named jobs across workflows collide: the matching run with the highest check-run ID
+(`databaseId`) wins. Use job names unique across workflows and protect workflow files with
+code owners or a ruleset.
+
 Both formats use case-sensitive, repository-relative globs that match the entire path. `*`, `?`
 and `[abc]` match within one component; a whole `**` component matches zero or more components.
 Matching rules are combined with duplicates removed. The net diff includes deletions and both
