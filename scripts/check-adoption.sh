@@ -176,13 +176,14 @@ else
 fi
 if ! layout_problem="$(spec_require_layout "$root" 2>&1)"; then fail "$layout_problem"; fi
 mode="$(install_manifest_value "$MANIFEST" mode 2>/dev/null || true)"
-harnesses="$(install_manifest_value "$MANIFEST" harnesses 2>/dev/null || true)"
+harnesses="$(install_manifest_harnesses "$MANIFEST" 2>/dev/null || true)"
+IFS=' ' read -r -a manifest_harnesses <<< "$harnesses"
 manifest_commands() { # harness -> expected basenames recorded in the manifest
     awk -v prefix=".$1/commands/" '
         length($1) == 64 && $1 ~ /^[0-9a-f]+$/ && index($2, prefix) == 1 { print substr($2, length(prefix) + 1) }
     ' "$MANIFEST" 2>/dev/null
 }
-for harness in $(printf '%s' "$harnesses" | tr ',' ' '); do
+for harness in ${manifest_harnesses[@]+"${manifest_harnesses[@]}"}; do
     case "$harness" in
         claude) dir="$root/.claude/commands" ;;
         opencode) dir="$root/.opencode/commands" ;;

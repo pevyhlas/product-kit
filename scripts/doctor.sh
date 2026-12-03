@@ -65,6 +65,29 @@ fi
 today="$(spec_today)"; SEP="$SPEC_SEP"
 in_git=false
 git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1 && in_git=true
+
+# Like the residue scan (template-residue-lib.sh), no doctor pass lists or reads an observed
+# note through a symlinked component.
+residue_glob() { # path: the path itself, or a folder's *.md files, read only without a symlink
+    local file
+    (CDPATH='' cd -P "$root" && template_residue_safe_path "$1") || return 0
+    if [ -d "$root/$1" ]; then
+        for file in "$root/$1"/*.md; do
+            file="${file#"$root"/}"
+            (CDPATH='' cd -P "$root" && template_residue_safe_path "$file") || continue
+            [ ! -f "$root/$file" ] || printf '%s\n' "$file"
+        done
+    elif [[ "$1" = *.md ]] && [ -f "$root/$1" ]; then printf '%s\n' "$1"; fi
+}
+residue_read() { # repo-relative path: false for an observed note the residue scan would skip
+    case "$1" in
+        specs/observed.md|specs/observed/*)
+            (CDPATH='' cd -P "$root" && template_residue_safe_path "$1") ;;
+    esac
+}
+observed=(); observed_paths=()
+while IFS= read -r file; do [ -z "$file" ] || { observed+=("$file"); observed_paths+=("$root/$file"); }; done \
+    < <(residue_glob specs/observed.md; residue_glob specs/observed)
 has_head=false
 if $in_git; then
     if head_ref="$(git -C "$root" symbolic-ref --quiet HEAD)"; then
@@ -171,7 +194,7 @@ fi
 budget 150 "$root"/specs/product/users.md "$root"/specs/product/users/*.md \
     "$root"/specs/product/non-goals.md "$root"/specs/product/non-goals/*.md \
     "$root"/specs/product/lifecycle.md "$root"/specs/product/lifecycle/*.md "$root"/specs/product/journeys/*.md \
-    "$root"/specs/observed.md "$root"/specs/observed/*.md "$root"/specs/changes/*.md "$root"/.prdkit/history/archive.md
+    ${observed_paths[@]+"${observed_paths[@]}"} "$root"/specs/changes/*.md "$root"/.prdkit/history/archive.md
 budget 300 "$root"/specs/product/requirements.md "$root"/specs/product/qualities.md "$root"/specs/product/constraints.md \
     "$root"/specs/product/requirements/*.md "$root"/specs/product/qualities/*.md "$root"/specs/product/constraints/*.md \
     "$root"/specs/architecture/*.md "$root"/specs/architecture/*/*.md "$root"/specs/decisions/*.md \
@@ -329,7 +352,6 @@ if [ -f "$root/$design" ]; then
     summaries="$summaries, design.md"
 fi
 links=""; [ "${#spec_list[@]}" -eq 0 ] || links="$(spec_links "$root" "${spec_list[@]}")"
-observed=(); for file in "$root"/specs/observed.md "$root"/specs/observed/*.md; do [ -f "$file" ] && observed+=("${file#"$root"/}"); done
 observed_links=""; [ "${#observed[@]}" -eq 0 ] || observed_links="$(spec_links "$root" "${observed[@]}")"
 archive_links=""; [ ! -f "$root/.prdkit/history/archive.md" ] || archive_links="$(spec_links "$root" .prdkit/history/archive.md)"
 while IFS="$SEP" read -r file line target; do
@@ -731,6 +753,7 @@ if ! rows="$(verify_lines template_residue_rows "$root" ${spec_list[@]+"${spec_l
 fi
 trace template-placeholder "Unfilled template placeholder" "replace the scaffold text with project details or remove unused slots" "$(pick "$rows" P)"
 trace unconfirmed-default "Unconfirmed init default" "have the owner choose the value, then remove $PRDKIT_UNCONFIRMED_DEFAULT" "$(pick "$rows" D)"
+trace template-residue-skipped "Template residue scan skipped input" "use regular in-repository files within the scan's byte limits" "$(pick "$rows" S)"
 
 # --- Records and inbox -----------------------------------------------------------------------
 rows="$(verify_lines spec_records "$root")"
@@ -803,7 +826,7 @@ if [ "${#path_files[@]}" -gt 0 ]; then
     for file in "${path_files[@]}"; do
         # Report the compaction finding even when the unreadable folded log is tracked.
         if [ "$file" = .prdkit/history/log.md ] && ! $compaction_verified; then continue; fi
-        [ -f "$root/$file" ] && present+=("$file")
+        [ -f "$root/$file" ] && residue_read "$file" && present+=("$file")
     done
     [ "${#present[@]}" -gt 0 ] || present=(/dev/null)
     local_paths="$(cd "$root" && awk '

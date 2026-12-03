@@ -49,7 +49,7 @@ diagnostic_configuration() ( # root -> JSON; environment changes stay in the sub
     if [ -f "$manifest" ]; then
         version="$(install_manifest_value "$manifest" version || true)"
         mode="$(install_manifest_value "$manifest" mode || true)"
-        harnesses="$(install_manifest_value "$manifest" harnesses || true)"
+        harnesses="$(install_manifest_harnesses "$manifest" || true)"
         manifest_hash="$(diagnostic_file_hash "$root" .prdkit/.manifest)"
     fi
     source_path="$(diagnostic_config_value "$root" adoption-source)"

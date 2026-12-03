@@ -134,7 +134,7 @@ install_resolve_path() { # root revision-or-empty path scratch
 
 install_source_verify() { # consumer-root consumer-revision-or-empty scratch
     local root="$1" head="$2" work="$3" source pin restriction manifest_hash repo entry
-    local version manifest_version harnesses selection options mode src dest oid smode expected actual line hash path n parent count checked
+    local version manifest_version harnesses options mode src dest oid smode expected actual line hash path n parent count checked
     # Public result fields are consumed by check-adoption.sh, not this library.
     # shellcheck disable=SC2034
     INSTALL_SOURCE_REVISION=''
@@ -205,15 +205,8 @@ install_source_verify() { # consumer-root consumer-revision-or-empty scratch
         { echo 'Manifest must record exactly one readable version'; return; }
     [ -n "$version" ] && [ "$manifest_version" = "$version" ] ||
         echo "Manifest version does not match pinned source $version"
-    harnesses="$(install_manifest_value "$work/manifest" harnesses)" ||
-        { echo 'Manifest must record exactly one harness selection'; return; }
-    selection=''
-    for path in $harnesses; do
-        case "$path" in claude|opencode|codex|agents) ;; *) echo "Unknown manifest harness: $path"; return ;; esac
-        selection="${selection:+$selection }$path"
-    done
-    [ -n "$selection" ] || { echo 'Manifest must select a harness'; return; }
-    harnesses="$selection"
+    harnesses="$(install_manifest_harnesses "$work/manifest")" ||
+        { echo 'Manifest harnesses value is not a list of supported harness names'; return; }
     case " $harnesses " in *' codex '*) case " $harnesses " in *' agents '*) ;; *)
         echo 'Codex selection must include agents'; return ;; esac ;; esac
     options="$(install_manifest_value "$work/manifest" options)" ||

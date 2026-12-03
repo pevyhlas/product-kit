@@ -18,6 +18,7 @@
 # creation and record creation are not transactional: interruption can leave partial
 # state. A hostile writer modifying the checkout or Git directory is out of scope.
 set -e
+export LC_ALL=C
 
 # shellcheck source=/dev/null
 source "$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/common.sh"
@@ -26,12 +27,17 @@ source "$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/spec-lib.sh"
 
 usage() { echo "Usage: $0 [--json] [--short-name <name>] [--number N] [--programme] [--no-worktree|--no-branch] <intent>"; }
 
+decimal_number() {
+    [[ "$1" =~ ^[0-9]{1,9}$ ]] || return 1
+    printf '%d\n' "$((10#$1))"
+}
+
 JSON_MODE=false
 NO_WORKTREE=false
 NO_BRANCH=false
 PROGRAMME=false
 SHORT_NAME=""
-CHANGE_NUMBER=""
+CHANGE_NUMBER=
 ARGS=()
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -42,13 +48,16 @@ while [ "$#" -gt 0 ]; do
         --) shift; ARGS+=("$@"); break ;;
         --short-name|--number)
             if [ "$#" -lt 2 ] || [[ "$2" == --* ]]; then echo "Error: $1 requires a value" >&2; exit 1; fi
-            if [ "$1" = --short-name ]; then SHORT_NAME="$2"; else CHANGE_NUMBER="$2"; fi
+            if [ "$1" = --short-name ]; then SHORT_NAME="$2"; else
+                CHANGE_NUMBER="$(decimal_number "$2")" ||
+                    { echo '[prdkit] Error: --number expects one to nine ASCII decimal digits' >&2; exit 1; }
+            fi
             shift ;;
         --help|-h)
             usage
             echo "  --json              Output in JSON format"
             echo "  --short-name <name> Short name (2-4 words) for the change id and branch"
-            echo "  --number N          Change number (must exceed the allocated high-water mark)"
+            echo "  --number N          One to nine decimal digits (must exceed the allocated high-water mark)"
             echo "  --programme         Include the outcome checkpoint scaffold for a programme or continuing queue"
             echo "  --no-worktree       Create and switch to the branch in the current checkout"
             echo "                      instead of an isolated worktree; existing edits carry over"
@@ -66,10 +75,6 @@ fi
 
 INTENT="${ARGS[*]-}"
 if [ -z "$INTENT" ]; then usage >&2; exit 1; fi
-if [ -n "$CHANGE_NUMBER" ] && ! [[ "$CHANGE_NUMBER" =~ ^[0-9]{1,6}$ ]]; then
-    echo "Error: --number expects a positive integer" >&2; exit 1
-fi
-
 if git rev-parse --show-toplevel >/dev/null 2>&1; then
     REPO_ROOT="$(git rev-parse --show-toplevel)"
     HAS_GIT=true
@@ -193,10 +198,24 @@ list_committed_claims() {
     done <<< "$INTEGRATION_TIPS"
 }
 
-claimed_numbers() {
+claimed_numbers() { # raw claim rows -> decimal number and source, separated by a tab
+    local line name number
     while IFS= read -r line; do
-        case "${line##* }" in [0-9][0-9][0-9]*-*) echo "$line" ;; esac
-    done <<< "$CLAIMS"
+        case "$line" in
+            'committed '*) name="${line#committed }"; name="${name#* }" ;;
+            'planned in the spec '*) name="${line#planned in the spec }" ;;
+            'old-layout plan '*) name="${line#old-layout plan }" ;;
+            'change record '*|'closed change '*|'local branch '*|'remote branch '*)
+                name="${line#* * }" ;;
+            *) continue ;;
+        esac
+        case "$name" in [0-9][0-9][0-9]*-*) ;; *) continue ;; esac
+        number="$(decimal_number "${name%%-*}")" || {
+            printf '[prdkit] Error: invalid change number in %s (expected three to nine ASCII decimal digits before the hyphen)\n' "$line" >&2
+            return 1
+        }
+        printf '%s\t%s\n' "$number" "$line" || return 1
+    done <<< "$1"
 }
 
 allocated_high_water() {
@@ -206,32 +225,35 @@ allocated_high_water() {
         [ "$number" -gt "$highest" ] && highest="$number"
         if [ -n "$floor" ] && [ "$floor" != - ] && [ "$floor" -gt "$highest" ]; then highest="$floor"; fi
     done <<< "$ARCHIVE_DETAILS"
-    while IFS= read -r line; do
+    while IFS=$'\t' read -r number line; do
         case "$line" in
             "change record "*|"closed change "*|"committed "*) ;;
             *) continue ;;
         esac
-        name="${line##* }"; number=$((10#${name%%-*}))
         [ "$number" -gt "$highest" ] && highest=$number
     done <<< "$CLAIMS"
     echo "$highest"
 }
 
 next_number() {
-    local highest="$HIGH_WATER" line name number
-    while IFS= read -r line; do
-        [ -n "$line" ] || continue
-        name="${line##* }"; number=$((10#${name%%-*}))
+    local highest="$HIGH_WATER" number
+    while IFS=$'\t' read -r number _; do
+        [ -n "$number" ] || continue
         [ "$number" -gt "$highest" ] && highest=$number
     done <<< "$CLAIMS"
-    echo $((highest + 1))
+    number_after "$highest"
 }
 
-number_owner() { # zero-padded number; prints the claiming source
-    local line
-    while IFS= read -r line; do
-        case "${line##* }" in "$1"-*) echo "$line"; return 0 ;; esac
-    done < <(claimed_numbers)
+number_after() {
+    [ "$1" -lt 999999999 ] || { echo '[prdkit] Error: no automatic change number remains (maximum 999999999)' >&2; return 1; }
+    printf '%d\n' "$(($1 + 1))"
+}
+
+number_owner() { # decimal number; prints the claiming source
+    local number line
+    while IFS=$'\t' read -r number line; do
+        if [ "$number" = "$1" ]; then printf '%s\n' "$line"; return 0; fi
+    done <<< "$CLAIMS"
     return 1
 }
 
@@ -268,7 +290,9 @@ number_lock_stale() { # lock file -> 0 when its holder is gone
     [ "${owner#* }" = "$HOST_NAME" ] && ! ps -p "$pid" >/dev/null 2>&1
 }
 acquire_number_lock() {
-    local base lock waited=0 limit="${PRDKIT_NUMBER_LOCK_WAIT:-120}"
+    local base lock waited=0 limit
+    limit="$(decimal_number "${PRDKIT_NUMBER_LOCK_WAIT-120}")" ||
+        { echo '[prdkit] Error: PRDKIT_NUMBER_LOCK_WAIT expects one to nine ASCII decimal digits' >&2; return 1; }
     if [ "$HAS_GIT" = true ]; then
         base="$(CDPATH="" cd "$(git rev-parse --git-common-dir)" && pwd -P)"
     elif [ -d "$REPO_ROOT/.prdkit" ]; then
@@ -367,18 +391,20 @@ while IFS= read -r checkout; do
 done <<< "$CHECKOUTS"
 ARCHIVE_DETAILS="$(list_archive_details)"
 COMMITTED_CLAIMS="$(list_committed_claims)"
-CLAIMS="$(list_claimed)" || exit 1
-CLAIMS="$(claimed_numbers)${COMMITTED_CLAIMS:+$'\n'$COMMITTED_CLAIMS}"
+RAW_CLAIMS="$(list_claimed)" || exit 1
+CLAIMS="$(claimed_numbers "$RAW_CLAIMS${COMMITTED_CLAIMS:+$'\n'$COMMITTED_CLAIMS}")"
 HIGH_WATER="$(allocated_high_water)"
 if [ -z "$CHANGE_NUMBER" ]; then
     CHANGE_NUMBER="$(next_number)"; AUTO_NUMBER=true
 fi
-NUM="$(printf '%03d' "$((10#$CHANGE_NUMBER))")"
+NUM="$(printf '%03d' "$CHANGE_NUMBER")"
 if [ "$AUTO_NUMBER" = true ]; then
     # Refresh branch claims in case a branch was created outside the numbering lock.
-    CLAIMS="$(list_claimed)" || exit 1
-    while OWNER="$(number_owner "$NUM")"; do
-        NEXT="$(printf '%03d' "$((10#$NUM + 1))")"
+    RAW_CLAIMS="$(list_claimed)" || exit 1
+    CLAIMS="$(claimed_numbers "$RAW_CLAIMS")"
+    while OWNER="$(number_owner "$CHANGE_NUMBER")"; do
+        CHANGE_NUMBER="$(number_after "$CHANGE_NUMBER")"
+        NEXT="$(printf '%03d' "$CHANGE_NUMBER")"
         echo "[prdkit] Notice: change number $NUM taken by $OWNER, using $NEXT" >&2
         NUM="$NEXT"
     done
@@ -399,26 +425,26 @@ if [ "$AUTO_NUMBER" = false ]; then
         spec_archive_log_covers "$index" "$NUM" || continue
         cutoff="${index%% *}"
         source="${source:-.prdkit/history/archive.md}"
-        if [ "$((10#$NUM))" -le "$cutoff" ]; then
+        if [ "$CHANGE_NUMBER" -le "$cutoff" ]; then
             printf '[prdkit] Error: change number %s is reserved: %s condenses the log through %03d; omit --number or use a number above %03d.\n' "$NUM" "$source" "$cutoff" "$HIGH_WATER" >&2
         else
             printf '[prdkit] Error: change number %s is reserved by the condensed log index in %s; omit --number or use a number above %03d.\n' "$NUM" "$source" "$HIGH_WATER" >&2
         fi
         exit 1
     done <<< "$ARCHIVE_DETAILS"
-    if [ "$((10#$NUM))" -le "$HIGH_WATER" ]; then
+    if [ "$CHANGE_NUMBER" -le "$HIGH_WATER" ]; then
         printf '[prdkit] Error: change number %s is at or below the allocated high-water mark %03d; omit --number or use a number above %03d.\n' "$NUM" "$HIGH_WATER" "$HIGH_WATER" >&2
         exit 1
     fi
     # Branch and current-layout planned reservations can still be overridden.
     # An old-layout plan cannot be reassigned to a different change.
     HOLDERS=""
-    while IFS= read -r held_line; do
-        [ -n "$held_line" ] || continue
+    while IFS=$'\t' read -r held_number held_line; do
+        [ "$held_number" = "$CHANGE_NUMBER" ] || continue
         held="${held_line##* }"
         case "$held_line" in
-            "planned in the spec $NUM-$SLUG"|"planned in the spec $NUM-") continue ;;
-            *) [ "$((10#${held%%-*}))" -eq "$((10#$NUM))" ] || continue ;;
+            "planned in the spec "*)
+                case "${held#*-}" in "$SLUG"|'') continue ;; esac ;;
         esac
         case "$held_line" in
             'old-layout plan '*)
@@ -536,7 +562,10 @@ render_record() {
                     if (i > NR) break
                     text = lines[i]
                     if (i == 1 && text ~ /^# Change:/) text = "# Change: " ENVIRON["PK_INTENT"]
-                    if (text ~ /^\*\*Opened\*\*: <date>/) sub(/<date>/, ENVIRON["PK_TODAY"], text)
+                    if (text ~ /^\*\*Opened\*\*: <date>/) {
+                        date_at = index(text, "<date>")
+                        text = substr(text, 1, date_at - 1) ENVIRON["PK_TODAY"] substr(text, date_at + length("<date>"))
+                    }
                     print text
                 }
             }

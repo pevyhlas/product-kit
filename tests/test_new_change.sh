@@ -10,6 +10,83 @@ SCRIPT="$PROJ/.prdkit/scripts/bash/new-change.sh"
 MAIN_BRANCH="$(git -C "$PROJ" branch --show-current)"
 cd "$PROJ" || exit 1
 
+it "numbering rejects malformed or overlong claims and never exceeds nine digits"
+mkdir -p specs/changes
+touch specs/changes/123abc-note.md
+run bash "$SCRIPT" --no-branch --short-name number-probe desc
+assert_eq 1 "$STATUS"
+assert_contains "$OUTPUT" 'invalid change number in change record 123abc-note'
+rm specs/changes/123abc-note.md
+git branch 100x-note || exit 1
+run bash "$SCRIPT" --no-branch --short-name number-probe desc
+assert_eq 1 "$STATUS"
+assert_contains "$OUTPUT" 'invalid change number in local branch 100x-note'
+git branch -q -D 100x-note || exit 1
+git branch 0099999999999999999999-note || exit 1
+run bash "$SCRIPT" --no-branch --short-name number-probe desc
+assert_eq 1 "$STATUS"
+assert_contains "$OUTPUT" 'invalid change number in local branch 0099999999999999999999-note'
+git branch -q -D 0099999999999999999999-note || exit 1
+git branch 999999999-limit || exit 1
+run bash "$SCRIPT" --no-branch --short-name number-probe desc
+assert_eq 1 "$STATUS"
+assert_contains "$OUTPUT" 'no automatic change number remains'
+git branch -q -D 999999999-limit || exit 1
+rm -f specs/changes/*-number-probe.md
+
+it "invalid lock wait is rejected before acquiring a lock"
+run env PRDKIT_NUMBER_LOCK_WAIT=abc bash "$SCRIPT" --no-branch --short-name number-probe desc
+assert_eq 1 "$STATUS"
+assert_contains "$OUTPUT" 'PRDKIT_NUMBER_LOCK_WAIT expects one to nine ASCII decimal digits'
+rm -f specs/changes/*-number-probe.md
+
+it "opened dates are inserted literally"
+run env PRDKIT_NUMBER_LOCK_WAIT=000 PRDKIT_TODAY='2026-10-17 & note' \
+    bash "$SCRIPT" --no-branch --number 8 --short-name date-probe desc
+assert_eq 0 "$STATUS"
+assert_contains "$(cat specs/changes/008-date-probe.md 2>/dev/null)" '**Opened**: 2026-10-17 & note'
+rm -f specs/changes/008-date-probe.md
+
+it "nine-digit decimal input is accepted even with leading zeroes"
+run bash "$SCRIPT" --no-branch --json --number 000000008 --short-name number-probe desc
+assert_eq 0 "$STATUS"
+assert_contains "$OUTPUT" '"CHANGE_ID":"008-number-probe"'
+rm -f specs/changes/008-number-probe.md
+
+it "automatic and explicit slugs use identical ASCII across locales"
+utf8="$(locale -a | awk '
+    tolower($0) ~ /utf-?8/ { if (!fallback) fallback = $0; if ($0 ~ /^en_US[.]/) { fallback = $0; exit } }
+    END { if (fallback) print fallback }')"
+if [ -n "$utf8" ]; then
+    for locale_name in C "$utf8"; do
+        run env LC_ALL="$locale_name" bash "$SCRIPT" --no-branch --json 'Café au lait'
+        assert_eq 0 "$STATUS"
+        assert_contains "$OUTPUT" '"CHANGE_ID":"001-caf-lait"'
+        rm -f specs/changes/001-*.md
+        run env LC_ALL="$locale_name" bash "$SCRIPT" --no-branch --json --short-name 'Café au lait' desc
+        assert_eq 0 "$STATUS"
+        assert_contains "$OUTPUT" '"CHANGE_ID":"001-caf-au-lait"'
+        rm -f specs/changes/001-*.md
+    done
+fi
+
+it "planned-claim notices have the same order across locales"
+if [ -n "$utf8" ]; then
+    mkdir -p specs/product
+    cat > specs/product/requirements.md <<'MD'
+- **R-01 Example** (validated, planned: 009-a-z): the first claim.
+- **R-02 Example** (validated, planned: 009-ab): the second claim.
+MD
+    for locale_name in C "$utf8"; do
+        run env LC_ALL="$locale_name" bash "$SCRIPT" --no-branch --number 9 --short-name notice-probe desc
+        assert_eq 0 "$STATUS"
+        assert_contains "$OUTPUT" 'planned in the spec 009-a-z; planned in the spec 009-ab; --number overrides it'
+        rm -f specs/changes/009-notice-probe.md
+    done
+    rm specs/product/requirements.md
+    rmdir specs/product || exit 1
+fi
+
 it "explicit numbering in an empty project emits no error diagnostic"
 run bash -c 'exec bash "$1" --json --no-branch --number 7 --short-name fresh-number desc 2>.git/fresh-number.err' _ "$SCRIPT"
 assert_eq 0 "$STATUS"

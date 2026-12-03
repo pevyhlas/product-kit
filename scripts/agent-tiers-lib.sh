@@ -1007,9 +1007,9 @@ at_targets() { # root def
     local root="$1" def="$2" configured harness out=""
     at_def_harnesses "$def"
     [ -z "$AT_DH_ERR" ] || return 0
-    configured="$(install_manifest_value "$root/.prdkit/.manifest" harnesses 2>/dev/null || true)"
+    configured="$(install_manifest_harnesses "$root/.prdkit/.manifest" 2>/dev/null || true)"
     for harness in $AT_HARNESSES; do
-        case " $(printf '%s' "$configured" | tr ',' ' ') " in
+        case " $configured " in
             *" $harness "*) ;;
             *) [ -d "$root/.$harness/agents" ] || continue ;;
         esac

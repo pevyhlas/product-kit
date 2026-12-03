@@ -499,6 +499,9 @@ check by a stable code, so CI can ratchet a count down without failing on every 
 `trace["template-placeholder"]` counts literal fill-in slots left in the project files those
 templates seed, including constitution and agent policy, active configuration and spec files.
 It ignores installed templates, explanatory examples and owner quotes.
+`trace["template-residue-skipped"]` counts skipped symlinked or unsafe paths and inputs that
+would exceed the scanner's limits of 1 MiB per file or 8 MiB total. The scan only opens
+regular files under the physical checkout root.
 `trace["unconfirmed-default"]` counts seeded Rigor lines still marked `[prdkit:unconfirmed]`.
 A fresh install passes ordinary doctor but fails `--strict` until the project fills the
 seeded slots and the owner chooses `light` or `full` and removes the marker. Unmarked
