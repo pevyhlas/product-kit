@@ -249,18 +249,20 @@ Unreadable policy or diffs and incomplete or inconsistent host pages fail the ga
 
 For GitHub Actions, the App ID filters out other Apps and commit statuses; it does not identify
 the workflow. Any workflow, including one the PR adds or edits, can publish the bound name.
-Same-named jobs across workflows collide: the latest run wins. Use job names unique across
-workflows and protect workflow files with code owners or a ruleset.
+Same-named jobs across workflows collide: the matching run with the highest check-run ID
+(`databaseId`) wins. Use job names unique across workflows and protect workflow files with
+code owners or a ruleset.
 
 With `--json`, version 2 adds `path_checks`: each row lists `name`, `app` (numeric App ID),
 `state` and the `paths` that required the check. Failure states include `not started`,
 `not finished`, `wrong publisher` and `failed`; they also appear in `problems`. A local
 preview reports mapped checks as `not checked`.
 
-A version 2 map needs the installed `review_checks.py` evaluator and Python 3.11+ (standard
-library only); a legacy evidence map needs neither. When both are available, the gate validates
-any trusted map and refuses a malformed one. When either is missing, the gate refuses a version 2
-map and reads no legacy evidence map, as before version 2.
+Any trusted map must be a readable, regular Git blob. With the installed `review_checks.py`
+evaluator and Python 3.11+ (standard library only), the gate validates JSON and schema for
+both formats. If either is unavailable, the gate ignores maps it recognizes by shape as
+legacy evidence, without validating them. It refuses version 2 and any input the fallback
+cannot recognize as legacy.
 
 Before enabling version 2, upgrade the kit on the trusted policy branch. If you use the trusted
 all-PR launcher, upgrade its registered copy too, and give its read-scoped token access to checks

@@ -62,26 +62,51 @@ The following breaking changes and adoption notes were added after release.
 - After a base update leaves the PR diff unchanged, a review GitHub moved to the new head
   no longer counts as an exact-head review. The gate uses the commit the review was given on
   when it can determine it.
+- A review submitted in the same recorded second its reported commit first appeared on the
+  head ref has unknown provenance and counts on no commit, even without a base update.
 - Once a review has been submitted, the gate requires the head ref's push activity. It fails
   if it cannot read that activity, cannot establish when the head arrived, or the head
   repository has been deleted.
 - A `**Tier**:` reason that names any `T0`–`T3` is malformed, even if it repeats the leading
   tier. A reason after `·` is part of the field unless the `·` starts another field.
   Historical tier floors also read past a `·` in the reason and retain every tier named.
-- With the installed evaluator and Python 3.11+, the gate validates the trusted
-  `.prdkit/memory/review-checks.json`, including a legacy evidence map, and refuses a
-  malformed map.
+- The gate requires any trusted `.prdkit/memory/review-checks.json` to be a readable,
+  regular Git blob. With the installed evaluator and Python 3.11+, it validates JSON and
+  schema for both formats; otherwise it refuses input it cannot recognize as a legacy map.
+- `init.sh --upgrade` rejects an invalid recorded `harnesses:` list in `.prdkit/.manifest`
+  before writing, rather than ignoring unknown entries.
+- `new-change.sh` stops allocation on malformed or overlong numbering claims.
+- `new-change.sh` rejects an empty or otherwise invalid `PRDKIT_NUMBER_LOCK_WAIT`;
+  an empty value no longer selects the default.
+- Bounds staging refuses revisions with more than 16 MiB of expanded `specs/` blob data
+  counted per path. Bounds become unavailable and review-package context can be incomplete.
+- The template residue scan skips unsafe paths (including symlinks) and inputs that would
+  exceed 1 MiB per file or 8 MiB total. The resulting advisory fails `doctor.sh --strict`.
 
 ### Adoption
 
 - Obtain fresh exact-head approvals for moved reviews. An eligible T3 owner approval can
   still carry from its original commit under [per-PR owner approval](docs/ci-gates.md#per-pr-owner-approval).
-- Give the gate token read access to head repositories, including forks it needs to check.
+- Replace same-second approvals with fresh exact-head approvals submitted in a later
+  second than the head's recorded push time.
+- Verify that the gate runtime supports `gh api --paginate --slurp` and that its token
+  can read push activity in the head repositories, including forks.
 - Check existing `**Tier**:` lines on the trusted default branch for reasons that name a
   tier. Fix affected records there first: a PR touching one still fails while its trusted
   copy is malformed.
-- Validate any committed `review-checks.json` on the trusted policy branch against the
-  [path-to-check map format](docs/review-packages.md#path-to-check-map).
+- Commit any `review-checks.json` on the trusted policy branch as a regular file and
+  validate it against the [path-to-check map format](docs/review-packages.md#path-to-check-map).
+- Correct the manifest's `harnesses:` list to use only literal names (`claude`, `opencode`,
+  `codex`, `agents`), separated by commas or whitespace.
+- Check existing claims against the [numbering rules](docs/commands.md) and fix any
+  prefixes the allocator rejects.
+- Unset `PRDKIT_NUMBER_LOCK_WAIT` for the default (120 seconds), or set it to one to nine
+  ASCII decimal digits.
+- Use `git ls-tree -rl <rev> -- specs/` to total blob sizes per path for BASE, HEAD and
+  any historical scope revision. If a revision exceeds 16 MiB, trim or move excess content
+  out of `specs/` and regenerate evidence from revisions within the limit.
+- Check residue inputs with `doctor.sh --strict` in a trial upgrade; replace unsafe
+  paths with regular in-repository files and bring scanned inputs within the byte limits.
 - **Evidence only:** Commit `.prdkit/.manifest` with hashes matching the installed bounds tools
   and their dependencies. If the manifest is missing from the collected head or the hashes
   cannot be verified or do not match, facts marks bounds `unavailable`.
