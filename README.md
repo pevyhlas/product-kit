@@ -217,7 +217,9 @@ Trusted default-branch policy can also allow [approval carry](docs/ci-gates.md#p
 `exact-head-opt-in` lets an owner carry approval on one PR with an unedited `owner-approval: carry`
 conversation comment. Editing or deleting the comment removes that opt-in; a later change request
 or dismissed review by that owner also ends it.
-`per-pr` allows carry on every PR for pre-production stages. See [CI gates](docs/ci-gates.md).
+`per-pr` allows carry on every PR for pre-production stages. Separately, `publisher-approval: diff-carry`
+lets publisher and lens approvals carry when the gate verifies that the PR diff is unchanged.
+See [CI gates](docs/ci-gates.md).
 The tier governs the review work in addition to this host check:
 
 | Tier | When                                           | Independent reviewers        |
