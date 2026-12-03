@@ -120,7 +120,7 @@ closing commit the reviewer can inspect the closing delta and approve the new SH
 
 Apply the same tier minimums as 2.x to the current PR head. T0 needs no positive review;
 the live gate must still pass. At T1–T3 obtain an `APPROVED` review from at least one
-independent `review-publishers` account on the exact head. At T3 also obtain `APPROVED`
+independent `review-publishers` account on the exact head by default. At T3 also obtain `APPROVED`
 from a `review-owner` on the exact head by default (`owner-approval: exact-head`, also
 when unset).
 An account in both lists counts only as owner, and the PR author counts for neither role.
@@ -129,8 +129,8 @@ GitHub Apps when the trusted policy commit enables a version 2 `.prdkit/memory/r
 Inspect `path_checks` in the gate output for the run state and the paths requiring it.
 These are minimums; cover every applicable concern in the review. For exact-head approval,
 only the latest submitted review by that account on the current SHA counts. A review that GitHub
-moved to a new head after a base update counts on the commit it was given on (`reviews_repointed`),
-so ask for a fresh review at the current head. As in 2.x, a push does
+moved to a new head after a base update counts on the commit it was given on (`reviews_repointed`).
+Ask for a fresh review at the current head unless the live gate verifies carry. As in 2.x, a push does
 not clear objections: stop at every tier for an outstanding `CHANGES_REQUESTED` on any
 commit of this PR. Address the finding and ask the same reviewer for a later qualifying
 approval. A comment or someone else’s approval cannot clear it. If an owner/maintainer
@@ -156,9 +156,13 @@ entry stops carry. Obtain fresh exact-head owner approval if the merged result d
 from the base, even when the approved PR and base edited the same path and merged cleanly.
 When approval carries, the live gate names the approved commit and lists what followed it.
 For an opt-in, it also identifies the marker that enabled carry.
-Publisher, lens and agent reviews stay exact-head.
 Use `per-pr` only for pre-production stages; set it back to `exact-head` before production.
 Changing this setting is an owner-reviewed policy change read from the trusted default branch.
+
+Publisher and lens reviews stay exact-head unless the trusted default branch sets
+`publisher-approval: diff-carry`. In that mode, use `reviews_carried` in the live gate
+output to see which approvals count from an earlier commit with the same PR diff.
+Agent reviews stay exact-head.
 
 If trusted policy sets `review-lenses`, dispatch each applicable concern to an account
 mapped to its registered reviewer name. One account can cover several concerns with

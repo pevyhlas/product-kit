@@ -5,6 +5,7 @@
 # Use committed policy from the trusted default branch, even for other PR targets.
 # Exit 0 requires host authority; a would-pass offline preview exits 3.
 # Require the exact PR head, its effective tier's approvals and no eligible open objection.
+# Only trusted diff-carry policy lets independent publisher and lens approvals carry with an unchanged PR diff.
 # Only trusted policy (per-PR or that owner's opt-in) lets a T3 owner approval carry from an ancestor. Net
 # changes on the policy surface must match the head's single merge base with the trusted target.
 # With lenses, only a mapped independent publisher covers an area; T3 requires design.
@@ -73,6 +74,7 @@ problems=(); tier=""; record_at=""; record_only=false; start=""
 authority=none; pr_head=""; approvals='[]'; blocking='[]'; head_is_pr_head=false
 lenses=""; areas='[]'; reviews_fetched=false
 owner_approval=exact-head; owner_evidence=""; carried_owner=null; rejected_owner_commits='[]'; repointed='[]'
+publisher_approval=""; reviews_carried='[]'
 owner_policy_change=""; owner_policy_problem=""; owner_policy_base=""
 owner_opt_in='{}'; owner_opt_in_unavailable=false
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
@@ -95,8 +97,10 @@ if $online; then authority=unavailable; fi
 if github_review_policy "$root" "$policy_at"; then
     lenses="$REVIEW_LENSES"
     owner_approval="$REVIEW_OWNER_APPROVAL"
+    publisher_approval="$REVIEW_PUBLISHER_APPROVAL"
     if $online; then
-        if github_review_fetch "$pr_url" "$work" "$head" "${base_canonical#refs/remotes/origin/}"; then
+        if github_review_fetch "$pr_url" "$work" "$head" "${base_canonical#refs/remotes/origin/}" &&
+            github_review_publisher_diffs "$root" "$work" "$head" "$import_base"; then
             if [ "$owner_approval" != exact-head ]; then reviews_fetched=true
             elif github_review_decide "$work" "$head"; then authority=host; head_is_pr_head=true
             else problems+=("$RC_ERROR"); fi
@@ -515,6 +519,8 @@ if $json; then
         printf ',"owner_approval_not_ancestors":%s' "$rejected_owner_commits"
     fi
     if [ "$repointed" != '[]' ]; then printf ',"reviews_repointed":%s' "$repointed"; fi
+    if [ -n "$publisher_approval" ]; then printf ',"publisher_approval":{"mode":"%s"}' "$publisher_approval"; fi
+    if [ "$publisher_approval" = diff-carry ]; then printf ',"reviews_carried":%s' "$reviews_carried"; fi
     if $diagnostics; then
         printf ',"diagnostics":{"base_ref":"%s","base_at":"%s","policy_ref":"%s","policy_at":"%s","head":"%s"}' \
             "$(json_escape "$base_canonical")" "$import_base" "$(json_escape "$trusted_default")" "$policy_at" "$head"
@@ -544,6 +550,10 @@ if ! $json; then
     if [ "$repointed" != '[]' ]; then
         jq -r '.[] | "GitHub reports review \(.review) by \(.reviewer) on \(.reported), which was pushed after the review; " +
             (if .given_on=="unknown" then "it counts on no commit." else "it counts on \(.given_on)." end)' <<< "$repointed"
+    fi
+    if [ -n "$publisher_approval" ]; then printf 'Publisher approval mode: %s\n' "$publisher_approval"; fi
+    if [ "$reviews_carried" != '[]' ]; then
+        jq -r '.[] | "Publisher review \(.review) by \(.reviewer) carries from \(.given_on) to \(.head)."' <<< "$reviews_carried"
     fi
 fi
 [ "$result" = pass ] || exit 1

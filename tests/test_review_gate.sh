@@ -943,6 +943,194 @@ assert_contains "$OUTPUT" "the PR's head repository is unavailable"
 printf '[]\n' > "$f"; fx_review 7 draft '{"state":"PENDING","submittedAt":null}'
 online; assert_eq 1 "$STATUS"; assert_not_contains "$OUTPUT" 'head repository'
 
+it 'trusted diff-carry credits the latest publisher approval across a pure base update'
+git checkout -q --detach "$BASE"; git update-ref refs/remotes/origin/main "$BASE"
+printf '%s\n' {1..12} | trusted_edit refs/remotes/origin/main source.txt
+carry_base="$(git rev-parse origin/main)"
+git checkout -q --detach "$carry_base"
+mkdir -p specs/changes
+printf '# Change\n**Tier**: T3\n## State\n' > specs/changes/001-reviewed.md
+sed 's/^1$/PR edit/' source.txt > source.new; mv source.new source.txt
+git add -A; git commit -qm 'edit source'
+given="$(git rev-parse HEAD)"
+printf 'unrelated base work\n' | trusted_edit refs/remotes/origin/main base-notes.txt
+unchanged_base="$(git rev-parse origin/main)"
+git merge -q --no-edit origin/main
+moved="$(git rev-parse HEAD)"
+pushed "$given" "$t1" "$moved" "$t3"
+printf '[]\n' > "$f"
+publisher_review APPROVED "$moved" "{\"submittedAt\":\"$t2\"}"
+fx_owner_review 7 APPROVED "$moved" '{"submittedAt":"2026-01-06T00:00:00Z"}'
+cp "$f" "$f.diff-carry"
+
+: > "$GH_STUB_DIR/requests"
+printf '%s\n' '- publisher-approval: diff-carry' >> .prdkit/memory/config.md
+online; assert_eq 1 "$STATUS" 'unset policy still requires a fresh publisher approval'
+git restore -- .prdkit/memory/config.md
+assert_not_contains "$OUTPUT" '"publisher_approval"'
+assert_not_contains "$OUTPUT" '"reviews_carried"'
+before="$(jq -c 'del(.policy_at)' <<< "$OUTPUT")"
+requests_before="$(cat "$GH_STUB_DIR/requests")"
+publisher_policy() { # replace the trusted policy snapshot on top of the pure update base
+    git update-ref refs/remotes/origin/main "$unchanged_base"
+    { git show "$unchanged_base:.prdkit/memory/config.md"; printf '%s\n' "$@"; } |
+        trusted_edit refs/remotes/origin/main .prdkit/memory/config.md
+}
+publisher_policy '- publisher-approval: exact-head'
+: > "$GH_STUB_DIR/requests"
+online; assert_eq 1 "$STATUS" 'explicit exact-head still requires a fresh publisher approval'
+assert_not_contains "$OUTPUT" '"reviews_carried"'
+assert_eq exact-head "$(jq -r '.publisher_approval.mode' <<< "$OUTPUT")"
+assert_eq "$before" "$(jq -c 'del(.policy_at,.publisher_approval)' <<< "$OUTPUT")"
+assert_eq "$requests_before" "$(cat "$GH_STUB_DIR/requests")"
+
+diff_carry='- publisher-approval: diff-carry'
+publisher_policy "$diff_carry"
+enabled_base="$(git rev-parse origin/main)"
+online; assert_eq 0 "$STATUS" 'the repointed publisher approval carries from its original commit'
+assert_eq true "$(jq --arg given "$given" --arg head "$moved" '
+    .publisher_approval.mode == "diff-carry" and
+    .reviews_carried == [{review:"1001",reviewer:1001,given_on:$given,head:$head}] and
+    .reviews[0] == {review:"1001",reviewer:1001,role:"publisher"} and
+    .reviews_repointed[0].given_on == $given' <<< "$OUTPUT")"
+run bash "$CHECK" --pr "$PR" 001-reviewed
+assert_contains "$OUTPUT" 'Publisher approval mode: diff-carry'
+assert_contains "$OUTPUT" "Publisher review 1001 by 1001 carries from $given to $moved"
+
+it 'publisher carry does not alter exact-head owner approval'
+printf '[]\n' > "$f"
+publisher_review APPROVED "$moved" "{\"submittedAt\":\"$t2\"}"
+fx_owner_review 7 APPROVED "$moved" "{\"submittedAt\":\"$t2\"}"
+publisher_policy "$diff_carry" '- owner-approval: exact-head'
+online; assert_eq 1 "$STATUS"
+assert_contains "$OUTPUT" "requires a review-owner APPROVED review on the exact PR head $moved"
+assert_eq true "$(jq '[.reviews_carried[].reviewer] == [1001] and [.reviews[].role] == ["publisher"]' <<< "$OUTPUT")"
+publisher_policy "$diff_carry" '- owner-approval: per-pr'
+online; assert_eq 0 "$STATUS" 'publisher carry also works alongside per-PR owner carry'
+assert_eq true "$(jq --arg given "$given" '
+    .owner_approval.mode == "per-pr" and .owner_approval.commit == $given and [.reviews_carried[].reviewer] == [1001]' <<< "$OUTPUT")"
+git update-ref refs/remotes/origin/main "$enabled_base"
+cp "$f.diff-carry" "$f"
+
+assert_publisher_carry_refused() {
+    online
+    assert_eq 1 "$STATUS" "$1"
+    assert_eq true "$(jq '.authority == "host" and .reviews_carried == [] and
+        [.reviews[].role] == ["owner"]' <<< "$OUTPUT")" "$1: only the fresh owner approval qualifies"
+}
+it 'an unknown or non-ancestor given-on commit cannot carry a publisher approval'
+pushed "$given" "$t1" "$moved" "$t2"
+assert_publisher_carry_refused 'the ref moved in the submission second'
+assert_eq unknown "$(jq -r '.reviews_repointed[0].given_on' <<< "$OUTPUT")"
+other="$(git commit-tree "$given^{tree}" -p "$carry_base" -m 'same diff on a rewritten branch')"
+pushed "$other" "$t1" "$moved" "$t3"
+assert_publisher_carry_refused 'same diff on a non-ancestor'
+assert_eq "$other" "$(jq -r '.reviews_repointed[0].given_on' <<< "$OUTPUT")"
+pushed "$given" "$t1" "$moved" "$t3"
+
+it 'an ambiguous merge base for the reviewed commit prevents carry'
+left="$(git commit-tree "$unchanged_base^{tree}" -p "$unchanged_base" -m 'left base')"
+right="$(git commit-tree "$unchanged_base^{tree}" -p "$unchanged_base" -m 'right base')"
+target="$(git commit-tree "$enabled_base^{tree}" -p "$left" -p "$right" -m 'merge base branches on target')"
+ambiguous="$(git commit-tree "$moved^{tree}" -p "$right" -p "$left" -m 'merge base branches on PR')"
+git update-ref refs/remotes/origin/main "$target"
+git checkout -q --detach "$ambiguous"
+git merge -q --no-edit origin/main
+pure_update="$moved"; moved="$(git rev-parse HEAD)"
+assert_eq 2 "$(git merge-base --all origin/main "$ambiguous" | wc -l | tr -d ' ')" 'reviewed commit has two best ancestors'
+assert_eq "$target" "$(git merge-base --all origin/main "$moved")" 'current head has a unique merge base'
+pushed "$ambiguous" "$t1" "$moved" "$t3"
+printf '[]\n' > "$f"
+publisher_review APPROVED "$moved" "{\"submittedAt\":\"$t2\"}"
+fx_owner_review 7 APPROVED "$moved" '{"submittedAt":"2026-01-06T00:00:00Z"}'
+assert_publisher_carry_refused 'the reviewed commit has two equally good merge bases'
+git checkout -q --detach "$pure_update"; moved="$pure_update"
+git update-ref refs/remotes/origin/main "$enabled_base"
+pushed "$given" "$t1" "$moved" "$t3"
+cp "$f.diff-carry" "$f"
+
+it 'a later objection, dismissal or comment prevents publisher carry'
+for state in CHANGES_REQUESTED DISMISSED COMMENTED; do
+    cp "$f.diff-carry" "$f"
+    publisher_review "$state" "$given" "{\"submittedAt\":\"$t3\"}"
+    assert_publisher_carry_refused "latest submission is $state"
+    if [ "$state" = CHANGES_REQUESTED ]; then
+        assert_eq 1001 "$(jq '.blocking[].reviewer' <<< "$OUTPUT")"
+    fi
+done
+cp "$f.diff-carry" "$f"
+publisher_review CHANGES_REQUESTED "$given" "{\"submittedAt\":\"$t2\"}"
+publisher_review APPROVED "$given" "{\"submittedAt\":\"$t3\"}"
+GH_STUB_PAGE_SIZE=1 online; assert_eq 0 "$STATUS" 'a later qualifying approval clears the same account objection'
+assert_eq true "$(jq '.blocking == [] and [.reviews_carried[].review] == ["1004"]' <<< "$OUTPUT")"
+cp "$f.diff-carry" "$f"
+
+it 'a base edit outside the PR hunk still prevents carry on the same file'
+git checkout -q --detach "$given"
+git show "$enabled_base:source.txt" | sed 's/^12$/base edit/' |
+    trusted_edit refs/remotes/origin/main source.txt
+edited_base="$(git rev-parse origin/main)"
+git merge -q --no-edit origin/main
+pure_update="$moved"; moved="$(git rev-parse HEAD)"
+pushed "$given" "$t1" "$moved" "$t3"
+printf '[]\n' > "$f"
+publisher_review APPROVED "$moved" "{\"submittedAt\":\"$t2\"}"
+fx_owner_review 7 APPROVED "$moved" '{"submittedAt":"2026-01-06T00:00:00Z"}'
+assert_eq "$(git diff --no-renames --full-index --binary "$carry_base" "$given" | sed '/^index /d')" \
+    "$(git diff --no-renames --full-index --binary origin/main "$moved" | sed '/^index /d')" 'only the blob IDs differ'
+assert_publisher_carry_refused 'the base changed a file the PR touches'
+
+it 'a base blob edit prevents carry across a mode-only PR edit to the same file'
+git checkout -q --detach "$carry_base"
+git checkout "$given" -- specs/changes/001-reviewed.md
+chmod +x source.txt
+git update-index --chmod=+x source.txt
+git commit -qm 'make source executable'
+mode_given="$(git rev-parse HEAD)"
+git merge -q --no-edit "$edited_base"
+moved="$(git rev-parse HEAD)"
+pushed "$mode_given" "$t1" "$moved" "$t3"
+printf '[]\n' > "$f"
+publisher_review APPROVED "$moved" "{\"submittedAt\":\"$t2\"}"
+fx_owner_review 7 APPROVED "$moved" '{"submittedAt":"2026-01-06T00:00:00Z"}'
+assert_eq "$(git diff --no-renames --full-index --binary "$carry_base" "$mode_given")" \
+    "$(git diff --no-renames --full-index --binary origin/main "$moved")" 'the patch alone omits the mode-only edit blob IDs'
+assert_publisher_carry_refused 'the base changed a blob on a path with a mode-only PR edit'
+git checkout -q --detach "$pure_update"; moved="$pure_update"
+git update-ref refs/remotes/origin/main "$enabled_base"
+pushed "$given" "$t1" "$moved" "$t3"
+cp "$f.diff-carry" "$f"
+
+it 'malformed trusted publisher-approval assignments refuse before requesting reviews'
+for value in '' Diff-Carry per-pr 'diff-carry extra' "\`diff-carry\`"; do
+    publisher_policy "- publisher-approval: $value"
+    : > "$GH_STUB_DIR/requests"
+    online; assert_eq 1 "$STATUS"
+    assert_contains "$OUTPUT" 'Expected one publisher-approval value'
+    assert_eq '' "$(cat "$GH_STUB_DIR/requests")"
+done
+publisher_policy "$diff_carry" "$diff_carry"
+online; assert_eq 1 "$STATUS"; assert_contains "$OUTPUT" 'Expected one publisher-approval value'
+for key in '- Publisher-Approval: diff-carry' '- **publisher-approval**: diff-carry' '- publisher-approval = diff-carry'; do
+    publisher_policy "$diff_carry" "$key"
+    online; assert_eq 1 "$STATUS"; assert_contains "$OUTPUT" 'Invalid publisher-approval key'
+done
+publisher_policy "$diff_carry" '- publisher-approval-note: exact-head' '- notes: publisher-approval=exact-head'
+online; assert_eq 0 "$STATUS" 'unrelated keys and values do not assign publisher-approval'
+
+it 'a carried lens approval supplies T3 design coverage'
+git update-ref refs/remotes/origin/main "$enabled_base"
+git show "$enabled_base:.prdkit/memory/agents.md" | { cat; printf '| design | reviewer |\n'; } |
+    trusted_edit refs/remotes/origin/main .prdkit/memory/agents.md
+git show "$enabled_base:.prdkit/memory/config.md" | sed 's/^- review-publishers:.*/- review-lenses: code=bot:1001, design=user:1004/' |
+    trusted_edit refs/remotes/origin/main .prdkit/memory/config.md
+printf '[]\n' > "$f"
+publisher_review APPROVED "$moved" "{\"submittedAt\":\"$t2\",\"author\":{\"databaseId\":1004}}"
+fx_owner_review 7 APPROVED "$moved" '{"submittedAt":"2026-01-06T00:00:00Z"}'
+online; assert_eq 0 "$STATUS" 'a carried mapped approval satisfies design'
+assert_eq true "$(jq '.areas == [{area:"code",reviewer:null,review:null},{area:"design",reviewer:1004,review:"1001"}] and
+    [.reviews_carried[].reviewer] == [1004]' <<< "$OUTPUT")"
+
 it 'a trusted version 2 path map requires an exact-head check from the configured App'
 git checkout -q --detach "$BASE"
 mkdir -p src/nested

@@ -11,6 +11,11 @@ change by change.
 
 ## [Unreleased]
 
+### Added
+
+- Opt in to `publisher-approval: diff-carry` on the trusted default branch to keep publisher
+  and lens approvals across a verified, byte-identical PR diff after a base update (#271).
+
 ## [3.3.5] — 2026-12-03 — path-conditional review checks and hardened review inputs
 
 ### Added

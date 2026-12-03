@@ -7,6 +7,7 @@ on the trusted default branch before the online gate can pass.
 
 - context-budget-bytes: 16384
 - owner-approval: exact-head
+- publisher-approval: exact-head
 
 ## Meaning
 
@@ -55,8 +56,15 @@ Reviewers submit normal reviews under their own accounts.
 - `per-pr`: allow T3 owner approval to carry on every PR without a marker. Use only for
   pre-production stages; set it back to `exact-head` before production.
 
-Carry requires a verified ancestor and the policy-surface check. Independent reviews
-still require the exact head.
+Owner carry requires a verified ancestor and the policy-surface check.
+
+`publisher-approval` is also read from the trusted default branch:
+
+- `exact-head` (also the default when absent): require independent publisher and lens
+  approvals on the current head.
+- `diff-carry`: let the latest submitted publisher or lens approval carry from a verified
+  ancestor when the gate proves the PR diff against the trusted target is byte-identical.
+  Owner approvals and required checks keep their separate rules.
 
 Optionally use `review-lenses` in `## Configuration` to assign accounts to the existing
 reviewer identities in trusted `.prdkit/memory/agents.md`. Use each lowercase name

@@ -171,7 +171,8 @@ checking trusted policy, the tier floor and T0 paths. It enforces these minimums
 
 The PR author counts for neither role. An account listed in both keys counts **only as owner**;
 commit authorship is irrelevant. By default, only the account’s latest submitted review
-on the exact current head counts. A new SHA needs fresh approvals, except for an owner under the opt-in.
+on the exact current head counts. A new SHA needs fresh approvals unless trusted policy allows
+publisher carry (below) or [owner carry](#per-pr-owner-approval).
 
 A review counts on the commit it was given on. When an update from the base leaves the PR diff
 unchanged, GitHub moves existing reviews to the new head and reports that head as their commit. The
@@ -183,6 +184,20 @@ second. It is listed in the `--json` result's `reviews_repointed` (`review`, `re
 `given_on`, the literal `unknown` for no commit) and as one text line per review. If the activity
 cannot be read, has an invalid entry or does not show the head, or the head repository is gone, the
 check fails.
+
+Trusted `.prdkit/memory/config.md` on the default branch can set `publisher-approval: diff-carry`.
+An independent publisher's or mapped lens reviewer's latest submitted approval can then count
+from a known ancestor when both commits have one readable merge base with the trusted target
+and their PR diffs are byte-identical. The diff includes full object IDs, so a net base edit
+to a file the PR touches prevents carry even when it merges cleanly. If the gate cannot prove
+carry, obtain approval on the current head. `publisher-approval: exact-head` is the default
+when omitted. Owner and agent approvals keep their own rules, and required checks still apply
+to the current head.
+
+The gate echoes a configured mode as `publisher_approval.mode` in `--json` and in text output.
+In `diff-carry` mode it reports each carried approval in `reviews_carried` (`review`, `reviewer`,
+`given_on`, `head`) and on its own text line. `reviews_repointed` still reports where GitHub
+moved a review, even when the approval cannot carry.
 
 With optional `review-lenses`, the publishers are the union of the accounts mapped to
 reviewer identities in trusted `agents.md`. For example, `code=bot:1001, design=bot:1004`
@@ -201,7 +216,7 @@ approvals even if more than one covers an area; `blocking` lists open objections
 **As in 2.x, a push does not clear an objection.** An eligible account’s `CHANGES_REQUESTED`
 on **any commit of this PR** blocks every tier, including T0. The gate reads all review pages
 in submission order. The objector must submit a later qualifying `APPROVED` (on the exact
-current head except for the T3 owner opt-in), or an owner/maintainer must dismiss the
+current head unless eligible to carry), or an owner/maintainer must dismiss the
 **objecting review itself** on GitHub. A comment,
 approval from another account, or dismissal of a different review cannot clear it.
 Pending reviews have no effect.
