@@ -48,20 +48,23 @@ review_eligibility() { # registry identity -> reviewer|maker|ambiguous|unregiste
         }'
 }
 
-record_tiers() { # stdin -> one entry per **Tier** field; '?' for malformed, or --floor for history
+record_tiers() { # stdin -> one line per **Tier** field; '?' for malformed, with any conflicting tier
     awk -v mode="${1:-}" "$SPEC_CHANGE_TAG_AWK"'
         BEGIN {
             token = "(`T[0-3]`|T[0-3])"
             separator = "([[:space:]:;(),.-]|—|–|·)"
         }
-        function parse_tier(value,    tier, tail) {
+        function parse_tier(value,    tier, tail, other) {
             sub(/^[[:space:]]+/, "", value)
             if (!match(value, "^" token)) return "?"
             tier = substr(value, 1, RLENGTH); tail = substr(value, RLENGTH + 1)
             if (tail != "" && !sub("^" separator "+", "", tail)) return "?"
-            # Any other tier in the field is a competing claim, never a reason.
-            if (tail ~ /T[0-3]/) return "?"
             gsub(/`/, "", tier)
+            while (match(tail, /T[0-3]/)) {
+                other = substr(tail, RSTART, RLENGTH)
+                if (other != tier) return "? " other
+                tail = substr(tail, RSTART + RLENGTH)
+            }
             return tier
         }
         { s = change_without_tags($0); sub(/\r$/, "", s)

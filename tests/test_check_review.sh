@@ -74,7 +74,7 @@ git update-ref "refs/remotes/origin/$DEFAULT" "$TRUSTED_TIP"
 
 it "a malformed tier is different from a missing tier"
 for bad in '' T4 'T1/T3' 'T1-T3' 'T1x' 'T1, T3' 'T1; T3' 'T1 T3' '`T1' 'T1 / T3' 'T1 — T3/T2' \
-    'T1 because T3 does not apply' 'T1 · T3' 'T1·T3'; do
+    'T1 because T3 does not apply' 'T1·T3'; do
     record "$bad"
     run bash "$CHECK"
     assert_eq 1 "$STATUS" "**Tier**: $bad fails"
@@ -97,6 +97,35 @@ for claim in 'T1' "\`T1\`" 'T1 — a reason' "\`T1\`–a reason" 'T1-a reason' '
     assert_eq 3 "$STATUS" "**Tier**: $claim passes preview"
     assert_contains "$OUTPUT" '"tier":"T1"' "only the leading tier counts"
 done
+
+it "a tier reason can repeat its own tier but cannot name a different one"
+record_floor() {
+    source .prdkit/scripts/bash/spec-lib.sh
+    source .prdkit/scripts/bash/review-policy-lib.sh
+    record_tiers --floor < specs/changes/001-greet.md
+}
+while IFS='|' read -r claim expected_status expected_tier expected_floor; do
+    record "$claim"
+    run bash "$CHECK" --json
+    assert_eq "$expected_status" "$STATUS" "**Tier**: $claim preview status"
+    if [ "$expected_status" = 3 ]; then
+        assert_contains "$OUTPUT" "\"tier\":\"$expected_tier\"" "only the leading tier counts"
+    else
+        assert_contains "$OUTPUT" 'malformed **Tier** value: expected **Tier**: T0–T3'
+        assert_contains "$OUTPUT" "the reason names a different tier ($expected_tier)" "**Tier**: $claim names the conflict"
+    fi
+    run record_floor
+    assert_eq 0 "$STATUS" "**Tier**: $claim history parse succeeds"
+    assert_eq "$(printf '%b' "$expected_floor")" "$OUTPUT" "**Tier**: $claim retains every tier for the floor"
+done <<'CASES'
+T3 · the change sets the floor at T3 for any L0 edit|3|T3|T3\nT3
+T3 — the constitution sets the floor at T3 for any L0 edit|3|T3|T3\nT3
+T3 · L0 edit|3|T3|T3
+`T2` · T2 and `T2`|3|T2|T2\nT2\nT2
+T1 · T3|1|T3|T1\nT3
+T3 · reason mentions T1 downgrade|1|T1|T3\nT1
+T3 · T3 and T1|1|T1|T3\nT3\nT1
+CASES
 
 it "a label inside a Tags value cannot supply a tier claim or floor"
 record T1
@@ -144,9 +173,12 @@ for bad in T4 TBD T1junk T4/T1 'TBD (formerly T1)' 'T1, T3' 'T1; T3' 'T1 T3'; do
     assert_eq 1 "$STATUS" "a trusted record with **Tier**: $bad fails"
     assert_contains "$OUTPUT" "The record at the trusted base (origin/$DEFAULT) has a malformed **Tier** value" "says why"
     assert_contains "$OUTPUT" "expected **Tier**: T0–T3"
+    if [ "$bad" = 'T1, T3' ]; then
+        assert_contains "$OUTPUT" "the reason names a different tier (T3)" "names the trusted record's conflict"
+    fi
     git update-ref "refs/remotes/origin/$DEFAULT" "$TRUSTED_TIP"
 done
-git show HEAD:specs/changes/001-greet.md | sed 's/\*\*Tier\*\*: T1/**Tier**: T3 — a reason/' |
+git show HEAD:specs/changes/001-greet.md | sed 's/\*\*Tier\*\*: T1/**Tier**: T3 — a reason for T3/' |
     trusted_edit "refs/remotes/origin/$DEFAULT" specs/changes/001-greet.md
 run bash "$CHECK"
 assert_eq 1 "$STATUS"

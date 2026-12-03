@@ -118,7 +118,12 @@ if $base_trusted; then
         *) problems+=("Cannot validate the change record format: fetch the complete local history, trees and record blobs") ;;
     esac
 fi
-tier_expected='expected **Tier**: T0–T3 (for example **Tier**: T1 — reason)'
+tier_expected() { # malformed parse result -> diagnostic hint
+    printf '%s' 'expected **Tier**: T0–T3 (for example **Tier**: T1 — reason)'
+    if [[ "$1" == '? '* ]]; then
+        printf '; the reason names a different tier (%s)' "${1:2}"
+    fi
+}
 highest_tier() { grep -x 'T[0-3]' | sort | tail -n 1; } # tiers on stdin -> the highest
 tier_floor_of() { # rev -> the highest tier the record names there, if any
     { git -C "$root" show "$1:$path" 2>/dev/null || true; } | record_tiers --floor | highest_tier || true
@@ -145,7 +150,7 @@ trusted_floor() { # rev where file: absence is fine; a record there must name ex
             if verify_lf_file "$work/floor-record" && named="$(record_tiers < "$work/floor-record")"; then
                 case "$named" in
                     T[0-3]) raise_floor "$named" "$2 ($shown)"; return 0 ;;
-                    \?) problems+=("The record at $2 has a malformed **Tier** value ($shown): $tier_expected; fix it there first")
+                    \?*) problems+=("The record at $2 has a malformed **Tier** value ($shown): $(tier_expected "$named"); fix it there first")
                         return 0 ;;
                 esac
             fi ;;
@@ -341,7 +346,7 @@ else
     case "$claims" in
         T[0-3]) tier="$claims" ;;
         *$'\n'*) problems+=("The record names more than one review tier ($(printf '%s' "$claims" | tr '\n' ' ')); keep exactly one **Tier** field") ;;
-        \?) problems+=("The record has a malformed **Tier** value: $tier_expected") ;;
+        \?*) problems+=("The record has a malformed **Tier** value: $(tier_expected "$claims")") ;;
         *) problems+=("The record names no review tier (**Tier**: T0–T3)") ;;
     esac
     # Use the same pinned import commit as the history scan for the effective tier and path checks.
