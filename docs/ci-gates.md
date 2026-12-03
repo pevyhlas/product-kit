@@ -171,7 +171,8 @@ checking trusted policy, the tier floor and T0 paths. It enforces these minimums
 
 The PR author counts for neither role. An account listed in both keys counts **only as owner**;
 commit authorship is irrelevant. By default, only the account’s latest submitted review
-on the exact current head counts. A new SHA needs fresh approvals, except for an owner under the opt-in.
+on the exact current head counts. A new SHA needs fresh approvals unless trusted policy allows
+publisher carry (below) or [owner carry](#per-pr-owner-approval).
 
 A review counts on the commit it was given on. When an update from the base leaves the PR diff
 unchanged, GitHub moves existing reviews to the new head and reports that head as their commit. The
@@ -183,6 +184,28 @@ second. It is listed in the `--json` result's `reviews_repointed` (`review`, `re
 `given_on`, the literal `unknown` for no commit) and as one text line per review. If the activity
 cannot be read, has an invalid entry or does not show the head, or the head repository is gone, the
 check fails.
+
+Trusted `.prdkit/memory/config.md` on the default branch can set `publisher-approval: diff-carry`.
+An independent publisher's or mapped lens reviewer's latest submitted approval can then count
+from an ancestor that push activity confirms was the branch tip at submission. The last push
+strictly before submission must start a continuous, timestamp-ordered chain ending at the current
+head, with each later push starting from the previous push's tip. A gap, unreadable or out-of-order
+activity, a timestamp tie in the chain, or a push in the submission second prevents carry. The reviewed
+commit and the current head must each have one readable merge base with the trusted target,
+and their net PR diffs must be byte-identical. The gate compares the endpoints of each diff,
+so adding a temporary file and removing it before the head does not affect the comparison.
+
+The comparison includes full object IDs. For any policy path changed by the PR, the old and
+new modes and object IDs must match across both diffs. A policy path absent from both diffs
+matches its trusted merge base at each endpoint. Policy still comes from the current trusted
+default branch. If the gate cannot prove carry, obtain approval on the current head. Owner and
+agent approvals keep their own rules, and required checks still apply to the current head.
+
+The default is `exact-head`; setting it explicitly or omitting the key adds no output fields
+or lines. Only `diff-carry` echoes the mode as `publisher_approval.mode` in `--json` and in
+text, and reports carried approvals in `reviews_carried` (`review`, `reviewer`, `given_on`,
+`head`) and on their own text lines. `reviews_repointed` still reports where GitHub moved a
+review, even when the approval cannot carry.
 
 With optional `review-lenses`, the publishers are the union of the accounts mapped to
 reviewer identities in trusted `agents.md`. For example, `code=bot:1001, design=bot:1004`
@@ -201,7 +224,7 @@ approvals even if more than one covers an area; `blocking` lists open objections
 **As in 2.x, a push does not clear an objection.** An eligible account’s `CHANGES_REQUESTED`
 on **any commit of this PR** blocks every tier, including T0. The gate reads all review pages
 in submission order. The objector must submit a later qualifying `APPROVED` (on the exact
-current head except for the T3 owner opt-in), or an owner/maintainer must dismiss the
+current head unless eligible to carry), or an owner/maintainer must dismiss the
 **objecting review itself** on GitHub. A comment,
 approval from another account, or dismissal of a different review cannot clear it.
 Pending reviews have no effect.

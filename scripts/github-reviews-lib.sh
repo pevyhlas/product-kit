@@ -5,6 +5,10 @@
 # Only the latest exact-head submission per eligible non-author account can grant approval by default.
 # A review counts on the commit that was the branch tip when it was submitted: GitHub can re-point
 # a review to a later head, so push activity on the head ref decides where it was given.
+# Under trusted diff-carry policy, a publisher's latest submission can grant approval from a
+# verified submission-time tip with a byte-identical PR diff against its own trusted-target merge base.
+# Carry needs an unambiguous tip from the last push before submission and a continuous chain from
+# that event to the current head: each later push must start at the previous push's resulting tip.
 # A T3 owner under per-PR policy (or with an active opt-in) needs a latest deciding approval
 # on a verified ancestor or the head. Opt-in markers apply only to their host-identified owner.
 # Undismissed objections on any PR commit require a later eligible approval by that account.
@@ -51,13 +55,16 @@ github_review_policy() {
                 if (index($0,"- " key ":")!=1)
                     malformed="Invalid " key " key at config.md line " NR ": expected - " key ": <value>"
             }
-            # Only a line whose label is owner-approval assigns it; owner-approval-note or text inside
-            # the value of another key stays unrelated.
+            # Only the approval key label assigns its mode; suffixed keys or values of other
+            # keys stay unrelated.
             label=ntext; sub(/^[-*+_ ]*/, "", label)
-            if (label ~ /^owner-approval[*_ ]*[:=]/ && index($0,"- owner-approval:")!=1)
-                malformed="Invalid owner-approval key at config.md line " NR ": expected - owner-approval: <value>"
+            if (match(label,/^(owner|publisher)-approval/) && substr(label,RLENGTH+1) ~ /^[*_ ]*[:=]/) {
+                key=substr(label,1,RLENGTH)
+                if (index($0,"- " key ":")!=1)
+                    malformed="Invalid " key " key at config.md line " NR ": expected - " key ": <value>"
+            }
         }
-        /^- (review-(host|publishers|owner|publisher-isolation|lenses)|owner-approval):/ {
+        /^- (review-(host|publishers|owner|publisher-isolation|lenses)|(owner|publisher)-approval):/ {
             key=$0; sub(/:.*/, "", key); sub(/^- /,"",key)
             sub(/^[^:]*:[[:space:]]*/,""); sub(/[[:space:]]+$/,"")
             values[key]=$0; count[key]++; line[key]=NR
@@ -107,10 +114,14 @@ github_review_policy() {
             if (count["owner-approval"] && (count["owner-approval"]!=1 ||
                 (mode!="exact-head" && mode!="exact-head-opt-in" && mode!="per-pr")))
                 fail("Expected one owner-approval value: exact-head, exact-head-opt-in or per-pr", "owner-approval")
-            print pub ";" values["review-owner"] ";" lenses ";" (mode ? mode : "exact-head")
+            publisher=values["publisher-approval"]
+            if (count["publisher-approval"] && (count["publisher-approval"]!=1 ||
+                (publisher!="exact-head" && publisher!="diff-carry")))
+                fail("Expected one publisher-approval value: exact-head or diff-carry", "publisher-approval")
+            print pub ";" values["review-owner"] ";" lenses ";" (mode ? mode : "exact-head") ";" publisher
         }')" || { RC_ERROR="${fields:-Cannot parse trusted review policy}"; return 1; }
     fields="$(printf '%s' "$fields" | tr -d ' \t\r' | sed 's/bot://g;s/user://g')"
-    IFS=';' read -r REVIEW_PUBLISHERS REVIEW_OWNERS REVIEW_LENSES REVIEW_OWNER_APPROVAL <<< "$fields"
+    IFS=';' read -r REVIEW_PUBLISHERS REVIEW_OWNERS REVIEW_LENSES REVIEW_OWNER_APPROVAL REVIEW_PUBLISHER_APPROVAL <<< "$fields"
     if [ -n "$REVIEW_LENSES" ]; then
         RC_ERROR="Cannot read trusted review-lenses registry in agents.md"
         registry="$(git -C "$root" show "$at:.prdkit/memory/agents.md" | review_text_stream | review_registry)" || return 1
@@ -200,7 +211,8 @@ github_review_bind_pushes() { # private work directory and PR head
     encoded="$(printf 'refs/heads/%s' "$ref" | jq -sRr @uri)" || return 1
     RC_ERROR="Cannot read the push activity of $repo $ref, which shows which commit each review was given on"
     (exec gh api --hostname github.com --paginate --slurp "repos/$repo/activity?ref=$encoded&per_page=100") > "$work/activity" || return 1
-    bound="$(jq -sc --slurpfile activity "$work/activity" --arg ref "refs/heads/$ref" --arg head "$head" '
+    bound="$(jq -sc --slurpfile activity "$work/activity" --arg ref "refs/heads/$ref" --arg head "$head" \
+        --arg mode "$REVIEW_PUBLISHER_APPROVAL" '
         def sha: type=="string" and test("^[0-9a-f]{40}\\z");
         def timestamp: type=="string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z") and
             (. as $at | try (fromdateiso8601 | todateiso8601 == $at) catch false);
@@ -209,6 +221,7 @@ github_review_bind_pushes() { # private work directory and PR head
         else [$activity[0][][]] end |
         if any(.[]; (.id|type)!="number" or (.timestamp|timestamp|not) or .ref!=$ref or
             (.after|sha|not) or (.activity_type|type)!="string") then error("activity entry") else . end |
+        . as $feed |
         sort_by([.timestamp, .id]) as $pushes |
         ($pushes | map(select(.after!=$none)) | group_by(.after) |
             map({key:.[0].after, value:(map(.timestamp)|min)}) | from_entries) as $arrived |
@@ -217,8 +230,27 @@ github_review_bind_pushes() { # private work directory and PR head
         def tip($at): if any($pushes[]; .timestamp == $at) then "unknown" else
             [$pushes[] | select(.timestamp < $at)] | last | .after // $none |
             if .==$none then "unknown" else . end end;
+        def carry_chain($at):
+            ($pushes | map(select(.timestamp < $at)) | last | .timestamp) as $start |
+            ($pushes | map(select(.timestamp >= $start))) as $chain |
+            # Sorting must not hide an out-of-order newest-first feed.
+            ($feed | reverse | map(.timestamp)) == ($pushes | map(.timestamp)) and
+            $chain[-1].after == $head and all($chain[]; (.before|sha)) and
+            all(range(1; $chain|length); . as $i |
+                $chain[$i].timestamp > $chain[$i-1].timestamp and
+                $chain[$i].before == $chain[$i-1].after);
         def moved: .state!="PENDING" and ($arrived[.commit.oid] // "") >= .submittedAt;
-        {pages: ($reviews | map(.reviews.nodes |= map(if moved then .commit.oid = tip(.submittedAt) else . end))),
+        # A SHA may have arrived earlier and then returned after submission. Keep the
+        # existing binding for exact-head and owner decisions; require the tip for carry.
+        def bind:
+            if $mode=="diff-carry" and .state=="APPROVED" then
+                tip(.submittedAt) as $tip |
+                (if moved then .commit.oid = $tip else . end) |
+                .publisher_origin = (if .commit.oid!=$head and $tip!="unknown" and $tip==.commit.oid and
+                    carry_chain(.submittedAt) then $tip else null end)
+            elif moved then .commit.oid = tip(.submittedAt)
+            else . end;
+        {pages: ($reviews | map(.reviews.nodes |= map(bind))),
          repointed: [$reviews[].reviews.nodes[] | select(moved) |
             {review:(.fullDatabaseId|tostring), reviewer:.author.databaseId, reported:.commit.oid,
              given_on:tip(.submittedAt)}]}' "$work/pages")" || return 1
@@ -311,20 +343,58 @@ github_review_owner_opt_in() { # private work directory; output a map of owner I
         end'
 }
 
+github_review_publisher_patch() { # root merge-base reviewed-commit
+    # Include full raw IDs too: Git's patch omits the index line on a mode-only edit.
+    LC_ALL=C git -C "$1" -c core.quotepath=true diff --no-renames --full-index --binary --raw --no-abbrev \
+        --no-ext-diff --no-textconv --no-color --no-relative --ignore-submodules=none --submodule=short "$2" "$3" --
+}
+
+github_review_publisher_diffs() { # root private-work head trusted-target (empty if untrusted)
+    [ "$REVIEW_PUBLISHER_APPROVAL" = diff-carry ] || return 0
+    local root="$1" work="$2" head="$3" target="$4" candidates commit base
+    RC_ERROR="Cannot evaluate publisher approval carry"
+    : > "$work/publisher-diffs" || return 1
+    [ -n "$target" ] || return 0
+    candidates="$(jq -sr --arg publishers "$REVIEW_PUBLISHERS" --arg owners "$REVIEW_OWNERS" --arg head "$head" '
+        .[0].author.databaseId as $maker | ($publishers|split(",")) as $pub | ($owners|split(",")) as $own |
+        [.[].reviews.nodes[] | select(.state=="APPROVED" and .author.databaseId!=$maker) |
+         select((.author.databaseId|tostring) as $id | ($pub|index($id)!=null) and ($own|index($id)==null)) |
+          .publisher_origin // empty | select(.!=$head)] | unique[]' "$work/pages")" || return 1
+    [ -n "$candidates" ] || return 0
+    local GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""
+    export GIT_NO_REPLACE_OBJECTS GIT_NO_LAZY_FETCH GIT_ALLOW_PROTOCOL
+    spec_objects_local "$root" &&
+        [ "$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null)" = false ] || return 0
+    base="$(git -C "$root" merge-base --all "$target" "$head" 2>/dev/null)" &&
+        [[ "$base" =~ ^[0-9a-f]{40}$ ]] &&
+        github_review_publisher_patch "$root" "$base" "$head" > "$work/head-patch" 2>/dev/null || return 0
+    while IFS= read -r commit; do
+        if git -C "$root" merge-base --is-ancestor "$commit" "$head" 2>/dev/null &&
+            base="$(git -C "$root" merge-base --all "$target" "$commit" 2>/dev/null)" &&
+            [[ "$base" =~ ^[0-9a-f]{40}$ ]] &&
+            github_review_publisher_patch "$root" "$base" "$commit" > "$work/given-patch" 2>/dev/null &&
+            cmp -s "$work/given-patch" "$work/head-patch"; then
+            printf '%s\n' "$commit" >> "$work/publisher-diffs" || return 1
+        fi
+    done <<< "$candidates"
+}
+
 github_review_decide() { # private-work head [file of verified owner approval commits]
-    local work="$1" expected="$2" ancestors="${3:-/dev/null}" per_pr=false decisions
+    local work="$1" expected="$2" ancestors="${3:-/dev/null}" per_pr=false decisions publisher_diffs=/dev/null
     [ "$#" -eq 2 ] || per_pr=true
+    if [ "$REVIEW_PUBLISHER_APPROVAL" = diff-carry ]; then publisher_diffs="$work/publisher-diffs"; fi
     # Replay each account's submissions in time order (host order breaks timestamp ties).
     # GitHub marks the original review DISMISSED, so only still-live requests open blockers.
     decisions="$(jq -sc --arg publishers "$REVIEW_PUBLISHERS" --arg owners "$REVIEW_OWNERS" --arg head "$expected" \
         --argjson per_pr "$per_pr" --arg mode "$REVIEW_OWNER_APPROVAL" --argjson opt_in "${owner_opt_in:-"{}"}" \
-        --rawfile ancestors "$ancestors" '
+        --rawfile ancestors "$ancestors" --rawfile publisher_diffs "$publisher_diffs" '
         ($ancestors|split("\n")|map({key:.,value:true})|from_entries) as $verified |
+        ($publisher_diffs|split("\n")|map({key:.,value:true})|from_entries) as $diff_verified |
         .[0].author.databaseId as $maker | ($publishers|split(",")) as $pub | ($owners|split(",")) as $own |
         [.[].reviews.nodes[] | select(.state!="PENDING" and .author.databaseId!=$maker) |
          (.author.databaseId|tostring) as $id |
          .role = (if $own|index($id)!=null then "owner" elif $pub|index($id)!=null then "publisher" else empty end)] |
-        group_by(.author.databaseId) | map(reduce (sort_by(.submittedAt)[]) as $r
+        group_by(.author.databaseId) | map(sort_by(.submittedAt) as $submissions | reduce $submissions[] as $r
            ({approval:null,blocking:[]};
             ($r | {reviewer:.author.databaseId,review:(.fullDatabaseId|tostring),role}) as $entry |
             if $per_pr and $r.role=="owner" and
@@ -341,12 +411,19 @@ github_review_decide() { # private-work head [file of verified owner approval co
                 else . end
             elif $r.commit.oid==$head and $r.state=="APPROVED" then
                .approval=$entry | .blocking=[]
+             elif $r.role=="publisher" and $r.state=="APPROVED" and $diff_verified[$r.publisher_origin // "unknown"] and
+                 $r==$submissions[-1] then
+                .approval=($entry + {given_on:$r.publisher_origin}) | .blocking=[]
            else
                (if $r.commit.oid==$head then .approval=null else . end) |
                if $r.state=="CHANGES_REQUESTED" then .blocking += [$entry + {commit:$r.commit.oid}] else . end
            end))' "$work/pages")" || return 1
-    approvals="$(jq -c '[.[].approval | select(.!=null and .commit==null)]' <<< "$decisions")" || return 1
+    approvals="$(jq -c '[.[].approval | select(.!=null and .commit==null) | del(.given_on)]' <<< "$decisions")" || return 1
     blocking="$(jq -c '[.[].blocking[]]' <<< "$decisions")" || return 1
+    if [ "$REVIEW_PUBLISHER_APPROVAL" = diff-carry ]; then
+        reviews_carried="$(jq -c --arg head "$expected" '
+            [.[].approval | select(.given_on!=null) | {review,reviewer,given_on,$head}]' <<< "$decisions")" || return 1
+    fi
     if $per_pr; then
         # Prefer exact-head evidence. Only select a carried approval if it is needed.
         carried_owner="$(jq -c '[.[].approval | select(.role=="owner")] |
