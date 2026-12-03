@@ -180,7 +180,9 @@ Required live gates still block. Non-gating runtime observations need no cleanup
 
 For a [spec-first change](change.md#spec-first-delivery-later), the spec-only PR is reviewed
 at the level it edits and merges the `specified` record open, with no close commit or log
-entry. Later PRs review acceptance, tests and evidence for what each delivers. The last PR
+entry. When a PR updates an existing record without introducing one, the all-PR review launcher
+requires a branch named exactly the change ID, so open implementing PRs one at a time on that branch.
+Later PRs review acceptance, tests and evidence for what each delivers. The last PR
 deletes the remaining task lines and closes the same record. `close-change.sh` accepts an
 already-merged record only when its committed default-branch copy is specified. If the
 current head still says `specified`, resolve all open task lines before closing. For an
