@@ -187,17 +187,22 @@ check fails.
 
 Trusted `.prdkit/memory/config.md` on the default branch can set `publisher-approval: diff-carry`.
 An independent publisher's or mapped lens reviewer's latest submitted approval can then count
-from a known ancestor when both commits have one readable merge base with the trusted target
-and their PR diffs are byte-identical. The diff includes full object IDs, so a net base edit
-to a file the PR touches prevents carry even when it merges cleanly. If the gate cannot prove
-carry, obtain approval on the current head. `publisher-approval: exact-head` is the default
-when omitted. Owner and agent approvals keep their own rules, and required checks still apply
-to the current head.
+from an ancestor that push activity confirms was the branch tip at submission. The reviewed
+commit and the current head must each have one readable merge base with the trusted target,
+and their net PR diffs must be byte-identical. The gate compares the endpoints of each diff,
+so adding a temporary file and removing it before the head does not affect the comparison.
 
-The gate echoes a configured mode as `publisher_approval.mode` in `--json` and in text output.
-In `diff-carry` mode it reports each carried approval in `reviews_carried` (`review`, `reviewer`,
-`given_on`, `head`) and on its own text line. `reviews_repointed` still reports where GitHub
-moved a review, even when the approval cannot carry.
+The comparison includes full object IDs. For any policy path changed by the PR, the old and
+new modes and object IDs must match across both diffs. A policy path absent from both diffs
+matches its trusted merge base at each endpoint. Policy still comes from the current trusted
+default branch. If the gate cannot prove carry, obtain approval on the current head. Owner and
+agent approvals keep their own rules, and required checks still apply to the current head.
+
+The default is `exact-head`; setting it explicitly or omitting the key adds no output fields
+or lines. Only `diff-carry` echoes the mode as `publisher_approval.mode` in `--json` and in
+text, and reports carried approvals in `reviews_carried` (`review`, `reviewer`, `given_on`,
+`head`) and on their own text lines. `reviews_repointed` still reports where GitHub moved a
+review, even when the approval cannot carry.
 
 With optional `review-lenses`, the publishers are the union of the accounts mapped to
 reviewer identities in trusted `agents.md`. For example, `code=bot:1001, design=bot:1004`

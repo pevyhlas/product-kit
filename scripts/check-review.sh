@@ -524,8 +524,9 @@ if $json; then
         printf ',"owner_approval_not_ancestors":%s' "$rejected_owner_commits"
     fi
     if [ "$repointed" != '[]' ]; then printf ',"reviews_repointed":%s' "$repointed"; fi
-    if [ -n "$publisher_approval" ]; then printf ',"publisher_approval":{"mode":"%s"}' "$publisher_approval"; fi
-    if [ "$publisher_approval" = diff-carry ]; then printf ',"reviews_carried":%s' "$reviews_carried"; fi
+    if [ "$publisher_approval" = diff-carry ]; then
+        printf ',"publisher_approval":{"mode":"%s"},"reviews_carried":%s' "$publisher_approval" "$reviews_carried"
+    fi
     if $diagnostics; then
         printf ',"diagnostics":{"base_ref":"%s","base_at":"%s","policy_ref":"%s","policy_at":"%s","head":"%s"}' \
             "$(json_escape "$base_canonical")" "$import_base" "$(json_escape "$trusted_default")" "$policy_at" "$head"
@@ -553,12 +554,17 @@ if ! $json; then
             <<< "$rejected_owner_commits"
     fi
     if [ "$repointed" != '[]' ]; then
-        jq -r '.[] | "GitHub reports review \(.review) by \(.reviewer) on \(.reported), which was pushed after the review; " +
-            (if .given_on=="unknown" then "it counts on no commit." else "it counts on \(.given_on)." end)' <<< "$repointed"
+        jq -r --arg mode "$publisher_approval" '
+            .[] | "GitHub reports review \(.review) by \(.reviewer) on \(.reported), which was pushed after the review; " +
+            (if $mode=="diff-carry" then
+                if .given_on=="unknown" then "the commit it was given on is unknown." else "it was given on \(.given_on)." end
+             elif .given_on=="unknown" then "it counts on no commit." else "it counts on \(.given_on)." end)' <<< "$repointed"
     fi
-    if [ -n "$publisher_approval" ]; then printf 'Publisher approval mode: %s\n' "$publisher_approval"; fi
-    if [ "$reviews_carried" != '[]' ]; then
-        jq -r '.[] | "Publisher review \(.review) by \(.reviewer) carries from \(.given_on) to \(.head)."' <<< "$reviews_carried"
+    if [ "$publisher_approval" = diff-carry ]; then
+        printf 'Publisher approval mode: %s\n' "$publisher_approval"
+        if [ "$reviews_carried" != '[]' ]; then
+            jq -r '.[] | "Publisher review \(.review) by \(.reviewer), given on \(.given_on), counts at \(.head)."' <<< "$reviews_carried"
+        fi
     fi
 fi
 [ "$result" = pass ] || exit 1

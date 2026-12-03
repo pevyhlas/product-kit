@@ -6,7 +6,7 @@
 # A review counts on the commit that was the branch tip when it was submitted: GitHub can re-point
 # a review to a later head, so push activity on the head ref decides where it was given.
 # Under trusted diff-carry policy, a publisher's latest submission can grant approval from a
-# verified ancestor with a byte-identical PR diff against its own trusted-target merge base.
+# verified submission-time tip with a byte-identical PR diff against its own trusted-target merge base.
 # A T3 owner under per-PR policy (or with an active opt-in) needs a latest deciding approval
 # on a verified ancestor or the head. Opt-in markers apply only to their host-identified owner.
 # Undismissed objections on any PR commit require a later eligible approval by that account.
@@ -209,7 +209,8 @@ github_review_bind_pushes() { # private work directory and PR head
     encoded="$(printf 'refs/heads/%s' "$ref" | jq -sRr @uri)" || return 1
     RC_ERROR="Cannot read the push activity of $repo $ref, which shows which commit each review was given on"
     (exec gh api --hostname github.com --paginate --slurp "repos/$repo/activity?ref=$encoded&per_page=100") > "$work/activity" || return 1
-    bound="$(jq -sc --slurpfile activity "$work/activity" --arg ref "refs/heads/$ref" --arg head "$head" '
+    bound="$(jq -sc --slurpfile activity "$work/activity" --arg ref "refs/heads/$ref" --arg head "$head" \
+        --arg mode "$REVIEW_PUBLISHER_APPROVAL" '
         def sha: type=="string" and test("^[0-9a-f]{40}\\z");
         def timestamp: type=="string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z") and
             (. as $at | try (fromdateiso8601 | todateiso8601 == $at) catch false);
@@ -227,7 +228,16 @@ github_review_bind_pushes() { # private work directory and PR head
             [$pushes[] | select(.timestamp < $at)] | last | .after // $none |
             if .==$none then "unknown" else . end end;
         def moved: .state!="PENDING" and ($arrived[.commit.oid] // "") >= .submittedAt;
-        {pages: ($reviews | map(.reviews.nodes |= map(if moved then .commit.oid = tip(.submittedAt) else . end))),
+        # A SHA may have arrived earlier and then returned after submission. Keep the
+        # existing binding for exact-head and owner decisions; require the tip for carry.
+        def bind:
+            if $mode=="diff-carry" and .state=="APPROVED" then
+                tip(.submittedAt) as $tip |
+                (if moved then .commit.oid = $tip else . end) |
+                .publisher_origin = (if $tip!="unknown" and $tip==.commit.oid then $tip else null end)
+            elif moved then .commit.oid = tip(.submittedAt)
+            else . end;
+        {pages: ($reviews | map(.reviews.nodes |= map(bind))),
          repointed: [$reviews[].reviews.nodes[] | select(moved) |
             {review:(.fullDatabaseId|tostring), reviewer:.author.databaseId, reported:.commit.oid,
              given_on:tip(.submittedAt)}]}' "$work/pages")" || return 1
@@ -336,7 +346,7 @@ github_review_publisher_diffs() { # root private-work head trusted-target (empty
         .[0].author.databaseId as $maker | ($publishers|split(",")) as $pub | ($owners|split(",")) as $own |
         [.[].reviews.nodes[] | select(.state=="APPROVED" and .author.databaseId!=$maker) |
          select((.author.databaseId|tostring) as $id | ($pub|index($id)!=null) and ($own|index($id)==null)) |
-         .commit.oid | select(.!=$head and .!="unknown")] | unique[]' "$work/pages")" || return 1
+          .publisher_origin // empty | select(.!=$head)] | unique[]' "$work/pages")" || return 1
     [ -n "$candidates" ] || return 0
     local GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""
     export GIT_NO_REPLACE_OBJECTS GIT_NO_LAZY_FETCH GIT_ALLOW_PROTOCOL
@@ -388,9 +398,9 @@ github_review_decide() { # private-work head [file of verified owner approval co
                 else . end
             elif $r.commit.oid==$head and $r.state=="APPROVED" then
                .approval=$entry | .blocking=[]
-            elif $r.role=="publisher" and $r.state=="APPROVED" and $diff_verified[$r.commit.oid] and
-                $r==$submissions[-1] then
-               .approval=($entry + {given_on:$r.commit.oid}) | .blocking=[]
+             elif $r.role=="publisher" and $r.state=="APPROVED" and $diff_verified[$r.publisher_origin // "unknown"] and
+                 $r==$submissions[-1] then
+                .approval=($entry + {given_on:$r.publisher_origin}) | .blocking=[]
            else
                (if $r.commit.oid==$head then .approval=null else . end) |
                if $r.state=="CHANGES_REQUESTED" then .blocking += [$entry + {commit:$r.commit.oid}] else . end
