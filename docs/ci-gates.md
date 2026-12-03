@@ -560,8 +560,8 @@ spec links to history, and a change record
 deleted in history without its log entry (`check-review.sh` fails the same at close).
 It reports unsupported kit layouts and formats as findings. Advisories include spec files over their reading budgets,
 cited IDs that are undefined or retired (in spec files and tests), a change record still
-on the default branch and in the checkout with no child, outcome checkpoint or committed
-`specified` step keeping it open (merged without closing, including T0 and records with no verdict), trace
+on the default branch and in the checkout with no child, committed `specified` step or
+outcome checkpoint (merged without closing, including T0 and records with no verdict), trace
 drift (`Code:` paths not in the repository, stale `planned:` markers, unallocated R/Q items and
 parts, change records restating or citing undefined IDs), past-due hold reminders and expired waivers,
 open inbox items and their age, retained resolved items, local machine paths in
@@ -576,6 +576,8 @@ agent context files (`CLAUDE.md`, `AGENTS.md`, ...) over `context-budget-bytes` 
 `--strict` promotes advisories to failing findings, which makes it an opt-in CI gate; `--json`
 reports `{result, findings, advisories, trace, strict, ...}`, where `trace` counts each trace
 check by a stable code, so CI can ratchet a count down without failing on every advisory.
+Doctor lists merged records held open only by an outcome checkpoint separately (under
+`information` in JSON). This row is informational even with `--strict`.
 
 `trace["template-placeholder"]` counts literal fill-in slots left in the project files those
 templates seed, including constitution and agent policy, active configuration and spec files.

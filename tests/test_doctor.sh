@@ -173,6 +173,49 @@ run bash "$DOCTOR" --strict --json
 assert_eq 0 "$STATUS" "unmarked light and retained config examples are clean"
 assert_eq '[0,0]' "$(jq -c '[.trace["template-placeholder"], .trace["unconfirmed-default"]]' <<< "$OUTPUT")"
 
+it "a merged checkpoint without a child or specified step is informational even under --strict"
+mkdir -p specs/changes
+cat > specs/changes/004-checkpoint.md <<'MD'
+# Change: Delivery
+
+## State
+**Step**: review
+**Waiting on**: nothing
+**Next**: close
+
+### Outcome checkpoint
+**Outcome**: Deliver the change
+MD
+cp specs/changes/004-checkpoint.md specs/changes/005-programme.md || exit 1
+sed 's/Step\*\*: review/Step**: specified/' specs/changes/004-checkpoint.md > specs/changes/006-specified.md || exit 1
+printf '\n## Tasks\n- [ ] Deliver\n' >> specs/changes/006-specified.md
+default_ref=refs/remotes/origin/spec-test
+git update-ref "$default_ref" HEAD &&
+    git symbolic-ref refs/remotes/origin/HEAD "$default_ref" || exit 1
+for file in specs/changes/*.md; do
+    # shellcheck disable=SC2094 # trusted_edit changes only Git objects and the remote ref
+    trusted_edit "$default_ref" "$file" < "$file" || exit 1
+done
+trusted_edit "$default_ref" specs/changes/007-child.md <<'MD' || exit 1
+# Change: Child
+**Parent**: `005-programme`
+
+## State
+**Step**: review
+MD
+run bash "$DOCTOR"
+assert_eq 0 "$STATUS"
+assert_contains "$OUTPUT" 'info: Held open only by an outcome checkpoint: 004-checkpoint'
+assert_not_contains "$OUTPUT" 'Merged without closing'
+run bash "$DOCTOR" --strict --json
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq '["Held open only by an outcome checkpoint: 004-checkpoint"]' "$(jq -c .information <<< "$OUTPUT")"
+assert_eq '[]' "$(jq -c .findings <<< "$OUTPUT")"
+git symbolic-ref --delete refs/remotes/origin/HEAD &&
+    git update-ref -d "$default_ref" || exit 1
+rm specs/changes/{004-checkpoint,005-programme,006-specified}.md
+rmdir specs/changes
+
 it "an otherwise filled constitution warns on a marked value, not the value itself"
 sed -i.bak 's/^\(- \*\*Rigor\*\*: light\)$/\1 [prdkit:unconfirmed]/' .prdkit/memory/constitution.md
 run bash "$DOCTOR" --json

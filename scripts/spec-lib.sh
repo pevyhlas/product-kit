@@ -2449,9 +2449,9 @@ spec_git_unreplaced() { # git args -> checked lines, ignoring local replacement 
     verify_lines git "$@"
 }
 
-# Committed objects only. An unclosed record has no child, outcome checkpoint
-# or explicit specified Step keeping it open. T0 and not-yet-reviewed records
-# qualify too. Doctor also requests typed rows for zero-task specified records.
+# Committed objects only. Unclosed IDs have no child, explicit specified Step
+# or outcome checkpoint. T0 and not-yet-reviewed records qualify too. Doctor's
+# typed rows also include checkpoint-only and zero-task specified records.
 spec_unclosed_changes() ( # root rev [--rows]
     set -o pipefail
     local root="$1" rev="$2" mode="${3:-}" path paths row record_text parsed tasks entry
@@ -2476,7 +2476,7 @@ spec_unclosed_changes() ( # root rev [--rows]
             /^## / { sec = $0; next }
             sec != "## State" { next }
             /^### Outcome checkpoint[[:space:]]*$/ { checkpoint = 1 }
-            END { print id "\037" parent "\037" (!checkpoint) }')" || return 1
+            END { print id "\037" parent "\037" (checkpoint + 0) }')" || return 1
         # The opt-in and its task count come only from the regular blob committed at
         # this path, ignoring replacements; anything else never opts in.
         tasks=-
@@ -2489,12 +2489,13 @@ spec_unclosed_changes() ( # root rev [--rows]
         fi
         printf '%s\037%s\n' "$parsed" "$tasks"
     done <<< "$paths" | awk -F '\037' -v mode="$mode" '
-        { id[++n] = $1; flagged[n] = $3; tasks[n] = $4; if ($2 != "") named[$2] = 1 }
+        { id[++n] = $1; checkpoint[n] = $3; tasks[n] = $4; if ($2 != "") named[$2] = 1 }
         END {
             for (i = 1; i <= n; i++) {
                 if (mode == "--rows" && tasks[i] == "0") print "specified-empty" FS id[i]
-                if (tasks[i] == "-" && flagged[i] && !(id[i] in named))
-                    print (mode == "--rows" ? "unclosed" FS : "") id[i]
+                if (tasks[i] != "-" || id[i] in named) continue
+                if (!checkpoint[i]) print (mode == "--rows" ? "unclosed" FS : "") id[i]
+                else if (mode == "--rows") print "checkpoint-only" FS id[i]
             }
         }'
 )

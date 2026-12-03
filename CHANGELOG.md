@@ -36,6 +36,8 @@ change by change.
   non-goals, or named enforcement. (#267)
 - The constitution guidance explains how to require independent review for every substantive
   change while keeping medium findings advisory. (#275)
+- Doctor shows merged change records held open only by an outcome checkpoint in a separate
+  informational row that never fails `--strict` (#268).
 
 ## [3.3.5] — 2026-12-03 — path-conditional review checks and hardened review inputs
 
