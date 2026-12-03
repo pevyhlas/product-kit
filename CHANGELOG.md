@@ -11,6 +11,15 @@ change by change.
 
 ## [Unreleased]
 
+### Changed
+
+- Documented the breaking changes and adoption steps shipped in 3.3.5. The next release is
+  the minor release 3.4.0, which will restate the breaking changes as “shipped in 3.3.5” (#272).
+- Clarified what GitHub Actions App bindings verify and how to configure CI for generated
+  input sets (#274).
+- Documented the review launcher's exact change-ID branch requirement for implementing PRs
+  of a specified change (#269).
+
 ## [3.3.5] — 2026-12-03 — path-conditional review checks and hardened review inputs
 
 ### Added
@@ -45,6 +54,37 @@ change by change.
   patterns. (#193)
 - Change allocation rejects malformed or oversized number claims and invalid lock waits with a
   clear error, generates the same ASCII slugs across locales, and inserts opened dates literally. (#147)
+
+The following breaking changes and adoption notes were added after release.
+
+### Changed (breaking)
+
+- After a base update leaves the PR diff unchanged, a review GitHub moved to the new head
+  no longer counts as an exact-head review. The gate uses the commit the review was given on
+  when it can determine it.
+- Once a review has been submitted, the gate requires the head ref's push activity. It fails
+  if it cannot read that activity, cannot establish when the head arrived, or the head
+  repository has been deleted.
+- A `**Tier**:` reason that names any `T0`–`T3` is malformed, even if it repeats the leading
+  tier. A reason after `·` is part of the field unless the `·` starts another field.
+  Historical tier floors also read past a `·` in the reason and retain every tier named.
+- With the installed evaluator and Python 3.11+, the gate validates the trusted
+  `.prdkit/memory/review-checks.json`, including a legacy evidence map, and refuses a
+  malformed map.
+
+### Adoption
+
+- Obtain fresh exact-head approvals for moved reviews. An eligible T3 owner approval can
+  still carry from its original commit under [per-PR owner approval](docs/ci-gates.md#per-pr-owner-approval).
+- Give the gate token read access to head repositories, including forks it needs to check.
+- Check existing `**Tier**:` lines on the trusted default branch for reasons that name a
+  tier. Fix affected records there first: a PR touching one still fails while its trusted
+  copy is malformed.
+- Validate any committed `review-checks.json` on the trusted policy branch against the
+  [path-to-check map format](docs/review-packages.md#path-to-check-map).
+- **Evidence only:** Commit `.prdkit/.manifest` with hashes matching the installed bounds tools
+  and their dependencies. If the manifest is missing from the collected head or the hashes
+  cannot be verified or do not match, facts marks bounds `unavailable`.
 
 ## [3.3.4] — 2026-11-29 — owner carry survives closing the change
 
