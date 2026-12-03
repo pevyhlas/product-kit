@@ -11,6 +11,8 @@ change by change.
 
 ## [Unreleased]
 
+## [3.3.5] — 2026-12-03 — path-conditional review checks and hardened review inputs
+
 ### Added
 
 - Opt in to path-conditional review gating with a version 2 `review-checks.json` on the trusted
