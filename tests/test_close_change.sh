@@ -544,7 +544,7 @@ assert_contains "$OUTPUT" '"id":"004-left","title":"004-left"' "JSON row"
 assert_contains "$OUTPUT" '"merged_unclosed":true' "JSON flag"
 run bash "$B/doctor.sh"
 assert_contains "$OUTPUT" "advisory: Merged without closing: 004-left, 007-child, 008-planned, 010-tzero, 011-child records" "doctor advises for all leaf records"
-assert_not_contains "$OUTPUT" "005-programme" "a programme with a checkpoint is quiet"
+assert_contains "$OUTPUT" "info: Held open only by an outcome checkpoint: 005-programme" "doctor reports a checkpoint without a child separately"
 assert_not_contains "$OUTPUT" "006-parent" "a parent named by a child is quiet"
 git checkout -q -b 009-next
 run bash "$B/close-change.sh" --pr "$pr" 004-left "left open — R-01 — #5"

@@ -4,7 +4,8 @@
 #
 # Usage: doctor.sh [--json] [--strict] [--inventory]
 # Errors (failing findings): installation drift, malformed IDs, malformed records, agent
-# tier-map problems, a change record deleted without its .prdkit/history/log.md line. Everything else is an advisory; --strict makes advisories fail too.
+# tier-map problems, a change record deleted without its .prdkit/history/log.md line.
+# --strict makes advisories fail too. Informational rows never fail.
 set -euo pipefail
 SCRIPT_DIR="$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/common.sh"
@@ -25,7 +26,7 @@ while [ "$#" -gt 0 ]; do
     esac
     shift
 done
-root="$(get_repo_root)"; findings=(); advisories=()
+root="$(get_repo_root)"; findings=(); advisories=(); checkpoint_note=""
 report() {
     local result=pass reason
     [ "${#findings[@]}" -eq 0 ] || result=fail
@@ -34,6 +35,7 @@ report() {
             "$result" "$(json_array ${findings[@]+"${findings[@]}"})" "$(json_array ${advisories[@]+"${advisories[@]}"})" "$trace_json" "$strict"
         printf ',"adoption":%s' "$(diagnostic_adoption "$root")"
         printf ',"budget_excess_reading_lines":%s' "$budget_excess_reading_lines"
+        [ -z "$checkpoint_note" ] || printf ',"information":%s' "$(json_array "$checkpoint_note")"
         if [ "${#authority_records[@]}" -gt 0 ]; then printf ',"authority_records":%s' "$(json_array "${authority_records[@]}")"; fi
         if $inventory; then printf ',"configuration":%s' "$(diagnostic_configuration "$root")"; fi
         printf '}\n'
@@ -44,6 +46,7 @@ report() {
         for reason in ${findings[@]+"${findings[@]}"}; do printf '  %s\n' "$reason"; done
         for reason in ${advisories[@]+"${advisories[@]}"}; do printf '  advisory: %s\n' "$reason"; done
         [ "${#advisories[@]}" -eq 0 ] || printf 'Advisories do not fail doctor; --strict makes them failing findings.\n'
+        [ -z "$checkpoint_note" ] || printf '  info: %s\n' "$checkpoint_note"
         for reason in ${authority_records[@]+"${authority_records[@]}"}; do printf '  checked authority: %s\n' "$reason"; done
         printf 'No repairs performed. A clean report is not readiness.\n'
         if $inventory; then
@@ -895,7 +898,7 @@ if $in_git; then
     if $compaction_verified && [ -n "$base" ] && spec_objects_local "$root"; then
         named=" $(printf '%s\n' "$open_changes" | awk -F "$SEP" '{ v = $7; gsub(/`/, "", v); if (v != "") printf "%s ", v }')"
         rows="$(verify_lines spec_unclosed_changes "$root" "$base" --rows)"
-        unclosed=""; n=0
+        unclosed=""; n=0; checkpoint_only=""; checkpoint_count=0
         while IFS="$SEP" read -r kind cid; do
             case "$kind" in
                 specified-empty)
@@ -903,15 +906,22 @@ if $in_git; then
                     case "$closed_ids" in *" $cid "*) continue ;; esac
                     advise_empty_specified "$cid"
                     continue ;;
-                unclosed) ;;
+                unclosed|checkpoint-only) ;;
                 *) continue ;;
             esac
             [ -f "$root/specs/changes/$cid.md" ] || continue
             case "$named" in *" $cid "*) continue ;; esac
-            n=$((n + 1)); [ "$n" -gt 8 ] || unclosed="${unclosed:+$unclosed, }$cid"
+            if [ "$kind" = unclosed ]; then
+                n=$((n + 1)); [ "$n" -gt 8 ] || unclosed="${unclosed:+$unclosed, }$cid"
+            else
+                checkpoint_count=$((checkpoint_count + 1))
+                [ "$checkpoint_count" -gt 8 ] || checkpoint_only="${checkpoint_only:+$checkpoint_only, }$cid"
+            fi
         done <<< "$rows"
         [ "$n" -le 8 ] || unclosed="$unclosed and $((n - 8)) more"
-        [ "$n" -eq 0 ] || advisories+=("Merged without closing: $unclosed records are still on $base, with no child or outcome checkpoint keeping them open; close each in the next relevant PR, or give one that spans PRs an outcome checkpoint (.prdkit/workflows/review.md, Closing)")
+        [ "$n" -eq 0 ] || advisories+=("Merged without closing: $unclosed records are still on $base; close each in the next relevant PR (.prdkit/workflows/review.md, Closing). Use **Step**: specified for multi-PR delivery and outcome checkpoints for programmes and follow-up queues")
+        [ "$checkpoint_count" -le 8 ] || checkpoint_only="$checkpoint_only and $((checkpoint_count - 8)) more"
+        [ -z "$checkpoint_only" ] || checkpoint_note="Held open only by an outcome checkpoint: $checkpoint_only"
     fi
 fi
 

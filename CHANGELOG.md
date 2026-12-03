@@ -11,6 +11,11 @@ change by change.
 
 ## [Unreleased]
 
+### Fixed
+
+- Doctor shows merged change records held open only by an outcome checkpoint in a separate
+  informational row that never fails `--strict` (#268).
+
 ## [3.3.5] — 2026-12-03 — path-conditional review checks and hardened review inputs
 
 ### Added
