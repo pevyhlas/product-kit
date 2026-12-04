@@ -11,6 +11,13 @@ change by change.
 
 ## [Unreleased]
 
+### Fixed
+
+- The all-PR review launcher can select an implementing PR that modifies exactly one existing
+  record with `**Step**: specified` at the merge base, after checking for an exact branch name
+  and one introduced record. These PRs can now exit 0 if the native gate passes; they previously
+  exited 1 with `select/assignment` (#269).
+
 ## [3.4.0] — 2026-12-03 — opt-in approval carry
 
 ### Added
