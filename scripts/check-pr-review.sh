@@ -602,11 +602,11 @@ bounded 120 "$root/fsck.out" "$root/fsck.err" git -C "$objects" fsck --full --no
 
 extract() {
     local file entry mode kind blob path
-    for file in check-review.sh common.sh spec-lib.sh spec-navigation-lib.sh review-policy-lib.sh github-reviews-lib.sh review_checks.py; do
+    for file in check-review.sh common.sh spec-lib.sh spec-navigation-lib.sh review-policy-lib.sh github-reviews-lib.sh review_checks.py review_check_map.py; do
         path=".prdkit/scripts/bash/$file"
         entry="$(git -C "$objects" ls-tree "$policy" -- "$path")" || return 1
-        # Older trusted checkers do not have the optional path-check reader.
-        if [ "$file" = review_checks.py ] && [ -z "$entry" ]; then continue; fi
+        # Older trusted checkers may not have these path-check modules.
+        case "$file" in review_checks.py|review_check_map.py) [ -n "$entry" ] || continue ;; esac
         read -r mode kind blob path <<< "$entry"
         case "$mode:$kind:$path" in
             "100644:blob:.prdkit/scripts/bash/$file"|"100755:blob:.prdkit/scripts/bash/$file") ;;

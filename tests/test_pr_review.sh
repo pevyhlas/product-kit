@@ -463,6 +463,18 @@ done
 done
 git branch -f main "$BASE"
 
+it 'a new checker refuses when its shared path-check reader is missing from policy'
+if [ -f .prdkit/scripts/bash/review_check_map.py ]; then
+    git checkout -q --detach "$BASE"
+    git rm -q .prdkit/scripts/bash/review_check_map.py
+    git commit -qm 'missing shared path-check reader'
+    git branch -f main HEAD
+    bindings "$HEAD_SHA"; launch
+    assert_eq 1 "$STATUS" "$OUTPUT"
+    assert_contains "$OUTPUT" 'Incomplete GitHub adapter'
+    git branch -f main "$BASE"
+fi
+
 it 'the real native gate preserves unknown fields; malformed/inconsistent output cannot pass'
 git checkout -q --detach "$BASE"
 sed 's/printf '\''}\\n'\''/printf '\'' , "extension": {"keep":[null,17,true]}}\\n'\''/' \

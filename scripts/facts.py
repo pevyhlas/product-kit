@@ -19,14 +19,14 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory, TemporaryFile
 
 # The wrapper starts Python in isolated mode; explicitly load the installed sibling.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import review_checks
+import review_check_map
 sys.path.pop(0)
 
 
 VERSION = 5
 SUMMARY_LIMIT = 60
 SNAPSHOT_MAX_BYTES = 256 * 1024 * 1024
-CONFIG = review_checks.CONFIG
+CONFIG = review_check_map.CONFIG
 CACHE = ".prdkit/cache/evidence"
 SCRIPTS = ".prdkit/scripts/bash"
 MANIFEST = ".prdkit/.manifest"
@@ -85,7 +85,7 @@ def load_map(snapshot, head):
             f"{CONFIG}: expected a regular JSON file")
     raw = snapshot.git("cat-file", "blob", oid.decode())
     try:
-        rules, _ = review_checks.parse_map(raw)
+        rules, _ = review_check_map.parse_map(raw)
         return rules, {"kind": "file", "sha256": digest(raw)}
     except ValueError as exc:
         raise Refusal(str(exc)) from exc
@@ -219,7 +219,7 @@ class Snapshot(Collector):
                 tools[name] = None
         return {"base_tree": self.git("rev-parse", f"{base}^{{tree}}").decode().strip(),
                 "head_tree": self.git("rev-parse", f"{head}^{{tree}}").decode().strip(),
-                 "collector_sha256": digest(Path(__file__).read_bytes() + Path(review_checks.__file__).read_bytes()),
+                 "collector_sha256": digest(Path(__file__).read_bytes() + Path(review_check_map.__file__).read_bytes()),
                 "shallow_sha256": digest(self.shallow) if self.shallow is not None else None,
                 "local_tools_sha256": digest(json_bytes(tools)),
                 "doctor_date_sha256": digest(self.env["PRDKIT_TODAY"].encode())}
@@ -339,7 +339,7 @@ def read_optional(path):
 def local_json(snapshot, command, *, doctor):
     fact, raw = snapshot.capture(command)
     try:
-        data = json.loads(raw, object_pairs_hook=review_checks.unique_object)
+        data = json.loads(raw, object_pairs_hook=review_check_map.unique_object)
         result = data["result"]
         findings = data["findings"]
         advisories = data["advisories"] if doctor else []
@@ -374,7 +374,7 @@ def ci_fact(collector, snapshot, pr, head, snapshot_gap):
         reason = one_line(fact.get("stderr", "")) or fact["result"]
     else:
         try:
-            data = json.loads(raw, object_pairs_hook=review_checks.unique_object)
+            data = json.loads(raw, object_pairs_hook=review_check_map.unique_object)
             observed = data["head_sha"]
             require(observed == head, f"PR head {observed!r} does not match the checkout head")
             require(data["number"] == pr, "PR number differs")
@@ -522,7 +522,7 @@ def map_paths(collector, span, rules, ci):
     mapped = {}
     reported = {check["name"]: check for check in (ci["details"] or {}).get("required_checks", [])}
     for path in paths:
-        names = review_checks.names_for_path(rules or {}, path)
+        names = review_check_map.names_for_path(rules or {}, path)
         mapped[path] = [{"name": name, "state": ("reported" if name in reported else
                          "not reported as required" if ci["details"] is not None else "not collected"),
                          "status": reported.get(name, {}).get("status"),

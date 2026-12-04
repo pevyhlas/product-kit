@@ -543,3 +543,187 @@ github_review_path_checks() { # root trusted-policy merge-base head private-work
     [ -f "$work/path-checks-text" ] && [ -f "$work/path-checks-problems" ] || return 1
     while IFS= read -r problem; do problems+=("$problem"); done < "$work/path-checks-problems"
 }
+
+# The review gate owns the structural range and verdict. These two steps update its
+# existing policy, review evidence and ordered problems in the same private workspace.
+host_review_prepare() {
+    local root="$1" policy_at="$2" target_ref="$3" target_oid="$4" head="$5" pr_url="$6" work="$7"
+    local online="$8"
+    owner_approval=exact-head
+    if $online; then authority=unavailable; fi
+    if [ ! -f "$SCRIPT_DIR/review_checks.py" ] || [ ! -f "$SCRIPT_DIR/review_check_map.py" ]; then
+        problems+=("Incomplete GitHub adapter: reinstall review_checks.py and review_check_map.py")
+        return 0
+    fi
+    if github_review_policy "$root" "$policy_at"; then
+        lenses="$REVIEW_LENSES"
+        owner_approval="$REVIEW_OWNER_APPROVAL"
+        publisher_approval="$REVIEW_PUBLISHER_APPROVAL"
+        if $online; then
+            if github_review_fetch "$pr_url" "$work" "$head" "${target_ref#refs/remotes/origin/}" &&
+                github_review_publisher_diffs "$root" "$work" "$head" "$target_oid"; then
+                reviews_fetched=true
+            else problems+=("$RC_ERROR"); fi
+        fi
+    else problems+=("$RC_ERROR")
+    fi
+}
+
+first_owner_policy_path() { # newline-delimited failing paths; raw diff on stdin
+    local meta file
+    while IFS=$'\t' read -r meta file; do
+        [ -n "$meta" ] || continue
+        if [[ "$1" == *$'\n'"$file"$'\n'* ]]; then
+            printf '%s\n' "$file"
+            return
+        fi
+    done
+}
+owner_policy_tree_entry() { # revision and literal path -> raw entry, or empty for absence
+    GIT_NO_REPLACE_OBJECTS=1 git -C "$root" --literal-pathspecs ls-tree --full-tree "$1" -- "$2"
+}
+owner_policy_change_since() { # approved head merge-base (empty: no base) -> set owner_policy_change or owner_policy_base
+    local approved="$1" tip="$2" merge_base="$3" raw commits commit meta file head_entry base_entry
+    local close_entry_path="$4"
+    local policy_diff=false failing=$'\n'
+    local GIT_NO_LAZY_FETCH=1
+    export GIT_NO_LAZY_FETCH
+    raw="$(review_raw_diff diff "$approved" "$tip" --)" || return 1
+    while IFS=$'\t' read -r meta file; do
+        [ -n "$meta" ] || continue
+        # The change's own log entry is bookkeeping the gate validates at the head, not policy.
+        [ "$file" != "$close_entry_path" ] || continue
+        if kit_policy_path "$file" || [[ "$file" == .github/workflows/* ]]; then
+            policy_diff=true
+            # Git-quoted paths are never exempt. For everything else, a failed read is
+            # not absence; successful reads include the mode and object ID.
+            if [[ "$file" == \"* ]] || [ -z "$merge_base" ] ||
+                ! head_entry="$(owner_policy_tree_entry "$tip" "$file")" ||
+                ! base_entry="$(owner_policy_tree_entry "$merge_base" "$file")" ||
+                [ "$head_entry" != "$base_entry" ]; then
+                failing+="$file"$'\n'
+            fi
+        fi
+    done <<< "$raw"
+    if ! $policy_diff; then
+        # Even without a policy difference, the merge base tree must be available.
+        GIT_NO_REPLACE_OBJECTS=1 git -C "$root" ls-tree "$merge_base" >/dev/null || return 1
+        return 0
+    elif [ "$failing" = $'\n' ]; then
+        owner_policy_base="$merge_base"
+        return 0
+    fi
+
+    # Only failing net paths count. Walk ancestors first for the diagnostic, including
+    # merges (diff against each parent) and roots of merged unrelated history.
+    commits="$(GIT_NO_REPLACE_OBJECTS=1 git -C "$root" rev-list --date-order --reverse "$approved..$tip" --)" || return 1
+    while IFS= read -r commit; do
+        [ -n "$commit" ] || continue
+        raw="$(review_raw_diff diff-tree -r -m --root --no-commit-id "$commit" --)" || return 1
+        file="$(first_owner_policy_path "$failing" <<< "$raw")"
+        if [ -n "$file" ]; then
+            owner_policy_change="$(jq -cn --arg commit "$commit" --arg path "$file" '{$commit,$path}')"
+            return
+        fi
+    done <<< "$commits"
+    return 1
+}
+
+host_review_finish() {
+    local root="$1" policy_at="$2" start="$4" head="$5" tier="$6" close_parent="$7" work="$8"
+    local close_entry_path="$9" carried_owner=null owner_policy_problem="" owner_policy_base=""
+    local owner_opt_in='{}' owner_opt_in_unavailable=false
+    local approved changed_at owner_required base_trusted=false
+    [ -z "$3" ] || base_trusted=true
+    # Apply the minimum to the effective tier, after trusted floor and path validation.
+    if [ -n "$lenses" ] && [ "$tier" = T3 ] && [[ ",$lenses," != *,design=* ]]; then
+        problems+=("T3 requires a review-lenses mapping for design")
+    fi
+    if $reviews_fetched; then
+        [ "${#problems[@]}" -eq 0 ] || close_parent=""
+        if [ "$tier" = T3 ] && [ "$owner_approval" = exact-head-opt-in ]; then
+            if ! owner_opt_in="$(github_review_owner_opt_in "$work" 2>/dev/null)"; then
+                owner_opt_in='{}'; owner_opt_in_unavailable=true
+            fi
+        fi
+        if [ "$tier" = T3 ] && { [ "$owner_approval" = per-pr ] || [ "$owner_opt_in" != '{}' ]; }; then
+            if github_review_per_pr_owners "$root" "$work" "$head" "$close_parent"; then
+                authority=host; head_is_pr_head=true
+                if [ "$carried_owner" != null ]; then
+                    approved="$(jq -r .commit <<< "$carried_owner")"
+                    if ! $base_trusted || [ -z "$start" ]; then
+                        owner_policy_problem="Cannot establish a single trusted merge base for the carried T3 owner approval on $approved: obtain a fresh owner approval on the exact head $head"
+                        # Without a base every net policy path fails; name the oldest one when readable.
+                        if owner_policy_change_since "$approved" "$head" "" "$close_entry_path" 2>/dev/null && [ -n "$owner_policy_change" ]; then
+                            changed_at="$(jq -r '"\(.commit) (\(.path))"' <<< "$owner_policy_change")"
+                            owner_policy_problem="Cannot establish a single trusted merge base for the carried T3 owner approval on $approved, and $changed_at touches the policy surface: obtain a fresh owner approval on the exact head $head"
+                        fi
+                    elif ! owner_policy_change_since "$approved" "$head" "$start" "$close_entry_path"; then
+                        owner_policy_problem="Cannot read the policy diff for the carried T3 owner approval on $approved: fetch the complete local history and trees or obtain a fresh owner approval on the exact head $head"
+                    elif [ -n "$owner_policy_change" ]; then
+                        changed_at="$(jq -r '"\(.commit) (\(.path))"' <<< "$owner_policy_change")"
+                        owner_policy_problem="T3 owner approval on $approved does not carry over: $changed_at touches the policy surface; obtain a fresh owner approval on the exact head $head"
+                    elif owner_evidence="$(github_review_owner_evidence "$root" "$head" "$carried_owner")" &&
+                        { [ -z "$owner_policy_base" ] ||
+                            owner_evidence="$(jq -c --arg base "$owner_policy_base" '. + {$base}' <<< "$owner_evidence")"; }; then
+                        # Keep the reviews entry shape used by the trusted launcher.
+                        approvals="$(jq -c --argjson owner "$carried_owner" '. + [$owner | del(.commit)] | sort_by(.reviewer)' <<< "$approvals")"
+                    else
+                        problems+=("Cannot list the commits since the per-PR owner approval: fetch the complete local history")
+                    fi
+                fi
+            else problems+=("Cannot evaluate per-PR owner reviews"); fi
+        elif github_review_decide "$work" "$head" "$close_parent"; then
+            authority=host; head_is_pr_head=true
+        else problems+=("$RC_ERROR")
+        fi
+    fi
+    if [ "$authority" = host ]; then
+        if [ -n "$lenses" ]; then
+            areas="$(jq -c --arg lenses "$lenses" '
+                [.[] | select(.role=="publisher")] as $pub |
+                $lenses | split(",") | map(split("=") |
+                    .[0] as $area | (.[1]|split("|")) as $ids |
+                    (first($pub[] | select((.reviewer|tostring) as $r | $ids|index($r)!=null)) // {}) |
+                    {area:$area, reviewer, review})' <<< "$approvals")"
+        fi
+        if [ "$blocking" != '[]' ]; then
+            problems+=("Outstanding CHANGES_REQUESTED: $(jq -r 'map("\(.role) \(.reviewer) (review \(.review) on \(.commit))") | join(", ")' <<< "$blocking")")
+        fi
+        case "$tier" in T1|T2|T3)
+            if [ -n "$lenses" ]; then
+                case "$tier" in
+                    T1|T2) jq -e 'any(.[]; .review!=null)' <<< "$areas" >/dev/null ||
+                        problems+=("$tier requires an independent approval for at least one mapped area") ;;
+                    T3) if [[ ",$lenses," == *,design=* ]]; then
+                            jq -e 'any(.[]; .area=="design" and .review!=null)' <<< "$areas" >/dev/null ||
+                                problems+=("T3 requires an independent approval for the design area")
+                        fi ;;
+                esac
+            else jq -e 'any(.[]; .role=="publisher")' <<< "$approvals" >/dev/null ||
+                problems+=("$tier requires an independent review-publishers APPROVED review on the exact PR head $head")
+            fi
+            if [ "$tier" = T3 ]; then
+                if [ -n "$owner_policy_problem" ]; then
+                    problems+=("$owner_policy_problem")
+                elif ! jq -e 'any(.[]; .role=="owner")' <<< "$approvals" >/dev/null; then
+                    if [ "$owner_approval" = per-pr ]; then
+                        problems+=("T3 also requires a review-owner APPROVED review under per-PR policy (on $head or an ancestor)")
+                    else
+                        owner_required="T3 also requires a review-owner APPROVED review on the exact PR head $head"
+                        if $owner_opt_in_unavailable; then
+                            problems+=("$owner_required; the owner approval opt-in could not be read")
+                        else
+                            problems+=("$owner_required")
+                            if [ "$owner_approval" = exact-head-opt-in ] && [ "$owner_opt_in" = '{}' ]; then
+                                problems+=("This repository allows owner-approval: carry in a review-owner's unedited PR conversation comment")
+                            fi
+                        fi
+                    fi
+                fi
+            fi ;;
+        esac
+    fi
+    github_review_path_checks "$root" "$policy_at" "$start" "$head" "$work" "$base_trusted" "$authority" ||
+        problems+=("$RC_ERROR")
+}

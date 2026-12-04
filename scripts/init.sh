@@ -316,7 +316,7 @@ hash_file() {
 list_kit_files() {
     local src
     for src in "$PK_ROOT"/commands/prdkit*.md "$PK_ROOT"/workflows/*.md \
-        "$PK_ROOT"/scripts/*.sh "$PK_ROOT"/scripts/{pr-facts,facts,review_checks}.py \
+        "$PK_ROOT"/scripts/*.sh "$PK_ROOT"/scripts/{pr-facts,facts,review_checks,review_check_map}.py \
         "$PK_ROOT"/scripts/{agents-section,outcome-checkpoint}.md "$PK_ROOT"/scripts/template-residue.tsv \
         "$PK_ROOT"/templates/*.md; do
         [ -e "$src" ] || continue

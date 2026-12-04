@@ -44,7 +44,7 @@ assert_file "$PROJ/.prdkit/scripts/bash/review-report.sh"
 assert_contains "$(cat "$PROJ/.prdkit/.manifest")" '.prdkit/scripts/bash/review-report.sh' 'review report helper is mapped and hashed'
 assert_file "$PROJ/.prdkit/scripts/bash/role-digest.sh"
 assert_contains "$(cat "$PROJ/.prdkit/.manifest")" '.prdkit/scripts/bash/role-digest.sh' 'role digest participates in installation integrity'
-for file in pr-state.sh ci-wait.sh pr-facts-runtime.sh pr-facts.py facts.sh facts.py review_checks.py; do
+for file in pr-state.sh ci-wait.sh pr-facts-runtime.sh pr-facts.py facts.sh facts.py review_checks.py review_check_map.py; do
     assert_file "$PROJ/.prdkit/scripts/bash/$file"
     assert_contains "$(cat "$PROJ/.prdkit/.manifest")" ".prdkit/scripts/bash/$file" 'PR evidence helper participates in installation integrity'
 done
@@ -145,7 +145,7 @@ it "manifest covers every installed file and includes workflow hashes"
 assert_contains "$(cat "$PROJ/.prdkit/.manifest")" "version: $(cat "$PK_ROOT/VERSION")" "version recorded"
 expected=0
 for file in "$PROJ"/.product-kit/commands/*.md "$PROJ"/.product-kit/workflows/*.md "$PROJ"/.product-kit/templates/*.md \
-    "$PROJ"/.product-kit/scripts/*.sh "$PROJ"/.product-kit/scripts/{pr-facts,facts,review_checks}.py \
+    "$PROJ"/.product-kit/scripts/*.sh "$PROJ"/.product-kit/scripts/{pr-facts,facts,review_checks,review_check_map}.py \
     "$PROJ"/.product-kit/scripts/{agents-section,outcome-checkpoint}.md \
     "$PROJ"/.product-kit/scripts/template-residue.tsv; do
     case "$(basename "$file")" in

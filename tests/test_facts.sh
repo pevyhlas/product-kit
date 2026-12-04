@@ -517,10 +517,10 @@ with TemporaryDirectory(prefix="facts-pack-") as scratch:
     script = scripts / "facts.py"
     installed = Path(sys.argv[1])
     shutil.copyfile(installed, script)
-    # The base version of the collector predates its shared path-check reader.
-    helper = installed.with_name("review_checks.py")
-    if helper.is_file():
-        shutil.copyfile(helper, scripts / helper.name)
+    for name in ("review_checks.py", "review_check_map.py"):
+        helper = installed.with_name(name)
+        if helper.is_file():
+            shutil.copyfile(helper, scripts / helper.name)
 
     def git(*args, **kwargs):
         return subprocess.check_output(["git", "-C", str(repo), *args], **kwargs)
