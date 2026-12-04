@@ -13,6 +13,18 @@ change by change.
 
 ### Changed (breaking)
 
+- `cleanup-change.sh` now refuses any leftover `.prdkit/ledger`, including empty directories
+  and other entries previously accepted (exit 1). The help drops the old spool instructions,
+  and the generic local-state refusal takes precedence over layout and dirty-check errors.
+  Remove or archive the leftover yourself before retrying. JSON message and skip reason text
+  change; the JSON shape is unchanged (#248).
+- Facts collection and `--verify` now refuse with exit 2 and `not collected: snapshot over budget`
+  when the expanded HEAD tree exceeds 256 MiB by default (#270). No scratch or facts pack is
+  written. Set `PRDKIT_FACTS_SNAPSHOT_MAX_BYTES` to override the limit; an invalid value also
+  refuses (a decimal count of at most 18 digits). The facts format is unchanged, but the
+  collector hash changes, so a pair collected before the upgrade fails `--verify` with
+  `inputs changed`. Adoption: collect facts again after upgrading; a repository whose tracked
+  files total more than 256 MiB (`git ls-tree -rl HEAD` sizes) sets the variable first.
 - When a name required by a changed path has matching runs from its bound App in multiple check
   suites at the exact head, the path-conditional review gate now exits 1 even if the PR would
   previously have passed. It reports `ambiguous binding` and names the check and counts its matching
