@@ -12,13 +12,49 @@ fi
 # Text carried in row fields must never introduce a field or record boundary.
 spec_field() { printf '%s' "$1" | tr '\037\t\r\n' '    '; }
 
+# Use optional groups rather than ERE intervals (legacy awk). Scan whole candidate IDs so
+# diagnostics can name an over-depth ID without a reader mistaking it for a shorter part.
+# SPEC_PART_RE is written out, one optional step per level below the root: keep it in step
+# with SPEC_PART_MAX_DEPTH. A self-referencing assignment would stall the script-safety scan.
+SPEC_PART_MAX_DEPTH=3
+SPEC_PART_ROOT_RE='P[0-9]+'
+SPEC_PART_STEP_RE='([.][0-9]+)'
+SPEC_PART_RE='P[0-9]+([.][0-9]+)?([.][0-9]+)?'
+
+SPEC_PART_AWK='
+    BEGIN {
+        part_id_re = "'"$SPEC_PART_RE"'"
+        part_candidate_re = "'"$SPEC_PART_ROOT_RE$SPEC_PART_STEP_RE"'*"
+        part_depth_limit = '"$SPEC_PART_MAX_DEPTH"'
+        item_prefix_re = "(" part_id_re "[.][BI]|[JRQCDN])"
+    }
+    function spec_part_id(s) { return s ~ ("^" part_id_re "$") }
+    function spec_part_candidate(s) { return s ~ ("^" part_candidate_re "$") }
+    function spec_part_depth_error(id) { return "Part nesting exceeds " part_depth_limit " levels for " id }
+    function spec_part_header(s) { return s ~ /^\|[[:space:]]*[Pp]art[[:space:]]*\|/ }
+    function spec_part_row_candidate(s) {
+        if (!sub(/^\|[[:space:]]*/, "", s) || !match(s, /^[^[:space:]|]+[[:space:]]/)) return ""
+        s = substr(s, 1, RLENGTH - 1)
+        return spec_part_candidate(s) ? s : ""
+    }
+    function spec_part_row(s,   id) {
+        id = spec_part_row_candidate(s)
+        return spec_part_id(id) ? id : ""
+    }
+    function spec_retired_part(s,   id) {
+        if (!sub(/^[[:space:]]*[-*][[:space:]]+(\*\*)?/, "", s) ||
+            !match(s, /^[^[:space:]|]+[[:space:]]/) || s !~ /^[^|]*retired:/) return ""
+        id = substr(s, 1, RLENGTH - 1)
+        return spec_part_id(id) ? id : ""
+    }'
+
 # IDs: J-, R-, Q-, C-, N- (product), D- (decisions), <part>.B- and <part>.I-, two or more digits.
 # A neighbouring character is tested with index(), never a regex: macOS awk counts bytes, and a
 # regex over the lone byte of a multibyte character (an em dash after an ID) aborts it in a UTF-8
 # locale. tests/test_script_safety.sh guards this for every script.
-SPEC_ID_AWK='function spec_ids(s, where,   pre, post, tok, w) {
+SPEC_ID_AWK="$SPEC_PART_AWK "'function spec_ids(s, where,   pre, post, tok, w) {
     w = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_"
-    while (match(s, /(P[0-9]+(\.[0-9]+)?\.[BI]|[JRQCDN])-[0-9][0-9]+/)) {
+    while (match(s, item_prefix_re "-[0-9][0-9]+")) {
         pre = RSTART > 1 ? substr(s, RSTART - 1, 1) : ""
         tok = substr(s, RSTART, RLENGTH)
         post = substr(s, RSTART + RLENGTH, 1)
@@ -30,7 +66,7 @@ SPEC_ID_AWK='function spec_ids(s, where,   pre, post, tok, w) {
 # Legacy definition prefix used by spec_items.
 SPEC_BULLET_ID_AWK='function spec_bullet_id(s) {
     if (!sub(/^[[:space:]]*[-*][[:space:]]+\*\*/, "", s) ||
-        s !~ /^(P[0-9]+(\.[0-9]+)?\.[BI]|[JRQCDN])-[0-9]/) return ""
+        s !~ ("^" item_prefix_re "-[0-9]")) return ""
     sub(/[[:space:]*].*/, "", s)
     return s
 }'
@@ -43,21 +79,6 @@ SPEC_HEADING_AWK='function spec_heading(line,   depth) {
     gsub(/^[ \t]+|[ \t]+$/, "", heading_title)
     return depth
 }'
-
-SPEC_PART_AWK='
-    function spec_part_id(s) { return s ~ /^P[0-9]+(\.[0-9]+)?$/ }
-    function spec_part_header(s) { return s ~ /^\|[[:space:]]*[Pp]art[[:space:]]*\|/ }
-    function spec_part_row(s,   id) {
-        if (!sub(/^\|[[:space:]]*/, "", s) || !match(s, /^[^[:space:]|]+[[:space:]]/)) return ""
-        id = substr(s, 1, RLENGTH - 1)
-        return spec_part_id(id) ? id : ""
-    }
-    function spec_retired_part(s,   id) {
-        if (!sub(/^[[:space:]]*[-*][[:space:]]+(\*\*)?/, "", s) ||
-            !match(s, /^[^[:space:]|]+[[:space:]]/) || s !~ /^[^|]*retired:/) return ""
-        id = substr(s, 1, RLENGTH - 1)
-        return spec_part_id(id) ? id : ""
-    }'
 
 # Parse a record row without consulting authority files. Return a diagnostic or fill row.
 SPEC_RECORD_ROW_AWK='
@@ -1407,7 +1428,7 @@ spec_items() { # root [--skip-invalid-journey-ids] [file...]: the spec files whe
                     v = substr(b, RSTART + RLENGTH); sub(/^[[:space:]]+/, "", v)
                     if ((i = index(v, "\n")) > 0) v = substr(v, 1, i - 1)
                     u = (v ~ /unenforced/)
-                } else u = (t ~ /unenforced/ || (id ~ /^(Q|P[0-9]+(\.[0-9]+)?\.I)-/ && t !~ /retired:/))
+                } else u = (t ~ /unenforced/ || (id ~ ("^(Q|" part_id_re "[.]I)-") && t !~ /retired:/))
                 return m "\037" p "\037" (t ~ /retired:/ ? "yes" : "no") "\037" (u ? "yes" : "no")
             }
             # A bullet item runs on to the next bullet, heading, table row or blank line; its deeper
@@ -1665,21 +1686,21 @@ spec_stages() { # root
     listed="$(verify_lines spec_files "$root")" || return 1
     while IFS= read -r file; do
         [ -n "$file" ] || continue
-        awk -v file="$(spec_field "$file")" "$SPEC_SKIP_AWK $SPEC_STAGE_AWK"'
+        awk -v file="$(spec_field "$file")" "$SPEC_SKIP_AWK $SPEC_STAGE_AWK $SPEC_PART_AWK"'
             BEGIN { gsub(/[\037\r\n]/, " ", file) }
             function emit(id, text,   s) { s = stage_from(text); if (s != "") print id "\037" s "\037" file ":" NR }
             { gsub(/\037/, " "); if (spec_skip($0)) next }
-            /^\|[[:space:]]*[Pp]art[[:space:]]*\|/ {
+            spec_part_header($0) {
                 matcol = 4; n = split($0, cell, "|")
                 for (i = 2; i <= n; i++) { h = cell[i]; gsub(/^[[:space:]]+|[[:space:]]+$/, "", h); if (tolower(h) == "maturity") matcol = i }
                 next
             }
-            /^\|[[:space:]]*P[0-9]+(\.[0-9]+)?[[:space:]]/ {
-                n = split($0, cell, "|"); id = cell[2]; gsub(/^[[:space:]]+/, "", id); sub(/[[:space:]].*/, "", id)
+            (id = spec_part_row($0)) != "" {
+                n = split($0, cell, "|")
                 emit(id, cell[matcol ? matcol : 4]); next
             }
             /^#+[[:space:]]+[JD]-[0-9][0-9]+[[:space:]]/ { if (match($0, /\([^)]*\)[[:space:]]*$/)) emit($2, substr($0, RSTART, RLENGTH)); next }
-            /^[[:space:]]*[-*+][[:space:]]+\*\*(P[0-9]+(\.[0-9]+)?\.[BI]|[JRQCN])-[0-9][0-9]+/ {
+            $0 ~ ("^[[:space:]]*[-*+][[:space:]]+\\*\\*(" part_id_re "[.][BI]|[JRQCN])-[0-9][0-9]+") {
                 id = $0; sub(/^[[:space:]]*[-*+][[:space:]]+\*\*/, "", id); sub(/[[:space:]*].*/, "", id)
                 rest = $0; sub(/^[^*]*\*\*[^*]*\*\*/, "", rest)
                 if (match(rest, /^[[:space:]]*\([^)]*\)/)) emit(id, substr(rest, RSTART, RLENGTH))
@@ -1688,11 +1709,10 @@ spec_stages() { # root
     done <<< "$listed"
 }
 
-# Part file headers: file, ID (blank if none), Parent, Parent line, and any field error.
-# Component files repeat the part ID but do not declare a Parent.
+# Part file headers: file, ID (blank if none), Parent, source line, and any header error.
+# Component files repeat the part ID but do not declare a Parent or Kind.
 spec_part_headings() { # root
-    local root="$1" path file expected component row part parent line issue
-    local id='P[0-9]+(\.[0-9]+)?' shape
+    local root="$1" path file expected component row part parent line issue id="$SPEC_PART_RE" shape
     shape="^($id)?$SPEC_SEP($id)?$SPEC_SEP([1-9][0-9]*)?${SPEC_SEP}[^[:cntrl:]]*$"
     for path in "$root"/specs/parts/*.md "$root"/specs/parts/*/*.md; do
         [ -f "$path" ] || continue
@@ -1702,18 +1722,31 @@ spec_part_headings() { # root
         expected="$(wc -l < "$path")" || return 1
         component=0; case "$file" in specs/parts/*/*) component=1 ;; esac
         # shellcheck disable=SC2016 # the single-quoted program uses awk fields
-        row="$(cd "$root" && verify_lines awk -v expected="$expected" -v component="$component" "$SPEC_METADATA_SKIP_AWK $SPEC_HEADER_AWK"'
-            /^#[[:space:]]+P[0-9]+(\.[0-9]+)?([[:space:]]|$)/ && !part { part = $2 }
+        row="$(cd "$root" && verify_lines awk -v expected="$expected" -v component="$component" \
+            "$SPEC_PART_AWK $SPEC_METADATA_SKIP_AWK $SPEC_HEADER_AWK"'
             { if (metadata_skip($0)) next }
+            /^#[[:space:]]/ && !heading && spec_part_candidate($2) { heading = $2; heading_line = NR }
             !section && /^##+[[:space:]]/ { section = 1 }
             !section { metadata_header($0) }
             END {
                 if (NR != expected) exit 1
-                parent = header["Parent"]; error = ""
-                if (fields["Parent"] > 1) error = "Duplicate part Parent field"
-                else if (fields["Parent"] && (!part || component)) error = "Parent belongs in a main part file header"
-                else if (parent != "" && parent !~ /^P[0-9]+(\.[0-9]+)?$/) error = "Malformed part Parent (expected a part ID)"
-                print FILENAME "\037" part "\037" (error == "" ? parent : "") "\037" field_line["Parent"] "\037" error
+                part = spec_part_id(heading) ? heading : ""
+                parent = header["Parent"]; line = heading_line
+                if (heading && !part) error = spec_part_depth_error(heading)
+                else if (fields["Parent"]) {
+                    line = field_line["Parent"]
+                    if (fields["Parent"] > 1) error = "Duplicate part Parent field"
+                    else if (!part || component) error = "Parent belongs in a main part file header"
+                    else if (parent != "" && !spec_part_id(parent))
+                        error = spec_part_candidate(parent) ? spec_part_depth_error(parent) " (Parent)" : "Malformed part Parent (expected a part ID)"
+                }
+                if (!error && fields["Kind"]) {
+                    if (fields["Kind"] > 1) error = "Duplicate part Kind field"
+                    else if (!part || component) error = "Kind belongs in a main part file header"
+                    else if (header["Kind"] != "tooling") error = "Unknown part Kind (use tooling or omit Kind)"
+                    if (error) line = field_line["Kind"]
+                }
+                printf "%s\037%s\037%s\037%s\037%s\n", FILENAME, part, (error ? "" : parent), line, error
             }' "$file" && printf x)" || return 1
         row="${row%$'\n'x}"
         if [[ "$row" != "$file$SPEC_SEP"* || ! "${row#*"$SPEC_SEP"}" =~ $shape ]]; then
@@ -1735,28 +1768,55 @@ spec_part_headings() { # root
 spec_part_graph() { # items part-headings
     { printf '%s\n' "$1" | awk 'NF { print "item\037" $0 }' || return 1
       printf '%s\n' "$2" | awk 'NF { print "header\037" $0 }'; } |
-    awk -F "$SPEC_SEP" '
+    awk -F "$SPEC_SEP" "$SPEC_PART_AWK"'
         function add(id) { if (!(id in known)) { known[id] = 1; order[++n] = id } }
-        $1 == "item" && $2 ~ /^P[0-9]+(\.[0-9]+)?$/ { add($2); next }
+        $1 == "item" && spec_part_id($2) {
+            add($2)
+            if ($6 != "yes") at[$2] = $8
+            next
+        }
         $1 == "header" {
-            file = $2
-            if (file ~ /^specs\/parts\/[^\/]+\.md$/ && $3 != "") add($3)
-            if ($6 != "") print "error\037" file ":" $5 ": " $6
+            file = $2; child = $3
+            main = (file ~ /^specs\/parts\/[^\/]+\.md$/ && child != "")
+            if (main) {
+                add(child)
+                if (!(child in parent)) at[child] = file ":" $5
+            }
+            if ($6 != "") {
+                print "error\037" file ":" $5 ": " $6
+                if (main) bad[child] = 1
+            }
             if ($4 == "") next
-            child = $3
             if (child in parent) { bad[child] = 1; print "error\037" file ":" $5 ": Multiple Parents declared for " child; next }
             parent[child] = $4; at[child] = file ":" $5
         }
+        function parent_problem(child,   p, prefix, a, hops) {
+            if (!(child in parent)) {
+                if ((child in at) && index(child, ".")) return "Missing Parent for " child
+                return ""
+            }
+            p = parent[child]
+            if (!(p in known)) return "Unknown parent " p " for " child
+            prefix = child
+            if (sub(/[.][^.]+$/, "", prefix) && prefix == p) return ""
+            # Only a malformed edge can close a loop, because matching prefixes shorten.
+            for (a = p; a in parent && hops++ < n; a = parent[a])
+                if (a == child) return "Part parent cycle from " child
+            return "Part ID " child " must extend its Parent " p " by one numeric segment"
+        }
         END {
+            for (i = 1; i <= n; i++) {
+                child = order[i]
+                if (bad[child]) continue
+                problem = parent_problem(child)
+                if (problem != "") { bad[child] = 1; print "error\037" at[child] ": " problem }
+            }
             for (i = 1; i <= n; i++) {
                 child = order[i]; print "part\037" child
                 if (!(child in parent) || bad[child]) continue
-                p = parent[child]
-                if (!(p in known)) { print "error\037" at[child] ": Unknown parent " p " for " child; continue }
-                for (a = child; a in parent && !bad[a] && !seen[child, a]++; a = parent[a]) {}
-                if (a in parent && !bad[a]) { print "error\037" at[child] ": Part parent cycle from " child; continue }
-                if (p in parent) { print "error\037" at[child] ": Part nesting exceeds one level for " child; continue }
-                print "edge\037" child "\037" p
+                for (a = child; a in parent && !bad[a]; a = parent[a]) {}
+                if (!bad[a] && !index(a, ".")) print "edge\037" child "\037" parent[child]
+                else if (!bad[a]) print "error\037" at[child] ": Parent chain for " child " does not reach a top-level part"
             }
         }'
 }
@@ -2066,7 +2126,8 @@ spec_change_metadata() { # file [tags|status|create]
     verify_lf_file "$file" || return 1
     expected="$(wc -l < "$file")" || return 1
     # shellcheck disable=SC2016 # the single-quoted program uses awk fields
-    rows="$(verify_lines awk -v expected="$expected" -v mode="$mode" "$SPEC_METADATA_SKIP_AWK $SPEC_HEADER_AWK $SPEC_CHANGE_TASK_AWK $SPEC_SPECIFIED_LINES_AWK"'
+    rows="$(verify_lines awk -v expected="$expected" -v mode="$mode" \
+        "$SPEC_METADATA_SKIP_AWK $SPEC_HEADER_AWK $SPEC_CHANGE_TASK_AWK $SPEC_SPECIFIED_LINES_AWK $SPEC_PART_AWK"'
         function tag_list(value,   a, i, n, tag, out) {
             n = split(value, a, ",")
             for (i = 1; i <= n; i++) {
@@ -2097,7 +2158,7 @@ spec_change_metadata() { # file [tags|status|create]
             part = ""; issue = ""
             # Only an ID-like prefix is reserved. A task starting "(optional)" is ordinary prose.
             if (s ~ /^\(P([0-9]|[[:punct:][:space:]]|$)/ || s ~ /^\(p[0-9]/) {
-                if (match(s, /^\(P[0-9]+(\.[0-9]+)?\)[[:blank:]]+/)) {
+                if (match(s, ("^[(]" part_id_re "[)][[:blank:]]+"))) {
                     part = substr(s, 2); sub(/\).*/, "", part)
                     if (!(part in scoped)) issue = "outside"
                 } else {

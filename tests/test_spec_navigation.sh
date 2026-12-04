@@ -196,6 +196,14 @@ assert_eq "$(awk '{ print NR ": " $0 }' "$SECTIONS")" "${OUTPUT#*$'\n'}"
 run bash "$READER" --section P3 "$SECTIONS"
 assert_eq 2 "$STATUS"
 assert_contains "$OUTPUT" 'No match for section selector' "plain retired items are not focused definitions"
+printf '%s\n' '# P1.2.3 Worker' '' '**Parent**: P1.2 · **Kind**: tooling' '' '## Behavior' \
+    '- **P1.2.3.B-01 Check**: validate input.' > "$SECTIONS"
+run bash "$READER" --section P1.2.3 "$SECTIONS"
+assert_eq 0 "$STATUS"
+assert_contains "$OUTPUT" '3: **Parent**: P1.2 · **Kind**: tooling'
+run bash "$READER" --section P1.2.3.B-01 "$SECTIONS"
+assert_eq 0 "$STATUS"
+assert_contains "$OUTPUT" '5: ## Behavior'
 
 it "focused views refuse Setext boundaries without changing raw or compact accounting"
 for underline in '---' '===='; do

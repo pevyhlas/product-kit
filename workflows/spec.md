@@ -236,12 +236,16 @@ Headings, diagrams and summary columns do not declare an order.
 - A separately tracked subpart has its own architecture parts-table row and main part file,
   e.g. `# P2.1 Index`, with `**Parent**: P2` in the header before the first section (on its own
   line or as a ` · ` field). The field, not the ID's spelling, declares the relationship.
-  The parent must be a known part with no parent of its own: only one level, no cycles.
-  Keep each obligation with the part or subpart that owns it (`P2.1.B-07`, `P2.1.I-01`);
-  the parent does not repeat its subparts' obligations.
+  Each child ID extends its declared parent's ID by one numeric segment. Follow the declared
+  edges to a known top-level part, without cycles, for at most three levels in total
+  (`P2` → `P2.1` → `P2.1.3`). Keep each obligation with its owner (`P2.1.3.B-07`,
+  `P2.1.3.I-01`); the parent does not repeat it.
 - External systems are not parts; the interfaces topic lists them.
-- Build and delivery tooling (CI, migrations, setup jobs, developer utilities) is not a part:
-  the operations topic, one line each.
+- Give delivery tooling whose rules need IDs a normal part file with `**Kind**: tooling` in its
+  header, numbered obligations, `**Code**` and tests. Omit Kind for ordinary parts. The tooling
+  part owns how resources are provisioned and released; the parts that use them specify the
+  resources themselves. The diagram may show tooling separately from the runtime flow. Simple
+  tooling (CI, migrations, setup jobs, developer utilities) stays one line each in Operations.
 
 ## Diagrams
 
@@ -282,9 +286,9 @@ A line that only describes how the code currently does something is deleted: the
 
 ## Elements
 
-- **IDs**: `J-`, `R-`, `Q-`, `C-`, `N-` (L0); `P<n>` or `P<n>.<n>` parts and `D-` decisions
-  (L1); `<part>.B-` and `<part>.I-` (L2), e.g. `P3.B-02`. Item numbers after `-` use two
-  or more digits. Never renumber; retire with
+- **IDs**: `J-`, `R-`, `Q-`, `C-`, `N-` (L0); [part IDs](#parts-are-the-boxes-of-the-system-diagram)
+  and `D-` decisions (L1); `<part>.B-` and `<part>.I-` (L2), e.g. `P3.B-02`. Item numbers after
+  `-` use two or more digits. Never renumber; retire with
   `retired: <reason>` on the same line (a heading: `## D-12 <title> (retired: <reason>)`). An ID
   lives on one line: retired in place while its file stays; when its part or file goes, it is
   listed once under `## Retired` in `architecture/retired.md`, which `architecture.md` links:
