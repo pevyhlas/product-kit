@@ -211,7 +211,8 @@ claimed_numbers() { # raw claim rows -> decimal number and source, separated by 
         esac
         case "$name" in [0-9][0-9][0-9]*-*) ;; *) continue ;; esac
         number="$(decimal_number "${name%%-*}")" || {
-            printf '[prdkit] Error: invalid change number in %s (expected three to nine ASCII decimal digits before the hyphen)\n' "$line" >&2
+            printf '[prdkit] Error: invalid change number in %s (expected three to nine ASCII decimal digits before the hyphen). %s\n' \
+                "$line" 'Rename it with a valid number prefix or a name that no longer looks like a numbered claim, or delete it.' >&2
             return 1
         }
         printf '%s\t%s\n' "$number" "$line" || return 1

@@ -42,7 +42,9 @@ only a pointer to the format. See [Running a change](../workflows/change.md).
 `--number` takes one to nine ASCII decimal digits, with optional leading zeroes; the value
 must exceed the allocated high-water mark. For numbering, a claim has three to nine ASCII
 decimal digits immediately followed by a hyphen. A name starting with at least three digits
-and containing a hyphen with a malformed or overlong number prefix stops allocation.
+and containing a hyphen with a malformed or overlong number prefix stops allocation. To
+clear the offending claim, rename it with a valid number prefix or a name that no longer
+looks like a claim, or remove it at its source.
 Automatic allocation stops at `999999999`. `PRDKIT_NUMBER_LOCK_WAIT` takes one to nine ASCII
 decimal digits in seconds (default `120` when unset, `0` for no wait). Slugs contain only
 lowercase ASCII letters, digits and hyphens, regardless of locale.
