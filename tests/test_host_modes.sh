@@ -20,9 +20,9 @@ for arg do
             printf 'git %s\n' "$arg" >> "$HOST_CALLS"; exit 91 ;;
     esac
 done
-if [ -n "${MOVE_HEAD_TO:-}" ] && [ -n "${PRDKIT_CLOSE_EXPECT_HOST:-}" ]; then
+if [ -n "${MOVE_HEAD_TO:-}" ] && [ ! -e "$MOVE_MARKER" ]; then
     for arg do
-        if [ "$arg" = merge-base ] && [ ! -e "$MOVE_MARKER" ]; then
+        if [ "$arg" = "$MOVE_AT" ]; then
             : > "$MOVE_MARKER"
             "$REAL_GIT" update-ref HEAD "$MOVE_HEAD_TO" || exit 92
             break
@@ -179,6 +179,11 @@ git branch master "$range_base"
 run guarded "$bin/check-review.sh" --json "$id"
 assert_eq 0 "$STATUS" "$OUTPUT"
 assert_eq refs/heads/master "$(jq -r .base <<< "$OUTPUT")"
+git branch main/topic "$range_base" || exit 1
+run guarded "$bin/check-review.sh" --json "$id"
+assert_eq 0 "$STATUS" "main/topic is not an integration branch: $OUTPUT"
+assert_eq refs/heads/master "$(jq -r .base <<< "$OUTPUT" 2>/dev/null)"
+git branch -D main/topic >/dev/null || exit 1
 main_ref="$(git rev-parse --git-path refs/heads/main)"
 printf 'broken\n' > "$main_ref"
 run guarded "$bin/check-review.sh" "$id"
@@ -206,16 +211,31 @@ git revert --no-edit HEAD >/dev/null || exit 1
 reviewed="$(git rev-parse HEAD)"
 assert_eq "$prev" "$(git rev-parse HEAD^^)"
 
-it 'close refuses a moved HEAD, control characters and a 201-character row; records a 200-character row'
+it 'close refuses a HEAD move before publication or at commit time'
 later="$(git commit-tree "$(git rev-parse 'HEAD^{tree}')" -p "$reviewed" -m 'concurrent commit')" || exit 1
-export MOVE_HEAD_TO="$later" MOVE_MARKER="$TOOLS/moved"
-run guarded "$bin/close-change.sh" "$id" 'Implement behavior — R-01 — complete'
-unset MOVE_HEAD_TO MOVE_MARKER
+MOVE_HEAD_TO="$later" MOVE_AT=merge-base MOVE_MARKER="$TOOLS/moved" \
+    run guarded "$bin/close-change.sh" "$id" 'Implement behavior — R-01 — complete'
 assert_eq 1 "$STATUS" "$OUTPUT"
 assert_contains "$OUTPUT" 'HEAD moved after the review check'
 assert_eq "$later" "$(git rev-parse HEAD)"
 assert_eq absent "$([ -e ".prdkit/history/log/$id.md" ] && echo present || echo absent)"
 git update-ref HEAD "$reviewed" "$later" || exit 1
+
+late_checkout="$TOOLS/late-close"
+git worktree add -q --detach "$late_checkout" "$reviewed" || exit 1
+(
+    cd "$late_checkout" || exit 1
+    MOVE_HEAD_TO="$later" MOVE_AT=commit MOVE_MARKER="$TOOLS/late-moved" \
+        guarded "$bin/close-change.sh" "$id" 'Implement behavior — R-01 — complete'
+) > "$TOOLS/late-output" 2>&1
+assert_eq 1 "$?" 'close refuses after a HEAD move at commit time'
+closing="$(git -C "$late_checkout" rev-parse HEAD)" || exit 1
+assert_eq "$later" "$(git -C "$late_checkout" rev-parse HEAD^)"
+assert_eq "close-change.sh: the closing commit $closing is not based on the reviewed commit $reviewed" \
+    "$(cat "$TOOLS/late-output")" 'late refusal prints only the diagnostic'
+git worktree remove "$late_checkout" || exit 1
+
+it 'close refuses control characters and a 201-character row; records a 200-character row'
 run guarded "$bin/close-change.sh" --pr $'not\none line' "$id" 'Implement behavior'
 assert_eq 1 "$STATUS" "$OUTPUT"
 # Length oracle: the fixed date/id, appended commit and PR, and tags all count.
@@ -315,6 +335,7 @@ for fault in retired manifest published; do
     git add -A && git commit -qm installed || exit 1
     run bash "$installer" --check --host none
     assert_contains "$OUTPUT" 'RETIRED'
+    assert_contains "$OUTPUT" "Run 'bash $installer --upgrade --host none'"
     assert_file "$bin/check-pr-review.sh"
     assert_eq '' "$(git status --porcelain)"
     run bash "$installer" --host none

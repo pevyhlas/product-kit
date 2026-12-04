@@ -221,7 +221,6 @@ check_reviewed_inputs() {
 }
 check_paths
 check_reviewed_inputs
-if [ "$host" = none ]; then printf '%s\n' "$out"; fi
 # The process cwd pins a directory just like a directory descriptor. Verify
 # its physical identity *after* entering it, before any relative write.
 publish_entry() (
@@ -290,6 +289,7 @@ head="$(git -C "$root" rev-parse HEAD)"
 if [ "$host" = none ]; then
     [ "$(git -C "$root" rev-parse --verify "$head^")" = "$reviewed" ] ||
         refuse "the closing commit $head is not based on the reviewed commit $reviewed"
+    printf '%s\n' "$out"
     printf 'Closed %s in %s (reviewed commit %s).\n' "$id" "$head" "$reviewed"
     exit 0
 fi

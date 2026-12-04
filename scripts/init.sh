@@ -725,7 +725,9 @@ if $CHECK; then
         echo "Everything up to date — nothing to do."
         exit 0
     fi
-    echo "Run 'bash .product-kit/scripts/init.sh --upgrade' to apply the safe changes."
+    host_arg=""
+    if [ "$HOST" != "$RECORDED_HOST" ]; then host_arg=" --host $HOST"; fi
+    echo "Run 'bash .product-kit/scripts/init.sh --upgrade$host_arg' to apply the safe changes."
     exit 1
 fi
 

@@ -45,6 +45,11 @@ change by change.
   record with `**Step**: specified` at the merge base, after checking for an exact branch name
   and one introduced record. These PRs can now exit 0 if the native gate passes; they previously
   exited 1 with `select/assignment` (#269).
+- Local review can pass against `master` when `main` is absent but `main/*` branches exist,
+  instead of refusing with exit 2. A local close that refuses after the gate passes no longer
+  prints `PASS` or the accompanying notes and warnings; its exit status is unchanged.
+  `init.sh --check --host <mode>` now includes the selected host in the suggested upgrade
+  command when switching modes (#291).
 
 ### Added
 

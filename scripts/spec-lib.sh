@@ -2286,7 +2286,7 @@ spec_default_branch() { # root
 # The local integration selector is independent of origin and hosted policy.
 # Output canonical ref and pinned commit, tab separated; 2 means no local default.
 spec_local_integration() (
-    local root="$1" branch="${2:-}" ref oid path
+    local root="$1" branch="${2:-}" ref oid
     local candidates=(main master)
     case "$branch" in
         refs/heads/*) candidates=("${branch#refs/heads/}") ;;
@@ -2300,16 +2300,15 @@ spec_local_integration() (
     for branch in "${candidates[@]}"; do
         ref="refs/heads/$branch"
         git check-ref-format "$ref" || return 1
+        # A non-symbolic or absent ref (including a namespace) exits 1;
+        # a malformed or unreadable ref errors even when show-ref reports it missing.
+        if git symbolic-ref --quiet "$ref" >/dev/null 2>&1; then return 1
+        elif [ "$?" -ne 1 ]; then return 1; fi
         if git show-ref --verify --quiet "$ref"; then
-            if git symbolic-ref --quiet "$ref" >/dev/null; then return 1
-            elif [ "$?" -ne 1 ]; then return 1; fi
             oid="$(git rev-parse --verify "$ref^{commit}")" || return 1
             printf '%s\t%s\n' "$ref" "$oid"
             return
         elif [ "$?" -ne 1 ]; then return 1; fi
-        # Older Git reports an invalid loose ref as missing with --verify --quiet.
-        path="$(git rev-parse --git-path "$ref")" || return 1
-        if [ -e "$path" ] || [ -L "$path" ]; then return 1; fi
     done
     return 2
 )
