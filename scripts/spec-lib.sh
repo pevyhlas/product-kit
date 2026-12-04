@@ -14,14 +14,12 @@ spec_field() { printf '%s' "$1" | tr '\037\t\r\n' '    '; }
 
 # Use optional groups rather than ERE intervals (legacy awk). Scan whole candidate IDs so
 # diagnostics can name an over-depth ID without a reader mistaking it for a shorter part.
+# SPEC_PART_RE is written out, one optional step per level below the root: keep it in step
+# with SPEC_PART_MAX_DEPTH. A self-referencing assignment would stall the script-safety scan.
 SPEC_PART_MAX_DEPTH=3
 SPEC_PART_ROOT_RE='P[0-9]+'
 SPEC_PART_STEP_RE='([.][0-9]+)'
-SPEC_PART_RE="$SPEC_PART_ROOT_RE"
-for ((spec_level=1; spec_level<SPEC_PART_MAX_DEPTH; spec_level++)); do
-    SPEC_PART_RE="$SPEC_PART_RE$SPEC_PART_STEP_RE?"
-done
-unset spec_level
+SPEC_PART_RE='P[0-9]+([.][0-9]+)?([.][0-9]+)?'
 
 SPEC_PART_AWK='
     BEGIN {
