@@ -286,9 +286,9 @@ A line that only describes how the code currently does something is deleted: the
 
 ## Elements
 
-- **IDs**: `J-`, `R-`, `Q-`, `C-`, `N-` (L0); `P<n>` or `P<n>.<n>` parts and `D-` decisions
-  (L1); `<part>.B-` and `<part>.I-` (L2), e.g. `P3.B-02`. Item numbers after `-` use two
-  or more digits. Never renumber; retire with
+- **IDs**: `J-`, `R-`, `Q-`, `C-`, `N-` (L0); [part IDs](#parts-are-the-boxes-of-the-system-diagram)
+  and `D-` decisions (L1); `<part>.B-` and `<part>.I-` (L2), e.g. `P3.B-02`. Item numbers after
+  `-` use two or more digits. Never renumber; retire with
   `retired: <reason>` on the same line (a heading: `## D-12 <title> (retired: <reason>)`). An ID
   lives on one line: retired in place while its file stays; when its part or file goes, it is
   listed once under `## Retired` in `architecture/retired.md`, which `architecture.md` links:

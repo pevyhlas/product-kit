@@ -634,6 +634,30 @@ assert_contains "$OUTPUT" '"findings":[],"advisories":[],"trace":{"code-path":0,
 assert_contains "$OUTPUT" '"readiness":"not-evaluated"' "never a readiness claim"
 assert_eq 0 "$(printf '%s\n' "$OUTPUT" | jq '.budget_excess_reading_lines')" "no reading-budget excess"
 
+it "part-shaped rows in an unrelated table do not define parts"
+cat >> specs/product.md <<'MD'
+
+## Supported versions
+
+| Release | Compatibility |
+|---------|---------------|
+| P1.2.3.4 stable | Supported |
+| P1.2.3 | Supported |
+MD
+run bash "$DOCTOR" --json
+assert_eq 0 "$STATUS" "doctor accepts the version table"
+assert_eq '[]' "$(jq -c '.findings' <<< "$OUTPUT")" "no depth or parent findings"
+run bash .prdkit/scripts/bash/status.sh --json
+assert_eq 0 "$STATUS"
+assert_eq '["P1"]' "$(jq -c '[.items[].id | select(test("^P[0-9.]+$"))]' <<< "$OUTPUT")" "only the actual part is listed"
+mkdir -p specs/changes
+printf '# Change: Check compatibility\n\n**Parts**: P1.2.3\n' > specs/changes/001-compatibility.md
+run bash .prdkit/scripts/bash/bounds.sh 001-compatibility
+assert_eq 0 "$STATUS"
+assert_contains "$OUTPUT" 'Not in the parts table, so not in scope: P1.2.3'
+rm specs/changes/001-compatibility.md
+git restore -- specs/product.md
+
 it "the optional design summary is a link root and has no findings when well formed"
 mkdir -p specs/product
 cat > specs/design.md <<'MD'
@@ -867,6 +891,22 @@ for depth in 1 2 3 4; do
         printf '%s %s %s\n' "$case_no" "$depth" "$kind"
     done
 done > grammar-cases
+expected_edges="$(awk '
+    {
+        depth = $2 > 3 ? 3 : $2 - ($3 == "unknown")
+        parent = "P" $1
+        for (level = 1; level < depth; level++) {
+            child = parent "." level
+            print child, parent
+            parent = child
+        }
+    }
+' grammar-cases | LC_ALL=C sort)"
+run bash .prdkit/scripts/bash/status.sh --json
+assert_eq 0 "$STATUS"
+assert_eq "$expected_edges" \
+    "$(jq -r '.part_parents[] | "\(.id) \(.parent)"' <<< "$OUTPUT" | LC_ALL=C sort)" \
+    "published edges match the generated trees"
 for edge in missing unknown mismatch skipped cycle loop; do
     case_no=$((case_no + 1))
     top="P$case_no"; id="$top.1.2"

@@ -28,8 +28,9 @@ change by change.
 - Parts can nest up to three levels through explicit `Parent` links, and delivery tooling with
   numbered obligations can declare `**Kind**: tooling` (#283, #284). Doctor now fails (exit 1)
   for previously accepted missing or mismatched parent edges, over-depth headings or table rows,
-  and invalid `Kind` fields. Status reports the newly recognized IDs and valid edges without
-  changing its JSON shape.
+  and invalid `Kind` fields. `doctor --strict` also checks third-level references: an undefined
+  `P1.1.3.B-01` citation now fails. Rows in other tables no longer define parts. Status reports
+  the newly recognized IDs and valid edges without changing its JSON shape.
 
 ### Fixed
 
