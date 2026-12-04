@@ -26,6 +26,12 @@ module_retained() { # id, expected commit, revision inside archived module
     assert_eq "$2" "$OUTPUT" 'exact expected object recovered'
     run test ! -e "$PROJ2/.worktrees/$1"; assert_eq 0 "$STATUS" 'original checkout gone'
 }
+
+it "help omits spool instructions"
+run bash "$CLEAN" --help
+assert_eq 0 "$STATUS"
+assert_not_contains "$OUTPUT" "spool"
+
 it "removes a clean change worktree and clears its registration"
 git -C "$PROJ" worktree add -qb 010-clean "$PROJ/.worktrees/010-clean" >/dev/null 2>&1
 run bash "$CLEAN" --json 010-clean
@@ -459,8 +465,8 @@ git -C "$PROJ" worktree remove --force "$PROJ/.worktrees/014-current" >/dev/null
 it "review and check evidence in the worktree's ignored cache survives removal"
 # The documented close -> merge -> cleanup sequence: the review package and retrospective live
 # only in the worktree's gitignored cache, which `git worktree remove` would delete silently.
-# Model a checkout that already ignores its local enrichment and spool data; a
-# fresh install no longer adds these rules.
+# Model a checkout that already ignores local enrichment inputs and ledger
+# leftovers; a fresh install no longer adds these rules.
 printf '\n/.prdkit/retrospective/\n/.prdkit/ledger/\n' >> "$PROJ/.git/info/exclude"
 git -C "$PROJ" add -A >/dev/null 2>&1; git -C "$PROJ" commit -qm installed >/dev/null 2>&1  # .gitignore covers .prdkit/cache/
 git -C "$PROJ" worktree add -qb 016-evidence "$PROJ/.worktrees/016-evidence" >/dev/null 2>&1
@@ -506,34 +512,67 @@ assert_eq 1 "$STATUS"; assert_file "$path/.git"
 run test ! -e "$outside_cache/report"; assert_eq 0 "$STATUS"
 rm "$PROJ/.prdkit/cache/evidence/nested"
 
-it "every change's evidence survives removal; a legacy spool needs explicit archival"
+it "every change's evidence survives removal after leftover state is archived"
 # new-change.sh run inside a worktree opens the next change there, so one worktree can hold
-# several changes' evidence; the ledger spool is per checkout and gitignored too.
+# several changes' evidence.
 git -C "$PROJ" worktree add -qb 018-first "$PROJ/.worktrees/018-first" >/dev/null 2>&1
 EV="$PROJ/.worktrees/018-first/.prdkit"
-mkdir -p "$EV/cache/evidence/018-first" "$EV/cache/evidence/019-second" "$EV/ledger" "$PROJ/.prdkit/ledger"
+mkdir -p "$EV/cache/evidence/018-first" "$EV/cache/evidence/019-second" "$EV/ledger"
 printf 'first\n' > "$EV/cache/evidence/018-first/report.md"
 printf 'second\n' > "$EV/cache/evidence/019-second/report.md"
-printf '{"event":"a"}\n' > "$PROJ/.prdkit/ledger/events.jsonl"
-printf '{"event":"a"}\n{"event":"b"}\n{"event":"c"}\n' > "$EV/ledger/events.jsonl"
+printf 'fixture\n' > "$EV/ledger/events.jsonl"
 run bash "$CLEAN" 019-second
 assert_eq 1 "$STATUS" "no worktree named for the second change"
-run bash "$CLEAN" 018-first
-assert_eq 1 "$STATUS" "legacy spool retained for manual archival"
-assert_contains "$OUTPUT" "archive the legacy ledger spool"
-assert_eq '{"event":"a"}' "$(cat "$PROJ/.prdkit/ledger/events.jsonl")" "main spool unchanged"
-mv "$EV/ledger/events.jsonl" "$PROJ/.prdkit/ledger/archived.jsonl"
+run bash "$CLEAN" --json 018-first
+assert_eq 1 "$STATUS" "leftover ledger refused"
+assert_contains "$OUTPUT" "unsupported or unreadable local state at $EV/ledger"
+assert_contains "$OUTPUT" "remove or archive it yourself"
+run test ! -e "$PROJ/.prdkit/cache/evidence/018-first"
+assert_eq 0 "$STATUS" "nothing copied before the refusal"
+mv "$EV/ledger" "$PROJ/.prdkit/ledger"
+assert_eq fixture "$(cat "$PROJ/.prdkit/ledger/events.jsonl")" "leftover bytes kept for manual archival"
 run bash "$CLEAN" 018-first
 assert_eq 0 "$STATUS" "worktree removed"
 assert_eq "first" "$(cat "$PROJ/.prdkit/cache/evidence/018-first/report.md" 2>/dev/null)" "its own evidence kept"
 assert_eq "second" "$(cat "$PROJ/.prdkit/cache/evidence/019-second/report.md" 2>/dev/null)" "the other change's evidence kept"
-it "a linked legacy spool leaves the retained spool unchanged"
-git -C "$PROJ" worktree add -qb 021-spool "$PROJ/.worktrees/021-spool" >/dev/null 2>&1
-mkdir -p "$PROJ/.worktrees/021-spool/.prdkit/ledger"
-ln -s "$PROJ/.prdkit/ledger/archived.jsonl" "$PROJ/.worktrees/021-spool/.prdkit/ledger/events.jsonl"
-run bash "$CLEAN" 021-spool
-assert_eq 1 "$STATUS" "cleanup refuses a linked spool"
-assert_eq '{"event":"a"}' "$(cat "$PROJ/.prdkit/ledger/events.jsonl")" "main spool unchanged"
+
+it "a leftover ledger is refused whatever its type or contents"
+for state in empty populated unreadable file; do
+    id="023-$state"
+    path="$PROJ/.worktrees/$id"
+    git -C "$PROJ" worktree add -qb "$id" "$path" >/dev/null 2>&1
+    ledger="$path/.prdkit/ledger"
+    if [ "$state" = file ]; then printf 'fixture\n' > "$ledger"; else mkdir "$ledger"; fi
+    case "$state" in
+        populated) printf 'fixture\n' > "$ledger/leftover" ;;
+        unreadable) chmod a-rwx "$ledger" ;;
+    esac
+    run bash "$CLEAN" "$id"
+    if [ "$state" = unreadable ]; then chmod u+rwx "$ledger"; fi
+    assert_eq 1 "$STATUS" "$state ledger refused"
+    assert_contains "$OUTPUT" "unsupported or unreadable local state at $ledger"
+    assert_file "$path/.git" "worktree left intact"
+done
+
+it "a linked .prdkit or ledger path refuses cleanup even with --force"
+for entry in prdkit ledger; do
+    id="021-$entry"
+    path="$PROJ/.worktrees/$id"
+    git -C "$PROJ" worktree add -qb "$id" "$path" >/dev/null 2>&1
+    if [ "$entry" = prdkit ]; then
+        linked="$path/.prdkit"
+        mv "$linked" "$path/prdkit-original"
+        ln -s "$PROJ/.prdkit" "$linked"
+    else
+        linked="$path/.prdkit/ledger"
+        ln -s "$path/missing" "$linked"
+    fi
+    run bash "$CLEAN" --force "$id"
+    assert_eq 1 "$STATUS" "cleanup refuses a linked $entry"
+    assert_contains "$OUTPUT" "unsupported or unreadable local state at $linked"
+    assert_symlink "$linked"
+done
+assert_eq fixture "$(cat "$PROJ/.prdkit/ledger/events.jsonl")" "link target bytes unchanged"
 
 it "a refused removal copies nothing; the worktree's own copy of the script refuses"
 git -C "$PROJ" worktree add -qb 020-refused "$PROJ/.worktrees/020-refused" >/dev/null 2>&1
