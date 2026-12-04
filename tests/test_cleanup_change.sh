@@ -536,20 +536,20 @@ assert_eq 0 "$STATUS" "worktree removed"
 assert_eq "first" "$(cat "$PROJ/.prdkit/cache/evidence/018-first/report.md" 2>/dev/null)" "its own evidence kept"
 assert_eq "second" "$(cat "$PROJ/.prdkit/cache/evidence/019-second/report.md" 2>/dev/null)" "the other change's evidence kept"
 
-it "leftover ledger directories are refused regardless of their contents"
-for state in empty populated unreadable; do
+it "a leftover ledger is refused whatever its type or contents"
+for state in empty populated unreadable file; do
     id="023-$state"
     path="$PROJ/.worktrees/$id"
     git -C "$PROJ" worktree add -qb "$id" "$path" >/dev/null 2>&1
     ledger="$path/.prdkit/ledger"
-    mkdir "$ledger"
+    if [ "$state" = file ]; then printf 'fixture\n' > "$ledger"; else mkdir "$ledger"; fi
     case "$state" in
         populated) printf 'fixture\n' > "$ledger/leftover" ;;
         unreadable) chmod a-rwx "$ledger" ;;
     esac
     run bash "$CLEAN" "$id"
     if [ "$state" = unreadable ]; then chmod u+rwx "$ledger"; fi
-    assert_eq 1 "$STATUS" "$state ledger directory refused"
+    assert_eq 1 "$STATUS" "$state ledger refused"
     assert_contains "$OUTPUT" "unsupported or unreadable local state at $ledger"
     assert_file "$path/.git" "worktree left intact"
 done

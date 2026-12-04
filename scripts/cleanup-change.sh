@@ -641,9 +641,8 @@ remove_worktree() { # path label locked
     if [ "$locked" = true ]; then
         refuse_git "cannot remove a locked working tree, lock reason: $(cat "$admin/locked")"; return 1
     fi
-    # Refuse unknown or unreadable local state before scanning the checkout.
-    if [ -L "$prdkit" ] ||
-        { [ -d "$prdkit" ] && { [ ! -r "$prdkit" ] || [ ! -x "$prdkit" ]; }; }; then
+    # Refuse a linked .prdkit or any leftover ledger before scanning the checkout.
+    if [ -L "$prdkit" ]; then
         leftover="$prdkit"
     elif [ -L "$prdkit/ledger" ] || [ -e "$prdkit/ledger" ]; then
         leftover="$prdkit/ledger"
