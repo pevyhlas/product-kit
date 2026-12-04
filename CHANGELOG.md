@@ -28,6 +28,9 @@ change by change.
 
 ### Fixed
 
+- The `new-change.sh` error for an invalid numbered claim now says how to clear it at its
+  source: a record, a history log entry, a local branch, a branch on a named remote, or a
+  committed record on the current or an integration branch (#277). Numbering rules and exit status are unchanged.
 - Publisher and lens approvals on the reviewed parent now count on a validated close-only PR
   head (#234). If a missing publisher or lens approval was the only blocker, the gate now
   exits 0 instead of 1 after closing. The JSON schema is unchanged. `close-change.sh` now
