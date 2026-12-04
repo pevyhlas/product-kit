@@ -44,8 +44,9 @@ must exceed the allocated high-water mark. For numbering, a claim has three to n
 decimal digits immediately followed by a hyphen. A name starting with at least three digits
 and containing a hyphen with a malformed or overlong number prefix stops allocation. The
 error names the claim's source and how to clear it there: a record in its checkout, a closed
-entry in that checkout's history log, a local branch, a branch on its remote (then
-`git fetch --prune`), or a committed claim on each integration branch that carries it.
+entry in that checkout's history log, a local branch, a branch on a named remote (then
+`git fetch --prune` for that remote), or a committed claim on the current branch and each
+integration branch that carries it.
 Automatic allocation stops at `999999999`. `PRDKIT_NUMBER_LOCK_WAIT` takes one to nine ASCII
 decimal digits in seconds (default `120` when unset, `0` for no wait). Slugs contain only
 lowercase ASCII letters, digits and hyphens, regardless of locale.

@@ -19,9 +19,9 @@ assert_invalid_claim() {
 }
 REMEDY_RECORD='Rename or delete that record in the checkout or linked worktree that holds it.'
 REMEDY_LOCAL='Rename or delete that local branch.'
-REMEDY_REMOTE='Rename or delete that branch on its remote, then run git fetch --prune.'
+REMEDY_REMOTE="Rename or delete it on remote 'other' if it is still there, then run git fetch --prune 'other'."
 REMEDY_LOG='Correct that entry in the .prdkit/history log of the checkout that holds it.'
-REMEDY_COMMITTED='Commit the rename or removal on each integration branch that carries it, then update the local refs.'
+REMEDY_COMMITTED='Commit the rename or removal on the current branch and each integration branch that carries it, then update the local refs.'
 mkdir -p specs/changes || exit 1
 touch specs/changes/123abc-note.md || exit 1
 assert_invalid_claim 'change record 123abc-note' "$REMEDY_RECORD"
@@ -37,9 +37,9 @@ for bad_branch in 123b-x "$long_claim"; do
     assert_invalid_claim "local branch $bad_branch" "$REMEDY_LOCAL"
     git branch -q -D "$bad_branch" || exit 1
 done
-git update-ref refs/remotes/origin/123b-remote HEAD || exit 1
+git update-ref refs/remotes/other/123b-remote HEAD || exit 1
 assert_invalid_claim 'remote branch 123b-remote' "$REMEDY_REMOTE"
-git update-ref -d refs/remotes/origin/123b-remote || exit 1
+git update-ref -d refs/remotes/other/123b-remote || exit 1
 mkdir -p .prdkit/history || exit 1
 printf -- '- 2026-10-01 %s: closed\n' "$long_claim" > .prdkit/history/log.md || exit 1
 assert_invalid_claim "closed change $long_claim" "$REMEDY_LOG"
@@ -48,6 +48,10 @@ git update-ref refs/remotes/origin/main HEAD &&
     printf '\n' | trusted_edit refs/remotes/origin/main "specs/changes/$long_claim.md" || exit 1
 assert_invalid_claim "committed changes $long_claim" "$REMEDY_COMMITTED"
 git update-ref -d refs/remotes/origin/main || exit 1
+git checkout -q -b claim-probe && touch "specs/changes/$long_claim.md" && git add "specs/changes/$long_claim.md" &&
+    git commit -qm 'claim on the current branch' && rm "specs/changes/$long_claim.md" || exit 1
+assert_invalid_claim "committed changes $long_claim" "$REMEDY_COMMITTED"
+git checkout -q -f "$MAIN_BRANCH" && git branch -q -D claim-probe || exit 1
 
 it "automatic numbering never exceeds nine digits"
 git branch 999999999-limit || exit 1

@@ -199,12 +199,24 @@ list_committed_claims() {
 }
 
 claim_remedy() { # raw claim row -> how to clear it where it is read
+    local name short ref
+    case "$1" in
+        'remote branch '*)
+            name="${1#remote branch }"
+            # The row keeps only the branch name; name each remote that still holds it.
+            git for-each-ref --format='%(refname:strip=3) %(refname:strip=2)' refs/remotes |
+                while read -r short ref; do
+                    [ "$short" = "$name" ] || continue
+                    printf "Rename or delete it on remote '%s' if it is still there, then run git fetch --prune '%s'.\n" \
+                        "${ref%/"$name"}" "${ref%/"$name"}"
+                done
+            return ;;
+    esac
     case "$1" in
         'change record '*) echo 'Rename or delete that record in the checkout or linked worktree that holds it.' ;;
         'closed change '*) echo 'Correct that entry in the .prdkit/history log of the checkout that holds it.' ;;
         'local branch '*) echo 'Rename or delete that local branch.' ;;
-        'remote branch '*) echo 'Rename or delete that branch on its remote, then run git fetch --prune.' ;;
-        'committed '*) echo 'Commit the rename or removal on each integration branch that carries it, then update the local refs.' ;;
+        'committed '*) echo 'Commit the rename or removal on the current branch and each integration branch that carries it, then update the local refs.' ;;
         *) echo 'Rename it with a valid number prefix, or remove it.' ;;
     esac
 }
