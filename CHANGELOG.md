@@ -31,6 +31,10 @@ change by change.
 - The `new-change.sh` error for an invalid numbered claim now says how to clear it at its
   source: a record, a history log entry, a local branch, a branch on a named remote, or a
   committed record on the current or an integration branch (#277). Numbering rules and exit status are unchanged.
+- Publisher and lens approvals on the reviewed parent now count on a validated close-only PR
+  head (#234). If a missing publisher or lens approval was the only blocker, the gate now
+  exits 0 instead of 1 after closing. The JSON schema is unchanged. `close-change.sh` now
+  asks to rerun the live gate and obtain fresh approvals if it requires them.
 - The all-PR review launcher can select an implementing PR that modifies exactly one existing
   record with `**Step**: specified` at the merge base, after checking for an exact branch name
   and one introduced record. These PRs can now exit 0 if the native gate passes; they previously
