@@ -177,10 +177,18 @@ configuration and other worktrees do not enter the facts. Diff whitespace uses G
 and the committed attributes at `HEAD`. Symlinks must stay within the snapshot; a target not
 in the snapshot stays absent.
 
-Each collection and `--verify` builds the snapshot anew in Python's temporary directory
-(`TMPDIR` on Unix when set to a usable directory). Allow space on that volume for a new,
-compressed pack of the reachable history, the raw checkout of `HEAD`, and Git's index and
-other temporary files. The new pack can differ in size from the consumer's existing packs.
+Before creating scratch, collection and `--verify` sum the expanded size of all committed
+`HEAD` blobs once per path, including symlink blobs. The default budget is 256 MiB: it limits
+the raw checkout while leaving room for ordinary source and assets beyond the separate 16 MiB
+bounds budget. Set `PRDKIT_FACTS_SNAPSHOT_MAX_BYTES` to a positive decimal byte count (digits
+only, no leading zero) to override it. A tree larger than the budget reports
+`not collected: snapshot over budget` and exits 2 without creating scratch or writing a facts
+pack. An invalid override also exits 2. On refusal, omit the facts from the review package.
+
+Within the budget, each run builds a fresh snapshot in Python's temporary directory (`TMPDIR`
+on Unix when set to a usable directory). Allow room for the raw checkout, Git's index and
+other temporary files, and a new compressed pack of the reachable history. The budget does not
+cap that history pack, which can differ in size from the consumer's existing packs.
 
 The cache contains a `summary.md` of at most 60 lines and the full `index.json`; excess detail
 is linked from the summary. The key is facts script version, base SHA, and head SHA. The index

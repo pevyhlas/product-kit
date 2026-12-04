@@ -25,6 +25,7 @@ sys.path.pop(0)
 
 VERSION = 5
 SUMMARY_LIMIT = 60
+SNAPSHOT_MAX_BYTES = 256 * 1024 * 1024
 CONFIG = review_checks.CONFIG
 CACHE = ".prdkit/cache/evidence"
 SCRIPTS = ".prdkit/scripts/bash"
@@ -122,6 +123,18 @@ class Collector:
 
     def check_head(self, head):
         require(self.rev("HEAD") == head, "checkout HEAD moved or does not match --head")
+
+    def check_snapshot_size(self, head, budget):
+        # Long ls-tree reports expanded sizes without copying blobs; count each path.
+        entries = self.git("ls-tree", "-rlz", head).split(b"\0")
+        require(not entries[-1], "incomplete snapshot size inventory")
+        total = 0
+        for entry in entries[:-1]:
+            _, kind, oid, size = entry.split(b"\t", 1)[0].split()
+            if kind == b"blob":
+                require(size.isdigit(), f"snapshot blob unavailable: {oid.decode()}")
+                total += int(size)
+        require(total <= budget, "not collected: snapshot over budget")
 
     def normalize(self, text):
         return text.replace(f"{self.root}/", "")
@@ -665,6 +678,9 @@ def main():
     try:
         require(re.fullmatch(r"[0-9]{3,}-[a-z0-9]+(?:-[a-z0-9]+)*", args.change_id), "invalid change id")
         require(args.pr is None or re.fullmatch(r"[1-9][0-9]{0,8}", args.pr), "--pr expects a positive PR number")
+        budget = os.environ.get("PRDKIT_FACTS_SNAPSHOT_MAX_BYTES", str(SNAPSHOT_MAX_BYTES))
+        require(re.fullmatch(r"[1-9][0-9]*", budget),
+                "PRDKIT_FACTS_SNAPSHOT_MAX_BYTES expects a positive byte count")
         collector = Collector()
         head = collector.rev("HEAD")
         if args.head is not None:
@@ -689,6 +705,7 @@ def main():
                         "facts cache must be gitignored and not tracked")
 
         check_cache()
+        collector.check_snapshot_size(head, int(budget))
         for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
             signal.signal(sig, interrupted)
         with TemporaryDirectory(prefix="prdkit-facts-") as directory:

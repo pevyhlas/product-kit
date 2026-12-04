@@ -11,6 +11,13 @@ change by change.
 
 ## [Unreleased]
 
+### Changed
+
+- Facts collection and `--verify` now refuse with exit 2 and `not collected: snapshot over budget`
+  when the expanded HEAD tree exceeds 256 MiB by default (#270). No scratch or facts pack is
+  written. Set `PRDKIT_FACTS_SNAPSHOT_MAX_BYTES` to override the limit; an invalid value also
+  refuses. The facts format is unchanged.
+
 ## [3.4.0] — 2026-12-03 — opt-in approval carry
 
 ### Added
