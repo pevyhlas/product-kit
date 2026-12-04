@@ -641,8 +641,9 @@ cat >> specs/product.md <<'MD'
 
 | Release | Compatibility |
 |---------|---------------|
+| Part | Applies to individual components |
+| P1.2.3 stable | Supported |
 | P1.2.3.4 stable | Supported |
-| P1.2.3 | Supported |
 MD
 run bash "$DOCTOR" --json
 assert_eq 0 "$STATUS" "doctor accepts the version table"
@@ -655,6 +656,76 @@ printf '# Change: Check compatibility\n\n**Parts**: P1.2.3\n' > specs/changes/00
 run bash .prdkit/scripts/bash/bounds.sh 001-compatibility
 assert_eq 0 "$STATUS"
 assert_contains "$OUTPUT" 'Not in the parts table, so not in scope: P1.2.3'
+
+it "only the first pipe row followed by a delimiter opens a Parts table"
+table_cases="$(mktemp -d)" || exit 1
+track_tmp "$table_cases"
+python3 - "$table_cases" <<'PY' > "$table_cases/expected" || exit 1
+import re
+import sys
+from itertools import groupby
+from pathlib import Path
+
+
+def cells(row):
+    return [cell.strip() for cell in row.strip("|").split("|")]
+
+
+parts = "| Part | Maturity |"
+releases = "| Release | Compatibility |"
+divider = "| :---- | ---: |"
+rows = ["| P1.2.3 stable | Supported |", "| P1.2.3.4 stable | Supported |"]
+cases = {
+    "releases-without-part-data": [releases, divider, *rows],
+    "parts-with-delimiter": [parts, divider, *rows],
+    "parts-without-delimiter": [parts, *rows],
+    "parts-with-short-delimiter": [parts, "| --- |", *rows],
+    **{
+        f"data-row-{position}": [releases, divider, *rows[:i], parts, divider, *rows[i:]]
+        for i, position in enumerate(("first", "middle"))
+    },
+    "data-row-last": [releases, divider, *rows, parts],
+    "parts-then-releases-attached": [parts, divider, releases, divider, *rows],
+    "parts-then-releases-separated": [parts, divider, "", releases, divider, *rows],
+    "releases-then-parts-attached": [releases, divider, parts, divider, *rows],
+    "releases-then-parts-separated": [releases, divider, "", parts, divider, *rows],
+    "parts-then-prose": [parts, divider, "Supported versions:", *rows],
+}
+
+for name, lines in cases.items():
+    # Each contiguous run of pipe rows has at most one header, at the start.
+    present = []
+    for pipe_rows, run in groupby(lines, key=lambda line: line.startswith("|")):
+        block = list(run)
+        if not pipe_rows or len(block) < 2:
+            continue
+        header, delimiter = map(cells, block[:2])
+        if (header[0] == "Part" and len(header) == len(delimiter)
+                and all(re.fullmatch(r":?-+:?", cell) for cell in delimiter)):
+            present.extend(cells(row)[0].split()[0] for row in block[2:] if row.startswith("| P1."))
+    Path(sys.argv[1], name).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(name, int("P1.2.3.4" in present), '["P1","P1.2.3"]' if "P1.2.3" in present else '["P1"]')
+PY
+while read -r shape doctor_status part_ids; do
+    git show HEAD:specs/product.md > specs/product.md || exit 1
+    printf '\n## Supported versions\n\n' >> specs/product.md
+    cat "$table_cases/$shape" >> specs/product.md || exit 1
+    run bash "$DOCTOR" --json
+    assert_eq "$doctor_status" "$STATUS" "$shape: doctor exit"
+    if [ "$doctor_status" -eq 1 ]; then
+        assert_contains "$OUTPUT" 'Part nesting exceeds 3 levels for P1.2.3.4' "$shape: doctor checks depth"
+    fi
+    run bash .prdkit/scripts/bash/status.sh --json
+    assert_eq 0 "$STATUS" "$shape: status exit"
+    assert_eq "$part_ids" "$(jq -c '[.items[].id | select(test("^P[0-9.]+$"))] | sort' <<< "$OUTPUT")" "$shape: status parts"
+    run bash .prdkit/scripts/bash/bounds.sh 001-compatibility
+    assert_eq 0 "$STATUS" "$shape: bounds exit"
+    if [ "$part_ids" = '["P1"]' ]; then
+        assert_contains "$OUTPUT" 'Not in the parts table, so not in scope: P1.2.3' "$shape: bounds scope"
+    else
+        assert_contains "$OUTPUT" '(in scope: P1.2.3)' "$shape: bounds scope"
+    fi
+done < "$table_cases/expected"
 rm specs/changes/001-compatibility.md
 git restore -- specs/product.md
 

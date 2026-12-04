@@ -170,19 +170,55 @@ SPEC_SKIP_AWK='function spec_skip(line) {
     return 0
 }'
 
-# Walk contiguous table lines after a Part header. Call the skip check on every line.
-SPEC_PART_TABLE_AWK='
-    function spec_part_table_skip(line,   skipped, n, cell, i, h) {
+# Shared header check for focused navigation and the Parts-table readers.
+SPEC_TABLE_AWK='
+    # GFM protects pipes (also in inline code) with a preceding backslash.
+    # Outer pipes are optional and not counted as cells.
+    function spec_table_trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+    function spec_table_cells(s, field,   n, cell, chunk, outer) {
+        s = spec_table_trim(s)
+        table_has_pipe = sub(/^\|/, "", s); n = 1
+        while (match(s, /\|/)) {
+            chunk = substr(s, 1, RSTART - 1); s = substr(s, RSTART + 1)
+            if (sub(/\\$/, "", chunk)) cell = cell chunk "|"
+            else {
+                table_has_pipe = 1
+                field[n++] = spec_table_trim(cell chunk); cell = ""
+                if (s == "") outer = 1
+            }
+        }
+        if (outer) return n - 1
+        field[n] = spec_table_trim(cell s); return n
+    }
+    function spec_table_header(line, delimiter,   f, d, n, i) {
+        if (delimiter ~ /^[ \t]/) return 0
+        if (delimiter ~ /^-+[ \t]*$/) return 0 # Setext underline, not a delimiter.
+        n = spec_table_cells(delimiter, d)
+        for (i = 1; i <= n; i++) if (d[i] !~ /^:?-+:?$/) return 0
+        if (spec_table_cells(line, f) != n) return 0
+        table_first_cell = f[1]
+        return 1
+    }'
+
+# Only the first pipe row can be a header. Call the skip check on every line.
+SPEC_PART_TABLE_AWK="$SPEC_TABLE_AWK"'
+    function spec_part_table_skip(line,   skipped, pipe_row, n, cell, i, h) {
         skipped = spec_skip(line)
-        if (FNR == 1 || skipped || line !~ /^\|/) part_maturity_col = 0
-        if (!skipped && line ~ /^\|[[:space:]]*[Pp]art[[:space:]]*\|/) {
-            part_maturity_col = 4; n = split(line, cell, "|")
+        pipe_row = !skipped && line ~ /^\|/
+        if (FNR == 1 || !pipe_row) {
+            part_maturity_col = part_pipe_run = 0; part_header = ""
+        }
+        if (!pipe_row) return skipped
+        if (part_header != "" && spec_table_header(part_header, line) && table_first_cell ~ /^[Pp]art$/) {
+            part_maturity_col = 4; n = split(part_header, cell, "|")
             for (i = 2; i <= n; i++) {
                 h = cell[i]; gsub(/^[[:space:]]+|[[:space:]]+$/, "", h)
                 if (tolower(h) == "maturity") part_maturity_col = i
             }
         }
-        return skipped
+        part_header = part_pipe_run ? "" : line
+        part_pipe_run = 1
+        return 0
     }
     function spec_part_row_candidate(s) {
         if (!part_maturity_col || !sub(/^\|[[:space:]]*/, "", s) ||

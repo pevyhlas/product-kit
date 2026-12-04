@@ -51,6 +51,10 @@ change by change.
   record with `**Step**: specified` at the merge base, after checking for an exact branch name
   and one introduced record. These PRs can now exit 0 if the native gate passes; they previously
   exited 1 with `select/assignment` (#269).
+- Parts tables now require a `Part` header as the first pipe row, followed by a delimiter.
+  Doctor no longer fails on lookalike rows in another table, and status and bounds omit them.
+  A parent defined only in an unrecognized table can now fail doctor (exit 1).
+  The JSON shape is unchanged (#283).
 
 ## [3.4.0] — 2026-12-03 — opt-in approval carry
 
