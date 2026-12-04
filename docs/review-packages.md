@@ -180,8 +180,8 @@ in the snapshot stays absent.
 Before creating scratch, collection and `--verify` sum the expanded size of all committed
 `HEAD` blobs once per path, including symlink blobs. The default budget is 256 MiB: it limits
 the raw checkout while leaving room for ordinary source and assets beyond the separate 16 MiB
-bounds budget. Set `PRDKIT_FACTS_SNAPSHOT_MAX_BYTES` to a positive decimal byte count (digits
-only, no leading zero) to override it. A tree larger than the budget reports
+bounds budget. Set `PRDKIT_FACTS_SNAPSHOT_MAX_BYTES` to a positive decimal byte count (at most
+18 digits, no leading zero) to override it. A tree larger than the budget reports
 `not collected: snapshot over budget` and exits 2 without creating scratch or writing a facts
 pack. An invalid override also exits 2. On refusal, omit the facts from the review package.
 
@@ -202,7 +202,9 @@ bytes in the summary detects a mixed pair. Collect and check the pair, attach it
 then check the copied pair at `evidence/facts/summary.md` and `evidence/facts/index.json` before
 dispatch. The builder checks copy integrity, not the pair's binding or review readiness.
 Regenerate older facts packs and review packages when preparing a package in the new layout;
-no migration is needed.
+no migration is needed. The collector hash also changes whenever a kit upgrade changes the
+collector, so a pair collected before the upgrade fails `--verify` with `inputs changed`:
+collect it again.
 
 The summary covers captured collector results. The bounds collector lists constraints, non-goals
 and qualities; it does not assess compliance, spec or design fit, or correctness.

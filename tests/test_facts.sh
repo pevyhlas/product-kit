@@ -137,7 +137,7 @@ for file in "$INDEX" "$SUMMARY"; do
 done
 
 it 'An invalid snapshot budget refuses'
-for invalid in '' 0 -1 +1 ' 1' 1.5 16MiB; do
+for invalid in '' 0 -1 +1 ' 1' 1.5 16MiB 1000000000000000000; do
     run env PRDKIT_FACTS_SNAPSHOT_MAX_BYTES="$invalid" bash "$BIN/facts.sh" 003-invalid-budget
     assert_eq 2 "$STATUS" "invalid budget '$invalid': $OUTPUT"
     assert_contains "$OUTPUT" 'PRDKIT_FACTS_SNAPSHOT_MAX_BYTES expects a positive byte count'

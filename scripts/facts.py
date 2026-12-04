@@ -679,7 +679,7 @@ def main():
         require(re.fullmatch(r"[0-9]{3,}-[a-z0-9]+(?:-[a-z0-9]+)*", args.change_id), "invalid change id")
         require(args.pr is None or re.fullmatch(r"[1-9][0-9]{0,8}", args.pr), "--pr expects a positive PR number")
         budget = os.environ.get("PRDKIT_FACTS_SNAPSHOT_MAX_BYTES", str(SNAPSHOT_MAX_BYTES))
-        require(re.fullmatch(r"[1-9][0-9]*", budget),
+        require(re.fullmatch(r"[1-9][0-9]{0,17}", budget),
                 "PRDKIT_FACTS_SNAPSHOT_MAX_BYTES expects a positive byte count")
         collector = Collector()
         head = collector.rev("HEAD")
