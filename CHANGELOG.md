@@ -26,6 +26,12 @@ change by change.
   `inputs changed`. Adoption: collect facts again after upgrading; a repository whose tracked
   files total more than 256 MiB (`git ls-tree -rl HEAD` sizes) sets the variable first.
 
+### Fixed
+
+- The `new-change.sh` error for an invalid numbered claim now says how to clear it at its
+  source: a record, a history log entry, a local branch, a branch on a named remote, or a
+  committed record on the current or an integration branch (#277). Numbering rules and exit status are unchanged.
+
 ## [3.4.0] — 2026-12-03 — opt-in approval carry
 
 ### Added
