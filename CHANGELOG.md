@@ -32,6 +32,12 @@ change by change.
   before, including when same-named jobs in one suite masked a failure. Verified retries count
   once, using the latest attempt. Use unique job names within and across workflows (#274).
 
+### Fixed
+
+- The `new-change.sh` error for an invalid numbered claim now says how to clear it at its
+  source: a record, a history log entry, a local branch, a branch on a named remote, or a
+  committed record on the current or an integration branch (#277). Numbering rules and exit status are unchanged.
+
 ## [3.4.0] — 2026-12-03 — opt-in approval carry
 
 ### Added

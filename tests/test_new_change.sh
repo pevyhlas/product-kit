@@ -10,23 +10,50 @@ SCRIPT="$PROJ/.prdkit/scripts/bash/new-change.sh"
 MAIN_BRANCH="$(git -C "$PROJ" branch --show-current)"
 cd "$PROJ" || exit 1
 
-it "numbering rejects malformed or overlong claims and never exceeds nine digits"
-mkdir -p specs/changes
-touch specs/changes/123abc-note.md
-run bash "$SCRIPT" --no-branch --short-name number-probe desc
-assert_eq 1 "$STATUS"
-assert_contains "$OUTPUT" 'invalid change number in change record 123abc-note'
-rm specs/changes/123abc-note.md
-git branch 100x-note || exit 1
-run bash "$SCRIPT" --no-branch --short-name number-probe desc
-assert_eq 1 "$STATUS"
-assert_contains "$OUTPUT" 'invalid change number in local branch 100x-note'
-git branch -q -D 100x-note || exit 1
-git branch 0099999999999999999999-note || exit 1
-run bash "$SCRIPT" --no-branch --short-name number-probe desc
-assert_eq 1 "$STATUS"
-assert_contains "$OUTPUT" 'invalid change number in local branch 0099999999999999999999-note'
-git branch -q -D 0099999999999999999999-note || exit 1
+it "numbering rejects malformed or overlong claims and names the remedy"
+assert_invalid_claim() {
+    run bash "$SCRIPT" --no-branch --short-name number-probe desc
+    assert_eq 1 "$STATUS" "$1 stops allocation"
+    assert_contains "$OUTPUT" "invalid change number in $1 (expected three to nine ASCII decimal digits before the hyphen)"
+    assert_contains "$OUTPUT" "$2" "$1 names the remedy"
+}
+REMEDY_RECORD='Rename or delete that record in the checkout or linked worktree that holds it.'
+REMEDY_LOCAL='Rename or delete that local branch.'
+REMEDY_REMOTE="Rename or delete it on remote 'other' if it is still there, then run git fetch --prune 'other'."
+REMEDY_LOG='Correct that entry in the .prdkit/history log of the checkout that holds it.'
+REMEDY_COMMITTED='Commit the rename or removal on the current branch and each integration branch that carries it, then update the local refs.'
+mkdir -p specs/changes || exit 1
+touch specs/changes/123abc-note.md || exit 1
+assert_invalid_claim 'change record 123abc-note' "$REMEDY_RECORD"
+rm specs/changes/123abc-note.md || exit 1
+git worktree add -q --detach .worktrees/claim-probe &&
+    mkdir -p .worktrees/claim-probe/specs/changes &&
+    touch .worktrees/claim-probe/specs/changes/123wt-note.md || exit 1
+assert_invalid_claim 'change record 123wt-note' "$REMEDY_RECORD"
+git worktree remove --force .worktrees/claim-probe || exit 1
+long_claim=0099999999999999999999-note
+for bad_branch in 123b-x "$long_claim"; do
+    git branch "$bad_branch" || exit 1
+    assert_invalid_claim "local branch $bad_branch" "$REMEDY_LOCAL"
+    git branch -q -D "$bad_branch" || exit 1
+done
+git update-ref refs/remotes/other/123b-remote HEAD || exit 1
+assert_invalid_claim 'remote branch 123b-remote' "$REMEDY_REMOTE"
+git update-ref -d refs/remotes/other/123b-remote || exit 1
+mkdir -p .prdkit/history || exit 1
+printf -- '- 2026-10-01 %s: closed\n' "$long_claim" > .prdkit/history/log.md || exit 1
+assert_invalid_claim "closed change $long_claim" "$REMEDY_LOG"
+rm .prdkit/history/log.md || exit 1
+git update-ref refs/remotes/origin/main HEAD &&
+    printf '\n' | trusted_edit refs/remotes/origin/main "specs/changes/$long_claim.md" || exit 1
+assert_invalid_claim "committed changes $long_claim" "$REMEDY_COMMITTED"
+git update-ref -d refs/remotes/origin/main || exit 1
+git checkout -q -b claim-probe && touch "specs/changes/$long_claim.md" && git add "specs/changes/$long_claim.md" &&
+    git commit -qm 'claim on the current branch' && rm "specs/changes/$long_claim.md" || exit 1
+assert_invalid_claim "committed changes $long_claim" "$REMEDY_COMMITTED"
+git checkout -q -f "$MAIN_BRANCH" && git branch -q -D claim-probe || exit 1
+
+it "automatic numbering never exceeds nine digits"
 git branch 999999999-limit || exit 1
 run bash "$SCRIPT" --no-branch --short-name number-probe desc
 assert_eq 1 "$STATUS"
