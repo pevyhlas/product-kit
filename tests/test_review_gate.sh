@@ -1044,6 +1044,18 @@ done
 publisher_review APPROVED "$close_head" '{"submittedAt":"2026-01-07T00:00:00Z"}'
 online; assert_eq 0 "$STATUS" 'a new exact-head approval still qualifies'
 
+it 'a parent approval carries through close only if the parent was the tip at submission'
+printf '[]\n' > "$f"
+publisher_review APPROVED "$close_approved" "{\"submittedAt\":\"$t2\"}"
+# The branch left the parent before the review and returned to it afterwards.
+pushed "$close_approved" 2026-01-02T00:00:00Z "$BASE" "$t1" "$close_approved" 2026-01-04T12:00:00Z "$close_head" "$t3"
+online; assert_eq 1 "$STATUS" 'first arrival alone cannot establish the close carry origin'
+assert_eq 0 "$(jq '.reviews | length' <<< "$OUTPUT")"
+pushed "$close_approved" "$t2" "$close_head" "$t3"
+online; assert_eq 1 "$STATUS" 'a push in the submission second leaves the origin unknown'
+pushed "$close_approved" "$t1" "$close_head" "$t3"
+online; assert_eq 0 "$STATUS" "control: the parent was the tip at submission: $OUTPUT"
+
 it 'a close carries mapped design approval but leaves T3 owner rules unchanged'
 git show "$BASE:.prdkit/memory/agents.md" | { cat; printf '| design | reviewer |\n'; } |
     trusted_edit refs/remotes/origin/main .prdkit/memory/agents.md

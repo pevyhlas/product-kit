@@ -262,8 +262,10 @@ A publisher or lens reviewer's latest submitted `APPROVED` review can count from
 of the current PR head. The head must have exactly one parent, and the diff from that parent
 must only delete `specs/changes/<id>.md` and add `.prdkit/history/log/<id>.md` for the selected
 change, both as plain non-executable files. The gate must validate the closed record and log.
-A later comment, dismissal or change request by the same reviewer on any commit defeats the
-carried approval. Required checks still run on the closing SHA.
+The head ref's push activity must show the parent as the tip when the review was submitted;
+when it shows another tip or cannot tell, fresh approval is needed. A later comment,
+dismissal or change request by the same reviewer on any commit defeats the carried approval.
+Required checks still run on the closing SHA.
 
 This works under both publisher policies. `diff-carry` still compares the reviewed PR diff
 against the actual head's PR diff; approval carried to the parent by `diff-carry` does not
