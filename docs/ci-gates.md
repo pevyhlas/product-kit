@@ -516,10 +516,14 @@ The navigation parser is required even for the launcher's early policy-ref parsi
 loaded from adjacent candidate or workspace files. Native `spec_trusted_refs` at P must
 approve the actual target's origin ref; a non-origin/unresolved mapping cannot alias another SHA
 into trust. Unique merge base S stays distinct from T and P. An exact numbered branch selects its
-ID, even when closed. Otherwise exactly one ID must be introduced by the union of net additions
+ID, even when closed. Otherwise, a single ID introduced by the union of net additions
 and **complete** S..H history (side branches and merge-created additions included), minus IDs
-present at S. Git 2.31+ combined-diff capability is required; incomplete history, no/multiple bases
-or zero/multiple assignments refuse. The native gate owns record recovery, closure, tier and native review evaluation.
+present at S, is selected. If neither rule selects an ID, the net diff must modify exactly one
+existing open change record, and that record must have `**Step**: specified` at S. Deletions,
+renames and mode-only changes do not count as modifications. Git 2.31+ combined-diff
+capability is required.
+The launcher refuses if the history is incomplete, the merge base is not unique, or no rule
+selects an ID. The native gate owns record recovery, closure, tier and native review evaluation.
 
 The launcher checks a 600-second overall budget, with up to 120 seconds per acquisition,
 selection or extraction and 180 seconds for the native gate before cleanup. FIFO readers cap
