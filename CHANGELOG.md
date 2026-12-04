@@ -31,6 +31,14 @@ change by change.
   the check and counts its matching runs and suites. A binding can now fail even if it passed
   before, including when same-named jobs in one suite masked a failure. Verified retries count
   once, using the latest attempt. Use unique job names within and across workflows (#274).
+- Parts can nest up to three levels through explicit `Parent` links, and delivery tooling with
+  numbered obligations can declare `**Kind**: tooling` (#283, #284). Doctor now fails (exit 1)
+  for previously accepted missing or mismatched parent edges, over-depth headings, and invalid
+  `Kind` fields. `doctor --strict` also checks third-level references: an undefined
+  `P1.1.3.B-01` citation now fails. As before, a table row whose first cell starts with a part ID
+  defines a part wherever it appears. Rows with three-level IDs now define parts, and rows with
+  four or more levels fail doctor. Status reports the newly recognized IDs and valid edges
+  without changing its JSON shape.
 
 ### Fixed
 

@@ -150,7 +150,7 @@ reject_reserved() {
     assert_contains "$OUTPUT" "conflicting --evidence $path"
 }
 
-[ "$#" -gt 0 ] || set -- context paths facts lean obligations no-specs empty-endpoints merged-history reconcile references reference-style plain-brackets edge-blanks nontext
+[ "$#" -gt 0 ] || set -- context paths facts lean obligations no-specs empty-endpoints merged-history reconcile references reference-style part-grammar plain-brackets edge-blanks nontext
 for mode in "$@"; do
     case "$mode" in
         obligations|reconcile|references|reference-style|plain-brackets|edge-blanks|nontext) setup_small ;;
@@ -1141,6 +1141,35 @@ EOF
                 section="$(obligations_section)"
                 assert_contains "$section" 'C-05 — BASE, binding for this review'
                 assert_contains "$section" 'C-05 — Proposed by this change'
+            fi ;;
+        part-grammar)
+            it "review context resolves a tooling sub-subpart obligation and flags ranges"
+            setup
+            printf '# P1.2 Delivery\n\n**Parent**: P1\n' > specs/parts/p1.2.md
+            cat > specs/parts/p1.2.3.md <<'EOF'
+# P1.2.3 Promotion
+
+**Parent**: P1.2 · **Kind**: tooling
+
+## Behaviors
+
+- **P1.2.3.B-01 Verify**: verify every artifact.
+- **P1.2.3.B-02 Record**: record the result.
+EOF
+            printf '\nP1.2.3.B-01 is required.\n' >> "specs/changes/$ID.md"
+            git add specs && git commit -qm 'cite the tooling part obligation' || exit 1
+            if build; then
+                excerpt="$(awk -F '\t' '$3=="specs/parts/p1.2.3.md" && $5==7 && $7=="reference-proposed" { print $1 }' \
+                    "$PKG/context-manifest.tsv")"
+                if assert_file "$PKG/$excerpt" 'the cited tooling obligation is captured'; then
+                    assert_contains "$(cat "$PKG/$excerpt")" 'verify every artifact.'
+                fi
+                assert_not_contains "$(non_verification_gaps)" 'P1.2.3.B-01'
+            fi
+            printf '\nP1.2.3.B-01 through P1.2.3.B-02.\n' >> "specs/changes/$ID.md"
+            git commit -qam 'cite a range of tooling part obligations' || exit 1
+            if build; then
+                assert_contains "$(non_verification_gaps)" 'requires explicit complete context'
             fi ;;
         nontext)
             it "Invalid UTF-8 and controls never enter the required index, and source bytes are retained"

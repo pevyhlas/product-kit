@@ -51,7 +51,8 @@ if [ "${#files[@]}" -eq 0 ]; then
 fi
 
 (cd "$root" && awk -v header="$scope" -v now="$now" -v what="${1/--all/every change}" \
-    -v stage_order="$SPEC_STAGE_ORDER" -v stage_custom="$SPEC_STAGE_CUSTOM" "$SPEC_SKIP_AWK $SPEC_STAGE_AWK"'
+    -v stage_order="$SPEC_STAGE_ORDER" -v stage_custom="$SPEC_STAGE_CUSTOM" "$SPEC_SKIP_AWK $SPEC_STAGE_AWK $SPEC_PART_AWK"'
+    BEGIN { scope_id_re = "(" part_candidate_re "|J-[0-9][0-9]+)" }
     # IDs in text, with word boundaries: a part counts only when the parts table defines it (so
     # P95 or HTTP2 never does), and a part behavior (P2.B-07) cites its part. A range
     # (`J-01 to J-05`, `P1–P3`) cites every ID in it.
@@ -60,15 +61,15 @@ fi
     function wordch(c) { return c != "" && index("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_", c) > 0 }
     function ids(text,   out, tok, pre, post, end, k, lo, hi, id, rng, pad) {
         out = " "
-        while (match(text, /P[0-9]+(\.[0-9]+)*|J-[0-9][0-9]+/)) {
+        while (match(text, scope_id_re)) {
             tok = substr(text, RSTART, RLENGTH)
             pre = RSTART > 1 ? substr(text, RSTART - 1, 1) : ""
             post = substr(text, RSTART + RLENGTH, 1)
             text = substr(text, RSTART + RLENGTH)
             if (wordch(pre) || wordch(post)) continue
             rng = ""
-            if (match(text, /^[[:space:]]*(to|through|-|–|—|\.\.)[[:space:]]*(P[0-9]+(\.[0-9]+)*|J-[0-9][0-9]+)/)) {
-                end = substr(text, RSTART, RLENGTH); match(end, /(P[0-9]+(\.[0-9]+)*|J-[0-9][0-9]+)$/); end = substr(end, RSTART)
+            if (match(text, ("^[[:space:]]*(to|through|-|–|—|[.][.])[[:space:]]*" scope_id_re))) {
+                end = substr(text, RSTART, RLENGTH); match(end, scope_id_re "$"); end = substr(end, RSTART)
                 if (!index(tok, ".") && !index(end, ".") && substr(end, 1, 1) == substr(tok, 1, 1)) {
                     lo = tok; sub(/^[^0-9]*/, "", lo); hi = end; sub(/^[^0-9]*/, "", hi)
                     pad = length(lo); if (lo + 0 > hi + 0) { k = lo; lo = hi; hi = k }
@@ -115,7 +116,7 @@ fi
     }
     FNR == 1 { fence = 0; comment = 0; cur = 0; gap = 0 }
     { if (spec_skip($0)) next }
-    /^\|[[:space:]]*P[0-9]+(\.[0-9]+)?[[:space:]]/ { id = $0; sub(/^\|[[:space:]]*/, "", id); sub(/[[:space:]].*/, "", id); part[id] = 1; row[id] = $0 }
+    (id = spec_part_row($0)) != "" { part[id] = 1; row[id] = $0 }
     # An item runs from its bullet to the next heading, table row, or bullet no deeper than its
     # own; after a blank line, a paragraph no deeper than its bullet ends it too.
     /^[[:space:]]*$/ { gap = 1; next }
@@ -140,7 +141,7 @@ fi
         n = split(ids(header), t, " "); named = " "
         for (i = 1; i <= n; i++) if (!index(named, " " t[i] " ")) named = named t[i] " "
         h = header; unknown = ""
-        while (match(h, /P[0-9]+(\.[0-9]+)*/)) {
+        while (match(h, part_candidate_re)) {
             tok = substr(h, RSTART, RLENGTH); pre = RSTART > 1 ? substr(h, RSTART - 1, 1) : ""
             post = substr(h, RSTART + RLENGTH, 1); h = substr(h, RSTART + RLENGTH)
             if (!wordch(pre) && !wordch(post) && !(tok in part) && !index(unknown " ", " " tok " ")) unknown = unknown " " tok

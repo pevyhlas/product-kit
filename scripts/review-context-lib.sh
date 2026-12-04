@@ -358,13 +358,13 @@ context_reference_links() { # rev, material, source path, optional TSV of select
             context_gap link "explicit section needed for $target ($rev:$source line $line); supply the bound source"
         fi
     done < "$CTX_TMP/reference-links"
-    if ! awk -v ranges="${spans:+1}" "$SPEC_SKIP_AWK"'
+    if ! awk -v ranges="${spans:+1}" "$SPEC_SKIP_AWK $SPEC_PART_AWK"'
         FILENAME==ARGV[1] && ranges { from[++n]=$1; to[n]=$2; next }
         { if (spec_skip($0)) next; if (ranges) {
               live=0; for (i=1; i<=n; i++) if (from[i]<=FNR && FNR<=to[i]) live=1
               if (!live) next
           } }
-        /-[0-9][0-9]+[[:space:]]*(to|through|–|—|\.\.)[[:space:]]*(P[0-9]+(\.[0-9]+)?\.[BI]|[JRQCDN])?-[0-9]/ {
+        $0 ~ ("-[0-9][0-9]+[[:space:]]*(to|through|–|—|[.][.])[[:space:]]*" item_prefix_re "?-[0-9]") {
             print "ID range at line " FNR " requires explicit complete context"
         }' ${spans:+"$spans"} "$material/$source" > "$CTX_TMP/reference-notes"; then
         context_gap reference "cannot check ID ranges in $rev:$source"; return

@@ -412,12 +412,12 @@ done <<< "$progress"
 printf '\nTrue now\n'
 [ -z "$stage_now" ] || printf '  Stage: %s%s\n' "$stage_now" "${stage_next:+; next: $stage_next}"
 [ -z "$later" ] || printf '  For later stages, not needed now: %s\n' "$later"
-printf '%s\n' "$items" | awk -F '\037' '
+printf '%s\n' "$items" | awk -F '\037' "$SPEC_PART_AWK"'
     NF {
         any = 1
         k = $1; sub(/-.*/, "", k)  # awk-bytes-ok: k is the whole ID before trimming the suffix
-        if ($1 ~ /^P[0-9]+(\.[0-9]+)?$/) k = "P"
-        else if ($1 ~ /^P[0-9]+(\.[0-9]+)?\.[BI]-/) k = substr(k, length(k), 1)
+        if (spec_part_id($1)) k = "P"
+        else if ($1 ~ ("^" part_id_re "[.][BI]-")) k = substr(k, length(k), 1)
         if ($5 == "yes") { retired[k]++; next }
         n[k]++; if ($3 == "hypothesis") h[k]++; if ($3 == "validated") v[k]++
         if ($4 != "") planned = planned sprintf("    %s %s (planned: %s)\n", $1, $2, $4)

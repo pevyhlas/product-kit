@@ -363,12 +363,18 @@ cat > specs/architecture.md <<'MD'
 
 | Part | What it is | Why it exists | Components | Maturity | Spec |
 |------|------------|---------------|------------|----------|------|
-| P2.1 Index | tracks requests | Q-01, J-01 to J-02, R-01, P2.2 | <components> | hypothesis | [p2.1-index](parts/p2.1-index.md) |
+| P2.1.3 <name> | tracks requests | Q-01, J-01 to J-02, R-01, P2.2 | <components> | hypothesis | [p2.1.3-index](parts/p2.1.3-index.md) |
+| P2 Requests | tracks requests | J-01 | index | hypothesis | none |
+| P2.1 Routing | routes requests | J-01 | index | hypothesis | none |
 MD
-cat > specs/parts/p2.1-index.md <<'MD'
-# P2.1 Index
+printf '# P2.1 Routing\n\n**Parent**: P2\n' > specs/parts/p2.1-routing.md
+cat > specs/parts/p2.1.3-index.md <<'MD'
+# P2.1.3 Index
+
+**Parent**: P2.1
 
 - <When a dependency fails, what this part does>. Users see: J-01, J-02, Variations.
+- **P2.1.3.B-01 <title>**: look up a request.
 MD
 cat > specs/product.md <<'MD'
 # Request Service
@@ -382,12 +388,13 @@ cat > specs/product.md <<'MD'
 | Requests | [J-01](product/journeys/j-01-submit.md), [J-02 <journey>](product/journeys/j-02-track.md), [J-03 Resolve](product/journeys/j-03-resolve.md) | [J-04 Review](product/journeys/j-04-review.md), [J-05 Reopen](product/journeys/j-05-reopen.md) | |
 MD
 run bash "$DOCTOR" --json
-assert_eq 4 "$(jq '.trace["template-placeholder"]' <<< "$OUTPUT")" "one stock slot per row"
+assert_eq 6 "$(jq '.trace["template-placeholder"]' <<< "$OUTPUT")"
+assert_contains "$OUTPUT" 'specs/architecture.md:5 (<name>)'
 assert_contains "$OUTPUT" 'specs/architecture.md:5 (<components>)'
-assert_contains "$OUTPUT" 'specs/parts/p2.1-index.md:3 (<When a dependency fails, what this part does>)'
+assert_contains "$OUTPUT" 'specs/parts/p2.1.3-index.md:5 (<When a dependency fails, what this part does>)'
 assert_contains "$OUTPUT" 'specs/product.md:5 (<assumed, desk research, observed or measured; a link>)'
 assert_contains "$OUTPUT" 'specs/product.md:9 (<journey>)'
-rm specs/architecture.md specs/parts/p2.1-index.md specs/product.md
+rm specs/architecture.md specs/parts/{p2.1-routing,p2.1.3-index}.md specs/product.md
 rmdir specs/parts
 
 it "parts and journey-stage anchors ignore other columns and count each link, in either layout"
@@ -627,6 +634,64 @@ assert_contains "$OUTPUT" '"findings":[],"advisories":[],"trace":{"code-path":0,
 assert_contains "$OUTPUT" '"readiness":"not-evaluated"' "never a readiness claim"
 assert_eq 0 "$(printf '%s\n' "$OUTPUT" | jq '.budget_excess_reading_lines')" "no reading-budget excess"
 
+it "legacy part rows keep their maturity and scope regardless of the header layout"
+mkdir -p specs/changes
+cat > specs/changes/001-greeting.md <<'MD'
+# Change: Check greeting
+
+**Parts**: P1
+
+## State
+
+**Waiting on**: none
+**Next**: check greeting
+MD
+for layout in no-leading-delimiter-pipe no-delimiter attached-header; do
+    # Each layout keeps the same data row and Maturity column as the committed fixture.
+    git show HEAD:specs/architecture.md | awk -v layout="$layout" '
+        NR == 3 && layout == "attached-header" {
+            print "| Release | Compatibility |\n|---------|---------------|\n| v1 | Supported |"
+        }
+        NR == 4 && layout == "no-delimiter" { next }
+        NR == 4 && layout == "no-leading-delimiter-pipe" { sub(/^\|/, "") }
+        { print }
+    ' > specs/architecture.md || exit 1
+    run bash "$DOCTOR" --strict --json
+    assert_eq 0 "$STATUS" "$layout: $OUTPUT"
+    run bash .prdkit/scripts/bash/status.sh --json
+    assert_eq 0 "$STATUS"
+    assert_eq '["validated"]' "$(jq -c '[.items[] | select(.id == "P1") | .maturity]' <<< "$OUTPUT")" "$layout: part maturity"
+    run bash .prdkit/scripts/bash/bounds.sh 001-greeting
+    assert_eq 0 "$STATUS"
+    assert_contains "$OUTPUT" '(in scope: P1)' "$layout: bounds scope"
+done
+rm specs/changes/001-greeting.md
+git restore -- specs/architecture.md
+
+it "part rows in other tables use the same depth grammar"
+cat >> specs/product.md <<'MD'
+
+## Supported versions
+
+| Release | Compatibility |
+|---------|---------------|
+| P1.2.3 stable | Supported |
+| P1.2.3.4 stable | Supported |
+MD
+run bash "$DOCTOR" --json
+assert_eq 1 "$STATUS" "doctor rejects the missing parent and over-depth row"
+assert_contains "$OUTPUT" 'Missing Parent for P1.2.3'
+assert_contains "$OUTPUT" 'Part nesting exceeds 3 levels for P1.2.3.4'
+run bash .prdkit/scripts/bash/status.sh --json
+assert_eq 0 "$STATUS"
+assert_eq '["P1","P1.2.3"]' "$(jq -c '[.items[].id | select(test("^P[0-9.]+$"))] | sort' <<< "$OUTPUT")"
+printf '# Change: Check compatibility\n\n**Parts**: P1.2.3\n' > specs/changes/001-compatibility.md
+run bash .prdkit/scripts/bash/bounds.sh 001-compatibility
+assert_eq 0 "$STATUS"
+assert_contains "$OUTPUT" '(in scope: P1.2.3)'
+rm specs/changes/001-compatibility.md
+git restore -- specs/product.md
+
 it "the optional design summary is a link root and has no findings when well formed"
 mkdir -p specs/product
 cat > specs/design.md <<'MD'
@@ -790,14 +855,17 @@ mkdir -p specs/changes
 sed -i.bak 's/| R-01, Q-01 |/| none |/' specs/architecture.md
 rm specs/architecture.md.bak
 printf '| P1.1 Index | indexes items | hypothesis | none | R-01 | parts/p1.1-index.md |\n' >> specs/architecture.md
-printf '# P1.1 Index\n\n**Parent**: P1\n\n- **P1.1.B-01 Lookup**: finds an item. Test: lookup.\n' > specs/parts/p1.1-index.md
+printf '| P1.1.3 Lookup | finds items | hypothesis | none | R-01 | parts/p1.1.3-lookup.md |\n' >> specs/architecture.md
+printf '# P1.1 Index\n\n**Parent**: P1\n' > specs/parts/p1.1-index.md
+printf '# P1.1.3 Lookup\n\n**Parent**: P1.1 · **Kind**: tooling\n\n- **P1.1.3.B-01 Lookup**: finds an item. Test: lookup.\n' > specs/parts/p1.1.3-lookup.md
 printf '# P2 Other\n' > specs/parts/p2-other.md
 cat > specs/changes/001-parts.md <<'MD'
 # Change: Parts
-**Opened**: 2026-10-16 · **Parts**: P1.1, P9 · **Tags**: cleanup · **Tier**: T1
+**Opened**: 2026-10-16 · **Parts**: P1.1, P1.1.3, P9 · **Tags**: cleanup · **Tier**: T1
 
 ## Tasks
-- [ ] (P1.1) Update P1.1.B-01
+- [ ] (P1.1) Update the index
+- [ ] (P1.1.3) Update P1.1.3.B-01
 - [ ] (optional) Describe the change
 - [ ] Update the notes
 
@@ -821,7 +889,7 @@ MD
 cat >> specs/changes/001-parts.md <<'MD'
 
 ##   Tasks
-- [ ] (P1.1.1) Malformed ID
+- [ ] (P1.1.3.1) Malformed ID
 - [ ] (p1.1) Malformed lowercase ID
 - [ ] (P9) Unknown part, even though listed
 - [ ] (P2) Known part outside scope
@@ -829,32 +897,93 @@ MD
 run bash "$DOCTOR" --json
 assert_eq 1 "$STATUS"
 findings="$(jq -r '.findings[]' <<< "$OUTPUT")"
-assert_contains "$findings" 'Malformed task part P1.1.1'
+assert_contains "$findings" 'Malformed task part P1.1.3.1'
 assert_contains "$findings" 'Malformed task part p1.1'
 assert_contains "$findings" 'Unknown task part P9'
 assert_contains "$findings" 'Task part P2 is not in the change header Parts'
-rm specs/changes/001-parts.md
+rm specs/changes/001-parts.md specs/parts/{p1.1-index,p1.1.3-lookup,p2-other}.md
+git restore -- specs/architecture.md
 
-it "doctor rejects an unknown parent, cycles and a second level of subparts"
-for parent in P9 P1.1; do
-    printf '# P1.1 Index\n\n**Parent**: %s\n' "$parent" > specs/parts/p1.1-index.md
-    run bash "$DOCTOR" --json
-    assert_eq 1 "$STATUS"
-    case "$parent" in
-        P9) assert_contains "$OUTPUT" 'Unknown parent P9 for P1.1' ;;
-        P1.1) assert_contains "$OUTPUT" 'Part parent cycle' ;;
+it "generated part trees obey the depth, parent and Kind decisions"
+case_no=10
+for depth in 1 2 3 4; do
+    for kind in omitted tooling unknown; do
+        case_no=$((case_no + 1))
+        id="P$case_no"; parent=''
+        for ((level=1; level<depth; level++)); do
+            {
+                printf '# %s Parent part\n\n' "$id"
+                if [ -n "$parent" ]; then printf '**Parent**: %s\n' "$parent"; fi
+            } > "specs/parts/grammar-$case_no-parent-$level.md"
+            parent="$id"; id="$id.$level"
+        done
+        {
+            printf '# %s Leaf part\n\n' "$id"
+            if [ -n "$parent" ]; then printf '**Parent**: %s\n' "$parent"; fi
+            if [ "$kind" != omitted ]; then printf '**Kind**: %s\n' "$kind"; fi
+        } > "specs/parts/grammar-$case_no-leaf.md"
+        printf '%s %s %s\n' "$case_no" "$depth" "$kind"
+    done
+done > grammar-cases
+expected_edges="$(awk '
+    {
+        depth = $2 > 3 ? 3 : $2 - ($3 == "unknown")
+        parent = "P" $1
+        for (level = 1; level < depth; level++) {
+            child = parent "." level
+            print child, parent
+            parent = child
+        }
+    }
+' grammar-cases | LC_ALL=C sort)"
+run bash .prdkit/scripts/bash/status.sh --json
+assert_eq 0 "$STATUS"
+assert_eq "$expected_edges" \
+    "$(jq -r '.part_parents[] | "\(.id) \(.parent)"' <<< "$OUTPUT" | LC_ALL=C sort)" \
+    "published edges match the generated trees"
+for edge in missing unknown mismatch skipped cycle loop; do
+    case_no=$((case_no + 1))
+    top="P$case_no"; id="$top.1.2"
+    printf '# %s Root part\n' "$top" > "specs/parts/grammar-$edge-root.md"
+    printf '# %s.1 Mid part\n\n**Parent**: %s\n' "$top" "$top" > "specs/parts/grammar-$edge-mid.md"
+    case "$edge" in
+        missing) parent='' ;;
+        unknown) parent=P99.1 ;;
+        mismatch) parent=P14.1 ;;
+        skipped) parent="$top" ;;
+        cycle) parent="$id" ;;
+        loop)
+            parent="$top.1"
+            printf '**Parent**: %s\n' "$id" >> "specs/parts/grammar-$edge-root.md"
+            ;;
     esac
+    {
+        printf '# %s Leaf part\n\n' "$id"
+        if [ -n "$parent" ]; then printf '**Parent**: %s\n' "$parent"; fi
+    } > "specs/parts/grammar-$edge-leaf.md"
 done
-printf '# P1.1 Index\n\n**Parent**: P2\n' > specs/parts/p1.1-index.md
-printf '# P2 Other\n\n**Parent**: P1.1\n' > specs/parts/p2-other.md
+printf '| P80.1.2.3 Table only | not a part | hypothesis |\n' >> specs/architecture.md
 run bash "$DOCTOR" --json
 assert_eq 1 "$STATUS"
-assert_contains "$OUTPUT" 'Part parent cycle'
-printf '# P2 Other\n\n**Parent**: P1\n' > specs/parts/p2-other.md
-run bash "$DOCTOR" --json
-assert_eq 1 "$STATUS"
-assert_contains "$OUTPUT" 'Part nesting exceeds one level'
-rm specs/parts/{p1.1-index,p2-other}.md
+findings="$(jq -r '.findings[]' <<< "$OUTPUT")"
+while read -r number depth kind; do
+    leaf="specs/parts/grammar-$number-leaf.md"
+    if [ "$depth" -gt 3 ]; then
+        assert_contains "$findings" "$leaf:1: Part nesting exceeds 3 levels" "$depth levels with Kind $kind"
+    elif [ "$kind" = unknown ]; then
+        assert_contains "$findings" "$leaf:$((depth == 1 ? 3 : 4)): Unknown part Kind" "$depth levels with an unknown Kind"
+    else
+        assert_not_contains "$findings" "$leaf:" "$depth levels with Kind $kind"
+    fi
+done < grammar-cases
+assert_contains "$findings" 'grammar-missing-leaf.md:1: Missing Parent'
+assert_contains "$findings" 'grammar-unknown-leaf.md:3: Unknown parent P99.1'
+assert_contains "$findings" 'grammar-mismatch-leaf.md:3: Part ID P25.1.2 must extend its Parent P14.1'
+assert_contains "$findings" 'grammar-skipped-leaf.md:3: Part ID P26.1.2 must extend its Parent P26'
+assert_contains "$findings" 'grammar-cycle-leaf.md:3: Part parent cycle'
+assert_contains "$findings" 'grammar-loop-root.md:2: Part parent cycle'
+assert_contains "$findings" 'Part nesting exceeds 3 levels for P80.1.2.3'
+rm grammar-cases specs/parts/grammar-*.md
 git restore -- specs/architecture.md
 
 it "an ordered-list code fence is not a second definition"

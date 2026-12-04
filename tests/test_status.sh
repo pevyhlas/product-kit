@@ -189,6 +189,20 @@ assert_contains "$OUTPUT" "**Tags**: cleanup,small batch, cli-v2_1.0"
 assert_contains "$OUTPUT" "- [x] (P2.1) First"
 run bash .prdkit/scripts/bash/read-spec.sh specs/parts/p2.1-index.md
 assert_contains "$OUTPUT" "**Parent**: P2"
+it "status tallies a tooling sub-subpart and keeps its immediate parent"
+printf '# Change: Release\n\n**Parts**: P2.1.3\n\n## Tasks\n- [x] (P2.1.3) Release it\n' > specs/changes/002-legacy.md
+printf '# P2.1.3 Release\n\n**Parent**: P2.1 · **Kind**: tooling\n\n- **P2.1.3.B-01 Promote**: promote only verified artifacts.\n' > specs/parts/p2.1.3-release.md
+run bash "$STATUS_SH" --json
+assert_eq 0 "$STATUS"
+assert_eq '[{"id":"P2.1","parent":"P2"},{"id":"P2.1.3","parent":"P2.1"}]' \
+    "$(jq -c '.part_parents | sort_by(.id)' <<< "$OUTPUT")"
+assert_eq '[{"part":"P2.1.3","checked":1,"total":1}]' \
+    "$(jq -c '.changes[] | select(.id == "002-legacy") | .tasks_by_part' <<< "$OUTPUT")"
+assert_eq '["P2.1.3.B-01"]' "$(jq -c '[.items[].id | select(startswith("P2.1.3"))]' <<< "$OUTPUT")"
+run bash "$STATUS_SH"
+assert_contains "$OUTPUT" 'P2.1.3 (parent: P2.1)'
+assert_contains "$OUTPUT" 'Behaviors: 1'
+rm specs/parts/p2.1.3-release.md
 rm specs/changes/{001-metadata,002-legacy}.md specs/parts/{p2-core,p2.1-index}.md
 
 it "tag prose cannot override change workflow fields"

@@ -243,4 +243,16 @@ assert_eq 2 "$STATUS" "exit 2"
 run bash "$BOUNDS"
 assert_eq 2 "$STATUS" "no argument"
 
+it "a depth-three part widens scope through its table row"
+printf '| P2.1.3 Release | ships artifacts | J-10 | hypothesis | none |\n' >> specs/architecture.md
+printf '# Change: release\n\n**Parts**: P2.1.3\n' > specs/changes/018-release.md
+printf '%s\n' '- **C-98 Verified release**: verify artifacts. Scope: P2.1.3.B-01.' \
+    '- **C-97 Release scope**: pin the source. Scope: J-10.' >> specs/product/constraints.md
+run bash "$BOUNDS" 018-release
+assert_eq 0 "$STATUS"
+assert_contains "$OUTPUT" 'in scope: P2.1.3 J-10)'
+assert_contains "$OUTPUT" 'C-98 Verified release'
+assert_contains "$OUTPUT" 'C-97 Release scope'
+assert_not_contains "$OUTPUT" 'C-03 Server region'
+
 finish

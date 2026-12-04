@@ -278,12 +278,23 @@ listed="$(verify_lines spec_files "$root")"
 rows="$(
     while IFS= read -r file; do
         [ -n "$file" ] || continue
-        awk -v file="$file" "$SPEC_SKIP_AWK"'{ if (spec_skip($0)) next }
-            /^[[:space:]]*[-*][[:space:]]+\*\*(P[0-9]+(\.[0-9]+)*\.)?[JRQCDNBI]-/ && !/^[[:space:]]*[-*][[:space:]]+\*\*(P[0-9]+(\.[0-9]+)?\.[BI]|[JRQCDN])-[0-9][0-9]+[[:space:]*]/ { print file ":" NR }
-            /^#[[:space:]]+J-/ && !/^#[[:space:]]+J-[0-9][0-9]+[[:space:]]/ { print file ":" NR }
-            /^##?#?[[:space:]]+D-/ && !/^##?#?[[:space:]]+D-[0-9][0-9]+[[:space:]]/ { print file ":" NR }' "$root/$file" || exit 1
+        awk -v file="$file" "$SPEC_SKIP_AWK $SPEC_PART_AWK"'
+            BEGIN { bullet = "^[[:space:]]*[-*][[:space:]]+\\*\\*" }
+            { if (spec_skip($0)) next }
+            (id = spec_part_row_candidate($0)) != "" && !spec_part_id(id) {
+                print "depth\037" file ":" NR ": " spec_part_depth_error(id)
+            }
+            $0 ~ (bullet "(" part_candidate_re "[.])?[JRQCDNBI]-") &&
+                $0 !~ (bullet item_prefix_re "-[0-9][0-9]+[[:space:]*]") { print "id\037" file ":" NR }
+            /^#[[:space:]]+J-/ && !/^#[[:space:]]+J-[0-9][0-9]+[[:space:]]/ { print "id\037" file ":" NR }
+            /^##?#?[[:space:]]+D-/ && !/^##?#?[[:space:]]+D-[0-9][0-9]+[[:space:]]/ { print "id\037" file ":" NR }' "$root/$file" || exit 1
     done <<< "$listed")"
-while IFS= read -r where; do [ -z "$where" ] || findings+=("Malformed ID at $where: IDs are J-, R-, Q-, C-, N-, D- or <part>.B-/<part>.I- with two or more digits"); done <<< "$rows"
+while IFS="$SEP" read -r kind where; do
+    case "$kind" in
+        depth) findings+=("$where") ;;
+        id) findings+=("Malformed ID at $where: IDs are J-, R-, Q-, C-, N-, D- or <part>.B-/<part>.I- with two or more digits") ;;
+    esac
+done <<< "$rows"
 
 cite_files=()
 test_files="$(verify_lines spec_test_files "$root")"
@@ -681,10 +692,11 @@ allocation="$({ printf '%s\n' "$items" | awk 'NF { print "T\037" $0 }' || exit 1
         function flush(   f) { if (lines) { f = at[1]; sub(/:[0-9]+$/, "", f); cites(text, at[1] "\037" (why ? f : "")) } }
         function newfile() { why = 0; top = (FILENAME ~ /^specs\/parts\/[^\/]+\.md$/) }
         /^#/ { why = top && tolower($0) ~ /^##[[:space:]]+why/ }' "${alloc[@]}"); } |
-    awk -F "$SEP" -v now="$now" -v parents="$part_parents" -v stage_order="$SPEC_STAGE_ORDER" -v stage_custom="$SPEC_STAGE_CUSTOM" "$SPEC_STAGE_AWK"'
+    awk -F "$SEP" -v now="$now" -v parents="$part_parents" -v stage_order="$SPEC_STAGE_ORDER" -v stage_custom="$SPEC_STAGE_CUSTOM" \
+        "$SPEC_STAGE_AWK $SPEC_PART_AWK"'
         $1 == "T" { at[$2] = $8; if ($6 == "yes") gone[$2] = 1
                     else if ($2 ~ /^[RQ]-/) need[++n] = $2
-                    else if ($2 ~ /^P[0-9]+(\.[0-9]+)?$/ && !($2 in listed)) { listed[$2] = 1; part[++m] = $2 }
+                    else if (spec_part_id($2) && !($2 in listed)) { listed[$2] = 1; part[++m] = $2 }
                     next }
         $1 == "S" { from[$2] = $3; next }
         $1 == "H" { if ($2 ~ /^specs\/parts\/[^\/]+\.md$/ && $3 != "") { file[$3] = $2; if (!($3 in listed)) { listed[$3] = 1; part[++m] = $3 } } next }
@@ -720,7 +732,7 @@ if [ "${#change_files[@]}" -gt 0 ]; then
                 tags) [ -z "$b" ] || advisories+=("$file:$a: $b") ;;
                 task)
                     case "$problem" in
-                        malformed) findings+=("$file:$b: Malformed task part $name; use (P<n>) or (P<n>.<n>)"); continue ;;
+                        malformed) findings+=("$file:$b: Malformed task part $name; use a part ID of up to $SPEC_PART_MAX_DEPTH levels in parentheses"); continue ;;
                     esac
                     [ -n "$name" ] || continue
                     case "$known_parts" in *" $name "*) ;; *) findings+=("$file:$b: Unknown task part $name"); continue ;; esac
