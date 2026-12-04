@@ -21,8 +21,9 @@ change by change.
 
 ### Fixed
 
-- The `new-change.sh` error for an invalid numbered claim now says how to rename or remove
-  the offending claim (#277). Numbering rules and exit status are unchanged.
+- The `new-change.sh` error for an invalid numbered claim now says how to clear it at its
+  source: a record, a history log entry, a local or remote branch, or an integration branch
+  (#277). Numbering rules and exit status are unchanged.
 
 ## [3.4.0] — 2026-12-03 — opt-in approval carry
 

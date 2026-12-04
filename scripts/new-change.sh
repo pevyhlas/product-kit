@@ -198,6 +198,17 @@ list_committed_claims() {
     done <<< "$INTEGRATION_TIPS"
 }
 
+claim_remedy() { # raw claim row -> how to clear it where it is read
+    case "$1" in
+        'change record '*) echo 'Rename or delete that record in the checkout or linked worktree that holds it.' ;;
+        'closed change '*) echo 'Correct that entry in the .prdkit/history log of the checkout that holds it.' ;;
+        'local branch '*) echo 'Rename or delete that local branch.' ;;
+        'remote branch '*) echo 'Rename or delete that branch on its remote, then run git fetch --prune.' ;;
+        'committed '*) echo 'Commit the rename or removal on each integration branch that carries it, then update the local refs.' ;;
+        *) echo 'Rename it with a valid number prefix, or remove it.' ;;
+    esac
+}
+
 claimed_numbers() { # raw claim rows -> decimal number and source, separated by a tab
     local line name number
     while IFS= read -r line; do
@@ -212,7 +223,7 @@ claimed_numbers() { # raw claim rows -> decimal number and source, separated by 
         case "$name" in [0-9][0-9][0-9]*-*) ;; *) continue ;; esac
         number="$(decimal_number "${name%%-*}")" || {
             printf '[prdkit] Error: invalid change number in %s (expected three to nine ASCII decimal digits before the hyphen). %s\n' \
-                "$line" 'Rename it with a valid number prefix or a name that no longer looks like a numbered claim, or delete it.' >&2
+                "$line" "$(claim_remedy "$line")" >&2
             return 1
         }
         printf '%s\t%s\n' "$number" "$line" || return 1
