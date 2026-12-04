@@ -79,6 +79,8 @@ if [ "$operation" = PrdkitPRFacts ] && [ -f "$GH_STUB_DIR/routes/graphql_PrdkitP
     : > "$GH_STUB_DIR/read-pr-facts"
 fi
 case "$route" in
+    actions/runs/*/jobs\?filter=all\&per_page=100)
+        $paginate && $slurp && [ "$hostname" = github.com ] && [ -f "$override" ] || exit 2 ;;
     actions/jobs/*/rerun)
         [ "$method" = POST ] && $include && [ -f "$override" ] || exit 2
         printf '%s\n' "$route" >> "$GH_STUB_DIR/rerun"
@@ -99,8 +101,8 @@ if [ "${GH_STUB_FULL_RULE_PAGES:-false}" = true ] && [[ "$route" == rules/branch
 fi
 if [ "$endpoint" = graphql ]; then
     case "$operation" in
-        PrdkitPathCheckSuites|PrdkitPathCheckRuns)
-            if [ "$operation" = PrdkitPathCheckRuns ]; then
+        PrdkitPathCheckSuites|PrdkitPathCheckRuns|PrdkitPathCheckWorkflow)
+            if [ -n "$suite" ]; then
                 for fixture in "$GH_STUB_DIR/check-suites/"*.json; do
                     if jq -e --arg suite "$suite" 'has($suite)' "$fixture" >/dev/null; then
                         head="${fixture##*/}"; head="${head%.json}"
@@ -117,7 +119,7 @@ if [ "$endpoint" = graphql ]; then
             items="$GH_STUB_DIR/check-suites/$head.json"
             [ -f "$items" ] || items=/dev/null
             printf 'page %s head=%s suite=%s after=%s\n' "$operation" "$head" "$suite" "$after" >> "$GH_STUB_DIR/requests"
-            jq -n --slurpfile fixture "$items" --arg head "$head" --arg suite "$suite" \
+            jq -n --slurpfile fixture "$items" --arg head "$head" --arg suite "$suite" --arg operation "$operation" \
                 --argjson offset "$offset" --argjson size "$page_size" '
                 def page:
                     length as $total | ($offset + $size) as $next |
@@ -128,6 +130,8 @@ if [ "$endpoint" = graphql ]; then
                 if $suite == "" then
                     {data:{repository:{nameWithOwner:"owner/repo",object:{
                         oid:$head,checkSuites:(to_entries | map({id:.key,app:.value.app}) | page)}}}}
+                elif $operation == "PrdkitPathCheckWorkflow" then
+                    {data:{node:{id:$suite,workflowRun:.[$suite].workflowRun}}}
                 else
                     .[$suite] | {data:{node:{
                         id:$suite,commit:{oid:$head},repository:{nameWithOwner:"owner/repo"},app,
