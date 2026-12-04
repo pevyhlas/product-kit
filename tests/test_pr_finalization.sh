@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The final SHA includes both dispositions and requires its own GitHub approval.
+# The final SHA includes both dispositions and requires its own owner approval by default.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$TESTS_DIR/review-fixtures.sh"
 PROJ="$(make_inited_project)"; track_tmp "$PROJ"
@@ -52,7 +52,8 @@ git add .prdkit/history/log; git commit -qm 'finalize carrier in same PR'
 it "one exact-head gate covers the child and already-reviewed parent deletion"
 review_head
 run bash "$CHECK" --pr "$pr" 002-final-child
-assert_eq 1 "$STATUS" "closing head needs approval"
+assert_eq 1 "$STATUS" "closing head still needs exact-head owner approval"
+assert_contains "$OUTPUT" 'requires a review-owner APPROVED review on the exact PR head'
 approve_head
 fx_owner_review 7 APPROVED "$(git rev-parse HEAD)"
 run bash "$CHECK" --pr "$pr" --json --base origin/main --head HEAD 002-final-child

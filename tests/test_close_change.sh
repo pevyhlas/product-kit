@@ -180,7 +180,7 @@ CDPATH="$outside" PATH="$outside/bin:$PATH" run env \
     bash "$B/close-change.sh" --pr "$pr" 001-greet "warmer greeting — R-01 — #1"
 assert_contains "$OUTPUT" 'anchored mkdir'
 assert_eq 0 "$STATUS" "closes: $OUTPUT"
-assert_contains "$OUTPUT" "obtain the approvals required for its tier" "requests the final review"
+assert_contains "$OUTPUT" "rerun check-review.sh before merging" "requests the live gate on the closing head"
 assert_not_contains "$OUTPUT" "Note:" "no open-record note once closed"
 assert_eq "$VERDICT" "$(git rev-parse HEAD~1)" "one commit on top of the verdict commit"
 assert_eq 'Close Author' "$(git log -1 --format=%an HEAD)" "closing commit author name"

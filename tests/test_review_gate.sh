@@ -414,11 +414,14 @@ git config core.quotePath false
 assert_policy_carry_refused "$h" '"odd-\303\251.txt"'
 git config --unset core.quotePath
 
-close_reviewed() { # write the close commit as close-change.sh does
+stage_close_reviewed() { # stage the two paths that close-change.sh commits
     mkdir -p .prdkit/history/log
     printf -- '- 2026-01-03 001-reviewed: reviewed — delivered — %s\n' "$PR" > .prdkit/history/log/001-reviewed.md
     git rm -q specs/changes/001-reviewed.md
-    git add .prdkit/history/log/001-reviewed.md; git commit -qm '001-reviewed: close (log entry, record deleted)'
+    git add .prdkit/history/log/001-reviewed.md
+}
+close_reviewed() {
+    stage_close_reviewed && git commit -qm '001-reviewed: close (log entry, record deleted)'
 }
 
 it 'a carried approval survives review fixes and closing the change'
@@ -949,6 +952,136 @@ assert_contains "$OUTPUT" "the PR's head repository is unavailable"
 printf '[]\n' > "$f"; fx_review 7 draft '{"state":"PENDING","submittedAt":null}'
 online; assert_eq 1 "$STATUS"; assert_not_contains "$OUTPUT" 'head repository'
 
+it 'a T1 publisher approval on the open head still counts after close-change.sh'
+git update-ref refs/remotes/origin/main "$BASE"
+git checkout -q --detach "$HEAD_SHA"
+close_approved="$(git rev-parse HEAD)"
+fx_pr 7 "$close_approved"
+printf '[]\n' > "$f"
+publisher_review APPROVED "$close_approved"
+online; assert_eq 0 "$STATUS" "pre-close approval: $OUTPUT"
+run bash .prdkit/scripts/bash/close-change.sh --pr "$PR" --date 2026-01-03 001-reviewed "Reviewed — delivered — $PR"
+assert_eq 0 "$STATUS" "close writes the bookkeeping commit: $OUTPUT"
+close_head="$(git rev-parse HEAD)"
+assert_eq "$close_approved" "$(git rev-parse HEAD^)"
+moved="$close_head"
+pushed "$close_approved" 2026-01-01T00:00:00Z "$close_head" "$t3"
+online; assert_eq 0 "$STATUS" "same approval meets the closed head's minimum: $OUTPUT"
+assert_eq 'pass T1 false publisher' "$(jq -r '[.result,.tier,.record_open,.reviews[].role]|join(" ")' <<< "$OUTPUT")"
+
+it 'only the validated, two-path close at the last commit can use its parent approval'
+record=specs/changes/001-reviewed.md
+entry=.prdkit/history/log/001-reviewed.md
+git config diff.ignoreSubmodules all
+for shape in clean extra-path edited-entry other-id record-edit extra-commit merge mode-change \
+    executable-entry executable-record gitlink malformed-entry malformed-record; do
+    git checkout -q --detach "$close_approved"
+    reviewed="$close_approved"
+    case "$shape" in
+        edited-entry)
+            mkdir -p "$(dirname "$entry")"
+            printf -- '- 2026-01-02 001-reviewed: pre-existing entry\n' > "$entry"
+            git add -- "$entry"; git commit -qm 'add entry before closing'
+            reviewed="$(git rev-parse HEAD)" ;;
+        record-edit)
+            printf '\nChanged since approval.\n' >> "$record"
+            git commit -qam 'edit the record after approval' ;;
+        executable-record)
+            chmod +x "$record"
+            git update-index --chmod=+x -- "$record"
+            git commit -qm 'make record executable'
+            reviewed="$(git rev-parse HEAD)" ;;
+        malformed-record)
+            printf '\n**Tier**: T3\n' >> "$record"
+            git commit -qam 'give the record a second tier'
+            reviewed="$(git rev-parse HEAD)" ;;
+    esac
+    stage_close_reviewed
+    case "$shape" in
+        extra-path) printf 'unreviewed\n' >> source.txt; git add source.txt ;;
+        other-id) git mv -- "$entry" .prdkit/history/log/003-other.md ;;
+        mode-change) chmod +x source.txt; git update-index --chmod=+x -- source.txt ;;
+        executable-entry) chmod +x "$entry"; git update-index --chmod=+x -- "$entry" ;;
+        gitlink) git update-index --add --cacheinfo "160000,$BASE,dependency" ;;
+        malformed-entry) printf 'Second line.\n' >> "$entry"; git add -- "$entry" ;;
+    esac
+    git commit -qm "close: $shape"
+    case "$shape" in
+        extra-commit) git commit -q --allow-empty -m 'commit after close' ;;
+        merge)
+            peer="$(git commit-tree "$reviewed^{tree}" -p "$reviewed" -m 'parallel tip before close')"
+            git checkout -q --detach "$(git commit-tree 'HEAD^{tree}' -p "$reviewed" -p "$peer" -m 'close in a merge')" ;;
+    esac
+    moved="$(git rev-parse HEAD)"
+    pushed "$reviewed" "$t1" "$moved" "$t3"
+    printf '[]\n' > "$f"
+    publisher_review APPROVED "$reviewed" "{\"submittedAt\":\"$t2\"}"
+    expected=0; [ "$shape" = clean ] || expected=1
+    online; assert_eq "$expected" "$STATUS" "$shape: $OUTPUT"
+    assert_eq "$((1 - expected))" "$(jq '.reviews | length' <<< "$OUTPUT")" "$shape: qualifying approval count"
+    if [ "$shape" = extra-path ]; then
+        publisher_review APPROVED "$moved" '{"submittedAt":"2026-01-06T00:00:00Z"}'
+        online; assert_eq 0 "$STATUS" 'a close with extra changes passes with fresh exact-head approval'
+    fi
+done
+git config --unset diff.ignoreSubmodules
+
+it 'the latest submission decides whether a publisher approval counts through close'
+git checkout -q --detach "$close_head"
+moved="$close_head"
+pushed "$close_approved" "$t1" "$close_head" "$t3"
+for state in COMMENTED CHANGES_REQUESTED DISMISSED; do
+    printf '[]\n' > "$f"
+    publisher_review APPROVED "$close_head" "{\"submittedAt\":\"$t2\"}" # repointed to the close
+    publisher_review "$state" "$BASE" '{"submittedAt":"2026-01-06T00:00:00Z"}'
+    GH_STUB_PAGE_SIZE=1 online; assert_eq 1 "$STATUS" "later $state on another commit defeats carry"
+    assert_eq 0 "$(jq '.reviews | length' <<< "$OUTPUT")"
+    assert_eq "$close_approved" "$(jq -r '.reviews_repointed[0].given_on' <<< "$OUTPUT")"
+    if [ "$state" = CHANGES_REQUESTED ]; then
+        assert_eq 1001 "$(jq '.blocking[].reviewer' <<< "$OUTPUT")"
+    fi
+done
+publisher_review APPROVED "$close_head" '{"submittedAt":"2026-01-07T00:00:00Z"}'
+online; assert_eq 0 "$STATUS" 'a new exact-head approval still qualifies'
+
+it 'a parent approval carries through close only if the parent was the tip at submission'
+printf '[]\n' > "$f"
+publisher_review APPROVED "$close_approved" "{\"submittedAt\":\"$t2\"}"
+# The branch left the parent before the review and returned to it afterwards.
+pushed "$close_approved" 2026-01-02T00:00:00Z "$BASE" "$t1" "$close_approved" 2026-01-04T12:00:00Z "$close_head" "$t3"
+online; assert_eq 1 "$STATUS" 'first arrival alone cannot establish the close carry origin'
+assert_eq 0 "$(jq '.reviews | length' <<< "$OUTPUT")"
+pushed "$close_approved" "$t2" "$close_head" "$t3"
+online; assert_eq 1 "$STATUS" 'a push in the submission second leaves the origin unknown'
+pushed "$close_approved" "$t1" "$close_head" "$t3"
+online; assert_eq 0 "$STATUS" "control: the parent was the tip at submission: $OUTPUT"
+
+it 'a close carries mapped design approval but leaves T3 owner rules unchanged'
+git show "$BASE:.prdkit/memory/agents.md" | { cat; printf '| design | reviewer |\n'; } |
+    trusted_edit refs/remotes/origin/main .prdkit/memory/agents.md
+lens_base="$(git rev-parse origin/main)"
+git show "$lens_base:.prdkit/memory/config.md" | sed 's/^- review-publishers:.*/- review-lenses: design=bot:1001/' |
+    trusted_edit refs/remotes/origin/main .prdkit/memory/config.md
+lens_base="$(git rev-parse origin/main)"
+git checkout -q --detach "$close_approved"
+printf '# Change\n**Tier**: T3\n## State\n' > "$record"
+git commit -qam 'raise to T3 before review'
+lens_parent="$(git rev-parse HEAD)"
+close_reviewed
+moved="$(git rev-parse HEAD)"
+pushed "$lens_parent" "$t1" "$moved" "$t3"
+printf '[]\n' > "$f"
+publisher_review APPROVED "$lens_parent" "{\"submittedAt\":\"$t2\"}"
+fx_owner_review 7 APPROVED "$lens_parent" "{\"submittedAt\":\"$t2\"}"
+online; assert_eq 1 "$STATUS" 'the closing commit still needs an exact-head owner approval by default'
+assert_contains "$OUTPUT" "requires a review-owner APPROVED review on the exact PR head $moved"
+assert_eq 'design:1001 publisher' "$(jq -r '[.areas[]|"\(.area):\(.reviewer)"] + [.reviews[].role] | join(" ")' <<< "$OUTPUT")"
+git show "$lens_base:.prdkit/memory/config.md" | { cat; printf '%s\n' '- owner-approval: per-pr'; } |
+    trusted_edit refs/remotes/origin/main .prdkit/memory/config.md
+online; assert_eq 0 "$STATUS" "T3 design and owner approvals can both carry: $OUTPUT"
+assert_eq "per-pr $lens_parent 1" \
+    "$(jq -r '.owner_approval | [.mode,.commit,(.commits_since|length)] | join(" ")' <<< "$OUTPUT")"
+
 it 'trusted diff-carry credits the latest publisher approval across a pure base update'
 git checkout -q --detach "$BASE"; git update-ref refs/remotes/origin/main "$BASE"
 printf '%s\n' {1..12} | trusted_edit refs/remotes/origin/main source.txt
@@ -1041,6 +1174,22 @@ run bash "$CHECK" --pr "$PR" 001-reviewed
 assert_contains "$OUTPUT" 'Publisher approval mode: diff-carry'
 assert_contains "$OUTPUT" "GitHub reports review 1001 by 1001 on $moved, which was pushed after the review; it was given on $given."
 assert_contains "$OUTPUT" "Publisher review 1001 by 1001, given on $given, counts at $moved."
+
+it 'the close exception and diff-carry are independent'
+before_close="$moved"
+close_reviewed
+moved="$(git rev-parse HEAD)"
+pushed "$given" "$t1" "$before_close" "$t3" "$moved" 2026-01-07T00:00:00Z
+fx_owner_review 7 APPROVED "$moved" '{"submittedAt":"2026-01-08T00:00:00Z"}'
+online; assert_eq 1 "$STATUS" 'an older diff-carried approval does not stack with the close exception'
+assert_contains "$OUTPUT" 'requires an independent review-publishers APPROVED review'
+publisher_review APPROVED "$before_close" '{"submittedAt":"2026-01-06T00:00:00Z"}'
+online; assert_eq 0 "$STATUS" "approval given on the close parent counts under diff-carry policy: $OUTPUT"
+assert_eq true "$(jq '.reviews_carried == [] and [.reviews[].role] == ["publisher","owner"]' <<< "$OUTPUT")"
+git checkout -q --detach "$before_close"
+moved="$before_close"
+pushed "$given" "$t1" "$moved" "$t3"
+cp "$f.diff-carry" "$f"
 
 it 'publisher carry does not alter exact-head owner approval'
 printf '[]\n' > "$f"

@@ -370,6 +370,21 @@ bindings "$HEAD_SHA" feat/001-carrier; launch
 assert_eq 0 "$STATUS" "$OUTPUT"
 assert_eq 001-carrier "$(printf '%s' "$OUTPUT" | jq -r .native.change)"
 
+it 'an implementing PR on an ordinary branch selects the existing specified record'
+git checkout -q --detach "$BASE"
+mkdir -p specs/changes
+printf '# Delivery\n**Tier**: T1\n## Tasks\n- [ ] Deliver change\n## State\n**Step**: specified\n' \
+    > specs/changes/002-delivery.md
+git add -A; git commit -qm 'specification lands with its record open'
+git branch -f main HEAD
+printf '# Delivery\n**Tier**: T1\n## Tasks\n## State\n**Step**: specified\n' > specs/changes/002-delivery.md
+printf 'exit 0\n' > deliver.sh
+git add -A; git commit -qm 'deliver the specified task'
+bindings "$(git rev-parse HEAD)" impl-x; launch
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq 002-delivery "$(jq -r .native.change "$FIX/stdout")" 'selected record reaches the native gate'
+git branch -f main "$BASE"
+
 it 'event/head/repository/base binding mismatches refuse, never fall back offline'
 bindings "$HEAD_SHA"
 for mutation in '.repository.id=43' '.pull_request.head.sha="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"' \
@@ -578,6 +593,7 @@ sed -n '/^select_carrier() {/,/^}/p' "$PK_ROOT/scripts/check-pr-review.sh" > "$F
 sed -n '/^capture_file() {/,/^}/p' "$PK_ROOT/scripts/check-pr-review.sh" > "$FIX/capture-helper"
 source "$FIX/capture-helper"
 source "$FIX/selector"
+ln -s "$PK_ROOT/scripts" "$FIX/trusted"
 objects="$PROJ"; root="$FIX"
 sha() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
 head_branch=feat/carrier
@@ -659,6 +675,103 @@ B="$(git commit-tree "$(git rev-parse "$BASE^{tree}")" -p "$BASE" -m B)"
 AA="$(git commit-tree "$(git rev-parse "$BASE^{tree}")" -p "$A" -p "$B" -m AA)"
 BB="$(git commit-tree "$(git rev-parse "$BASE^{tree}")" -p "$B" -p "$A" -m BB)"
 select_at "$AA" "$BB"; assert_eq 1 "$STATUS" 'multiple merge bases refuse'
+
+it 'selector precedence across pairs of introduced, modified, deleted and untouched records'
+# Build the fork and head from abstract states. Score the same states without reading Git or
+# the record text: one introduction wins; otherwise exactly one modification must be specified.
+matrix_states=(untouched:specified {introduced,modified,deleted}:{specified,review})
+for first in "${matrix_states[@]}"; do
+for second in "${matrix_states[@]}"; do
+    git checkout -q --detach "$BASE"
+    mkdir -p specs/changes
+    states=("$first" "$second")
+    introduced=(); modified=(); specified=""
+    for i in 0 1; do
+        id="00$((i+1))-record"; state="${states[i]}"; step="${state#*:}"
+        case "$state" in
+            introduced:*) introduced+=("$id") ;;
+            *)
+                printf '# Record %s\n## State\n**Step**: %s\n' "$id" "$step" > "specs/changes/$id.md" ;;
+        esac
+        case "$state" in
+            modified:*) modified+=("$id"); if [ "$step" = specified ]; then specified="$id"; fi ;;
+        esac
+    done
+    git add -A; git commit -q --allow-empty -m 'matrix fork'
+    fork="$(git rev-parse HEAD)"
+    for i in 0 1; do
+        id="00$((i+1))-record"; state="${states[i]}"; step="${state#*:}"
+        case "$state" in
+            introduced:*)
+                mkdir -p specs/changes
+                printf '# New record\n## State\n**Step**: %s\n' "$step" > "specs/changes/$id.md" ;;
+            # Flip Step at H so the selector cannot treat candidate text as the trusted opt-in.
+            modified:specified) printf '# Modified\n## State\n**Step**: review\n' > "specs/changes/$id.md" ;;
+            modified:review) printf '# Modified\n## State\n**Step**: specified\n' > "specs/changes/$id.md" ;;
+            deleted:*) git rm -q "specs/changes/$id.md" ;;
+        esac
+    done
+    git add -A; git commit -q --allow-empty -m 'matrix head'
+    expected=""
+    if [ "${#introduced[@]}" -eq 1 ]; then expected="${introduced[0]}"
+    elif [ "${#modified[@]}" -eq 1 ]; then expected="$specified"; fi
+    select_at "$(git rev-parse HEAD)" "$fork"
+    if [ -n "$expected" ]; then
+        assert_eq "0:$expected" "$STATUS:$OUTPUT" "$first + $second"
+    else
+        assert_eq "1:" "$STATUS:$OUTPUT" "$first + $second"
+    fi
+done
+done
+
+it 'fallback uses the net diff and merge-base record, and preserves exact-branch precedence'
+git checkout -q --detach "$BASE"
+mkdir -p specs/changes
+printf '# Existing\n## State\n**Step**: specified\n' > specs/changes/001-existing.md
+git add -A; git commit -qm 'specified fork'
+fork="$(git rev-parse HEAD)"
+printf '# Target\n## State\n**Step**: review\n' > specs/changes/001-existing.md
+git commit -qam 'target changes Step'
+target_tip="$(git rev-parse HEAD)"
+git checkout -q --detach "$fork"
+printf 'Implementation progress\n' >> specs/changes/001-existing.md
+git commit -qam 'modify record'
+select_at "$(git rev-parse HEAD)" "$target_tip"
+assert_eq '0:001-existing' "$STATUS:$OUTPUT" 'uses Step from the fork even when target has since changed it'
+head_branch=999-exact
+select_at "$(git rev-parse HEAD)" "$target_tip"
+assert_eq '0:999-exact' "$STATUS:$OUTPUT" 'exact numbered branch precedes fallback'
+head_branch=001-existing/task
+git checkout -q "$fork" -- specs/changes/001-existing.md
+git commit -qm 'restore original record'
+select_at "$(git rev-parse HEAD)" "$target_tip"
+assert_eq '1:' "$STATUS:$OUTPUT" 'a suffix branch and a history-only modification cannot select'
+head_branch=feat/carrier
+git mv specs/changes/001-existing.md moved.md
+git commit -qm 'rename out of the records directory'
+select_at "$(git rev-parse HEAD)" "$target_tip"
+assert_eq '1:' "$STATUS:$OUTPUT" 'renaming the only record out of the directory cannot select'
+git checkout -q --detach "$fork"
+printf 'Implementation progress\n' >> specs/changes/001-existing.md
+printf '# New record\n' > specs/changes/002-new.md
+printf '# Another record\n' > specs/changes/003-new.md
+git add -A; git commit -qm 'edit an existing record and introduce two others'
+select_at "$(git rev-parse HEAD)" "$target_tip"
+assert_eq '0:001-existing' "$STATUS:$OUTPUT" 'fallback applies when there is no unique introduced record'
+git checkout -q --detach "$fork"
+chmod +x specs/changes/001-existing.md && git update-index --chmod=+x specs/changes/001-existing.md
+git commit -qm 'mode-only change to the specified record'
+mode_only="$(git rev-parse HEAD)"
+select_at "$mode_only" "$target_tip"
+assert_eq '1:' "$STATUS:$OUTPUT" 'a mode-only change is not a modification'
+printf '# Second\n## State\n**Step**: specified\n' > specs/changes/002-second.md
+git add -A; git commit -qm 'add a second specified record'
+second_fork="$(git rev-parse HEAD)"
+chmod +x specs/changes/002-second.md && git update-index --chmod=+x specs/changes/002-second.md
+printf 'Implementation progress\n' >> specs/changes/001-existing.md
+git add specs/changes/001-existing.md; git commit -qm 'edit one record, change only the mode of the other'
+select_at "$(git rev-parse HEAD)" "$second_fork"
+assert_eq '0:001-existing' "$STATUS:$OUTPUT" 'a mode-only change does not make a real edit ambiguous'
 
 # Restore host control and short bounds only in disposable instrumentation.
 it 'timeouts kill owned descendant groups and cleanup before emitting the result'

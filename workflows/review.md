@@ -113,8 +113,8 @@ commit actually inspected, or request changes with the findings. When using the 
 `commit_id` to the reviewed SHA. Never pass credentials through the kit. For a focused
 re-review, use `--since <previously-reviewed-head>` with the current trusted merge base;
 inspect the fixes, prior findings and affected obligations with the full diff available.
-Never dispatch a round with no source change just to regenerate a package. For a metadata-only
-closing commit the reviewer can inspect the closing delta and approve the new SHA.
+Never dispatch a round with no source change just to regenerate a package. If a closing commit
+needs a fresh approval, the reviewer can inspect the closing delta and approve the new SHA.
 
 ## Merge
 
@@ -159,10 +159,10 @@ For an opt-in, it also identifies the marker that enabled carry.
 Use `per-pr` only for pre-production stages; set it back to `exact-head` before production.
 Changing this setting is an owner-reviewed policy change read from the trusted default branch.
 
-Publisher and lens reviews stay exact-head unless the trusted default branch sets
-`publisher-approval: diff-carry`. In that mode, use `reviews_carried` in the live gate
-output to see which approvals count from an earlier commit with the same PR diff.
-Agent reviews stay exact-head.
+Publisher and lens reviews need the exact head by default. The gate can also count an approval
+given on the parent of a validated closing commit. When the trusted default branch sets
+`publisher-approval: diff-carry`, use `reviews_carried` in the live gate output to see which
+approvals count from an earlier commit with the same PR diff. Agent reviews stay exact-head.
 
 If trusted policy sets `review-lenses`, dispatch each applicable concern to an account
 mapped to its registered reviewer name. One account can cover several concerns with
@@ -184,10 +184,9 @@ Required live gates still block. Non-gating runtime observations need no cleanup
 
 For a [spec-first change](change.md#spec-first-delivery-later), the spec-only PR is reviewed
 at the level it edits and merges the `specified` record open, with no close commit or log
-entry. When a PR updates an existing record without introducing one, the all-PR review launcher
-requires a branch named exactly the change ID, so open implementing PRs one at a time on that branch.
-Later PRs review acceptance, tests and evidence for what each delivers. The last PR
-deletes the remaining task lines and closes the same record. `close-change.sh` accepts an
+entry. Later PRs review acceptance, tests and evidence for what each delivers. The last PR
+deletes the remaining task lines and closes the same record. Use a branch named exactly the
+change ID when closing it without a new review carrier. `close-change.sh` accepts an
 already-merged record only when its committed default-branch copy is specified. If the
 current head still says `specified`, resolve all open task lines before closing. For an
 explicit owner disposition with remaining tasks, change Step in a reviewed edit and
@@ -228,7 +227,8 @@ through closing: the owner opts in on this PR under `owner-approval: exact-head-
 or trusted policy allows carry under `owner-approval: per-pr`. A head-bound exception
 still needs a fresh decision for the new head.
 
-Push the closing commit. Obtain any fresh approvals required for its tier and rerun the gate on that SHA.
+Push the closing commit and rerun the gate on that SHA. Obtain any fresh approvals the gate
+requires after applying the publisher, lens and owner carry rules above.
 The PR, not the record,
 carries any handoff to whoever merges. Do not change scope,
 acceptance or policy after review without reviewing the affected changes. Later defects use
@@ -261,6 +261,6 @@ disappearance during transfer. The carrier takes the combined scope's highest ap
 all required reviewer concerns, including owner approval where required. Post the other record's
 useful context/evidence on this PR, add its log disposition and delete it **before** the carrier's
 final review. That review covers the combined diff and integrated outcomes, including these
-deletions. Push the carrier’s closing commit for its tier’s required approvals. Run
+deletions. Push the carrier’s closing commit and obtain any fresh approvals it needs. Run
 `check-review.sh --pr <url>` for the carrier at the exact final head; do not start mutually dependent
 post-review updates to two records. An inherited approval is not fresh coverage for changed work.

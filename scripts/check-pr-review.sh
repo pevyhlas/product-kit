@@ -630,7 +630,7 @@ fi
 grep -qxF "$canonical" "$root/approved" || refuse binding unapproved-target
 
 select_carrier() {
-    local start path id bases
+    local start path id bases introduced_count modified="" blob tasks
     bases="$(git -C "$objects" merge-base --all "$target" "$head")" || return 1
     sha "$bases" || return 1 # exactly one complete merge base; embedded newline is invalid
     start="$bases"
@@ -660,8 +660,33 @@ select_carrier() {
         esac
     done < "$root/additions"
     sort -u "$root/introduced" > "$root/unique" || return 1
-    [ "$(wc -l < "$root/unique")" -eq 1 ] || return 1
-    cat "$root/unique"
+    introduced_count="$(wc -l < "$root/unique")" || return 1
+    if [ "$introduced_count" -eq 1 ]; then cat "$root/unique"; return; fi
+
+    # With renames reported as additions and deletions, M selects only same-path changes;
+    # a mode-only change keeps its blob and is not a modification.
+    capture_file "$root/modified" git -C "$objects" diff --no-renames --no-ext-diff --no-textconv --diff-filter=M \
+        --raw --no-abbrev -z "$start" "$head" -- specs/changes/ || return 1
+    while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
+        read -r _ _ old_blob new_blob _ <<< "$meta" || return 1
+        [ "$old_blob" != "$new_blob" ] || continue
+        case "$path" in specs/changes/*.md)
+            id="${path#specs/changes/}"; id="${id%.md}"
+            if is_change_id "$id"; then
+                [ -z "$modified" ] || return 1
+                modified="$id"
+            fi ;;
+        esac
+    done < "$root/modified"
+    [ -n "$modified" ] || return 1
+    # Use the policy-bound reader on the committed merge-base record, within the selection budget.
+    source "$root/trusted/spec-lib.sh" || return 1
+    blob="$(_spec_regular_blob_at "$objects" "$start" "specs/changes/$modified.md")" || return 1
+    [ -n "$blob" ] || return 1
+    git -C "$objects" cat-file blob "$blob" > "$root/record" || return 1
+    tasks="$(spec_specified_tasks "$root/record")" || return 1
+    [ "$tasks" != - ] || return 1
+    printf '%s\n' "$modified"
 }
 phase=select
 bounded 120 "$root/selected" "$root/select.err" /bin/bash --noprofile --norc -euc \
