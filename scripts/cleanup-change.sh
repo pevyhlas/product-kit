@@ -35,6 +35,7 @@ SCRIPT_DIR="$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/common.sh"
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/spec-lib.sh"
+source "$SCRIPT_DIR/manifest-host-lib.sh"
 
 JSON_MODE=false
 FORCE=false
@@ -134,6 +135,11 @@ if ! git rev-parse --show-toplevel >/dev/null 2>&1; then
 fi
 
 ROOT="$(get_repo_root)"
+host="$(install_manifest_host "$ROOT/.prdkit/.manifest")" || exit 2
+if [ "$host" = none ]; then
+    spec_objects_local "$ROOT" || { echo 'Local Git cannot read missing objects offline' >&2; exit 1; }
+    export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""
+fi
 
 # Physical path of the checkout this invocation is standing in. Compared against
 # the removal target so we never pull the ground out from under ourselves.
@@ -690,7 +696,15 @@ remove_worktree() { # path label locked
 # branch.
 CLOSED_REFS=""
 closed_on_trusted() { # id
-    local id="$1" ref
+    local id="$1" ref record rows
+    if [ "$host" = none ]; then
+        [ -n "$CLOSED_REFS" ] || return 1
+        record="$(git -C "$ROOT" --literal-pathspecs ls-tree "$CLOSED_REFS" -- "specs/changes/$id.md")" || return 1
+        [ -z "$record" ] || return 1
+        rows="$(spec_local_log_for_change "$ROOT" "$CLOSED_REFS" "$id")" || return 1
+        grep -q "^- [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] $id: [[:space:]]*[^[:space:]]" <<< "$rows"
+        return
+    fi
     while IFS= read -r ref; do
         [ -n "$ref" ] || continue
         GIT_NO_LAZY_FETCH=1 git -C "$ROOT" rev-parse --verify --quiet "$ref^{commit}" >/dev/null 2>&1 || continue
@@ -721,11 +735,16 @@ worktree_closed() { # branch path
 }
 
 run_closed() {
-    local i path branch locked top msg result removed_n=0 skipped_n=0 open_n=0 failed=0
+    local i path branch locked top msg result binding removed_n=0 skipped_n=0 open_n=0 failed=0
     REMOVED=(); SKIPPED_PATH=(); SKIPPED_WHY=()
-    CLOSED_REFS="$(spec_trusted_refs "$ROOT")"
-    if [ -z "$CLOSED_REFS" ]; then
+    if [ "$host" = none ]; then
+        if binding="$(spec_local_integration "$ROOT")"; then CLOSED_REFS="${binding#*$'\t'}"; fi
+        msg='Refusing --closed: no readable local main or master; make the committed integration branch available locally.'
+    else
+        CLOSED_REFS="$(spec_trusted_refs "$ROOT")"
         msg="Refusing --closed: no trusted integration branch resolves, so no change can be called closed. Set origin/HEAD (git remote set-head origin --auto) and fetch, then rerun."
+    fi
+    if [ -z "$CLOSED_REFS" ]; then
         if $JSON_MODE; then emit_json refused closed "$msg"; else >&2 echo "[prdkit] $msg"; fi
         exit 1
     fi

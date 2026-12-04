@@ -248,6 +248,13 @@ Critical and high findings block under both. No universal persona or end-to-end 
 
 ## Ownership on upgrade
 
+`--host github` (the default) and `--host none` select the installed tools. An existing
+installation keeps its recorded mode; a missing header means GitHub. Preview a switch with
+`--check --host <mode>` and apply it with `--upgrade --host <mode>`. Switching to local
+mode retires unedited GitHub helpers and reports retained customizations or tracked references.
+The installer does not change consumer workflow registration. Refresh a pinned
+`adoption-manifest-sha256` in the reviewed upgrade that adds or changes the header.
+
 Ordinary upgrades preserve edited templates and memory and refresh unmodified kit-owned
 commands, internal workflows, and scripts. `--check` reports changes to those files as
 KIT-OWNED EDITS. `--upgrade` requires a clean, committed checkout. It refuses to overwrite

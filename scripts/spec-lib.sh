@@ -962,6 +962,25 @@ spec_log_entries_at() { # root rev
     return 0
 }
 
+spec_local_log_for_change() ( # root commit change-id
+    local file blob snapshot
+    snapshot="$(mktemp)" || return 1
+    trap 'rm -f "$snapshot"' EXIT
+    for file in .prdkit/history/log.md ".prdkit/history/log/$3.md"; do
+        blob="$(_spec_regular_blob_at "$1" "$2" "$file")" || return 1
+        [ -n "$blob" ] || continue
+        _spec_history_git "$1" cat-file blob "$blob" > "$snapshot" || return 1
+        if [ "$file" = .prdkit/history/log.md ]; then
+            verify_lf_file "$snapshot" ||
+                { printf '%s at %s must be non-empty LF-terminated Markdown\n' "$file" "$2" >&2; return 1; }
+        elif ! spec_log_entry_valid "$snapshot" "$3"; then
+            printf "%s at %s must hold one line, '- <date> %s: <what changed>', ending in LF\n" "$file" "$2" "$3" >&2
+            return 1
+        fi
+        cat "$snapshot" || return 1
+    done
+)
+
 # Compaction is due every ten closed changes (compact.md). Return "<count> [<date>]":
 # entries newer than the latest compaction line, or all entries if no pass is recorded.
 # Within log.md position counts, not dates, in either log order. Every entry file is
@@ -2264,6 +2283,37 @@ spec_default_branch() { # root
     printf '%s\n' "$base"
 }
 
+# The local integration selector is independent of origin and hosted policy.
+# Output canonical ref and pinned commit, tab separated; 2 means no local default.
+spec_local_integration() (
+    local root="$1" branch="${2:-}" ref oid path
+    local candidates=(main master)
+    case "$branch" in
+        refs/heads/*) candidates=("${branch#refs/heads/}") ;;
+        refs/*) return 1 ;;
+        ?*) candidates=("$branch") ;;
+    esac
+    spec_objects_local "$root" || return 1
+    # shellcheck disable=SC2030 # local-only settings are intentionally scoped to the subshell.
+    export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""
+    cd "$root" || return 1
+    for branch in "${candidates[@]}"; do
+        ref="refs/heads/$branch"
+        git check-ref-format "$ref" || return 1
+        if git show-ref --verify --quiet "$ref"; then
+            if git symbolic-ref --quiet "$ref" >/dev/null; then return 1
+            elif [ "$?" -ne 1 ]; then return 1; fi
+            oid="$(git rev-parse --verify "$ref^{commit}")" || return 1
+            printf '%s\t%s\n' "$ref" "$oid"
+            return
+        elif [ "$?" -ne 1 ]; then return 1; fi
+        # Older Git reports an invalid loose ref as missing with --verify --quiet.
+        path="$(git rev-parse --git-path "$ref")" || return 1
+        if [ -e "$path" ] || [ -L "$path" ]; then return 1; fi
+    done
+    return 2
+)
+
 # Unicode White_Space in UTF-8; use in the C byte locale on BSD and older awk.
 SPEC_REVIEW_SPACES_AWK='function spaces(s) {
     gsub(/[[:space:]]|\302[\205\240]|\341\232\200|\342\200[\200-\212\250\251\257]|\342\201\237|\343\200\200/, " ", s)
@@ -2456,6 +2506,7 @@ spec_unclosed_changes() ( # root rev [--rows]
     set -o pipefail
     local root="$1" rev="$2" mode="${3:-}" path paths row record_text parsed tasks entry
     # Legacy reads keep honouring local replacements; only the opt-in is pinned without them.
+    # shellcheck disable=SC2031 # set locally for this reader as well.
     export GIT_NO_LAZY_FETCH=1
     paths="$(verify_lines git -C "$root" ls-tree "$rev" -- specs/changes/)" || return 1
     while IFS= read -r row; do

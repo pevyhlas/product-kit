@@ -5,6 +5,29 @@ review validates eligible GitHub reviews for the current PR head, and strict doc
 agent context. Online review gating needs `gh`, `jq` and host access in every tier. Adoption,
 doctor and offline review previews need no host credential; no helper needs a model credential.
 
+## Local structural gate
+
+Install with `init.sh --host none` to open, review and close changes without a code host.
+The installed gate uses committed policy on local `main`, or `master` when `main` is absent.
+`--base <local-integration-branch>` selects a different local branch for review and close.
+With `--json`, these are the successful outcomes:
+
+| Mode | Result | Authority | Exit |
+| --- | --- | --- | --- |
+| Local structural check | `pass` | `structural` | 0 |
+| GitHub preview without `--pr` | `preview` | `none` | 3 |
+| GitHub gate with verified PR evidence | `pass` | `host` | 0 |
+
+Local success means structure passed; T1–T3 warn that the review minimum was not
+host-verified. Keep acceptance and review evidence under project policy. `close-change.sh`
+records the full reviewed pre-close commit and accepts an optional inert `--pr` locator.
+`facts.sh` can collect local evidence, but reports CI as `not collected: host is none`.
+
+The GitHub launcher is not installed locally. When registered, the launcher selects the
+adapter from the manifest at its trusted policy commit and refuses `host: none`. Its exact
+PR binding requires `authority: host`; a direct `check-review.sh` reads the local installation's
+manifest. After switching modes, review the workflow registration separately.
+
 ## PR and CI evidence
 
 ```bash

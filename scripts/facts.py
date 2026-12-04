@@ -464,7 +464,7 @@ def bounds_fact(snapshot, change_id, base, head, unsafe_path, tools, stamps):
     return bounds
 
 
-def collect(collector, snapshot, change_id, base, head, pr):
+def collect(collector, snapshot, change_id, base, head, pr, host="github"):
     inputs = snapshot.inputs(base, head)
     tools = bounds_tools_read(collector)
     bounds_tools = {name: digest(data) if data is not None else None for name, data in tools.items()}
@@ -499,7 +499,10 @@ def collect(collector, snapshot, change_id, base, head, pr):
         diff["exit_status"], f"diff check failed ({diff['result']})")
     facts["diff_check"] = diff
     facts["adoption"] = worktree_fact("check-adoption.sh", doctor=False)
-    facts["ci"] = ci_fact(collector, snapshot, pr, head, snapshot_gap)
+    if host == "none":
+        facts["ci"] = {"command": None, "exit_status": None, "details": None, "result": "not collected: host is none"}
+    else:
+        facts["ci"] = ci_fact(collector, snapshot, pr, head, snapshot_gap)
     facts["path_checks"] = map_paths(snapshot, span, rules, facts["ci"])
     # Commands record collection provenance, not steps for the reviewer to execute.
     for fact in facts.values():
@@ -661,6 +664,7 @@ def interrupted(signum, _frame):
 
 
 def main():
+    host = os.environ.get("PRDKIT_FACTS_HOST", "github")
     parser = argparse.ArgumentParser(
         prog="facts.sh", allow_abbrev=False, description="Exact-head review facts; never a gate decision.",
         formatter_class=argparse.RawDescriptionHelpFormatter, epilog=(
@@ -670,7 +674,8 @@ def main():
             "Recheck the copied pair before dispatch.\n"
             "Exit: 0 pack written or verified, 1 verification drift, 2 refusal."))
     parser.add_argument("change_id")
-    parser.add_argument("--base", metavar="REV", help="base commit (default: unique merge base with origin/HEAD)")
+    default_base = "local main or master" if host == "none" else "origin/HEAD"
+    parser.add_argument("--base", metavar="REV", help=f"base commit (default: unique merge base with {default_base})")
     parser.add_argument("--head", metavar="REV", help="require checkout HEAD to resolve to REV (default: HEAD)")
     parser.add_argument("--pr", metavar="N", help="collect required checks via pr-state.sh using gh")
     parser.add_argument("--verify", action="store_true", help="recompute and compare; do not write")
@@ -686,12 +691,17 @@ def main():
         if args.head is not None:
             require(collector.rev(args.head) == head, "checkout HEAD does not match --head")
         if args.base is None:
-            try:
-                tip = collector.rev("refs/remotes/origin/HEAD")
-            except Refusal as exc:
-                raise Refusal("no local origin/HEAD; pass --base with the review range's base commit") from exc
+            if host == "none":
+                tip = os.environ.get("PRDKIT_FACTS_LOCAL_TIP", "")
+                require(re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", tip),
+                        "no readable local main or master; pass --base with the review range's base commit")
+            else:
+                try:
+                    tip = collector.rev("refs/remotes/origin/HEAD")
+                except Refusal as exc:
+                    raise Refusal("no local origin/HEAD; pass --base with the review range's base commit") from exc
             bases = collector.git("merge-base", "--all", tip, head, allowed=(0, 1)).decode().splitlines()
-            require(len(bases) == 1, "no unique merge base with origin/HEAD; pass --base")
+            require(len(bases) == 1, f"no unique merge base with {default_base}; pass --base")
             base = bases[0]
         else:
             base = collector.rev(args.base)
@@ -710,7 +720,7 @@ def main():
             signal.signal(sig, interrupted)
         with TemporaryDirectory(prefix="prdkit-facts-") as directory:
             snapshot = Snapshot(collector, Path(directory).resolve(), base, head)
-            pack = collect(collector, snapshot, args.change_id, base, head, int(args.pr) if args.pr else None)
+            pack = collect(collector, snapshot, args.change_id, base, head, int(args.pr) if args.pr else None, host)
 
         index = json_bytes(pack)
         output = {"index.json": index, "summary.md": summary(pack, index)}

@@ -27,6 +27,12 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 root="$(get_repo_root)"; findings=(); advisories=(); checkpoint_note=""
+host="$(install_manifest_host "$root/.prdkit/.manifest" 2>&1)" || host=invalid
+close_scope='this PR'; close_details='keep details in the PR'
+if [ "$host" = none ]; then
+    close_scope='this change'; close_details='keep details in the change evidence'
+    export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""
+fi
 report() {
     local result=pass reason
     [ "${#findings[@]}" -eq 0 ] || result=fail
@@ -578,7 +584,7 @@ specified_advised=" "
 advise_empty_specified() {
     case "$specified_advised" in *" $1 "*) return 0 ;; esac
     specified_advised="$specified_advised$1 "
-    advisories+=("Specified with no open tasks: $1; close it in this PR (close-change.sh) or change Step")
+    advisories+=("Specified with no open tasks: $1; close it in $close_scope (close-change.sh) or change Step")
 }
 while IFS="$SEP" read -r id _ _ _ _ _ _ _ _ _ _ _ ws ns loc; do
     [ -n "$id" ] || continue
@@ -844,11 +850,11 @@ fi
 # An entry file holds exactly its own change's one dated line, so folding it at compaction is safe.
 check_close_lengths() { # repo-relative Markdown file
     local rows row
-    rows="$(LC_ALL=C awk -v f="$1" -v max="$SPEC_CLOSE_ROW_MAX" "$SPEC_METADATA_SKIP_AWK$SPEC_CLOSE_LENGTH_AWK"'
+    rows="$(LC_ALL=C awk -v f="$1" -v max="$SPEC_CLOSE_ROW_MAX" -v remedy="$close_details" "$SPEC_METADATA_SKIP_AWK$SPEC_CLOSE_LENGTH_AWK"'
         { if (metadata_skip($0)) next }
         /^- [0-9-]+ [0-9][0-9][0-9][0-9]*-[a-z0-9-]+:/ {
             n = close_length($0)
-            if (n > max) printf "%s:%d: close row is %d characters, over %d; keep details in the PR\n", f, FNR, n, max
+            if (n > max) printf "%s:%d: close row is %d characters, over %d; %s\n", f, FNR, n, max, remedy
         }
     ' "$root/$1")" || { findings+=("Could not check close row lengths in $1"); return; }
     while IFS= read -r row; do [ -z "$row" ] || findings+=("$row"); done <<< "$rows"
@@ -894,7 +900,13 @@ if $in_git; then
     fi
     # Read committed default-branch state, not the Step a feature branch
     # happens to carry. Do not flag a change the current branch has closed.
-    base="$(spec_default_branch "$root")"
+    if [ "$host" = none ]; then
+        base=""; base_label=""
+        if binding="$(spec_local_integration "$root" 2>/dev/null)"; then
+            base="${binding#*$'\t'}"; base_label="${binding%%$'\t'*}"
+        fi
+    elif [ "$host" = github ]; then base="$(spec_default_branch "$root")"
+    else base=""; fi
     if $compaction_verified && [ -n "$base" ] && spec_objects_local "$root"; then
         named=" $(printf '%s\n' "$open_changes" | awk -F "$SEP" '{ v = $7; gsub(/`/, "", v); if (v != "") printf "%s ", v }')"
         rows="$(verify_lines spec_unclosed_changes "$root" "$base" --rows)"
@@ -919,7 +931,13 @@ if $in_git; then
             fi
         done <<< "$rows"
         [ "$n" -le 8 ] || unclosed="$unclosed and $((n - 8)) more"
-        [ "$n" -eq 0 ] || advisories+=("Merged without closing: $unclosed records are still on $base; close each in the next relevant PR (.prdkit/workflows/review.md, Closing). Use **Step**: specified for multi-PR delivery and outcome checkpoints for programmes and follow-up queues")
+        if [ "$n" -ne 0 ]; then
+            if [ "$host" = none ]; then
+                advisories+=("Integrated without closing: $unclosed records are still on $base_label; close each in the next relevant change (.prdkit/workflows/review.md, Closing). Use **Step**: specified and outcome checkpoints for longer work")
+            else
+                advisories+=("Merged without closing: $unclosed records are still on $base; close each in the next relevant PR (.prdkit/workflows/review.md, Closing). Use **Step**: specified for multi-PR delivery and outcome checkpoints for programmes and follow-up queues")
+            fi
+        fi
         [ "$checkpoint_count" -le 8 ] || checkpoint_only="$checkpoint_only and $((checkpoint_count - 8)) more"
         [ -z "$checkpoint_only" ] || checkpoint_note="Held open only by an outcome checkpoint: $checkpoint_only"
     fi

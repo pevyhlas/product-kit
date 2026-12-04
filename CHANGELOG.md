@@ -46,6 +46,16 @@ change by change.
   and one introduced record. These PRs can now exit 0 if the native gate passes; they previously
   exited 1 with `select/assignment` (#269).
 
+### Added
+
+- `init.sh --host none` supports a complete offline Git lifecycle, including structural
+  review and close without a PR, a full reviewed-commit locator in history, and local
+  diagnostics and facts (#291). Local passes use exit 0 and `authority: structural`; T1–T3
+  warn that approval was not host-verified. Switching to local mode retires unedited
+  GitHub helpers; invalid host headers refuse. GitHub remains the default with its existing
+  verdicts and file contract. The new manifest header changes its digest; refresh any
+  pinned `adoption-manifest-sha256` in the normal reviewed upgrade, and regenerate cached facts.
+
 ## [3.4.0] — 2026-12-03 — opt-in approval carry
 
 ### Added

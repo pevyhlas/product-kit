@@ -2,6 +2,30 @@
 
 Product-Kit is experimental and may not fit every project: see the note in the [README](../README.md).
 
+## Local setup
+
+From your Git checkout, use an already available Product-Kit source:
+
+```bash
+bash /path/to/product-kit/scripts/init.sh --host none
+```
+
+Run `/prdkit-init` to adopt the repository, then commit the installation and project policy
+on `main` or `master`. Open a change through `/prdkit`; the kit creates a local worktree.
+Review and record the project's acceptance at the intended commit. From that worktree:
+
+```bash
+bash .prdkit/scripts/bash/check-review.sh 001-example
+bash .prdkit/scripts/bash/close-change.sh 001-example 'Document behavior — R-01 — complete'
+```
+
+Use `--base <local-integration-branch>` with both commands if the project uses another branch.
+Optional `facts.sh 001-example` uses Python 3.11+ to collect local evidence. Follow the
+project's policy to integrate and clean up the closed worktree. See the
+[local gate](ci-gates.md#local-structural-gate) for the exit contract.
+
+## GitHub setup
+
 1. Install from the consuming repository with Git and Bash:
 
    ```bash

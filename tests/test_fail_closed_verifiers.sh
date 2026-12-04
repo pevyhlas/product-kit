@@ -50,7 +50,7 @@ case "$VERIFY_FAULT:$*" in
         exit 5 ;;
     specified-blob-fail:*"cat-file blob $VERIFY_SPECIFIED_OID")
         "$REAL_GIT" "$@"; exit 5 ;;
-    close-log-fail:*'ls-tree HEAD -- :(literal).prdkit/history/log.md') exit 5 ;;
+    close-log-fail:*"ls-tree $VERIFY_CLOSE_OID -- :(literal).prdkit/history/log.md") exit 5 ;;
 esac
 exec "$REAL_GIT" "$@"
 SH
@@ -89,7 +89,7 @@ exec "$REAL_WC" "$@"
 SH
 cat > "$_SCRATCH_CWD/bin/awk" <<'SH'
 #!/usr/bin/env bash
-if [ "$VERIFY_FAULT" = version-reader ] && [ "${2:-}" = 'prefix=version: ' ]; then
+if [ "$VERIFY_FAULT" = version-reader ] && [ "${2:-}" = 'key=version' ]; then
     "$REAL_AWK" "$@"; exit 5
 fi
 if [ "$VERIFY_FAULT" = metadata-short ]; then
@@ -456,7 +456,7 @@ git symbolic-ref --delete refs/remotes/origin/HEAD &&
 
 it 'a failed folded-log lookup is not a successful absence'
 before_index="$(git hash-object .git/index)"
-fault close-log-fail bash "$B/close-change.sh" "${close_args[@]}"
+VERIFY_CLOSE_OID="$before_head" fault close-log-fail bash "$B/close-change.sh" "${close_args[@]}"
 failed 'close folded log lookup failed'
 assert_contains "$OUTPUT" 'could not check for .prdkit/history/log.md at HEAD'
 assert_eq "$before_head" "$(git rev-parse HEAD)" 'HEAD unchanged after failed lookup'

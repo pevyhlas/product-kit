@@ -475,6 +475,26 @@ if [ -f .prdkit/scripts/bash/review_check_map.py ]; then
     git branch -f main "$BASE"
 fi
 
+it 'only the manifest at trusted P selects the host'
+git checkout -q --detach "$BASE"
+sed 's/^host: github$/host: none/' .prdkit/.manifest > "$FIX/manifest"
+cp "$FIX/manifest" .prdkit/.manifest
+git add .prdkit/.manifest; git commit -qm 'local mode in policy'
+git branch -f main HEAD
+bindings "$HEAD_SHA"; launch
+assert_eq 1 "$STATUS"
+assert_eq invalid-policy "$(jq -r .error.code "$FIX/stdout")"
+assert_contains "$(cat "$FIX/stderr")" 'Trusted Product-Kit policy selects host: none'
+assert_eq null "$(jq -r .native_exit "$FIX/stdout")"
+git branch -f main "$BASE"
+
+git checkout -q --detach "$HEAD_SHA"
+cp "$FIX/manifest" .prdkit/.manifest
+git add .prdkit/.manifest; git commit -qm 'candidate requests local mode'
+bindings "$(git rev-parse HEAD)"; launch
+assert_eq 1 "$STATUS" 'candidate changed metadata forbidden at T0'
+assert_eq host "$(jq -r .native.authority "$FIX/stdout")"
+
 it 'the real native gate preserves unknown fields; malformed/inconsistent output cannot pass'
 git checkout -q --detach "$BASE"
 sed 's/printf '\''}\\n'\''/printf '\'' , "extension": {"keep":[null,17,true]}}\\n'\''/' \
@@ -487,7 +507,7 @@ assert_eq 0 "$STATUS" "$OUTPUT"
 assert_eq '[null,17,true]' "$(printf '%s' "$OUTPUT" | jq -c .native.extension.keep)"
 NATIVE="$(printf '%s' "$OUTPUT" | jq -c .native)"
 # Synthetic NEGATIVE output-contract tests, not replacements for the real-native positive control.
-for fault in multiple malformed nul binding wrong-policy-ref preview wrong-type missing-publisher missing-owner same-account outstanding-objection wrong-area-review missing-design exit-result overflow timeout; do
+for fault in multiple malformed nul binding wrong-policy-ref preview structural wrong-type missing-publisher missing-owner same-account outstanding-objection wrong-area-review missing-design exit-result overflow timeout; do
     git checkout -q --detach "$BASE"
     case "$fault" in
         multiple) printf '#!/bin/bash\nprintf '\''{}\\n{}\\n'\''\n' > "$FIX/gate" ;;
@@ -501,6 +521,7 @@ for fault in multiple malformed nul binding wrong-policy-ref preview wrong-type 
                 binding) filter='.head="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"' ;;
                 wrong-policy-ref) filter='.diagnostics.policy_ref="refs/remotes/origin/other"' ;;
                 preview) filter='.result="preview"|.authority="snapshot"'; rc=3 ;;
+                structural) filter='.authority="structural"' ;;
                 wrong-type) filter='.head_is_pr_head="true"' ;;
                 missing-publisher) filter='.tier="T1"|.reviews[0].role="owner"' ;;
                 missing-owner) filter='.tier="T3"|.reviews[0].role="publisher"' ;;

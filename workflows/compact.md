@@ -17,7 +17,8 @@ instead: condense its older entries harder; their details stay at the referenced
 Start a missing `.prdkit/history/log.md` from `history-log-template.md`. Fold each
 `.prdkit/history/log/<id>.md` into `.prdkit/history/log.md` at its newest end (on top, unless the log lists the
 oldest change first), ordered like the log by date, then change number, and delete the entry
-files. To find the original close commit and its PR locator after folding, run
+files. Preserve each original row's reviewed commit or PR locator. To find the original close
+commit after folding, run
 `git log --diff-filter=A -- .prdkit/history/log/<id>.md`; compaction may retain that commit SHA.
 For a renamed entry, `--follow` can trace the earlier path. Keep no task lists or acceptance tables.
 `.prdkit/history/log.md` past its budget keeps its newest entries. Condense older entries under

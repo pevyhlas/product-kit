@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Only an online, complete review collection can pass. Policy is read from origin/HEAD.
+# GitHub mode reads policy from origin/HEAD. Local mode reads committed local policy.
 #
 # Invariants:
 # Use committed policy from the trusted default branch, even for other PR targets.
-# Exit 0 requires host authority; a would-pass offline preview exits 3.
+# In GitHub mode exit 0 requires host authority; a would-pass preview exits 3.
+# In local mode exit 0 certifies structure only and grants no review authority.
 # Require the exact PR head, its effective tier's approvals and no eligible open objection.
 # Independent publisher and lens approvals can carry from the parent of a validated close commit,
 # or with an unchanged PR diff under trusted diff-carry policy.
@@ -22,7 +23,7 @@ SCRIPT_DIR="$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/common.sh"
 source "$SCRIPT_DIR/spec-lib.sh"
 source "$SCRIPT_DIR/review-policy-lib.sh"
-source "$SCRIPT_DIR/github-reviews-lib.sh"
+source "$SCRIPT_DIR/manifest-host-lib.sh"
 json=false; diagnostics=false; head_ref=HEAD; base_ref=""; repo=.; id=""
 pr_url=""; online=false
 usage='Usage: check-review.sh [--json [--diagnostics]] [--head <rev>] [--base <rev>] [--repo <dir>] [--pr <url>] [<change-id>]'
@@ -41,9 +42,39 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 root="$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" || { echo "Not inside a Git checkout: $repo" >&2; exit 2; }
+host="$(install_manifest_host "$root/.prdkit/.manifest")" || exit 2
+if [ -n "${PRDKIT_CLOSE_EXPECT_HOST:-}" ] && [ "$PRDKIT_CLOSE_EXPECT_HOST" != "$host" ]; then
+    echo 'Product-Kit host changed during close; retry with the intended installation.' >&2
+    exit 2
+fi
 [ -n "$id" ] || id="$(git -C "$root" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
 is_change_id "$id" || { echo "Expected a change id such as 004-export-csv (got: ${id:-none}); pass it explicitly" >&2; exit 2; }
+if [ "$host" = none ]; then
+    spec_objects_local "$root" || { echo 'Local Git cannot read missing objects offline; make the required objects available locally.' >&2; exit 2; }
+    export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""
+else
+    source "$SCRIPT_DIR/github-reviews-lib.sh"
+fi
 head="$(git -C "$root" rev-parse --verify --quiet "$head_ref^{commit}")" || { echo "Not a commit here: $head_ref" >&2; exit 2; }
+if [ "$host" = none ]; then
+    binding="$(spec_local_integration "$root" "$base_ref")" ||
+        { echo 'No readable local integration branch: commit main or master, pass --base <local-integration-branch>, or make the required objects available locally.' >&2; exit 2; }
+    IFS=$'\t' read -r base_canonical import_base <<< "$binding"
+    if [ -n "${PRDKIT_CLOSE_EXPECT_BASE:-}" ] && [ "$import_base" != "$PRDKIT_CLOSE_EXPECT_BASE" ]; then
+        echo 'The local integration tip moved during close; rerun close against the current policy.' >&2
+        exit 2
+    fi
+    change_ref="$(git -C "$root" rev-parse --symbolic-full-name "$head_ref")" || exit 2
+    if [ "$base_canonical" = "refs/heads/$id" ] || [ "$base_canonical" = "$change_ref" ]; then
+        echo 'The local integration branch cannot be the change branch.' >&2
+        exit 2
+    fi
+    base_ref="$base_canonical"
+    trusted_default="$base_canonical"
+    policy_at="$import_base"
+    base_trusted=true # a usable range for structure only; not host trust
+    online=false
+else
 # Policy comes from the trusted default branch, never from the change or the caller. The policy
 # snapshot is origin/HEAD's current tip: Rigor, eligible GitHub accounts and the T0 paths are read
 # there, whatever --base says, so neither a branch nor the choice of base changes the rules, and a
@@ -70,13 +101,17 @@ trusted_default="$(printf '%s\n' "$approved_refs" | sed -n 1p)"
 policy_at=""
 [ -z "$trusted_default" ] || policy_at="$(git -C "$root" rev-parse --verify --quiet "$trusted_default^{commit}" || true)"
 $base_trusted || import_base=""
+fi
+if [ "${PRDKIT_CLOSE_CHECK_HISTORY:-}" = 1 ] && [ "$host" = none ]; then
+    spec_require_history_tips "$root" "$import_base" || exit 1
+fi
 
 problems=(); tier=""; record_at=""; record_only=false; start=""
 authority=none; pr_head=""; approvals='[]'; blocking='[]'; head_is_pr_head=false
 lenses=""; areas='[]'; reviews_fetched=false
 owner_evidence=""; rejected_owner_commits='[]'; repointed='[]'
 publisher_approval=""; reviews_carried='[]'; close_parent=""
-owner_policy_change=""
+owner_policy_change=""; path_checks=""
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 if [ -z "$policy_at" ]; then
     problems+=("No trusted integration base: origin/HEAD does not resolve here, so there is no policy to check against; establish it (git remote set-head origin --auto) with its history fetched")
@@ -89,11 +124,21 @@ fi
 # nothing or a space; anything else (none, two, light/full, light1) is unknown, which fails.
 rigor=unknown
 if [ -n "$policy_at" ]; then
-    rigor="$(read_rigor "$policy_at")"
+    policy_label='The trusted base'
+    if [ "$host" = none ]; then
+        policy_label="The local integration branch ($base_ref)"
+        if constitution_blob="$(_spec_regular_blob_at "$root" "$policy_at" .prdkit/memory/constitution.md)" &&
+            [ -n "$constitution_blob" ] &&
+            git -C "$root" cat-file blob "$constitution_blob" > "$work/constitution" 2>/dev/null &&
+            verify_lf_file "$work/constitution"; then
+            rigor="$(read_rigor_text < "$work/constitution")"
+        fi
+    else rigor="$(read_rigor "$policy_at")"; fi
     [ "$rigor" != unknown ] ||
-        problems+=("The trusted base's constitution must name exactly one Rigor, light or full (- **Rigor**: light); fix .prdkit/memory/constitution.md on the integration branch")
+        problems+=("$policy_label's constitution must name exactly one Rigor, light or full (- **Rigor**: light); fix .prdkit/memory/constitution.md on the integration branch")
 fi
-host_review_prepare "$root" "$policy_at" "$base_canonical" "$import_base" "$head" "$pr_url" "$work" "$online"
+if [ "$host" = none ]; then authority=structural
+else host_review_prepare "$root" "$policy_at" "$base_canonical" "$import_base" "$head" "$pr_url" "$work" "$online"; fi
 record_history_available=false
 if $base_trusted; then
     history_status=0
@@ -101,7 +146,12 @@ if $base_trusted; then
     case "$history_status" in
         0) record_history_available=true ;;
         2) record_history_available=true; problems+=("$record_problem") ;;
-        *) problems+=("Cannot validate the change record format: fetch the complete local history, trees and record blobs") ;;
+        *)
+            if [ "$host" = none ]; then
+                problems+=("Cannot validate the change record history: make the required commits, trees and record blobs available locally")
+            else
+                problems+=("Cannot validate the change record format: fetch the complete local history, trees and record blobs")
+            fi ;;
     esac
 fi
 tier_expected() { # malformed parse result -> diagnostic hint
@@ -112,7 +162,15 @@ tier_expected() { # malformed parse result -> diagnostic hint
 }
 highest_tier() { grep -x 'T[0-3]' | sort | tail -n 1; } # tiers on stdin -> the highest
 tier_floor_of() { # rev -> the highest tier the record names there, if any
-    { git -C "$root" show "$1:$path" 2>/dev/null || true; } | record_tiers --floor | highest_tier || true
+    if [ "$host" = none ]; then
+        local blob tiers
+        blob="$(_spec_regular_blob_at "$root" "$1" "$path")" || return 1
+        [ -n "$blob" ] || return 0
+        tiers="$(git -C "$root" cat-file blob "$blob" | record_tiers --floor)" || return 1
+        highest_tier <<< "$tiers" || true
+    else
+        { git -C "$root" show "$1:$path" 2>/dev/null || true; } | record_tiers --floor | highest_tier || true
+    fi
 }
 raise_floor() { # tier where
     if [ -n "$1" ] && { [ -z "$floor" ] || [[ "$1" > "$floor" ]]; }; then floor="$1"; floor_at="$2"; fi
@@ -171,7 +229,8 @@ touched_record_floors() {
 # a trailing / names a directory), and never the kit's policy, another change record or the L0/L1
 # spec. Prints the paths that do not qualify; fails when the diff cannot be read.
 t0_paths() { # rev -> configured entries, one per line
-    { git -C "$root" show "$1:.prdkit/memory/config.md" 2>/dev/null || true; } | spec_review_config_section 2>/dev/null | awk '
+    if [ "$host" = none ]; then cat "$work/t0-config"
+    else { git -C "$root" show "$1:.prdkit/memory/config.md" 2>/dev/null || true; } | spec_review_config_section 2>/dev/null; fi | awk '
         /^- review-t0-paths:/ {
             n++; value = $0; sub(/^- review-t0-paths:[[:space:]]*/, "", value)
         }
@@ -246,6 +305,15 @@ changed_since() { # sha [pathspec...] -> paths changed from sha to head, includi
     git -C "$root" diff --name-only --no-renames --ignore-submodules=none "$sha" "$head" -- "$@" | tr '\n' ' ' | sed 's/ $//'
 }
 
+if [ "$host" = none ]; then
+    # Validate the object reads before distinguishing absent metadata from malformed metadata.
+    if ! git -C "$root" ls-tree "$head" -- .prdkit/history/log.md "$close_entry_path" > "$work/head-log-tree"; then
+        problems+=("Cannot read the history tree at $head; make the required objects available locally")
+    fi
+    if ! log="$(spec_local_log_for_change "$root" "$head" "$id")"; then
+        problems+=("Cannot read the history log at $head; make the required objects available locally")
+    fi
+fi
 if git -C "$root" cat-file -e "$head:$path" 2>/dev/null; then
     record_at="$head"
 elif last="$(git -C "$root" log -1 --format=%H "$head" -- "$path" 2>/dev/null)" && [ -n "$last" ] &&
@@ -261,7 +329,7 @@ elif ! GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 git -C "$root" cat-file blob
 else
     # Closing a change deletes its record; the same history must add its log entry.
     if [ "$record_at" = "$head" ]; then :
-    elif ! log="$(spec_log_entries_at "$root" "$head")"; then
+    elif [ "$host" = github ] && ! log="$(spec_log_entries_at "$root" "$head")"; then
         problems+=("$id is closed (its record is deleted), but the log at $head cannot be read without fetching from the promisor remote (a partial clone with Git older than 2.45): fetch the branch's blobs or use Git 2.45+")
     elif ! grep -q "^- [0-9-]* $id:" <<< "$log"; then
         problems+=("$id is closed (its record is deleted) but the log at $head has no '- <date> $id: <what changed>' entry (.prdkit/history/log/$id.md, as close-change.sh writes it, or its compacted line in .prdkit/history/log.md)")
@@ -286,7 +354,8 @@ else
                 fi ;;
             *) problems+=("$log_path at $head is not a regular file; the log and the change's entry are plain files") ;;
         esac
-    done < <(GIT_NO_LAZY_FETCH=1 git -C "$root" ls-tree "$head" -- .prdkit/history/log.md "$close_entry_path" 2>/dev/null)
+    done < <(if [ "$host" = none ]; then cat "$work/head-log-tree"
+        else GIT_NO_LAZY_FETCH=1 git -C "$root" ls-tree "$head" -- .prdkit/history/log.md "$close_entry_path" 2>/dev/null; fi)
     # The tier is the record's single **Tier** field; a second one, even in a comment, is refused.
     claims="$(record_tiers < "$work/selected-record")"
     case "$claims" in
@@ -310,13 +379,23 @@ else
     floor=""; floor_at=""
     trusted_floors "$path"
     if [ -n "$start" ]; then
+        if [ "$host" = none ] && ! git -C "$root" rev-list --full-history "$start..$head" -- "$path" > "$work/record-commits"; then
+            problems+=("Cannot read the change record's commit history; make the required objects available locally")
+        fi
         while IFS= read -r commit; do
             [ -n "$commit" ] || continue
-            raise_floor "$(tier_floor_of "$commit")" "commit ${commit:0:12} ($path)"
-        done < <(git -C "$root" rev-list --full-history "$start..$head" -- "$path" 2>/dev/null || true)
+            if commit_floor="$(tier_floor_of "$commit")"; then
+                raise_floor "$commit_floor" "commit ${commit:0:12} ($path)"
+            else
+                problems+=("Cannot read $path at $commit; make the required objects available locally")
+            fi
+        done < <(if [ "$host" = none ]; then cat "$work/record-commits"
+            else git -C "$root" rev-list --full-history "$start..$head" -- "$path" 2>/dev/null || true; fi)
         if $record_history_available; then touched_record_floors; fi
-        if [ "$start" != "$head" ] && [ -n "$(changed_since "$start" specs/product.md specs/product)" ]; then
-            raise_floor T3 "its L0 edit ($(changed_since "$start" specs/product.md specs/product))"
+        if [ "$start" != "$head" ]; then
+            if ! changed_l0="$(changed_since "$start" specs/product.md specs/product)" && [ "$host" = none ]; then
+                problems+=("Cannot determine L0 changes; make the required objects available locally")
+            elif [ -n "$changed_l0" ]; then raise_floor T3 "its L0 edit ($changed_l0)"; fi
         fi
     fi
     if [ -n "$tier" ] && [ -n "$floor" ] && [[ "$tier" < "$floor" ]]; then
@@ -337,13 +416,26 @@ else
             problems+=("$(printf '%s' "$odd" | tr '\n' ' ' | sed 's/ $//') is not a regular, non-executable file at $where, so changing it cannot be exempt from review; fix it on the base first")
         fi
     done
-    if $base_trusted && [ -n "$start" ] && [ "$start" != "$head" ] &&
-        [ -z "$(changed_since "$start")" ]; then
-        record_only=true
+    if $base_trusted && [ -n "$start" ] && [ "$start" != "$head" ]; then
+        if ! changed="$(changed_since "$start")" && [ "$host" = none ]; then
+            problems+=("Cannot read the change's diff; make the required objects available locally")
+        elif [ -z "$changed" ]; then record_only=true; fi
     fi
     if [ "$tier" = T0 ] && ! $record_only && [ -n "$policy_at" ] && [ -n "$start" ]; then
         # The tier is checked, not taken as the record's claim.
-        if ! t0_bad="$(t0_violations "$start" "$head")"; then
+        t0_policy_ok=true
+        if [ "$host" = none ]; then
+            if ! config_blob="$(_spec_regular_blob_at "$root" "$policy_at" .prdkit/memory/config.md)" ||
+                { [ -n "$config_blob" ] &&
+                    ! { git -C "$root" cat-file blob "$config_blob" > "$work/config" &&
+                        verify_lf_file "$work/config" allow-empty &&
+                        spec_review_config_section < "$work/config" > "$work/t0-config"; }; }; then
+                t0_policy_ok=false
+                problems+=("Cannot read the committed T0 policy on $base_ref; make its config and objects available locally")
+            elif [ -z "$config_blob" ]; then : > "$work/t0-config"; fi
+        fi
+        if ! $t0_policy_ok; then :
+        elif ! t0_bad="$(t0_violations "$start" "$head")"; then
             problems+=("T0: the change's diff from ${start:0:12} cannot be read, so it cannot be shown to be docs only")
         elif [ -n "$t0_bad" ]; then
             n_bad="$(printf '%s\n' "$t0_bad" | wc -l | tr -d ' ')"
@@ -366,17 +458,30 @@ if $reviews_fetched; then
         close_parent="$(review_close_parent 2>/dev/null)" || close_parent=""
     fi
 fi
-host_review_finish "$root" "$policy_at" "$import_base" "$start" "$head" "$tier" "$close_parent" "$work" "$close_entry_path"
+warning=""
+if [ "$host" = none ]; then
+    case "$tier" in T[1-3]) warning="$tier review minimum was not host-verified." ;; esac
+else
+    host_review_finish "$root" "$policy_at" "$import_base" "$start" "$head" "$tier" "$close_parent" "$work" "$close_entry_path"
+fi
 result=pass; [ "${#problems[@]}" -eq 0 ] || result=fail
 # Advisory: a reviewed PR-scoped record still at this head would merge open (review.md, Closing).
 record_open=false
 if [ "$result" = pass ] && [ "$record_at" = "$head" ]; then
-    case $'\n'"$(spec_unclosed_changes "$root" "$head")"$'\n' in *$'\n'"$id"$'\n'*) record_open=true ;; esac
+    if ! open_changes="$(spec_unclosed_changes "$root" "$head")" && [ "$host" = none ]; then
+        problems+=("Cannot determine which records remain open at $head; make the required objects available locally")
+        result=fail
+    else
+        case $'\n'"$open_changes"$'\n' in *$'\n'"$id"$'\n'*) record_open=true ;; esac
+    fi
 fi
 if $json; then
-    json_result="$result"; [ "$authority" = host ] || json_result=preview
+    json_result="$result"
+    if [ "$host" = github ] && [ "$authority" != host ]; then json_result=preview; fi
+    reported_trust="$base_trusted"
+    [ "$host" != none ] || reported_trust=false
     printf '{"result":"%s","change":"%s","head":"%s","base":"%s","base_trusted":%s,"policy_at":"%s","record_only":%s,"record_open":%s,"tier":"%s","rigor":"%s","record_at":"%s","reviews":%s,' \
-        "$json_result" "$id" "$head" "$(json_escape "$base_ref")" "$base_trusted" "$policy_at" "$record_only" "$record_open" "$tier" "$rigor" "$(json_escape "$record_at")" "$approvals"
+        "$json_result" "$id" "$head" "$(json_escape "$base_ref")" "$reported_trust" "$policy_at" "$record_only" "$record_open" "$tier" "$rigor" "$(json_escape "$record_at")" "$approvals"
     printf '"blocking":%s,"authority":"%s","pr":"%s","pr_head":"%s","head_is_pr_head":%s,"problems":%s' \
         "$blocking" "$authority" "$(json_escape "$pr_url")" "$pr_head" "$head_is_pr_head" "$(json_array ${problems[@]+"${problems[@]}"})"
     if [ -n "$lenses" ]; then printf ',"areas":%s' "$areas"; fi
@@ -390,13 +495,18 @@ if $json; then
     if [ "$publisher_approval" = diff-carry ]; then
         printf ',"publisher_approval":{"mode":"%s"},"reviews_carried":%s' "$publisher_approval" "$reviews_carried"
     fi
+    if [ "$host" = none ]; then
+        printf ',"warnings":%s' "$(if [ -n "$warning" ]; then json_array "$warning"; else json_array; fi)"
+    fi
     if $diagnostics; then
         printf ',"diagnostics":{"base_ref":"%s","base_at":"%s","policy_ref":"%s","policy_at":"%s","head":"%s"}' \
             "$(json_escape "$base_canonical")" "$import_base" "$(json_escape "$trusted_default")" "$policy_at" "$head"
     fi
     printf '}\n'
 elif [ "$result" = pass ]; then
-    if $online; then printf 'PASS %s: %s review minimum met on %s.\n' "$id" "$tier" "$head"
+    if [ "$host" = none ]; then
+        printf "PASS %s: structural checks passed on %s. Approval is the project's responsibility and was not host-verified.\n" "$id" "$head"
+    elif $online; then printf 'PASS %s: %s review minimum met on %s.\n' "$id" "$tier" "$head"
     else printf 'PREVIEW %s: local structure checked; use --pr for approval.\n' "$id"; fi
     ! $record_open || printf 'Note: %s is still at this head.\n' "$path"
 else
@@ -404,6 +514,7 @@ else
     printf '  %s\n' "${problems[@]}"
 fi
 if ! $json; then
+    [ -z "$warning" ] || printf 'Warning: %s\n' "$warning"
     if [ -s "$work/path-checks-text" ]; then cat "$work/path-checks-text"; fi
     if [ -n "$owner_evidence" ]; then
         jq -r '(if .mode=="exact-head-opt-in" then
@@ -431,4 +542,4 @@ if ! $json; then
     fi
 fi
 [ "$result" = pass ] || exit 1
-[ "$authority" = host ] || exit 3
+[ "$authority" = host ] || [ "$authority" = structural ] || exit 3

@@ -24,6 +24,7 @@ export LC_ALL=C
 source "$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/common.sh"
 # shellcheck source=/dev/null
 source "$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/spec-lib.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/manifest-host-lib.sh"
 
 usage() { echo "Usage: $0 [--json] [--short-name <name>] [--number N] [--programme] [--no-worktree|--no-branch] <intent>"; }
 
@@ -83,6 +84,11 @@ else
     HAS_GIT=false
 fi
 cd "$REPO_ROOT"
+host="$(install_manifest_host "$REPO_ROOT/.prdkit/.manifest")" || exit 2
+if [ "$host" = none ] && $HAS_GIT; then
+    spec_objects_local "$REPO_ROOT" || { echo 'Local Git cannot read missing objects offline' >&2; exit 1; }
+    export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""
+fi
 
 slugify() {
     printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]/-/g; s/--*/-/g; s/^-//; s/-$//'

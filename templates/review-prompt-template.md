@@ -67,13 +67,14 @@ Return:
   medium; a contradiction it creates (an old copy of a changed fact) is high; untouched older
   duplication is low, with a pointer.
 - Anything not verifiable from the package; never guess a pass.
-- Submit a normal GitHub review under your own configured account for {HEAD_SHA}. Use
+- In local mode, return the report and disposition bound to {HEAD_SHA} for durable project
+  evidence. In GitHub mode, submit a normal review under your own configured account for {HEAD_SHA}. Use
   `APPROVED` only for a pass. If unable to submit, return the report and state that the host
   approval is outstanding. Report text alone never approves a PR.
-- Check applicable upstream intent/design references, dependency outcomes and required PR gates. Reject
+- Check applicable upstream intent/design references, dependency outcomes and required delivery gates. Reject
   requirements invented from implementation convenience, demoted failing checks, or unknown runtime
-  observations presented as PASS. Non-gating observations do not require a cleanup PR. Verify the
-  same PR retains useful context, evidence and explicit remaining work before temporary files go.
+  observations presented as PASS. Verify the change retains useful context, evidence and
+  explicit remaining work before temporary files go.
 
 On re-review, use {SINCE_SHA_OR_INITIAL} and the finding-to-fix/affected-obligation map. Mark earlier
 findings addressed or not, inspect the behavior the fix affects and cross-boundary consequences,

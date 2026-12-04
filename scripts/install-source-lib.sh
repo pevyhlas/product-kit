@@ -134,7 +134,7 @@ install_resolve_path() { # root revision-or-empty path scratch
 
 install_source_verify() { # consumer-root consumer-revision-or-empty scratch
     local root="$1" head="$2" work="$3" source pin restriction manifest_hash repo entry
-    local version manifest_version harnesses options mode src dest oid smode expected actual line hash path n parent count checked
+    local version manifest_version harnesses options host mode src dest oid smode expected actual line hash path n parent count checked
     # Public result fields are consumed by check-adoption.sh, not this library.
     # shellcheck disable=SC2034
     INSTALL_SOURCE_REVISION=''
@@ -180,6 +180,7 @@ install_source_verify() { # consumer-root consumer-revision-or-empty scratch
         echo 'Source proof unavailable: missing install manifest'; return
     fi
     verify_lf_file "$work/manifest" || { echo 'Invalid or unreadable adoption manifest: expected non-empty LF-terminated text'; return; }
+    host="$(install_manifest_host "$work/manifest" 2>&1)" || { printf '%s\n' "$host"; return; }
     restriction="$(install_config_value "$work/config" adoption-manifest-sha256)" ||
         { echo 'Ambiguous adoption-manifest-sha256 restriction'; return; }
     manifest_hash="$(install_hash_stream < "$work/manifest")" || return 1
@@ -197,6 +198,11 @@ install_source_verify() { # consumer-root consumer-revision-or-empty scratch
         { echo "Source proof unavailable: missing source commit $pin (no fetch performed)"; return; }
     install_object_git -C "$repo" ls-tree -r "$pin" > "$work/source-tree" 2>/dev/null ||
         { echo 'Source proof unavailable: missing source tree objects'; return; }
+    if [ "$host" = none ] && ! LC_ALL=C awk -F '\t' '
+        $2 == "scripts/manifest-host-lib.sh" && $1 ~ /^100(644|755) blob / { found=1 }
+        END { exit !found }' "$work/source-tree"; then
+        echo 'Pinned source does not support host: none'; return
+    fi
     install_object_git -C "$repo" cat-file blob "$pin:VERSION" > "$work/version" 2>/dev/null ||
         { echo 'Source proof unavailable: missing source VERSION object'; return; }
     verify_lf_file "$work/version" || { echo 'Invalid pinned source VERSION'; return; }
@@ -260,7 +266,7 @@ install_source_verify() { # consumer-root consumer-revision-or-empty scratch
         if [ -z "$entry" ] || [ -z "$src" ]; then echo 'Malformed pinned source tree entry'; continue; fi
         # Only flat kit directories are installable. Quoted/unusual Git paths are never operands.
         [[ "$src" =~ ^(commands|scripts|templates|workflows)/[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || continue
-        install_file_targets "$src" "$harnesses" "$options" "$entry"$'\t'"$src"$'\t' >> "$work/mapping" || {
+        install_file_targets "$src" "$harnesses" "$options" "$host" "$entry"$'\t'"$src"$'\t' >> "$work/mapping" || {
             echo "Unable to build installation mapping: $src"; return
         }
     done < "$work/source-tree"
@@ -325,7 +331,7 @@ install_source_verify() { # consumer-root consumer-revision-or-empty scratch
     checked=0
     while IFS= read -r line; do
         checked=$((checked + 1))
-        case "$line" in version:*|harnesses:*|mode:*|options:*|agents-section:*|'') continue ;; esac
+        case "$line" in version:*|harnesses:*|mode:*|options:*|host:*|agents-section:*|'') continue ;; esac
         hash="${line%%  *}"; path="${line#*  }"
         if ! [[ "$hash" =~ ^[0-9a-f]{64}$ ]] ||
             ! [[ "$path" =~ ^(\.prdkit/(scripts/bash|workflows|templates|memory)|\.(claude|opencode)/commands)/[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]]; then

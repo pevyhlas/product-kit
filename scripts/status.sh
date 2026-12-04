@@ -21,6 +21,8 @@ while [ "$#" -gt 0 ]; do
 done
 root="$(get_repo_root)"
 require_consumer_root "$root" status.sh
+host="$(install_manifest_host "$root/.prdkit/.manifest")" || exit 2
+if [ "$host" = none ]; then export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""; fi
 spec_require_history_layout "$root" || exit 1
 spec_require_layout "$root" || exit 1
 today="$(spec_today)"
@@ -176,10 +178,14 @@ done <<< "$parents")"
 # Git skips the object reads instead (squash detection, deploy distance, unclosed records).
 export GIT_NO_LAZY_FETCH=1
 objects_local=true
-base=""; branches=""; unclosed=""
+base=""; base_label=""; branches=""; unclosed=""
 if git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     spec_objects_local "$root" || objects_local=false
-    base="$(spec_default_branch "$root")"
+    if [ "$host" = none ]; then
+        if binding="$(spec_local_integration "$root" 2>/dev/null)"; then
+            base="${binding#*$'\t'}"; base_label="${binding%%$'\t'*}"
+        fi
+    else base="$(spec_default_branch "$root")"; base_label="$base"; fi
     if [ -n "$base" ]; then
         branches="$(verify_lines git -C "$root" for-each-ref --no-merged="$base" --sort=committerdate \
             --format="%(refname:short)$SEP%(committerdate:short)" refs/heads)"
@@ -471,7 +477,13 @@ render_changes() {
         [ "$ws" = present ] || printf '    State: Waiting on is %s\n' "$ws"
         [ "$ns" = present ] || printf '    State: Next is %s\n' "$ns"
         case "$parent" in ''|none) ;; *) printf '    parent: %s\n' "$parent" ;; esac
-        case "$unclosed" in *" $id "*) printf '    merged without closing: record on %s, with no child or outcome checkpoint keeping it open; close it in the next relevant PR, or give a change spanning PRs a checkpoint (review.md, Closing)\n' "$base" ;; esac
+        case "$unclosed" in *" $id "*)
+            if [ "$host" = none ]; then
+                printf '    integrated without closing: record on %s; close it in the next relevant change, or give longer work a checkpoint (review.md, Closing)\n' "$base_label"
+            else
+                printf '    merged without closing: record on %s, with no child or outcome checkpoint keeping it open; close it in the next relevant PR, or give a change spanning PRs a checkpoint (review.md, Closing)\n' "$base"
+            fi ;;
+        esac
     done <<< "$1"
 }
 
@@ -498,10 +510,10 @@ while IFS="$SEP" read -r app env rev date by; do
     d="$(distance "$rev")"; behind_n="${d%% *}"; ahead_n="${d##* }"
     case "$d" in
         unknown) if $objects_local; then note="revision not resolvable here"; else note="distance unknown: this partial clone's Git is older than 2.45"; fi ;;
-        "0 0") note="matches $base" ;;
-        "0 "*) note="$ahead_n deployed commit(s) not on $base" ;;
-        *" 0") note="$behind_n commit(s) on $base not deployed" ;;
-        *) note="$behind_n commit(s) on $base not deployed, $ahead_n deployed commit(s) not on $base" ;;
+        "0 0") note="matches $base_label" ;;
+        "0 "*) note="$ahead_n deployed commit(s) not on $base_label" ;;
+        *" 0") note="$behind_n commit(s) on $base_label not deployed" ;;
+        *) note="$behind_n commit(s) on $base_label not deployed, $ahead_n deployed commit(s) not on $base_label" ;;
     esac
     printf '  %s %s: %s on %s (%s)\n' "$app" "$env" "$rev" "$date" "$note"
 done <<< "$deploys"

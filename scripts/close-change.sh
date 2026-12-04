@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# close-change.sh — Close a reviewed change in its own PR with one commit: refuse unless
+# close-change.sh — Close a reviewed change with one commit: refuse unless
 # check-review.sh passes at HEAD, then write the change's log entry and delete its record.
 # Run it once the current head is approved and before the final push, so required checks
 # run once on the closed head. It commits in the current checkout only; it never pushes, merges
@@ -7,7 +7,8 @@
 # The closing commit uses the checkout's ambient Git identity. To use an agent identity, set
 # GIT_AUTHOR_NAME, GIT_AUTHOR_EMAIL, GIT_COMMITTER_NAME and GIT_COMMITTER_EMAIL for this invocation.
 #
-# Usage: close-change.sh --pr <url> [--base <rev>] [--date YYYY-MM-DD] [-m <message>] <change-id> "<log text>"
+# Usage: close-change.sh [--pr <locator>] [--base <rev>] [--date YYYY-MM-DD] [-m <message>] <change-id> "<log text>"
+#   In GitHub mode --pr is required. Local mode appends the reviewed commit to the row.
 #   <log text> follows "- <date> <id>: " on the entry: "<intent> — <IDs and parts> — <disposition> — <PR>".
 #   The entire row is at most 200 characters. Omit **Tags**: the helper appends valid header tags.
 #   The entry is its own file, .prdkit/history/log/<id>.md, so two branches that
@@ -15,7 +16,8 @@
 #   Exit 0 closed locally; rerun the gate on the new head, 1 refused or failing, 2 usage.
 #
 # Invariants:
-# Require an online gate pass before writing. Local close does not authorize the new head.
+# Require a host pass in GitHub mode or a structural pass in local mode before writing.
+# Closing does not grant host authority or approve the new head.
 # Refuse a dirty record, pre-existing staged changes and symlinked close paths at preflight.
 # Publish a complete per-change log entry without replacing an existing entry. An entry
 # write failure stops before staging, deleting the record or committing.
@@ -28,14 +30,16 @@ set -euo pipefail
 SCRIPT_DIR="$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/common.sh"
 source "$SCRIPT_DIR/spec-lib.sh"
-usage="Usage: close-change.sh --pr <url> [--base <rev>] [--date YYYY-MM-DD] [-m <message>] <change-id> \"<intent> — <IDs and parts> — <disposition> — <PR>\" (whole row at most $SPEC_CLOSE_ROW_MAX characters)"
-base_args=(); pr=""; day=""; message=""; id=""; text=""; options=true
+source "$SCRIPT_DIR/manifest-host-lib.sh"
+usage="Usage: close-change.sh [--pr <locator>] [--base <rev>] [--date YYYY-MM-DD] [-m <message>] <change-id> \"<log text>\" (whole row at most $SPEC_CLOSE_ROW_MAX characters; --pr required for GitHub)"
+github_usage="Usage: close-change.sh --pr <url> [--base <rev>] [--date YYYY-MM-DD] [-m <message>] <change-id> \"<intent> — <IDs and parts> — <disposition> — <PR>\" (whole row at most $SPEC_CLOSE_ROW_MAX characters)"
+base_args=(); base=""; pr=""; day=""; message=""; id=""; text=""; options=true
 while [ "$#" -gt 0 ]; do
     if $options; then
         case "$1" in
             --pr|--base|--date|-m|--message)
                 [ "$#" -gt 1 ] || { echo "$usage" >&2; exit 2; }
-                case "$1" in --pr) pr="$2" ;; --base) base_args=(--base "$2") ;; --date) day="$2" ;; *) message="$2" ;; esac
+                case "$1" in --pr) pr="$2" ;; --base) base="$2"; base_args=(--base "$2") ;; --date) day="$2" ;; *) message="$2" ;; esac
                 shift 2; continue ;;
             --help|-h)
                 printf '%s\n' "$usage" \
@@ -52,7 +56,7 @@ while [ "$#" -gt 0 ]; do
     if [ -z "$id" ]; then id="$1"; elif [ -z "$text" ]; then text="$1"; else echo "$usage" >&2; exit 2; fi
     shift
 done
-is_change_id "$id" && [ -n "$text" ] && [ -n "$pr" ] || { echo "$usage" >&2; exit 2; }
+is_change_id "$id" && [ -n "$text" ] || { echo "$usage" >&2; exit 2; }
 [ -n "$day" ] || day="$(spec_today)"
 spec_is_date "$day" || { echo "--date takes YYYY-MM-DD (got: $day)" >&2; exit 2; }
 refuse() { echo "close-change.sh: $*" >&2; exit 1; }
@@ -62,10 +66,26 @@ case "$text" in
 esac
 [[ "$text" =~ [^[:space:]] ]] || refuse "the log text must contain a description"
 root="$(git rev-parse --show-toplevel 2>/dev/null)" || refuse "not inside a Git checkout"
+host="$(install_manifest_host "$root/.prdkit/.manifest")" || exit 2
+if [ "$host" = github ] && [ -z "$pr" ]; then echo "$github_usage" >&2; exit 2; fi
 spec_require_history_layout "$root" || exit 1
 spec_objects_local "$root" || refuse "local Git cannot guarantee reads without fetching missing objects"
 export GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1
+if [ "$host" = none ]; then export GIT_ALLOW_PROTOCOL=""; fi
+reviewed="$(git -C "$root" rev-parse --verify 'HEAD^{commit}')" || refuse "cannot identify the reviewed commit"
+pr_args=()
+if [ -n "$pr" ]; then pr_args=(--pr "$pr"); fi
+if [ "$host" = none ]; then
+    case "$pr" in
+        *[[:cntrl:]]*|*'**Tags**:'*) refuse "--pr must be a single-line locator without controls or reserved tag markup" ;;
+    esac
+    binding="$(spec_local_integration "$root" "$base")" ||
+        refuse "no readable local integration branch; commit main or master, pass --base <local-integration-branch>, or make the required objects available locally"
+    local_tip="${binding#*$'\t'}"
+    text="$text — commit $reviewed${pr:+ — PR $pr}"
+fi
 tips="$(spec_integration_tips "$root")" || refuse "could not identify integration tips"
+if [ "$host" = none ]; then tips="$tips"$'\n'"$local_tip"; fi
 spec_require_history_tips "$root" "$tips" || exit 1
 path="specs/changes/$id.md"; history=".prdkit/history"; log="$history/log.md"; entry="$history/log/$id.md"
 check_paths() {
@@ -82,10 +102,10 @@ while IFS= read -r index; do
         refuse "$id is already closed: its number is condensed in .prdkit/history/archive.md"
     fi
 done <<< "$working_index"$'\n'"$committed_indexes"
-git -C "$root" diff --quiet HEAD -- "$path" ||
+git -C "$root" diff --quiet "$reviewed" -- "$path" ||
     refuse "$path has uncommitted edits: commit the record edits first; the check reads committed state"
 verify_lf_file "$root/$path" || refuse "invalid record $path: expected non-empty LF-terminated text"
-record_oid="$(verify_lines git -C "$root" rev-parse --verify "HEAD:$path")" ||
+record_oid="$(verify_lines git -C "$root" rev-parse --verify "$reviewed:$path")" ||
     refuse "cannot identify record $path at HEAD"
 tag_row="$(verify_lines spec_change_metadata "$root/$path" tags)" ||
     refuse "cannot read tags from $path"
@@ -96,13 +116,18 @@ IFS="$SPEC_SEP" read -r tag_kind tags tag_line tag_issue <<< "$tag_row"
 tags="${tags//_/\\_}"; tags="${tags//www./www\\.}"
 row="- $day $id: $text${tags:+ · **Tags**: $tags}"
 length="$(LC_ALL=C awk "$SPEC_CLOSE_LENGTH_AWK"'{ print close_length($0) }' <<< "$row")"
-[ "$length" -le "$SPEC_CLOSE_ROW_MAX" ] || refuse "the log row is $length characters, over $SPEC_CLOSE_ROW_MAX: keep \"<intent> — <IDs and parts> — <disposition> — <PR>\"; details stay in the PR"
+if [ "$length" -gt "$SPEC_CLOSE_ROW_MAX" ]; then
+    if [ "$host" = none ]; then
+        refuse "the log row is $length characters, over $SPEC_CLOSE_ROW_MAX: shorten the description or omit the optional PR locator; the reviewed commit is recorded automatically"
+    fi
+    refuse "the log row is $length characters, over $SPEC_CLOSE_ROW_MAX: keep \"<intent> — <IDs and parts> — <disposition> — <PR>\"; details stay in the PR"
+fi
 record_hash="$(verify_lines git -C "$root" hash-object --no-filters -- "$root/$path")" ||
     refuse "cannot hash record $path"
 [[ "$record_oid" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ && "$record_hash" = "$record_oid" ]] ||
     refuse "record $path does not match the bytes at HEAD"
 git -C "$root" diff --cached --quiet || refuse "other changes are staged; commit or unstage them, so this commit holds only the record and its log entry"
-existing="$(verify_lines git -C "$root" ls-tree --name-only HEAD -- ":(literal)$entry")" ||
+existing="$(verify_lines git -C "$root" ls-tree --name-only "$reviewed" -- ":(literal)$entry")" ||
     refuse "could not check for $entry at HEAD"
 if [ -e "$root/$entry" ] || [ -n "$existing" ]; then
     refuse "the log already has an entry for $id"
@@ -126,7 +151,7 @@ check_folded_log() {
 if [ -e "$root/$log" ]; then check_folded_log "$root/$log"; fi
 # Only a successful literal tree lookup with no row means absent. The file
 # can be committed and deliberately not materialized in a sparse checkout.
-folded="$(verify_lines git -C "$root" ls-tree HEAD -- ":(literal)$log")" ||
+folded="$(verify_lines git -C "$root" ls-tree "$reviewed" -- ":(literal)$log")" ||
     refuse "could not check for $log at HEAD"
 if [ -n "$folded" ]; then
     meta="${folded%%$'\t'*}"
@@ -140,7 +165,8 @@ if [ -n "$folded" ]; then
     rm -f "$snapshot"
     trap - EXIT
 fi
-default="$(spec_default_branch "$root")" || refuse "could not identify the default branch"
+if [ "$host" = none ]; then default="$local_tip"
+else default="$(spec_default_branch "$root")" || refuse "could not identify the default branch"; fi
 if [ -n "$default" ]; then
     existing="$(verify_lines git -C "$root" ls-tree "$default" -- ":(literal)$path")" ||
         refuse "could not check for $path on $default"
@@ -149,6 +175,9 @@ if [ -n "$default" ]; then
         if ! [[ "${existing#*$'\t'}" = "$path" && "$meta" =~ ^100(644|755)\ blob\ [0-9a-f]{40}([0-9a-f]{24})?$ ]] ||
             ! default_record="$(verify_lines git -C "$root" cat-file blob "${meta##* }" 2>/dev/null)" ||
             ! default_tasks="$(spec_specified_tasks <<< "$default_record" 2>/dev/null)" || [ "$default_tasks" = - ]; then
+            if [ "$host" = none ]; then
+                refuse "$path is already on ${binding%%$'\t'*}: close a previously integrated record as part of the next relevant change"
+            fi
             refuse "$path is already on $default: a change merged with its record closes inside the next relevant PR, before that PR's final review (review.md, Closing)"
         fi
     fi
@@ -160,12 +189,39 @@ case "$open_tasks" in
 esac
 
 # Check the actual resolved base inside the gate as well as the frozen preflight tips.
-check() { PRDKIT_CLOSE_CHECK_HISTORY=1 bash "$SCRIPT_DIR/check-review.sh" --pr "$pr" --repo "$root" --head HEAD ${base_args[@]+"${base_args[@]}"} "$id" 2>&1; }
-if ! out="$(verify_lines check)" || [ -z "$out" ]; then
+check() {
+    PRDKIT_CLOSE_CHECK_HISTORY=1 PRDKIT_CLOSE_EXPECT_HOST="$host" PRDKIT_CLOSE_EXPECT_BASE="${local_tip:-}" \
+        bash "$SCRIPT_DIR/check-review.sh" \
+        ${pr_args[@]+"${pr_args[@]}"} --repo "$root" --head "$reviewed" ${base_args[@]+"${base_args[@]}"} "$id" 2>&1
+}
+if [ "$host" = none ]; then
+    if ! out="$(check)" || [ -z "$out" ]; then
+        printf '%s\n' "$out" >&2
+        refuse "check-review.sh did not pass structurally at $reviewed"
+    fi
+elif ! out="$(verify_lines check)" || [ -z "$out" ]; then
     printf '%s\n' "$out" >&2
     refuse "check-review.sh does not pass at HEAD; resolve its problems and meet the tier's approval minimum first"
 fi
+check_reviewed_head() {
+    [ "$(git -C "$root" rev-parse --verify HEAD)" = "$reviewed" ] ||
+        refuse "HEAD moved after the review check; rerun close for the intended commit"
+}
+check_reviewed_inputs() {
+    check_reviewed_head
+    git -C "$root" diff --cached --quiet "$reviewed" -- &&
+        git -C "$root" diff --quiet "$reviewed" -- "$path" &&
+        [ "$(git -C "$root" hash-object --no-filters -- "$root/$path")" = "$record_oid" ] ||
+        refuse "the record or staged inputs changed during review; rerun close from committed inputs"
+    if [ "$host" = none ]; then
+        [ "$(install_manifest_host "$root/.prdkit/.manifest")" = "$host" ] &&
+            [ "$(spec_local_integration "$root" "$base")" = "$binding" ] ||
+            refuse "the local integration policy or installation mode changed during review; rerun close"
+    fi
+}
 check_paths
+check_reviewed_inputs
+if [ "$host" = none ]; then printf '%s\n' "$out"; fi
 # The process cwd pins a directory just like a directory descriptor. Verify
 # its physical identity *after* entering it, before any relative write.
 publish_entry() (
@@ -193,6 +249,7 @@ publish_entry() (
         # disappear, but can never redirect the destination to its new parent.
         (
             cd -P "$root/.prdkit/history/log" && [ "$(pwd -P)" = "$root/.prdkit/history/log" ] || exit 1
+            if [ "$host" = none ]; then check_reviewed_inputs; fi
             if ! ln "./$stage/$id.md" .; then
                 if [ -e "./$id.md" ] || [ -L "./$id.md" ]; then exit 3; fi
                 exit 4
@@ -216,10 +273,24 @@ publish_entry() (
     esac
 }
 check_paths
+check_reviewed_inputs
 git -C "$root" add -- "$entry"
 git -C "$root" rm -q -- "$path"
-git -C "$root" commit -q -m "${message:-$id: close (log entry, record deleted)}" ||
+commit_args=()
+if [ "$host" = none ]; then
+    check_reviewed_head
+    # Commit only the close paths even if another path was staged after preflight.
+    commit_args=(--only -- "$entry" "$path")
+fi
+git -C "$root" commit -q -m "${message:-$id: close (log entry, record deleted)}" \
+    ${commit_args[@]+"${commit_args[@]}"} ||
     refuse "the commit failed; the record deletion and the log entry are staged"
 
 head="$(git -C "$root" rev-parse HEAD)"
+if [ "$host" = none ]; then
+    [ "$(git -C "$root" rev-parse --verify "$head^")" = "$reviewed" ] ||
+        refuse "the closing commit $head is not based on the reviewed commit $reviewed"
+    printf 'Closed %s in %s (reviewed commit %s).\n' "$id" "$head" "$reviewed"
+    exit 0
+fi
 printf 'Closed %s in %s. Push this commit and rerun check-review.sh before merging; obtain any fresh approvals it requires.\n' "$id" "$head"

@@ -1,7 +1,7 @@
 # Running a change
 
 **Inputs**: a bounded request or owner direction, open inbox items, the spec, code and policy.
-**Writes**: `specs/changes/<id>.md`, approved spec edits, any realizing code, PR context
+**Writes**: `specs/changes/<id>.md`, approved spec edits, any realizing code, change context
 and evidence. Optional execution detail is ignored working material.
 **Result**: a change ready for [review.md](review.md), or a recorded blocker or decision.
 
@@ -29,7 +29,10 @@ number lock by creating a record by hand.
 
 For a product/programme, use [planning.md](planning.md) to discover work across intent and design.
 For ready work, use [implementation.md](implementation.md). One implementation change normally
-belongs to one PR; larger outcomes use bounded children when useful.
+belongs to one delivery range, normally one PR in GitHub mode; larger outcomes use bounded
+children when useful. In `host: none`, keep PR-scoped context and locators described below in
+durable change evidence with commit locators. Follow the
+[local review and integration path](review.md#local-review-closing-and-integration).
 
 ## The record
 
@@ -91,7 +94,8 @@ edited in the same PR. Sections of one file; skip a section that has nothing rea
 - At verified increments and before a stop, commit only intended work, publish when authorized (a
   draft PR while acceptance is open) and run `.prdkit/scripts/bash/check-delivery.sh --json`
   before claiming a remote checkpoint: a matching SHA proves availability, not acceptance. Without
-  publish authority, record LOCAL_ONLY with the preserved work.
+  publish authority, record LOCAL_ONLY with the preserved work. In local mode use
+  `check-delivery.sh --local-only --json` with the preserved commit and worktree.
 
 ## Review, merge and closing
 
