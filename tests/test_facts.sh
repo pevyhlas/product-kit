@@ -33,6 +33,7 @@ EOF
 printf '# Constraints\n\n- **C-01 Example limit**: Scope: all.\n' > specs/product/constraints.md
 printf 'up\n' > src/top.txt
 printf 'down\n' > src/nested/deep.txt
+cp src/top.txt src/duplicate.txt
 git rm -q src/deleted.txt
 git add -A && git commit -qm 'create change' || exit 1
 HEAD_SHA="$(git rev-parse HEAD)"
@@ -92,6 +93,56 @@ else
 fi
 run bash "$BIN/facts.sh" --verify "$ID"
 assert_eq 0 "$STATUS" "$OUTPUT"
+
+it 'The snapshot budget counts expanded bytes per HEAD path and allows an exact fit'
+head_bytes="$(git ls-tree -r --object-only HEAD |
+    git cat-file --batch-check='%(objectsize)' |
+    awk '{ bytes += $1 } END { print bytes }')"
+assert_eq "$(git rev-parse HEAD:src/top.txt)" "$(git rev-parse HEAD:src/duplicate.txt)" \
+    'two paths share one blob'
+run env PRDKIT_FACTS_SNAPSHOT_MAX_BYTES="$head_bytes" bash "$BIN/facts.sh" "$ID"
+assert_eq 0 "$STATUS" "$OUTPUT"
+for file in "$INDEX" "$SUMMARY"; do
+    run cmp "$file" "$saved/${file##*/}"
+    assert_eq 0 "$STATUS" "exact-fit facts are byte-identical: $file"
+done
+
+it 'An over-budget HEAD refuses before creating snapshot scratch or writing facts'
+mkdir "$saved/budget-tmp" "$saved/budget-bin"
+{
+    printf '#!/usr/bin/env bash\nreal=%q\ntrace=%q\n' "$(command -v git)" "$saved/snapshot-attempt"
+    cat <<'EOF'
+case "$PWD" in
+    */prdkit-facts-*/head) printf '%s\n' "$1" >> "$trace" ;;
+esac
+exec "$real" "$@"
+EOF
+} > "$saved/budget-bin/git"
+chmod +x "$saved/budget-bin/git"
+over_budget=$((head_bytes - 1))
+run env TMPDIR="$saved/budget-tmp" PATH="$saved/budget-bin:$PATH" \
+    PRDKIT_FACTS_SNAPSHOT_MAX_BYTES="$over_budget" bash "$BIN/facts.sh" 002-over-budget --pr 7
+assert_eq 2 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'not collected: snapshot over budget'
+assert_eq absent "$([ ! -e "$saved/snapshot-attempt" ] && echo absent)" 'no snapshot Git commands ran'
+assert_eq '' "$(ls -A "$saved/budget-tmp")" 'no snapshot scratch remains'
+assert_eq absent "$([ ! -e .prdkit/cache/evidence/002-over-budget ] && echo absent)" 'no facts cache created'
+assert_eq '' "$(cat "$GH_STUB_DIR/requests")" 'no host read on refusal'
+run env PRDKIT_FACTS_SNAPSHOT_MAX_BYTES="$over_budget" bash "$BIN/facts.sh" "$ID" --verify
+assert_eq 2 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'not collected: snapshot over budget'
+for file in "$INDEX" "$SUMMARY"; do
+    run cmp "$file" "$saved/${file##*/}"
+    assert_eq 0 "$STATUS" "budget refusal preserves existing facts: $file"
+done
+
+it 'An invalid snapshot budget refuses'
+for invalid in '' 0 -1 +1 ' 1' 1.5 16MiB 1000000000000000000; do
+    run env PRDKIT_FACTS_SNAPSHOT_MAX_BYTES="$invalid" bash "$BIN/facts.sh" 003-invalid-budget
+    assert_eq 2 "$STATUS" "invalid budget '$invalid': $OUTPUT"
+    assert_contains "$OUTPUT" 'PRDKIT_FACTS_SNAPSHOT_MAX_BYTES expects a positive byte count'
+done
+assert_eq absent "$([ ! -e .prdkit/cache/evidence/003-invalid-budget ] && echo absent)"
 
 it 'a one-byte helper edit cannot collect or verify pinned bounds'
 printf '\n' >> "$BIN/review-bounds-lib.sh"
