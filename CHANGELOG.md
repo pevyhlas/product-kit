@@ -11,12 +11,13 @@ change by change.
 
 ## [Unreleased]
 
-### Changed
+### Changed (breaking)
 
 - Facts collection and `--verify` now refuse with exit 2 and `not collected: snapshot over budget`
   when the expanded HEAD tree exceeds 256 MiB by default (#270). No scratch or facts pack is
   written. Set `PRDKIT_FACTS_SNAPSHOT_MAX_BYTES` to override the limit; an invalid value also
-  refuses. The facts format is unchanged.
+  refuses. The facts format is unchanged. Adoption: a repository whose tracked files total more
+  than 256 MiB (`git ls-tree -rl HEAD` sizes) sets the variable before upgrading.
 
 ## [3.4.0] — 2026-12-03 — opt-in approval carry
 
