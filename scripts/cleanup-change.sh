@@ -84,8 +84,7 @@ A worktree is removed non-forced by default: uncommitted or untracked changes
 refuse the removal until they are committed, stashed or discarded. Committed
 work is not checked for integration; the branch is never deleted. Ignored files
 move with the checkout. Evidence, retrospectives and usage-enrichment inputs
-are also copied to the main checkout. Archive and remove any legacy ledger
-spool yourself before cleanup.
+are also copied to the main checkout.
 
 Cleanup moves the entire registration (including index, reflogs and submodule
 stores) and any live checkout to the reported prdkit-retired directory. It
@@ -634,12 +633,24 @@ refuse_git() { # git's reason
 
 remove_worktree() { # path label locked
     local label="$2" locked="$3" state admin slot why
+    local prdkit="$1/.prdkit" leftover=""
     local preserved_paths=() preserved_ids=()
     WT="$1"; PRESERVED=0; CONFLICT=""
     admin="$(registration "$WT")" || { refuse_git "cannot resolve worktree registration"; return 1; }
     if [ -d "$admin/prdkit-cleanup.lock" ]; then refuse_git "another cleanup-change.sh run holds $admin/prdkit-cleanup.lock"; return 1; fi
     if [ "$locked" = true ]; then
         refuse_git "cannot remove a locked working tree, lock reason: $(cat "$admin/locked")"; return 1
+    fi
+    # Refuse a linked .prdkit or any leftover ledger before scanning the checkout.
+    if [ -L "$prdkit" ]; then
+        leftover="$prdkit"
+    elif [ -L "$prdkit/ledger" ] || [ -e "$prdkit/ledger" ]; then
+        leftover="$prdkit/ledger"
+    fi
+    if [ -n "$leftover" ]; then
+        why="unsupported or unreadable local state at $leftover"
+        refuse_with "$why" "Refusing to remove $WT: $why; remove or archive it yourself before retrying."
+        return 1
     fi
     # Refuse before copying anything, so a refused removal leaves this checkout's cache untouched.
     if ! why="$(supported_layout "$admin" "$WT")"; then
@@ -655,12 +666,6 @@ remove_worktree() { # path label locked
         esac
     fi
 
-    if [ -L "$WT/.prdkit" ] || [ -L "$WT/.prdkit/ledger" ] ||
-        [ -L "$WT/.prdkit/ledger/events.jsonl" ] || [ -e "$WT/.prdkit/ledger/events.jsonl" ]; then
-        refuse_with "legacy ledger spool or linked ledger path" \
-            "Refusing to remove $WT: archive the legacy ledger spool if needed, then remove it or the linked ledger path before retrying."
-        return 1
-    fi
     if ! preserve cache/evidence || ! preserve cache/retrospectives || ! preserve retrospective; then
         refuse_with "could not preserve its evidence at $CONFLICT" \
             "Refusing to remove $WT: could not preserve its evidence at $CONFLICT (a different file is already there, or the copy failed). Resolve it, then rerun."
