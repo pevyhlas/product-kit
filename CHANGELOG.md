@@ -33,10 +33,12 @@ change by change.
   once, using the latest attempt. Use unique job names within and across workflows (#274).
 - Parts can nest up to three levels through explicit `Parent` links, and delivery tooling with
   numbered obligations can declare `**Kind**: tooling` (#283, #284). Doctor now fails (exit 1)
-  for previously accepted missing or mismatched parent edges, over-depth headings or table rows,
-  and invalid `Kind` fields. `doctor --strict` also checks third-level references: an undefined
-  `P1.1.3.B-01` citation now fails. Rows in other tables no longer define parts. Status reports
-  the newly recognized IDs and valid edges without changing its JSON shape.
+  for previously accepted missing or mismatched parent edges, over-depth headings, and invalid
+  `Kind` fields. `doctor --strict` also checks third-level references: an undefined
+  `P1.1.3.B-01` citation now fails. As before, a table row whose first cell starts with a part ID
+  defines a part wherever it appears. Rows with three-level IDs now define parts, and rows with
+  four or more levels fail doctor. Status reports the newly recognized IDs and valid edges
+  without changing its JSON shape.
 
 ### Fixed
 
@@ -51,10 +53,6 @@ change by change.
   record with `**Step**: specified` at the merge base, after checking for an exact branch name
   and one introduced record. These PRs can now exit 0 if the native gate passes; they previously
   exited 1 with `select/assignment` (#269).
-- Parts tables now require a `Part` header as the first pipe row, followed by a delimiter.
-  Doctor no longer fails on lookalike rows in another table, and status and bounds omit them.
-  A parent defined only in an unrecognized table can now fail doctor (exit 1).
-  The JSON shape is unchanged (#283).
 
 ## [3.4.0] — 2026-12-03 — opt-in approval carry
 

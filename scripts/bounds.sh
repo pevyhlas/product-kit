@@ -51,8 +51,7 @@ if [ "${#files[@]}" -eq 0 ]; then
 fi
 
 (cd "$root" && awk -v header="$scope" -v now="$now" -v what="${1/--all/every change}" \
-    -v stage_order="$SPEC_STAGE_ORDER" -v stage_custom="$SPEC_STAGE_CUSTOM" \
-    "$SPEC_SKIP_AWK $SPEC_STAGE_AWK $SPEC_PART_AWK $SPEC_PART_TABLE_AWK"'
+    -v stage_order="$SPEC_STAGE_ORDER" -v stage_custom="$SPEC_STAGE_CUSTOM" "$SPEC_SKIP_AWK $SPEC_STAGE_AWK $SPEC_PART_AWK"'
     BEGIN { scope_id_re = "(" part_candidate_re "|J-[0-9][0-9]+)" }
     # IDs in text, with word boundaries: a part counts only when the parts table defines it (so
     # P95 or HTTP2 never does), and a part behavior (P2.B-07) cites its part. A range
@@ -116,7 +115,7 @@ fi
         return !cited
     }
     FNR == 1 { fence = 0; comment = 0; cur = 0; gap = 0 }
-    { if (spec_part_table_skip($0)) next }
+    { if (spec_skip($0)) next }
     (id = spec_part_row($0)) != "" { part[id] = 1; row[id] = $0 }
     # An item runs from its bullet to the next heading, table row, or bullet no deeper than its
     # own; after a blank line, a paragraph no deeper than its bullet ends it too.

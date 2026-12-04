@@ -33,6 +33,16 @@ SPEC_PART_AWK='
     function spec_part_id(s) { return s ~ ("^" part_id_re "$") }
     function spec_part_candidate(s) { return s ~ ("^" part_candidate_re "$") }
     function spec_part_depth_error(id) { return "Part nesting exceeds " part_depth_limit " levels for " id }
+    function spec_part_header(s) { return s ~ /^\|[[:space:]]*[Pp]art[[:space:]]*\|/ }
+    function spec_part_row_candidate(s) {
+        if (!sub(/^\|[[:space:]]*/, "", s) || !match(s, /^[^[:space:]|]+[[:space:]]/)) return ""
+        s = substr(s, 1, RLENGTH - 1)
+        return spec_part_candidate(s) ? s : ""
+    }
+    function spec_part_row(s,   id) {
+        id = spec_part_row_candidate(s)
+        return spec_part_id(id) ? id : ""
+    }
     function spec_retired_part(s,   id) {
         if (!sub(/^[[:space:]]*[-*][[:space:]]+(\*\*)?/, "", s) ||
             !match(s, /^[^[:space:]|]+[[:space:]]/) || s !~ /^[^|]*retired:/) return ""
@@ -169,67 +179,6 @@ SPEC_SKIP_AWK='function spec_skip(line) {
     if (line ~ /^[[:space:]]*<!--/) { if (!index(line, "-->")) comment = 1; return 1 }
     return 0
 }'
-
-# Shared header check for focused navigation and the Parts-table readers.
-SPEC_TABLE_AWK='
-    # GFM protects pipes (also in inline code) with a preceding backslash.
-    # Outer pipes are optional and not counted as cells.
-    function spec_table_trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
-    function spec_table_cells(s, field,   n, cell, chunk, outer) {
-        s = spec_table_trim(s)
-        table_has_pipe = sub(/^\|/, "", s); n = 1
-        while (match(s, /\|/)) {
-            chunk = substr(s, 1, RSTART - 1); s = substr(s, RSTART + 1)
-            if (sub(/\\$/, "", chunk)) cell = cell chunk "|"
-            else {
-                table_has_pipe = 1
-                field[n++] = spec_table_trim(cell chunk); cell = ""
-                if (s == "") outer = 1
-            }
-        }
-        if (outer) return n - 1
-        field[n] = spec_table_trim(cell s); return n
-    }
-    function spec_table_header(line, delimiter,   f, d, n, i) {
-        if (delimiter ~ /^[ \t]/) return 0
-        if (delimiter ~ /^-+[ \t]*$/) return 0 # Setext underline, not a delimiter.
-        n = spec_table_cells(delimiter, d)
-        for (i = 1; i <= n; i++) if (d[i] !~ /^:?-+:?$/) return 0
-        if (spec_table_cells(line, f) != n) return 0
-        table_first_cell = f[1]
-        return 1
-    }'
-
-# Only the first pipe row can be a header. Call the skip check on every line.
-SPEC_PART_TABLE_AWK="$SPEC_TABLE_AWK"'
-    function spec_part_table_skip(line,   skipped, pipe_row, n, cell, i, h) {
-        skipped = spec_skip(line)
-        pipe_row = !skipped && line ~ /^\|/
-        if (FNR == 1 || !pipe_row) {
-            part_maturity_col = part_pipe_run = 0; part_header = ""
-        }
-        if (!pipe_row) return skipped
-        if (part_header != "" && spec_table_header(part_header, line) && table_first_cell ~ /^[Pp]art$/) {
-            part_maturity_col = 4; n = split(part_header, cell, "|")
-            for (i = 2; i <= n; i++) {
-                h = cell[i]; gsub(/^[[:space:]]+|[[:space:]]+$/, "", h)
-                if (tolower(h) == "maturity") part_maturity_col = i
-            }
-        }
-        part_header = part_pipe_run ? "" : line
-        part_pipe_run = 1
-        return 0
-    }
-    function spec_part_row_candidate(s) {
-        if (!part_maturity_col || !sub(/^\|[[:space:]]*/, "", s) ||
-            !match(s, /^[^[:space:]|]+[[:space:]]/)) return ""
-        s = substr(s, 1, RLENGTH - 1)
-        return spec_part_candidate(s) ? s : ""
-    }
-    function spec_part_row(s,   id) {
-        id = spec_part_row_candidate(s)
-        return spec_part_id(id) ? id : ""
-    }'
 
 SPEC_CHANGE_TASK_AWK='function change_task(line) {
     return line ~ /^[[:space:]]*[-*+][[:blank:]]+\[[ xX]\][[:blank:]]+[^[:blank:]]/
@@ -1449,8 +1398,7 @@ spec_items() { # root [--skip-invalid-journey-ids] [file...]: the spec files whe
     for file in ${files[@]+"${files[@]}"}; do
         verify_lf_file "$root/$file" || { printf 'Invalid spec text: %s (expected non-empty LF-terminated text)\n' "$file" >&2; return 1; }
         expected="$(wc -l < "$root/$file")" || return 1
-        SPEC_ITEM_FILE="$(spec_field "$file")" awk -v expected="$expected" -v strict_journeys="$strict_journeys" \
-            "$SPEC_SKIP_AWK $SPEC_BULLET_ID_AWK $SPEC_PART_AWK $SPEC_PART_TABLE_AWK"'
+        SPEC_ITEM_FILE="$(spec_field "$file")" awk -v expected="$expected" -v strict_journeys="$strict_journeys" "$SPEC_SKIP_AWK $SPEC_BULLET_ID_AWK $SPEC_PART_AWK"'
             BEGIN { file = ENVIRON["SPEC_ITEM_FILE"] }
             function indent(s) { sub(/[^[:space:]].*/, "", s); return length(s) }
             function flags(line, id, block,   m, p, t, b, v, i, u) {
@@ -1469,17 +1417,22 @@ spec_items() { # root [--skip-invalid-journey-ids] [file...]: the spec files whe
             # A bullet item runs on to the next bullet, heading, table row or blank line; its deeper
             # sub-bullets (not items themselves; each starts a line of subs) count only for enforcement.
             function flush() { if (pend != "") print pend_id "\037" pend_title "\037" flags(pend, pend_id, pend " " subs) "\037" file ":" pend_nr; pend = ""; subs = ""; insub = 0 }
-            { gsub(/\037/, " "); if (spec_part_table_skip($0)) { flush(); next } }
+            { gsub(/\037/, " "); if (spec_skip($0)) { flush(); next } }
             pend != "" && $0 !~ /^[[:space:]]*$/ && $0 !~ /^[[:space:]]*([-*+]|[0-9]+\.)[[:space:]]/ && $0 !~ /^(#|\|)/ { if (insub) subs = subs " " $0; else pend = pend " " $0; next }
             pend != "" && /^[[:space:]]*([-*+]|[0-9]+\.)[[:space:]]/ && !spec_bullet_id($0) && indent($0) > pend_ind { insub = 1; subs = subs "\n" $0; next }
             { flush() }
             /^#/ { retired_list = ($0 ~ /^#+[[:space:]]+Retired[[:space:]]*$/) }
+            spec_part_header($0) {
+                matcol = 4; n = split($0, cell, "|")
+                for (i = 2; i <= n; i++) { h = cell[i]; gsub(/^[[:space:]]+|[[:space:]]+$/, "", h); if (tolower(h) == "maturity") matcol = i }
+                next
+            }
             (id = spec_part_row($0)) != "" {
                 n = split($0, cell, "|"); title = cell[2]
                 gsub(/^[[:space:]]+|[[:space:]]+$/, "", title); sub(/^[^[:space:]]+[[:space:]]+/, "", title)
                 # Maturity and planned come from the Maturity cell (`hypothesis, planned: 012-x`), so
                 # "planned:" elsewhere in the row does not mark the part.
-                mc = cell[part_maturity_col]; mat = mc; gsub(/^[[:space:]]+|[[:space:]]+$/, "", mat); sub(/[,;( ].*/, "", mat)
+                mc = cell[matcol ? matcol : 4]; mat = mc; gsub(/^[[:space:]]+|[[:space:]]+$/, "", mat); sub(/[,;( ].*/, "", mat)
                 if (mat != "hypothesis" && mat != "validated") mat = ""
                 f = flags(mc); split(f, mfl, "\037"); f = flags($0); split(f, fl, "\037")
                 print id "\037" title "\037" mat "\037" mfl[2] "\037" fl[3] "\037" fl[4] "\037" file ":" NR
@@ -1716,13 +1669,18 @@ spec_stages() { # root
     listed="$(verify_lines spec_files "$root")" || return 1
     while IFS= read -r file; do
         [ -n "$file" ] || continue
-        awk -v file="$(spec_field "$file")" "$SPEC_SKIP_AWK $SPEC_STAGE_AWK $SPEC_PART_AWK $SPEC_PART_TABLE_AWK"'
+        awk -v file="$(spec_field "$file")" "$SPEC_SKIP_AWK $SPEC_STAGE_AWK $SPEC_PART_AWK"'
             BEGIN { gsub(/[\037\r\n]/, " ", file) }
             function emit(id, text,   s) { s = stage_from(text); if (s != "") print id "\037" s "\037" file ":" NR }
-            { gsub(/\037/, " "); if (spec_part_table_skip($0)) next }
+            { gsub(/\037/, " "); if (spec_skip($0)) next }
+            spec_part_header($0) {
+                matcol = 4; n = split($0, cell, "|")
+                for (i = 2; i <= n; i++) { h = cell[i]; gsub(/^[[:space:]]+|[[:space:]]+$/, "", h); if (tolower(h) == "maturity") matcol = i }
+                next
+            }
             (id = spec_part_row($0)) != "" {
                 n = split($0, cell, "|")
-                emit(id, cell[part_maturity_col]); next
+                emit(id, cell[matcol ? matcol : 4]); next
             }
             /^#+[[:space:]]+[JD]-[0-9][0-9]+[[:space:]]/ { if (match($0, /\([^)]*\)[[:space:]]*$/)) emit($2, substr($0, RSTART, RLENGTH)); next }
             $0 ~ ("^[[:space:]]*[-*+][[:space:]]+\\*\\*(" part_id_re "[.][BI]|[JRQCN])-[0-9][0-9]+") {

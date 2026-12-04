@@ -278,9 +278,9 @@ listed="$(verify_lines spec_files "$root")"
 rows="$(
     while IFS= read -r file; do
         [ -n "$file" ] || continue
-        awk -v file="$file" "$SPEC_SKIP_AWK $SPEC_PART_AWK $SPEC_PART_TABLE_AWK"'
+        awk -v file="$file" "$SPEC_SKIP_AWK $SPEC_PART_AWK"'
             BEGIN { bullet = "^[[:space:]]*[-*][[:space:]]+\\*\\*" }
-            { if (spec_part_table_skip($0)) next }
+            { if (spec_skip($0)) next }
             (id = spec_part_row_candidate($0)) != "" && !spec_part_id(id) {
                 print "depth\037" file ":" NR ": " spec_part_depth_error(id)
             }

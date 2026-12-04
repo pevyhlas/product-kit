@@ -9,7 +9,7 @@ spec_focused() { # snapshot index|section|role-ranges selector expected-lines ex
     fi
     LC_ALL=C PRDKIT_FOCUS_SELECTOR="$3" awk -v mode="$2" -v omit_start="$start" -v omit_end="$end" \
         -v expected_lines="$4" -v expected_bytes="$5" \
-        "$SPEC_HEADING_AWK $SPEC_PART_AWK $SPEC_RECORD_ROW_AWK $SPEC_TABLE_AWK"'
+        "$SPEC_HEADING_AWK $SPEC_PART_AWK $SPEC_RECORD_ROW_AWK"'
         function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
         function ltrim(s) { sub(/^[ \t]+/, "", s); return s }
         function norm(s) { s = trim(s); gsub(/[ \t]+/, " ", s); return tolower(s) }
@@ -36,11 +36,36 @@ spec_focused() { # snapshot index|section|role-ranges selector expected-lines ex
             sub(/[ \t]$/, "", id)
             return id
         }
-        function table_header(s, at) {
-            return at < NR && spec_table_header(s, raw[at+1])
+        # GFM protects pipes (also in inline code) with a preceding backslash.
+        # Outer pipes are optional and not counted as cells.
+        function cells(s, field,   n,cell,chunk,outer) {
+            s = trim(s); has_pipe = sub(/^\|/, "", s); n = 1
+            while (match(s, /\|/)) {
+                chunk = substr(s,1,RSTART-1); s = substr(s,RSTART+1)
+                if (sub(/\\$/, "", chunk)) cell = cell chunk "|"
+                else {
+                    has_pipe = 1
+                    field[n++] = trim(cell chunk); cell = ""
+                    if (s == "") outer = 1
+                }
+            }
+            if (outer) return n - 1
+            field[n] = trim(cell s); return n
+        }
+        function table_header(s, at,   next_line,f,d,n,m,i) {
+            if (at == NR) return 0
+            next_line = raw[at+1]
+            if (next_line ~ /^[ \t]/) return 0
+            if (next_line ~ /^-+[ \t]*$/) return 0 # This is a Setext underline, not a delimiter.
+            m = cells(next_line, d)
+            for (i = 1; i <= m; i++) if (d[i] !~ /^:?-+:?$/) return 0
+            n = cells(s, f)
+            if (m != n) return 0
+            first_cell = f[1]
+            return 1
         }
         function table_row(s,   f,id,row,r) {
-            spec_table_cells(s, f)
+            cells(s, f)
             if (parts) {
                 id = f[1]; sub(/[ \t].*/, "", id)
                 if (spec_part_id(id)) alias(id)
@@ -152,9 +177,9 @@ spec_focused() { # snapshot index|section|role-ranges selector expected-lines ex
                     fence = ""; return
                 }
                 if (fence_indented && !indent) {
-                    spec_table_cells(s, fields)
+                    cells(s, fields)
                     if (atx(s) || item_id(s) != "" || k || s ~ /^<!--/ ||
-                        table_has_pipe || table_header(s, line_no))
+                        has_pipe || table_header(s, line_no))
                         fail("Column-zero structure inside a possibly literal indented fence.")
                 }
                 return
@@ -195,7 +220,7 @@ spec_focused() { # snapshot index|section|role-ranges selector expected-lines ex
                 if (previous != "blank" && previous != "heading") {
                     fail("A table header must follow a blank line or a heading."); return
                 }
-                parts = tolower(table_first_cell) == "part"
+                parts = tolower(first_cell) == "part"
                 table = 1; paragraph = 0; previous = "table"; line_no++; return
             }
             if (!paragraph && reference(t)) { previous = "reference"; return }
