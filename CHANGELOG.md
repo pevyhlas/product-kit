@@ -11,6 +11,14 @@ change by change.
 
 ## [Unreleased]
 
+### Changed (breaking)
+
+- `cleanup-change.sh` now refuses any leftover `.prdkit/ledger`, including empty directories
+  and other entries previously accepted (exit 1). The help drops the old spool instructions,
+  and the generic local-state refusal takes precedence over layout and dirty-check errors.
+  Remove or archive the leftover yourself before retrying. JSON message and skip reason text
+  change; the JSON shape is unchanged (#248).
+
 ### Fixed
 
 - The `new-change.sh` error for an invalid numbered claim now says how to rename or remove
