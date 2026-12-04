@@ -5,6 +5,7 @@
 # Only the latest exact-head submission per eligible non-author account can grant approval by default.
 # A review counts on the commit that was the branch tip when it was submitted: GitHub can re-point
 # a review to a later head, so push activity on the head ref decides where it was given.
+# A publisher's latest submission can also grant approval from the parent of a validated close head.
 # Under trusted diff-carry policy, a publisher's latest submission can grant approval from a
 # verified submission-time tip with a byte-identical PR diff against its own trusted-target merge base.
 # Carry needs an unambiguous tip from the last push before submission and a continuous chain from
@@ -379,15 +380,16 @@ github_review_publisher_diffs() { # root private-work head trusted-target (empty
     done <<< "$candidates"
 }
 
-github_review_decide() { # private-work head [file of verified owner approval commits]
-    local work="$1" expected="$2" ancestors="${3:-/dev/null}" per_pr=false decisions publisher_diffs=/dev/null
-    [ "$#" -eq 2 ] || per_pr=true
+github_review_decide() { # private-work head close-parent [file of verified owner approval commits]
+    local work="$1" expected="$2" close_parent="$3" ancestors="${4:-/dev/null}"
+    local per_pr=false decisions publisher_diffs=/dev/null
+    [ "$#" -eq 3 ] || per_pr=true
     if [ "$REVIEW_PUBLISHER_APPROVAL" = diff-carry ]; then publisher_diffs="$work/publisher-diffs"; fi
     # Replay each account's submissions in time order (host order breaks timestamp ties).
     # GitHub marks the original review DISMISSED, so only still-live requests open blockers.
     decisions="$(jq -sc --arg publishers "$REVIEW_PUBLISHERS" --arg owners "$REVIEW_OWNERS" --arg head "$expected" \
         --argjson per_pr "$per_pr" --arg mode "$REVIEW_OWNER_APPROVAL" --argjson opt_in "${owner_opt_in:-"{}"}" \
-        --rawfile ancestors "$ancestors" --rawfile publisher_diffs "$publisher_diffs" '
+        --arg close_parent "$close_parent" --rawfile ancestors "$ancestors" --rawfile publisher_diffs "$publisher_diffs" '
         ($ancestors|split("\n")|map({key:.,value:true})|from_entries) as $verified |
         ($publisher_diffs|split("\n")|map({key:.,value:true})|from_entries) as $diff_verified |
         .[0].author.databaseId as $maker | ($publishers|split(",")) as $pub | ($owners|split(",")) as $own |
@@ -411,9 +413,10 @@ github_review_decide() { # private-work head [file of verified owner approval co
                 else . end
             elif $r.commit.oid==$head and $r.state=="APPROVED" then
                .approval=$entry | .blocking=[]
-             elif $r.role=="publisher" and $r.state=="APPROVED" and $diff_verified[$r.publisher_origin // "unknown"] and
-                 $r==$submissions[-1] then
-                .approval=($entry + {given_on:$r.publisher_origin}) | .blocking=[]
+             elif $r.role=="publisher" and $r.state=="APPROVED" and $r==$submissions[-1] and
+                 ($r.commit.oid==$close_parent or $diff_verified[$r.publisher_origin // "unknown"]) then
+                .approval=(if $r.commit.oid==$close_parent then $entry
+                    else $entry + {given_on:$r.publisher_origin} end) | .blocking=[]
            else
                (if $r.commit.oid==$head then .approval=null else . end) |
                if $r.state=="CHANGES_REQUESTED" then .blocking += [$entry + {commit:$r.commit.oid}] else . end
@@ -433,8 +436,8 @@ github_review_decide() { # private-work head [file of verified owner approval co
     RC_ERROR=""
 }
 
-github_review_per_pr_owners() { # root private-work head
-    local root="$1" work="$2" head="$3" candidates commit
+github_review_per_pr_owners() { # root private-work head close-parent
+    local root="$1" work="$2" head="$3" close_parent="$4" candidates commit
     # Use only this PR's validated pages; prove ancestry once per distinct approval SHA.
     candidates="$(jq -sr --arg owners "$REVIEW_OWNERS" --arg head "$head" --arg mode "$REVIEW_OWNER_APPROVAL" \
         --argjson opt_in "${owner_opt_in:-"{}"}" '
@@ -452,7 +455,7 @@ github_review_per_pr_owners() { # root private-work head
             fi
         done <<< "$candidates"
     fi
-    github_review_decide "$work" "$head" "$work/owner-ancestors"
+    github_review_decide "$work" "$head" "$close_parent" "$work/owner-ancestors"
 }
 
 github_review_owner_evidence() { # root head carried-owner JSON

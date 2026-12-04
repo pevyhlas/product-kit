@@ -171,8 +171,9 @@ checking trusted policy, the tier floor and T0 paths. It enforces these minimums
 
 The PR author counts for neither role. An account listed in both keys counts **only as owner**;
 commit authorship is irrelevant. By default, only the account’s latest submitted review
-on the exact current head counts. A new SHA needs fresh approvals unless trusted policy allows
-publisher carry (below) or [owner carry](#per-pr-owner-approval).
+on the exact current head counts. A new SHA needs fresh approvals unless it qualifies for
+[closing-commit approval](#closing-commit-approval), publisher diff-carry (below), or
+[owner carry](#per-pr-owner-approval).
 
 A review counts on the commit it was given on. When an update from the base leaves the PR diff
 unchanged, GitHub moves existing reviews to the new head and reports that head as their commit. The
@@ -254,6 +255,20 @@ imported unchanged by an adoption or target sync do not count as branch edits. A
 must have its own per-change entry at the closing commit; the shared log alone cannot
 establish a close.
 See [the configuration template](../templates/config-template.md) for key syntax.
+
+### Closing-commit approval
+
+A publisher or lens reviewer's latest submitted `APPROVED` review can count from the parent
+of the current PR head. The head must have exactly one parent, and the diff from that parent
+must only delete `specs/changes/<id>.md` and add `.prdkit/history/log/<id>.md` for the selected
+change, both as plain non-executable files. The gate must validate the closed record and log.
+A later comment, dismissal or change request by the same reviewer on any commit defeats the
+carried approval. Required checks still run on the closing SHA.
+
+This works under both publisher policies. `diff-carry` still compares the reviewed PR diff
+against the actual head's PR diff; approval carried to the parent by `diff-carry` does not
+become approval given on the parent. Qualifying close approvals appear in `reviews` (and cover
+their mapped `areas`), using the existing output shape. `reviews_carried` is diff-carry evidence.
 
 ### Path-conditional check runs
 
@@ -343,15 +358,15 @@ When carry is allowed for an owner, that owner's latest `APPROVED`, `CHANGES_REQ
 `DISMISSED` review decides; comments and pending reviews are not approval decisions. Approval
 carries only on the same PR and only from a commit that is still an ancestor of the current
 head. An objection from that owner voids approval until a later qualifying approval.
-Publishers, reviewers covering lenses, and agents still need the exact head; T1 and T2 are unchanged.
+Publisher and lens approvals follow their own carry rules above. Agent reviews still need the exact head.
 
 The gate needs a single readable merge base between the trusted `--base` and the PR head
 (the change start, not the target branch's current tip). For each net change since approval
 to `.prdkit`, `.product-kit` (including the gitlink), anything under either, or a path under
 `.github/workflows/`, the head's tree entry must match that merge base: same mode and Git
-object ID, or absent in both. The change's own log entry, `.prdkit/history/log/<id>.md` as
-`close-change.sh` writes it, is exempt: the gate checks its format at the head, so closing the
-change does not stop carry. Paths Git quotes in the raw diff, an unreadable diff, and an
+object ID, or absent in both. For owner carry, the change's own `.prdkit/history/log/<id>.md`
+is exempt from this policy-surface comparison: the gate checks the entry as closing
+bookkeeping. Paths Git quotes in the raw diff, an unreadable diff, and an
 unreadable tree entry also stop carry. If the approved PR and the base edit the same path
 and the merged result differs from the base, the owner must approve the exact head again,
 even if the merge was clean. For a path that stops carry, the gate reports the oldest

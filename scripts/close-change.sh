@@ -222,4 +222,4 @@ git -C "$root" commit -q -m "${message:-$id: close (log entry, record deleted)}"
     refuse "the commit failed; the record deletion and the log entry are staged"
 
 head="$(git -C "$root" rev-parse HEAD)"
-printf 'Closed %s in %s. Push this commit, obtain the approvals required for its tier, and rerun check-review.sh before merging.\n' "$id" "$head"
+printf 'Closed %s in %s. Push this commit and rerun check-review.sh before merging; obtain any fresh approvals it requires.\n' "$id" "$head"
