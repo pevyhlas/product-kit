@@ -1308,7 +1308,7 @@ assert_eq true "$(jq '.result == "fail" and .authority == "host" and .path_check
     {name:"Old",app:12,state:"not started",paths:["src/nested/old.txt"]}]' <<< "$OUTPUT")" 'net paths explain each obligation; an old-head pass supplies no evidence'
 
 fx_check_run "$h" suite-other 99 101 New COMPLETED SUCCESS
-fx_check_run "$h" suite-a 12 103 Old COMPLETED FAILURE
+fx_check_run "$h" suite-b 12 103 Old COMPLETED FAILURE
 fx_check_run "$h" suite-b 12 102 Old COMPLETED SUCCESS
 fx_check_run "$h" suite-c 13 104 Delete IN_PROGRESS ''
 GH_STUB_PAGE_SIZE=1 online
@@ -1318,10 +1318,12 @@ assert_contains "$OUTPUT" 'New (app:12): wrong publisher'
 assert_contains "$OUTPUT" 'Delete (app:13): not finished'
 assert_contains "$(cat "$GH_STUB_DIR/requests")" 'suite= after=cursor-1'
 
+it 'the highest check-run ID in one suite wins and another App does not enter the binding'
 fx_check_run "$h" suite-b 12 107 Old COMPLETED SUCCESS
 fx_check_run "$h" suite-b 12 106 New COMPLETED SUCCESS
 fx_check_run "$h" suite-c 13 105 Delete COMPLETED SUCCESS
 fx_check_run "$h" suite-other 99 108 Other COMPLETED FAILURE
+fx_check_run "$h" suite-other 99 113 Old COMPLETED FAILURE
 GH_STUB_PAGE_SIZE=1 online
 assert_eq 0 "$STATUS" "$OUTPUT"
 assert_eq true "$(jq '.path_checks | length == 3 and all(.state == "success")' <<< "$OUTPUT")"
@@ -1344,6 +1346,22 @@ online
 assert_eq 1 "$STATUS" "$OUTPUT"
 assert_contains "$OUTPUT" 'Other (app:12): not finished'
 fx_check_run "$h" suite-b 12 112 Other COMPLETED SUCCESS
+
+it 'duplicates of a name with no matching path keep the latest-run behavior'
+fx_check_run "$h" suite-d 12 98 Other COMPLETED FAILURE
+online
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq true "$(jq 'any(.path_checks[]; .name == "Other" and .state == "success" and .paths == [])' <<< "$OUTPUT")"
+
+it 'a required check bound to multiple exact-head suites from the same App is ambiguous'
+check_fixture="$GH_STUB_DIR/check-suites/$h.json"
+cp "$check_fixture" "$check_fixture.saved"
+fx_check_run "$h" suite-d 12 114 Old COMPLETED SUCCESS
+GH_STUB_PAGE_SIZE=1 online
+assert_eq 1 "$STATUS" 'a later success in a different suite cannot satisfy a required binding'
+assert_eq true "$(jq 'any(.path_checks[]; .name == "Old" and .state == "ambiguous binding")' <<< "$OUTPUT")"
+assert_contains "$OUTPUT" 'Old (app:12): ambiguous binding (4 check runs across 2 check suites)'
+mv "$check_fixture.saved" "$check_fixture"
 
 it 'incomplete, inconsistent or stale check pages cannot authorize a pass'
 GH_STUB_FAIL=graphql:PrdkitPathCheckRuns:cursor-1 GH_STUB_PAGE_SIZE=1 online

@@ -1,5 +1,6 @@
 """Shared path-to-check rules and the native review gate's exact-head check read."""
 
+from collections import Counter
 from fnmatch import fnmatchcase
 import json
 import os
@@ -204,7 +205,7 @@ def check_runs(repo, head):
                         (run["conclusion"] is None or valid_name(run["conclusion"])), "malformed check run")
                 run_ids.add(run_id)
                 node_ids.add(node_id)
-                yield app, run
+                yield suite["id"], app, run
     except (KeyError, TypeError, AttributeError, OSError, RecursionError, subprocess.TimeoutExpired) as exc:
         raise ValueError(PAGES_ERROR) from exc
     except ValueError as exc:
@@ -221,38 +222,47 @@ def evaluate(rules, apps, paths, repo, head):
 
     seen = set()
     latest = {}
+    required_suites = {name: Counter() for name in needed}
     if repo and apps:
-        for app, run in check_runs(repo, head):
+        for suite, app, run in check_runs(repo, head):
             name = run["name"]
             if name not in apps:
                 continue
             seen.add(name)
             if app == apps[name]:
+                if name in required_suites:
+                    required_suites[name][suite] += 1
                 # GitHub assigns each created run its own increasing database ID.
                 if name not in latest or run["databaseId"] > latest[name]["databaseId"]:
                     latest[name] = run
     for name in sorted(needed.keys() | latest.keys()):
         run = latest.get(name)
+        suites = required_suites.get(name, {})
+        detail = ""
         if not repo:
             state = "not checked"
         elif run is None:
             state = "wrong publisher" if name in seen else "not started"
+        elif len(suites) > 1:
+            state = "ambiguous binding"
+            detail = f" ({sum(suites.values())} check runs across {len(suites)} check suites)"
         elif run["status"] != "COMPLETED":
             state = "not finished"
         else:
             state = "success" if run["conclusion"] == "SUCCESS" else "failed"
-        yield dict(name=name, app=apps[name], state=state, paths=needed.get(name, []))
+        yield dict(name=name, app=apps[name], state=state, paths=needed.get(name, [])), detail
 
 
 def gate(root, start, head, repo, work):
     rules, apps = parse_map((work / "path-check-config").read_bytes())
     if apps is None:
         return
-    rows = list(evaluate(rules, apps, changed_paths(root, start, head), repo, head))
+    rows = []
     lines = []
     problems = []
-    for row in rows:
-        label = "Path check {name} (app:{app}): {state}".format(**row)
+    for row, detail in evaluate(rules, apps, changed_paths(root, start, head), repo, head):
+        rows.append(row)
+        label = "Path check {name} (app:{app}): {state}".format(**row) + detail
         lines.append(f"{label} — paths: {json.dumps(row['paths'])}")
         if row["state"] not in {"success", "not checked"}:
             problems.append(f"{label} on {head}")

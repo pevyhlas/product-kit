@@ -11,6 +11,14 @@ change by change.
 
 ## [Unreleased]
 
+### Changed (breaking)
+
+- When a name required by a changed path has matching runs from its bound App in multiple check
+  suites at the exact head, the path-conditional review gate now exits 1 even if the PR would
+  previously have passed. It reports `ambiguous binding` and names the check and counts its matching
+  runs and suites. Reruns within one suite still use the latest run. Use unique job names across
+  workflows (#274).
+
 ## [3.4.0] — 2026-12-03 — opt-in approval carry
 
 ### Added
