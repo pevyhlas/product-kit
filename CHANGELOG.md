@@ -25,6 +25,12 @@ change by change.
   collector hash changes, so a pair collected before the upgrade fails `--verify` with
   `inputs changed`. Adoption: collect facts again after upgrading; a repository whose tracked
   files total more than 256 MiB (`git ls-tree -rl HEAD` sizes) sets the variable first.
+- When a name required by a changed path has multiple matching runs from its bound App at
+  the exact head, the path-conditional review gate now exits 1 with `ambiguous binding` unless
+  the runs are verified retries within one GitHub Actions workflow run. The diagnostic names
+  the check and counts its matching runs and suites. A binding can now fail even if it passed
+  before, including when same-named jobs in one suite masked a failure. Verified retries count
+  once, using the latest attempt. Use unique job names within and across workflows (#274).
 - Parts can nest up to three levels through explicit `Parent` links, and delivery tooling with
   numbered obligations can declare `**Kind**: tooling` (#283, #284). Doctor now fails (exit 1)
   for previously accepted missing or mismatched parent edges, over-depth headings or table rows,

@@ -1430,7 +1430,7 @@ map=.prdkit/memory/review-checks.json
 trusted_edit refs/remotes/origin/main "$map" <<'JSON'
 {
     "version": 2,
-    "checks": {"Old": "app:12", "New": "app:12", "Delete": "app:13", "Other": "app:12", "Copy": "app:12"},
+    "checks": {"Old": "app:15368", "New": "app:15368", "Delete": "app:13", "Other": "app:15368", "Copy": "app:15368"},
     "paths": {"src/**/o?d.[t]xt": ["Old"], "dest/*": ["New"], "src/*.txt": ["Delete"],
               "src/copied.txt": ["Copy"]}
 }
@@ -1447,52 +1447,136 @@ h="$(git rev-parse HEAD)"
 fx_pr 7 "$h"
 printf '[]\n' > "$GH_STUB_DIR/reviews/7.json"
 publisher_review APPROVED "$h"
-fx_check_run "$path_base" suite-old 12 100 Old COMPLETED SUCCESS
+fx_check_run "$path_base" suite-old 15368 100 Old COMPLETED SUCCESS
 : > "$GH_STUB_DIR/requests"
 online
 assert_eq 1 "$STATUS" 'approval and candidate map cannot bypass trusted checks'
 assert_eq true "$(jq '.result == "fail" and .authority == "host" and .path_checks == [
     {name:"Delete",app:13,state:"not started",paths:["src/deleted.txt"]},
-    {name:"New",app:12,state:"not started",paths:["dest/copy.txt","dest/new.txt"]},
-    {name:"Old",app:12,state:"not started",paths:["src/nested/old.txt"]}]' <<< "$OUTPUT")" 'net paths explain each obligation; an old-head pass supplies no evidence'
+    {name:"New",app:15368,state:"not started",paths:["dest/copy.txt","dest/new.txt"]},
+    {name:"Old",app:15368,state:"not started",paths:["src/nested/old.txt"]}]' <<< "$OUTPUT")" 'net paths explain each obligation; an old-head pass supplies no evidence'
 
 fx_check_run "$h" suite-other 99 101 New COMPLETED SUCCESS
-fx_check_run "$h" suite-a 12 103 Old COMPLETED FAILURE
-fx_check_run "$h" suite-b 12 102 Old COMPLETED SUCCESS
+fx_check_run "$h" suite-b 15368 103 Old COMPLETED FAILURE
 fx_check_run "$h" suite-c 13 104 Delete IN_PROGRESS ''
 GH_STUB_PAGE_SIZE=1 online
 assert_eq 1 "$STATUS" "$OUTPUT"
-assert_contains "$OUTPUT" 'Old (app:12): failed'
-assert_contains "$OUTPUT" 'New (app:12): wrong publisher'
+assert_contains "$OUTPUT" 'Old (app:15368): failed'
+assert_contains "$OUTPUT" 'New (app:15368): wrong publisher'
 assert_contains "$OUTPUT" 'Delete (app:13): not finished'
 assert_contains "$(cat "$GH_STUB_DIR/requests")" 'suite= after=cursor-1'
+assert_not_contains "$(cat "$GH_STUB_DIR/requests")" '/actions/runs/'
 
-fx_check_run "$h" suite-b 12 107 Old COMPLETED SUCCESS
-fx_check_run "$h" suite-b 12 106 New COMPLETED SUCCESS
-fx_check_run "$h" suite-c 13 105 Delete COMPLETED SUCCESS
+it 'only the latest verified attempt of one workflow run counts'
+fx_check_run "$h" suite-b 15368 107 Old COMPLETED SUCCESS
+fx_check_run "$h" suite-b 15368 106 New COMPLETED SUCCESS
 fx_check_run "$h" suite-other 99 108 Other COMPLETED FAILURE
+fx_check_run "$h" suite-other 99 113 Old COMPLETED FAILURE
+check_fixture="$GH_STUB_DIR/check-suites/$h.json"
+workflow_run=47345217211
+jobs_endpoint="actions/runs/$workflow_run/jobs?filter=all&per_page=100"
+jobs_route="$GH_STUB_DIR/routes/actions_runs_${workflow_run}_jobs_filter_all_per_page_100.json"
+jq --arg run "$workflow_run" '
+    ."suite-b".workflowRun.resourcePath = "/owner/repo/actions/runs/\($run)" |
+    ."suite-c".runs[0] |= (.status = "COMPLETED" | .conclusion = "SUCCESS")' \
+    "$check_fixture" > "$check_fixture.next" && mv "$check_fixture.next" "$check_fixture"
+retry_jobs() {
+    jq -n --argjson run "$workflow_run" --argjson a "$1" --argjson b "$2" '
+        def page($job; $check; $attempt):
+            {total_count:2,jobs:[{id:$job,run_id:$run,run_attempt:$attempt,
+              check_run_url:"https://api.github.com/repos/owner/repo/check-runs/\($check)"}]};
+        [page(70; 103; $a), page(71; 107; $b)]' > "$jobs_route"
+}
+retry_jobs 1 2
+: > "$GH_STUB_DIR/requests"
 GH_STUB_PAGE_SIZE=1 online
 assert_eq 0 "$STATUS" "$OUTPUT"
 assert_eq true "$(jq '.path_checks | length == 3 and all(.state == "success")' <<< "$OUTPUT")"
 assert_contains "$(cat "$GH_STUB_DIR/requests")" 'suite=suite-b after=cursor-1'
+assert_contains "$(cat "$GH_STUB_DIR/requests")" "$jobs_endpoint"
 run bash "$CHECK" --pr "$PR" 001-reviewed
-assert_contains "$OUTPUT" 'Path check Old (app:12): success'
+assert_contains "$OUTPUT" 'Path check Old (app:15368): success'
+retry_jobs 2 1
+online
+assert_eq 1 "$STATUS" 'a later failed attempt overrides a success with a higher check-run ID'
+assert_contains "$OUTPUT" 'Old (app:15368): failed'
+retry_jobs 1 2
 run bash "$CHECK" --json 001-reviewed
 assert_eq 3 "$STATUS" 'offline is a preview, with no check result'
 assert_eq true "$(jq '.path_checks | length == 3 and all(.state == "not checked")' <<< "$OUTPUT")"
 
+it 'same-suite duplicates are ambiguous unless every run maps to a distinct attempt'
+assert_ambiguous_retry() {
+    assert_eq 1 "$STATUS" "$1"
+    assert_eq true "$(jq 'any(.path_checks[]; .name == "Old" and .state == "ambiguous binding")' <<< "$OUTPUT")" "$1"
+    assert_contains "$OUTPUT" 'Old (app:15368): ambiguous binding (2 check runs in one check suite)'
+}
+cp "$jobs_route" "$jobs_route.saved"
+for edit in '.[1].jobs[0].run_attempt = 1' \
+    'del(.[1].jobs[0].run_attempt)' \
+    '.[1].jobs[0].check_run_url |= sub("/107$"; "/109")' \
+    '.[1].jobs[0].check_run_url |= sub("owner/repo"; "owner/other")' \
+    '.[1].jobs[0].run_id += 1' \
+    'map(.total_count += 1)'; do
+    jq "$edit" "$jobs_route.saved" > "$jobs_route"
+    online
+    assert_ambiguous_retry "$edit"
+done
+mv "$jobs_route.saved" "$jobs_route"
+GH_STUB_FAIL="$jobs_endpoint" online
+assert_ambiguous_retry 'failed jobs request'
+
+cp "$check_fixture" "$check_fixture.saved"
+for edit in 'del(."suite-b".workflowRun)' \
+    '."suite-b".workflowRun.resourcePath |= sub("owner/repo"; "owner/other")'; do
+    jq "$edit" "$check_fixture.saved" > "$check_fixture"
+    : > "$GH_STUB_DIR/requests"
+    online
+    assert_ambiguous_retry "$edit"
+    assert_not_contains "$(cat "$GH_STUB_DIR/requests")" "$jobs_endpoint"
+done
+jq '."suite-b".app.databaseId = 12' "$check_fixture.saved" > "$check_fixture"
+git show "$path_policy:$map" | sed 's/app:15368/app:12/g' | trusted_edit refs/remotes/origin/main "$map"
+: > "$GH_STUB_DIR/requests"
+online
+assert_eq 1 "$STATUS" 'a non-Actions App cannot prove retries'
+assert_contains "$OUTPUT" 'Old (app:12): ambiguous binding (2 check runs in one check suite)'
+assert_not_contains "$(cat "$GH_STUB_DIR/requests")" "$jobs_endpoint"
+git update-ref refs/remotes/origin/main "$path_policy"
+mv "$check_fixture.saved" "$check_fixture"
+
+it 'a required check bound to multiple exact-head suites from the same App is ambiguous'
+cp "$check_fixture" "$check_fixture.saved"
+fx_check_run "$h" suite-d 15368 114 Old COMPLETED SUCCESS
+: > "$GH_STUB_DIR/requests"
+GH_STUB_PAGE_SIZE=1 online
+assert_eq 1 "$STATUS" 'a later success in a different suite cannot satisfy a required binding'
+assert_eq true "$(jq 'any(.path_checks[]; .name == "Old" and .state == "ambiguous binding")' <<< "$OUTPUT")"
+assert_contains "$OUTPUT" 'Old (app:15368): ambiguous binding (3 check runs across 2 check suites)'
+assert_not_contains "$(cat "$GH_STUB_DIR/requests")" "$jobs_endpoint"
+jq '."suite-b".runs |= map(select(.databaseId != 103))' "$check_fixture.saved" > "$check_fixture"
+rm "$check_fixture.saved"
+
 it 'an unmapped run from its bound App must be green, including on retry'
-fx_check_run "$h" suite-b 12 109 Other COMPLETED NEUTRAL
+fx_check_run "$h" suite-b 15368 109 Other COMPLETED NEUTRAL
 online
 assert_eq 1 "$STATUS" "$OUTPUT"
-assert_contains "$OUTPUT" 'Other (app:12): failed'
+assert_contains "$OUTPUT" 'Other (app:15368): failed'
 assert_eq true "$(jq 'any(.path_checks[]; .name == "Other" and .paths == [])' <<< "$OUTPUT")"
-fx_check_run "$h" suite-b 12 110 Other COMPLETED SUCCESS
-fx_check_run "$h" suite-b 12 111 Other QUEUED ''
+fx_check_run "$h" suite-b 15368 110 Other COMPLETED SUCCESS
+fx_check_run "$h" suite-b 15368 111 Other QUEUED ''
 online
 assert_eq 1 "$STATUS" "$OUTPUT"
-assert_contains "$OUTPUT" 'Other (app:12): not finished'
-fx_check_run "$h" suite-b 12 112 Other COMPLETED SUCCESS
+assert_contains "$OUTPUT" 'Other (app:15368): not finished'
+fx_check_run "$h" suite-b 15368 112 Other COMPLETED SUCCESS
+
+it 'duplicates of a name with no matching path keep the latest-run behavior'
+fx_check_run "$h" suite-d 15368 98 Other COMPLETED FAILURE
+: > "$GH_STUB_DIR/requests"
+online
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq true "$(jq 'any(.path_checks[]; .name == "Other" and .state == "success" and .paths == [])' <<< "$OUTPUT")"
+assert_not_contains "$(cat "$GH_STUB_DIR/requests")" '/actions/runs/'
 
 it 'incomplete, inconsistent or stale check pages cannot authorize a pass'
 GH_STUB_FAIL=graphql:PrdkitPathCheckRuns:cursor-1 GH_STUB_PAGE_SIZE=1 online
@@ -1501,6 +1585,8 @@ assert_contains "$OUTPUT" 'Incomplete or inconsistent GitHub check pages'
 route="$GH_STUB_DIR/routes/graphql_PrdkitPathCheckSuites.json"
 gh api graphql -f query='query PrdkitPathCheckSuites { fixture }' -f head="$h" > "$GH_STUB_DIR/check-page"
 for edit in '.data.repository.object.checkSuites.totalCount += 1' \
+    'del(.data.repository.object.checkSuites.nodes[0].id)' \
+    '.data.repository.object.checkSuites.nodes[0].id = null' \
     '.data.repository.object.checkSuites.nodes[0].app.databaseId = null' \
     '.data.repository.object.checkSuites.nodes += [.data.repository.object.checkSuites.nodes[0]]' \
     '.data.repository.object.checkSuites.pageInfo |= {hasNextPage:true,endCursor:null}' \
@@ -1514,6 +1600,13 @@ jq --arg sha "$path_base" '.data.repository.object.oid = $sha' "$GH_STUB_DIR/che
 online
 assert_eq 1 "$STATUS"
 assert_contains "$OUTPUT" 'stale head'
+rm "$route"
+route="$GH_STUB_DIR/routes/graphql_PrdkitPathCheckRuns.json"
+gh api graphql -f query='query PrdkitPathCheckRuns { fixture }' -f suite=suite-other > "$GH_STUB_DIR/check-page"
+jq '.data.node.id = "suite-mismatch"' "$GH_STUB_DIR/check-page" > "$route"
+online
+assert_eq 1 "$STATUS"
+assert_contains "$OUTPUT" 'check suite identity or publisher changed'
 rm "$route"
 
 it 'unreadable or unrecognized net diff evidence refuses before querying check runs'
