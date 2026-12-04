@@ -1,6 +1,5 @@
 """Shared path-to-check rules and the native review gate's exact-head check read."""
 
-from collections import Counter
 from fnmatch import fnmatchcase
 import json
 import os
@@ -11,6 +10,7 @@ import sys
 
 
 CONFIG = ".prdkit/memory/review-checks.json"
+ACTIONS_APP = 15368
 STATUS = {"REQUESTED", "QUEUED", "IN_PROGRESS", "COMPLETED", "WAITING", "PENDING"}
 SHA = re.compile(r"[0-9a-f]{40}")
 PAGES_ERROR = "Incomplete or inconsistent GitHub check pages"
@@ -27,6 +27,9 @@ RUNS = """query PrdkitPathCheckRuns($suite:ID!, $endCursor:String) {
       totalCount nodes { id databaseId name status conclusion } pageInfo { hasNextPage endCursor }
     }
   } }
+}"""
+WORKFLOW = """query PrdkitPathCheckWorkflow($suite:ID!) {
+  node(id:$suite) { ... on CheckSuite { id workflowRun { resourcePath } } }
 }"""
 
 
@@ -130,13 +133,18 @@ def changed_paths(root, start, head):
     return sorted(map(os.fsdecode, set(fields[1::2])))
 
 
-def graphql(query, fields):
-    command = ["gh", "api", "graphql", "--hostname", "github.com", "-f", f"query={query}"]
-    for name, value in fields.items():
-        command.extend(("-f", f"{name}={value}"))
+def github_api(*args):
+    command = ["gh", "api", "--hostname", "github.com", *args]
     page = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, check=False, timeout=30)
     require(page.returncode == 0, "GitHub API request failed")
-    response = json.loads(page.stdout.decode("utf-8"), object_pairs_hook=unique_object)
+    return json.loads(page.stdout.decode("utf-8"), object_pairs_hook=unique_object)
+
+
+def graphql(query, fields):
+    args = ["graphql", "-f", f"query={query}"]
+    for name, value in fields.items():
+        args.extend(("-f", f"{name}={value}"))
+    response = github_api(*args)
     require(isinstance(response, dict) and response.get("errors", []) == [], "GitHub API returned errors")
     return response["data"]
 
@@ -212,6 +220,43 @@ def check_runs(repo, head):
         raise ValueError(f"{PAGES_ERROR}: {exc}") from exc
 
 
+def workflow_attempts(repo, suite):
+    """Map check-run IDs to attempts using the complete jobs listing, or return no evidence."""
+    try:
+        node = graphql(WORKFLOW, {"suite": suite})["node"]
+        require(node["id"] == suite, "check suite identity changed")
+        # WorkflowRun.databaseId is a GraphQL Int; current workflow run IDs exceed its range.
+        repo_path = re.escape(repo.lower())
+        workflow = re.fullmatch(rf"/{repo_path}/actions/runs/([1-9][0-9]*)",
+                                node["workflowRun"]["resourcePath"].lower())
+        require(workflow is not None, "invalid workflow run path")
+        run_id = int(workflow[1])
+        endpoint = f"repos/{repo}/actions/runs/{run_id}/jobs?filter=all&per_page=100"
+        job_pages = github_api("--paginate", "--slurp", endpoint)
+        require(isinstance(job_pages, list) and job_pages, "missing jobs pages")
+        total = job_pages[0]["total_count"]
+        require(type(total) is int and total >= 0, "invalid jobs count")
+        check_url = re.compile(rf"https://api\.github\.com/repos/{repo_path}/check-runs/([1-9][0-9]*)")
+        job_ids = set()
+        attempts = {}
+        for page in job_pages:
+            require(type(page["total_count"]) is int and page["total_count"] == total
+                    and isinstance(page["jobs"], list), "inconsistent jobs page")
+            for job in page["jobs"]:
+                job_id, attempt = job["id"], job["run_attempt"]
+                require(positive_id(job["run_id"]) and job["run_id"] == run_id
+                        and positive_id(job_id) and job_id not in job_ids
+                        and positive_id(attempt), "inconsistent job identity or attempt")
+                check = check_url.fullmatch(job["check_run_url"].lower())
+                require(check is not None and int(check[1]) not in attempts, "invalid or repeated check run URL")
+                job_ids.add(job_id)
+                attempts[int(check[1])] = attempt
+        require(len(attempts) == total, "incomplete jobs listing")
+        return attempts
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, RecursionError, subprocess.TimeoutExpired):
+        return {}
+
+
 def evaluate(rules, apps, paths, repo, head):
     needed = {}
     for path in paths:
@@ -222,7 +267,7 @@ def evaluate(rules, apps, paths, repo, head):
 
     seen = set()
     latest = {}
-    required_suites = {name: Counter() for name in needed}
+    required_runs = {name: {} for name in needed}
     if repo and apps:
         for suite, app, run in check_runs(repo, head):
             name = run["name"]
@@ -230,22 +275,38 @@ def evaluate(rules, apps, paths, repo, head):
                 continue
             seen.add(name)
             if app == apps[name]:
-                if name in required_suites:
-                    required_suites[name][suite] += 1
+                if name in required_runs:
+                    required_runs[name].setdefault(suite, []).append(run)
                 # GitHub assigns each created run its own increasing database ID.
                 if name not in latest or run["databaseId"] > latest[name]["databaseId"]:
                     latest[name] = run
+    attempts_by_suite = {}
     for name in sorted(needed.keys() | latest.keys()):
         run = latest.get(name)
-        suites = required_suites.get(name, {})
+        suites = required_runs.get(name, {})
+        ambiguous = len(suites) > 1
+        if len(suites) == 1:
+            suite, matches = next(iter(suites.items()))
+            if len(matches) > 1:
+                ambiguous = True
+                if apps[name] == ACTIONS_APP:
+                    if suite not in attempts_by_suite:
+                        attempts_by_suite[suite] = workflow_attempts(repo, suite)
+                    attempts = attempts_by_suite[suite]
+                    by_attempt = {attempts.get(match["databaseId"]): match for match in matches}
+                    if None not in by_attempt and len(by_attempt) == len(matches):
+                        run = by_attempt[max(by_attempt)]
+                        ambiguous = False
         detail = ""
         if not repo:
             state = "not checked"
+        elif ambiguous:
+            state = "ambiguous binding"
+            count = sum(map(len, suites.values()))
+            scope = "in one check suite" if len(suites) == 1 else f"across {len(suites)} check suites"
+            detail = f" ({count} check runs {scope})"
         elif run is None:
             state = "wrong publisher" if name in seen else "not started"
-        elif len(suites) > 1:
-            state = "ambiguous binding"
-            detail = f" ({sum(suites.values())} check runs across {len(suites)} check suites)"
         elif run["status"] != "COMPLETED":
             state = "not finished"
         else:

@@ -266,8 +266,10 @@ The gate matches paths in the net diff from the trusted target's merge base to t
 head, including deletions and both sides of renames. A copy counts only its destination:
 Git records no copy source, so an unchanged source path never requires a check. A name
 required by a changed path is ambiguous if its bound App publishes matching runs in more
-than one check suite at the exact head. Within one suite, the run with the highest
-check-run ID (`databaseId`) wins; it must be `COMPLETED` with conclusion `SUCCESS`.
+than one check suite at the exact head. In one suite, GitHub Actions retries count once
+only if every matching check run maps to a job in a distinct attempt of the same workflow
+run. The highest attempt counts; its check run must be `COMPLETED` with conclusion `SUCCESS`.
+Same-named jobs in one attempt and duplicates without verified retry evidence are ambiguous.
 When no changed path requires the name, the latest run from its bound App still has to
 succeed if it exists, even if there are matching runs in other suites.
 An older head's run, or a status or check from another publisher, cannot satisfy a binding.
@@ -275,8 +277,8 @@ Unreadable policy or diffs and incomplete or inconsistent host pages fail the ga
 
 For GitHub Actions, the App ID filters out other Apps and commit statuses; it does not identify
 the workflow. Any workflow, including one the PR adds or edits, can publish the bound name.
-Same-named jobs across workflows can make a required binding ambiguous. Use job names unique
-across workflows and protect workflow files with code owners or a ruleset.
+Use job names unique within and across workflows, and protect workflow files with code owners
+or a ruleset.
 
 With `--json`, version 2 adds `path_checks`: each row lists `name`, `app` (numeric App ID),
 `state` and the `paths` that required the check. Failure states include `not started`,
@@ -291,8 +293,8 @@ legacy evidence, without validating them. It refuses version 2 and any input the
 cannot recognize as legacy.
 
 Before enabling version 2, upgrade the kit on the trusted policy branch. If you use the trusted
-all-PR launcher, upgrade its registered copy too, and give its read-scoped token access to checks
-(`checks: read` for a GitHub Actions token).
+all-PR launcher, upgrade its registered copy too. Its read-scoped token needs access to checks
+and to Actions jobs to verify retries (`checks: read` and `actions: read` for a GitHub Actions token).
 
 #### Generated input sets
 

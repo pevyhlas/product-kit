@@ -25,11 +25,12 @@ change by change.
   collector hash changes, so a pair collected before the upgrade fails `--verify` with
   `inputs changed`. Adoption: collect facts again after upgrading; a repository whose tracked
   files total more than 256 MiB (`git ls-tree -rl HEAD` sizes) sets the variable first.
-- When a name required by a changed path has matching runs from its bound App in multiple check
-  suites at the exact head, the path-conditional review gate now exits 1 even if the PR would
-  previously have passed. It reports `ambiguous binding` and names the check and counts its matching
-  runs and suites. Reruns within one suite still use the latest run. Use unique job names across
-  workflows (#274).
+- When a name required by a changed path has multiple matching runs from its bound App at
+  the exact head, the path-conditional review gate now exits 1 with `ambiguous binding` unless
+  the runs are verified retries within one GitHub Actions workflow run. The diagnostic names
+  the check and counts its matching runs and suites. A binding can now fail even if it passed
+  before, including when same-named jobs in one suite masked a failure. Verified retries count
+  once, using the latest attempt. Use unique job names within and across workflows (#274).
 
 ## [3.4.0] — 2026-12-03 — opt-in approval carry
 

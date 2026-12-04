@@ -272,9 +272,10 @@ keys, case variants of the same bound name, unknown version 2 fields and unbound
 For GitHub Actions, the App ID filters out other Apps and commit statuses; it does not identify
 the workflow. Any workflow, including one the PR adds or edits, can publish the bound name.
 If a changed path requires the name, matching runs from the bound App in multiple check suites
-at the same head make the binding ambiguous and fail the gate. Reruns in a single suite still
-use the highest check-run ID (`databaseId`). Use job names unique across workflows and protect
-workflow files with code owners or a ruleset.
+at the same head make the binding ambiguous and fail the gate. Verified retries within one
+GitHub Actions workflow run count once, using the latest attempt. Same-named jobs in one
+attempt or duplicates without verified retry evidence are ambiguous. Use job names unique
+within and across workflows, and protect workflow files with code owners or a ruleset.
 
 Both formats use case-sensitive, repository-relative globs that match the entire path. `*`, `?`
 and `[abc]` match within one component; a whole `**` component matches zero or more components.

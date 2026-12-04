@@ -9,7 +9,7 @@
 # Only trusted policy (per-PR or that owner's opt-in) lets a T3 owner approval carry from an ancestor. Net
 # changes on the policy surface must match the head's single merge base with the trusted target.
 # With lenses, only a mapped independent publisher covers an area; T3 requires design.
-# Trusted path-check bindings require the latest run of the named App on the exact head.
+# Trusted path-check bindings require the named App on the exact head and reject ambiguous required names.
 # PR-authored record text does not grant approval.
 #
 # Threat model:
