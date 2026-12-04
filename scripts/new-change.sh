@@ -198,6 +198,29 @@ list_committed_claims() {
     done <<< "$INTEGRATION_TIPS"
 }
 
+claim_remedy() { # raw claim row -> how to clear it where it is read
+    local name short ref
+    case "$1" in
+        'remote branch '*)
+            name="${1#remote branch }"
+            # The row keeps only the branch name; name each remote that still holds it.
+            git for-each-ref --format='%(refname:strip=3) %(refname:strip=2)' refs/remotes |
+                while read -r short ref; do
+                    [ "$short" = "$name" ] || continue
+                    printf "Rename or delete it on remote '%s' if it is still there, then run git fetch --prune '%s'.\n" \
+                        "${ref%/"$name"}" "${ref%/"$name"}"
+                done
+            return ;;
+    esac
+    case "$1" in
+        'change record '*) echo 'Rename or delete that record in the checkout or linked worktree that holds it.' ;;
+        'closed change '*) echo 'Correct that entry in the .prdkit/history log of the checkout that holds it.' ;;
+        'local branch '*) echo 'Rename or delete that local branch.' ;;
+        'committed '*) echo 'Commit the rename or removal on the current branch and each integration branch that carries it, then update the local refs.' ;;
+        *) echo 'Rename it with a valid number prefix, or remove it.' ;;
+    esac
+}
+
 claimed_numbers() { # raw claim rows -> decimal number and source, separated by a tab
     local line name number
     while IFS= read -r line; do
@@ -211,7 +234,8 @@ claimed_numbers() { # raw claim rows -> decimal number and source, separated by 
         esac
         case "$name" in [0-9][0-9][0-9]*-*) ;; *) continue ;; esac
         number="$(decimal_number "${name%%-*}")" || {
-            printf '[prdkit] Error: invalid change number in %s (expected three to nine ASCII decimal digits before the hyphen)\n' "$line" >&2
+            printf '[prdkit] Error: invalid change number in %s (expected three to nine ASCII decimal digits before the hyphen). %s\n' \
+                "$line" "$(claim_remedy "$line")" >&2
             return 1
         }
         printf '%s\t%s\n' "$number" "$line" || return 1

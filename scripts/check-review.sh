@@ -5,7 +5,8 @@
 # Use committed policy from the trusted default branch, even for other PR targets.
 # Exit 0 requires host authority; a would-pass offline preview exits 3.
 # Require the exact PR head, its effective tier's approvals and no eligible open objection.
-# Only trusted diff-carry policy lets independent publisher and lens approvals carry with an unchanged PR diff.
+# Independent publisher and lens approvals can carry from the parent of a validated close commit,
+# or with an unchanged PR diff under trusted diff-carry policy.
 # Only trusted policy (per-PR or that owner's opt-in) lets a T3 owner approval carry from an ancestor. Net
 # changes on the policy surface must match the head's single merge base with the trusted target.
 # With lenses, only a mapped independent publisher covers an area; T3 requires design.
@@ -74,7 +75,7 @@ problems=(); tier=""; record_at=""; record_only=false; start=""
 authority=none; pr_head=""; approvals='[]'; blocking='[]'; head_is_pr_head=false
 lenses=""; areas='[]'; reviews_fetched=false
 owner_approval=exact-head; owner_evidence=""; carried_owner=null; rejected_owner_commits='[]'; repointed='[]'
-publisher_approval=""; reviews_carried='[]'
+publisher_approval=""; reviews_carried='[]'; close_parent=""
 owner_policy_change=""; owner_policy_problem=""; owner_policy_base=""
 owner_opt_in='{}'; owner_opt_in_unavailable=false
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
@@ -101,9 +102,7 @@ if github_review_policy "$root" "$policy_at"; then
     if $online; then
         if github_review_fetch "$pr_url" "$work" "$head" "${base_canonical#refs/remotes/origin/}" &&
             github_review_publisher_diffs "$root" "$work" "$head" "$import_base"; then
-            if [ "$owner_approval" != exact-head ]; then reviews_fetched=true
-            elif github_review_decide "$work" "$head"; then authority=host; head_is_pr_head=true
-            else problems+=("$RC_ERROR"); fi
+            reviews_fetched=true
         else problems+=("$RC_ERROR"); fi
     fi
 else problems+=("$RC_ERROR")
@@ -194,7 +193,7 @@ t0_paths() { # rev -> configured entries, one per line
 }
 metadata_mode_problems() { # rev -> the record or log path when it is there but not a regular file
     local file entry
-    for file in "$path" .prdkit/history/log.md ".prdkit/history/log/$id.md"; do
+    for file in "$path" .prdkit/history/log.md "$close_entry_path"; do
         entry="$(GIT_NO_REPLACE_OBJECTS=1 git -C "$root" ls-tree "$1" -- "$file")" || return 1
         case "$entry" in ""|"100644 blob "*) ;; *) printf '%s\n' "$file" ;; esac
     done
@@ -204,6 +203,23 @@ review_raw_diff() { # Git diff command, then options/revisions/pathspecs
     LC_ALL=C GIT_NO_REPLACE_OBJECTS=1 git -C "$root" -c core.quotepath=true "$command" --raw --no-abbrev \
         --no-renames --no-ext-diff --no-textconv --no-color --no-relative --ignore-submodules=none "$@"
 }
+review_close_parent() { # the validated closing head -> parent if only the two close paths changed
+    local parents parent raw meta file deleted=false added=false
+    local GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1
+    export GIT_NO_REPLACE_OBJECTS GIT_NO_LAZY_FETCH
+    parents="$(git -C "$root" rev-list --parents -n 1 "$head" --)" || return 1
+    parent="${parents#"$head "}"
+    [[ "$parents" == "$head "* && "$parent" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || return 1
+    raw="$(review_raw_diff diff "$parent" "$head" --)" || return 1
+    while IFS=$'\t' read -r meta file; do
+        case "$meta" in
+            ':100644 000000 '*" D") [ "$file" = "$path" ] && ! $deleted || return 1; deleted=true ;;
+            ':000000 100644 '*" A") [ "$file" = "$close_entry_path" ] && ! $added || return 1; added=true ;;
+            *) return 1 ;;
+        esac
+    done <<< "$raw"
+    $deleted && $added && printf '%s\n' "$parent"
+}
 kit_policy_path() { # raw path; a quoted path cannot be classified safely
     case "$1" in .prdkit|.prdkit/*|.product-kit|.product-kit/*|\"*) return 0 ;; *) return 1 ;; esac
 }
@@ -211,7 +227,7 @@ t0_violations() { # from to
     local allowed raw meta file old new entry ok
     allowed="$(t0_paths "$policy_at")"
     raw="$(review_raw_diff diff "$1" "$2" -- . \
-        ":(top,literal,exclude)$path" ":(top,literal,exclude).prdkit/history/log/$id.md")" || return 1
+        ":(top,literal,exclude)$path" ":(top,literal,exclude)$close_entry_path")" || return 1
     while IFS="$(printf '\t')" read -r meta file; do
         [ -n "$meta" ] || continue
         old="${meta%% *}"; old="${old#:}"; new="${meta#* }"; new="${new%% *}"
@@ -256,7 +272,7 @@ owner_policy_change_since() { # approved head merge-base (empty: no base) -> set
     while IFS=$'\t' read -r meta file; do
         [ -n "$meta" ] || continue
         # The change's own log entry is bookkeeping the gate validates at the head, not policy.
-        [ "$file" != ".prdkit/history/log/$id.md" ] || continue
+        [ "$file" != "$close_entry_path" ] || continue
         if kit_policy_path "$file" || [[ "$file" == .github/workflows/* ]]; then
             policy_diff=true
             # Git-quoted paths are never exempt. For everything else, a failed read is
@@ -293,10 +309,11 @@ owner_policy_change_since() { # approved head merge-base (empty: no base) -> set
     return 1
 }
 path="specs/changes/$id.md"
+close_entry_path=".prdkit/history/log/$id.md"
 spec_l01=(specs/product.md specs/product specs/architecture.md specs/architecture specs/design.md specs/SPEC.md specs/decisions)
 changed_since() { # sha [pathspec...] -> paths changed from sha to head, including edits to the folded log
     local sha="$1"; shift
-    [ "$#" -gt 0 ] || set -- . ":(exclude)$path" ":(exclude).prdkit/history/log/$id.md"
+    [ "$#" -gt 0 ] || set -- . ":(exclude)$path" ":(exclude)$close_entry_path"
     git -C "$root" diff --name-only --no-renames --ignore-submodules=none "$sha" "$head" -- "$@" | tr '\n' ' ' | sed 's/ $//'
 }
 
@@ -319,9 +336,9 @@ else
         problems+=("$id is closed (its record is deleted), but the log at $head cannot be read without fetching from the promisor remote (a partial clone with Git older than 2.45): fetch the branch's blobs or use Git 2.45+")
     elif ! grep -q "^- [0-9-]* $id:" <<< "$log"; then
         problems+=("$id is closed (its record is deleted) but the log at $head has no '- <date> $id: <what changed>' entry (.prdkit/history/log/$id.md, as close-change.sh writes it, or its compacted line in .prdkit/history/log.md)")
-    elif ! log_mode="$(GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 git -C "$root" ls-tree "$last" -- ".prdkit/history/log/$id.md")" ||
+    elif ! log_mode="$(GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 git -C "$root" ls-tree "$last" -- "$close_entry_path")" ||
         [[ "$log_mode" != '100644 blob '* ]] ||
-        ! GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 git -C "$root" cat-file blob "$last:.prdkit/history/log/$id.md" > "$work/close-entry" ||
+        ! GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 git -C "$root" cat-file blob "$last:$close_entry_path" > "$work/close-entry" ||
         ! spec_log_entry_valid "$work/close-entry" "$id"; then
         problems+=("$id was closed without .prdkit/history/log/$id.md at the closing commit; use the current per-change entry format from close-change.sh, not a direct edit to .prdkit/history/log.md")
     fi
@@ -340,7 +357,7 @@ else
                 fi ;;
             *) problems+=("$log_path at $head is not a regular file; the log and the change's entry are plain files") ;;
         esac
-    done < <(GIT_NO_LAZY_FETCH=1 git -C "$root" ls-tree "$head" -- .prdkit/history/log.md ".prdkit/history/log/$id.md" 2>/dev/null)
+    done < <(GIT_NO_LAZY_FETCH=1 git -C "$root" ls-tree "$head" -- .prdkit/history/log.md "$close_entry_path" 2>/dev/null)
     # The tier is the record's single **Tier** field; a second one, even in a comment, is refused.
     claims="$(record_tiers < "$work/selected-record")"
     case "$claims" in
@@ -419,13 +436,17 @@ if [ -n "$lenses" ] && [ "$tier" = T3 ] && [[ ",$lenses," != *,design=* ]]; then
     problems+=("T3 requires a review-lenses mapping for design")
 fi
 if $reviews_fetched; then
+    # The record lookup uses <deletion commit>^ for a closed record.
+    if [ "$record_at" = "$head^" ] && [ "${#problems[@]}" -eq 0 ]; then
+        close_parent="$(review_close_parent 2>/dev/null)" || close_parent=""
+    fi
     if [ "$tier" = T3 ] && [ "$owner_approval" = exact-head-opt-in ]; then
         if ! owner_opt_in="$(github_review_owner_opt_in "$work" 2>/dev/null)"; then
             owner_opt_in='{}'; owner_opt_in_unavailable=true
         fi
     fi
     if [ "$tier" = T3 ] && { [ "$owner_approval" = per-pr ] || [ "$owner_opt_in" != '{}' ]; }; then
-        if github_review_per_pr_owners "$root" "$work" "$head"; then
+        if github_review_per_pr_owners "$root" "$work" "$head" "$close_parent"; then
             authority=host; head_is_pr_head=true
             if [ "$carried_owner" != null ]; then
                 approved="$(jq -r .commit <<< "$carried_owner")"
@@ -451,7 +472,7 @@ if $reviews_fetched; then
                 fi
             fi
         else problems+=("Cannot evaluate per-PR owner reviews"); fi
-    elif github_review_decide "$work" "$head"; then
+    elif github_review_decide "$work" "$head" "$close_parent"; then
         authority=host; head_is_pr_head=true
     else problems+=("$RC_ERROR")
     fi
