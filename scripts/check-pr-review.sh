@@ -663,10 +663,13 @@ select_carrier() {
     introduced_count="$(wc -l < "$root/unique")" || return 1
     if [ "$introduced_count" -eq 1 ]; then cat "$root/unique"; return; fi
 
-    # With renames reported as additions and deletions, M selects only same-path changes.
+    # With renames reported as additions and deletions, M selects only same-path changes;
+    # a mode-only change keeps its blob and is not a modification.
     capture_file "$root/modified" git -C "$objects" diff --no-renames --no-ext-diff --no-textconv --diff-filter=M \
-        --name-only -z "$start" "$head" -- specs/changes/ || return 1
-    while IFS= read -r -d '' path; do
+        --raw --no-abbrev -z "$start" "$head" -- specs/changes/ || return 1
+    while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
+        read -r _ _ old_blob new_blob _ <<< "$meta" || return 1
+        [ "$old_blob" != "$new_blob" ] || continue
         case "$path" in specs/changes/*.md)
             id="${path#specs/changes/}"; id="${id%.md}"
             if is_change_id "$id"; then

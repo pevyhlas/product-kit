@@ -758,6 +758,20 @@ printf '# Another record\n' > specs/changes/003-new.md
 git add -A; git commit -qm 'edit an existing record and introduce two others'
 select_at "$(git rev-parse HEAD)" "$target_tip"
 assert_eq '0:001-existing' "$STATUS:$OUTPUT" 'fallback applies when there is no unique introduced record'
+git checkout -q --detach "$fork"
+chmod +x specs/changes/001-existing.md && git update-index --chmod=+x specs/changes/001-existing.md
+git commit -qm 'mode-only change to the specified record'
+mode_only="$(git rev-parse HEAD)"
+select_at "$mode_only" "$target_tip"
+assert_eq '1:' "$STATUS:$OUTPUT" 'a mode-only change is not a modification'
+printf '# Second\n## State\n**Step**: specified\n' > specs/changes/002-second.md
+git add -A; git commit -qm 'add a second specified record'
+second_fork="$(git rev-parse HEAD)"
+chmod +x specs/changes/002-second.md && git update-index --chmod=+x specs/changes/002-second.md
+printf 'Implementation progress\n' >> specs/changes/001-existing.md
+git add specs/changes/001-existing.md; git commit -qm 'edit one record, change only the mode of the other'
+select_at "$(git rev-parse HEAD)" "$second_fork"
+assert_eq '0:001-existing' "$STATUS:$OUTPUT" 'a mode-only change does not make a real edit ambiguous'
 
 # Restore host control and short bounds only in disposable instrumentation.
 it 'timeouts kill owned descendant groups and cleanup before emitting the result'

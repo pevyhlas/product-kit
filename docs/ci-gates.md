@@ -502,8 +502,9 @@ into trust. Unique merge base S stays distinct from T and P. An exact numbered b
 ID, even when closed. Otherwise, a single ID introduced by the union of net additions
 and **complete** S..H history (side branches and merge-created additions included), minus IDs
 present at S, is selected. If neither rule selects an ID, the net diff must modify exactly one
-existing open change record, and that record must have `**Step**: specified` at S. Deletions
-and renames do not count as modifications. Git 2.31+ combined-diff capability is required.
+existing open change record, and that record must have `**Step**: specified` at S. Deletions,
+renames and mode-only changes do not count as modifications. Git 2.31+ combined-diff
+capability is required.
 The launcher refuses if the history is incomplete, the merge base is not unique, or no rule
 selects an ID. The native gate owns record recovery, closure, tier and native review evaluation.
 
