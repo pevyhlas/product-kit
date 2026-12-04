@@ -35,10 +35,10 @@ architecture	<The riskiest assumption and what breaks if it is wrong, in a line:
 architecture	<components>	table	part:components	^$	^$
 architecture	<delivery, tooling>	prose		.*	.*
 architecture	<each environment, what it is for, where it is provisioned>	prose		.*	.*
-architecture	<name>	table	part:part	^P[0-9]+(\.[0-9]+)? $	^$
+architecture	<name>	table	part:part	^P[0-9]+([.][0-9]+)?([.][0-9]+)? $	^$
 architecture	<platform document (`org/repo`, path) and the rules used>	prose		.*	.*
 architecture	<runs or ships where>	prose		.*	.*
-architecture	<slug>	table	part:spec	\[p[0-9]+(\.[0-9]+)?-$	^\]\(parts/p[0-9]+(\.[0-9]+)?-[^)]*\.md\)	table	part:spec	\]\(parts/p[0-9]+(\.[0-9]+)?-$	^\.md\)
+architecture	<slug>	table	part:spec	\[p[0-9]+([.][0-9]+)?([.][0-9]+)?-$	^\]\(parts/p[0-9]+([.][0-9]+)?([.][0-9]+)?-[^)]*\.md\)	table	part:spec	\]\(parts/p[0-9]+([.][0-9]+)?([.][0-9]+)?-$	^\.md\)
 architecture	<the choice, in a line>	prose		.*	.*
 architecture	<title>	line		^- \*\*$	^\*\* \(D-(NN|[0-9][0-9]+)\):
 architecture	<trust boundaries, identity, encryption, personal data>	prose		.*	.*
@@ -177,7 +177,7 @@ part	<part name>	prose		.*	.*
 part	<paths>	line		(^(- )?|[.;] | · )\*\*Code\*\*: $	^($|[.;]| · | \(| since )
 part	<test, analyzer, metric or unenforced>	prose		.*	.*
 part	<this part's share of its band>	prose		.*	.*
-part	<title>	line		^- \*\*(P[0-9]+(\.[0-9]+)?|P<n>)\.[BI]-[0-9][0-9]+ $	^\*\*
+part	<title>	line		^- \*\*(P[0-9]+([.][0-9]+)?([.][0-9]+)?|P<n>)\.[BI]-[0-9][0-9]+ $	^\*\*
 part	<what runs or ships, and where>	prose		.*	.*
 product	<Five to seven of the most important items in a line each, with their IDs.>	prose		.*	.*
 product	<Later stage>	stage	header	^$	^$

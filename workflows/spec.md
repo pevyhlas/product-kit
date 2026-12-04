@@ -236,12 +236,16 @@ Headings, diagrams and summary columns do not declare an order.
 - A separately tracked subpart has its own architecture parts-table row and main part file,
   e.g. `# P2.1 Index`, with `**Parent**: P2` in the header before the first section (on its own
   line or as a ` · ` field). The field, not the ID's spelling, declares the relationship.
-  The parent must be a known part with no parent of its own: only one level, no cycles.
-  Keep each obligation with the part or subpart that owns it (`P2.1.B-07`, `P2.1.I-01`);
-  the parent does not repeat its subparts' obligations.
+  Each child ID extends its declared parent's ID by one numeric segment. Follow the declared
+  edges to a known top-level part, without cycles, for at most three levels in total
+  (`P2` → `P2.1` → `P2.1.3`). Keep each obligation with its owner (`P2.1.3.B-07`,
+  `P2.1.3.I-01`); the parent does not repeat it.
 - External systems are not parts; the interfaces topic lists them.
-- Build and delivery tooling (CI, migrations, setup jobs, developer utilities) is not a part:
-  the operations topic, one line each.
+- Give delivery tooling whose rules need IDs a normal part file with `**Kind**: tooling` in its
+  header, numbered obligations, `**Code**` and tests. Omit Kind for ordinary parts. The tooling
+  part owns how resources are provisioned and released; the parts that use them specify the
+  resources themselves. The diagram may show tooling separately from the runtime flow. Simple
+  tooling (CI, migrations, setup jobs, developer utilities) stays one line each in Operations.
 
 ## Diagrams
 

@@ -9,6 +9,7 @@ import argparse
 from collections import defaultdict
 from pathlib import Path
 import re
+import subprocess
 
 
 # Project-owned seeds only. The omitted templates produce scratch/dispatch text.
@@ -49,7 +50,13 @@ FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 GENERIC = {"<evidence link>", "<Now stage>", "<Next stage>", "<Later stage>"}
 MARK = "@slot@"
 ITEM = "[0-9][0-9]+"
-PART = r"P[0-9]+(\.[0-9]+)?"
+# Use the installed readers' grammar when generating the portable ERE anchors.
+PART = subprocess.check_output(
+    ["bash", "-c", 'source "$1" && printf %s "$SPEC_PART_RE"', "bash",
+     str(Path(__file__).resolve().parents[1] / "spec-lib.sh")],
+    text=True,
+)
+PART_PATH = PART.lower()
 JOURNEY_PATH = rf"product/journeys/j-{ITEM}-"
 FIELD_LABEL = re.compile(r"(?P<label>\*\*[^*]+\*\*:|[A-Z][a-zA-Z ]*:|next:) $")
 
@@ -148,10 +155,10 @@ def link_anchor(before, after):
         return rf"\[J-{ITEM} $", rf"^\]\({JOURNEY_PATH}[^)]*\.md\)"
     if re.search(r"\]\(product/journeys/j-[0-9]+-$", before):
         return rf"\]\({JOURNEY_PATH}$", r"^\.md\)"
-    if after.startswith("](parts/") and re.search(r"\[p[0-9]+-$", before):
-        return r"\[p[0-9]+(\.[0-9]+)?-$", r"^\]\(parts/p[0-9]+(\.[0-9]+)?-[^)]*\.md\)"
-    if re.search(r"\]\(parts/p[0-9]+-$", before):
-        return r"\]\(parts/p[0-9]+(\.[0-9]+)?-$", r"^\.md\)"
+    if after.startswith("](parts/") and re.search(rf"\[{PART_PATH}-$", before):
+        return rf"\[{PART_PATH}-$", rf"^\]\(parts/{PART_PATH}-[^)]*\.md\)"
+    if re.search(rf"\]\(parts/{PART_PATH}-$", before):
+        return rf"\]\(parts/{PART_PATH}-$", r"^\.md\)"
     return None
 
 
@@ -259,7 +266,7 @@ def contexts(group, rows):
                     selector = "header" if divider else "area" if header[column] == "area" else "link"
                 else:
                     selector = header[0] + ":" + header[column]
-                if token == "<name>" and left == "P1 ":
+                if token == "<name>" and re.fullmatch(rf"{PART} ", left):
                     link = (rf"^{PART} $", "^$")
                 if stage and divider and right == " (now)":
                     link = ("^$", r"^( \(now\))?$")
