@@ -106,7 +106,7 @@ if [ "${PRDKIT_CLOSE_CHECK_HISTORY:-}" = 1 ] && [ "$host" = none ]; then
     spec_require_history_tips "$root" "$import_base" || exit 1
 fi
 
-problems=(); tier=""; record_at=""; record_only=false; start=""
+problems=(); warnings=(); tier=""; record_at=""; record_only=false; start=""
 authority=none; pr_head=""; approvals='[]'; blocking='[]'; head_is_pr_head=false
 lenses=""; areas='[]'; reviews_fetched=false
 owner_evidence=""; rejected_owner_commits='[]'; repointed='[]'
@@ -175,7 +175,7 @@ tier_floor_of() { # rev -> the highest tier the record names there, if any
 raise_floor() { # tier where
     if [ -n "$1" ] && { [ -z "$floor" ] || [[ "$1" > "$floor" ]]; }; then floor="$1"; floor_at="$2"; fi
 }
-trusted_floor() { # rev where file: absence is fine; a record there must name exactly one tier
+trusted_floor() { # rev where file: absent records give no floor; unknown tiers in LF-valid blobs give T3
     local entry named shown blob
     if ! entry="$(GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 git --literal-pathspecs -C "$root" \
         -c core.quotePath=true ls-tree --full-tree "$1" -- "$3" 2>/dev/null)"; then
@@ -192,11 +192,13 @@ trusted_floor() { # rev where file: absence is fine; a record there must name ex
                 return 0
             fi
             if verify_lf_file "$work/floor-record" && named="$(record_tiers < "$work/floor-record")"; then
-                case "$named" in
-                    T[0-3]) raise_floor "$named" "$2 ($shown)"; return 0 ;;
-                    \?*) problems+=("The record at $2 has a malformed **Tier** value ($shown): $(tier_expected "$named"); fix it there first")
-                        return 0 ;;
-                esac
+                if [[ "$named" == T[0-3] ]]; then
+                    raise_floor "$named" "$2 ($shown)"
+                else
+                    raise_floor T3 "$2 ($shown)"
+                    warnings+=("The record at $2 names no readable tier ($shown); floor raised to T3")
+                fi
+                return 0
             fi ;;
     esac
     problems+=("The record at $2 names no readable tier ($shown), so the trusted minimum is unknown; fix it there first")
@@ -458,9 +460,8 @@ if $reviews_fetched; then
         close_parent="$(review_close_parent 2>/dev/null)" || close_parent=""
     fi
 fi
-warning=""
 if [ "$host" = none ]; then
-    case "$tier" in T[1-3]) warning="$tier review minimum was not host-verified." ;; esac
+    case "$tier" in T[1-3]) warnings+=("$tier review minimum was not host-verified.") ;; esac
 else
     host_review_finish "$root" "$policy_at" "$import_base" "$start" "$head" "$tier" "$close_parent" "$work" "$close_entry_path"
 fi
@@ -495,8 +496,8 @@ if $json; then
     if [ "$publisher_approval" = diff-carry ]; then
         printf ',"publisher_approval":{"mode":"%s"},"reviews_carried":%s' "$publisher_approval" "$reviews_carried"
     fi
-    if [ "$host" = none ]; then
-        printf ',"warnings":%s' "$(if [ -n "$warning" ]; then json_array "$warning"; else json_array; fi)"
+    if [ "$host" = none ] || [ "${#warnings[@]}" -ne 0 ]; then
+        printf ',"warnings":%s' "$(json_array ${warnings[@]+"${warnings[@]}"})"
     fi
     if $diagnostics; then
         printf ',"diagnostics":{"base_ref":"%s","base_at":"%s","policy_ref":"%s","policy_at":"%s","head":"%s"}' \
@@ -514,7 +515,7 @@ else
     printf '  %s\n' "${problems[@]}"
 fi
 if ! $json; then
-    [ -z "$warning" ] || printf 'Warning: %s\n' "$warning"
+    for warning in ${warnings[@]+"${warnings[@]}"}; do printf 'Warning: %s\n' "$warning"; done
     if [ -s "$work/path-checks-text" ]; then cat "$work/path-checks-text"; fi
     if [ -n "$owner_evidence" ]; then
         jq -r '(if .mode=="exact-head-opt-in" then
