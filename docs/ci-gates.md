@@ -80,10 +80,13 @@ settings. It is read-only. There is no apply mode.
 
    The digest is checked before any API call. Readback requires authenticated `gh` and binds
    the live default branch and tip to the plan. If the branch or tip changed, review a new plan.
+   Requests start at `https://api.github.com`; `gh` can follow redirects. Readback refuses
+   a different repository name, changed repository ID, or a different branch name.
 
 Use the narrowest operator credential that can see the required evidence: repository
-**Metadata: read** for repository metadata, active branch rules and the ruleset index;
-**Contents: read** for the branch tip; **Administration: read** for classic protection.
+**Metadata: read** for repository metadata, active branch rules, and the repository ruleset
+index and detail endpoints; **Contents: read** for the branch tip; **Administration: read**
+for classic protection.
 GitHub omits ruleset bypass actors unless the caller has write access at that level.
 Repository rulesets may need repository **Administration: write**; inherited organization
 rulesets need write access at the owner and the organization detail endpoint requires
@@ -97,12 +100,12 @@ check and bypass actor, the PR requirement, and any separate workflow rules.
 
 | Exit | State | Meaning |
 |---|---|---|
-| 0 | `not-requested` | Valid plan; readback was not requested. |
+| 0 | `not-requested` | Valid GitHub plan; readback was not requested. |
 | 0 | `match` | A complete, stable GitHub inventory matches the reviewed plan. |
 | 1 | `mismatch` | Complete evidence shows a check, bypass or PR requirement differs. |
 | 2 | `invalid` | Invalid options, configuration, runtime or reviewed digest. |
 | 3 | `cannot-verify` | Live binding or a complete, stable inventory could not be established. |
-| 4 | `unavailable-no-host` | `host: none` plan; readback is unavailable and no host was contacted. |
+| 4 | `unavailable-no-host` | Valid `host: none` plan, with or without readback; no host was contacted. |
 | 5 | `not-configured` | No committed opt-in declaration. |
 
 Two reads narrow the race window; they are not an atomic settings snapshot. A match does not

@@ -44,7 +44,8 @@ while [ "$#" -gt 0 ]; do
                 *) echo "gh stub: unknown field $key" >&2; exit 2 ;;
             esac ;;
         --*) echo "gh stub: unknown option $1" >&2; exit 2 ;;
-        *) [ -z "$endpoint" ] || { echo 'gh stub: extra endpoint' >&2; exit 2; }; endpoint="${1#/}" ;;
+        *) [ -z "$endpoint" ] || { echo 'gh stub: extra endpoint' >&2; exit 2; }
+           endpoint="${1#https://api.github.com/}"; endpoint="${endpoint#/}" ;;
     esac
     shift
 done
@@ -188,6 +189,7 @@ case "$route" in
     rules/branches/*)
         $paginate && $slurp || exit 2 ;;
 esac
+if $include && [ -f "${override%.json}.http" ]; then cat "${override%.json}.http"; exit; fi
 if [ -f "$override" ]; then emit < "$override"; exit; fi
 if [ "${GH_STUB_FULL_RULE_PAGES:-false}" = true ] && [[ "$route" == rules/branches/*\?per_page=100\&page=* ]]; then
     page="${route##*=}"

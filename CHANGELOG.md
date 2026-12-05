@@ -14,8 +14,10 @@ change by change.
 ### Added
 
 - Opt in to `review-onboarding.sh` with a committed `review-onboarding.json` to render a pinned
-  review plan and compare it with read-only GitHub default-branch settings. No existing gate
-  behavior or output changes (#254; patch-level addition).
+  review plan and compare it with read-only GitHub default-branch settings. Readback returns
+  exit 3 for malformed, contradictory, incomplete or changing GitHub evidence, including
+  lost visibility and advertised empty pages. A valid `host: none` plan returns exit 4 even
+  without `--readback`. No existing gate behavior or output changes (#254; patch-level addition).
 
 ## [3.5.0] — 2026-12-05 — optional code host and path-based review policy
 

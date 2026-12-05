@@ -4,7 +4,7 @@
   "committed-only": ["not-requested", 0, []],
   "disjoint-floors": ["not-requested", 0, []],
   "legacy-map": ["not-requested", 0, []],
-  "local": ["not-requested", 0, []],
+  "local": ["unavailable-no-host", 4, ["no-host"]],
   "local-readback": ["unavailable-no-host", 4, ["no-host"]],
   "wrong-digest": ["invalid", 2, ["digest-mismatch"]],
   "missing-repo": ["invalid", 2, ["invalid-options"]],

@@ -292,14 +292,14 @@ def result(plan, state, findings=(), observed=None):
 def run(args, bash, directory):
     with tempfile.TemporaryDirectory(prefix="prdkit-review-onboarding-") as work:
         plan = build_plan(CommittedPolicy(bash, directory, Path(work)), args)
-    if args.readback is None:
-        return result(plan, "not-requested")
-    if args.readback != digest(plan):
+    if args.readback is not None and args.readback != digest(plan):
         return result(plan, "invalid", [dict(code="digest-mismatch",
                       message="The plan digest changed; review the printed plan before requesting readback.")])
     if plan["host"] == "none":
         return result(plan, "unavailable-no-host", [dict(code="no-host",
                       message="Project policy applies; approvals and settings are not host-verified.")])
+    if args.readback is None:
+        return result(plan, "not-requested")
 
     try:
         from review_onboarding_github import readback

@@ -71,7 +71,8 @@ def applied(ruleset):
 
 
 def summary(ruleset):
-    return {key: value for key, value in ruleset.items() if key not in ("rules", "bypass_actors")}
+    return {key: value for key, value in ruleset.items()
+            if key not in ("rules", "bypass_actors", "current_user_can_bypass")}
 
 
 def setup(snapshot, classic=True):
@@ -169,7 +170,7 @@ def traces():
         changed["branch"]["protection"] = protection_summary
         if omitted:
             del changed["classic"][omitted]
-        yield name, setup(changed)
+        yield name, setup(changed)[:2] if name == "unknown-classic-summary-field" else setup(changed)
     yield "unknown-ruleset-detail-field", both[:-1] + [
         response(f"{INDEX}/314?includes_parents=true", dict(rule, unrecognized_ruleset_setting=True))]
     for name, value, status, process in (
@@ -259,7 +260,7 @@ def traces():
         yield name, [response(REPO, dict(snapshot["repository"], **change))]
     changed = deepcopy(snapshot)
     changed["repository"]["id"] = 200
-    yield "changed-repo-id", both + setup(changed) + tail([rule])
+    yield "changed-repo-id", both + [response(REPO, changed["repository"])]
     yield "changed-tip", both + [response(REPO, snapshot["repository"]), response(
         BRANCH, dict(snapshot["branch"], commit={"sha": "b" * 40}))]
     changed = deepcopy(snapshot)
@@ -382,6 +383,37 @@ class AInstalled(unittest.TestCase):
         status = json.loads(result.stdout)
         self.assertEqual((status["source_verification"], status["source_revision"]), ("verified", pin))
 
+    def test_installed_github_readback_uses_pinned_transport(self):
+        self.install("github")
+        self.write(CONFIG, self.policy(OVERLAP))
+        self.write(POLICY, DECLARATION)
+        sha = self.pin()
+        plan = self.evaluate("committed-only")
+        snapshot = deepcopy(BASE)
+        snapshot["repository"].update(default_branch="main")
+        snapshot["branch"].update(name="main", commit={"sha": sha})
+        fixture = self.transport_calls.parent / "host"
+        routes = fixture / "repos/example/project/routes"
+        routes.mkdir(parents=True)
+        self.env.update(GH_STUB_DIR=str(fixture), GH_STUB_OFFLINE="false")
+        shutil.copyfile(Path(__file__).parent / "gh-stub.sh", self.transport_calls.parent / "tools/gh")
+        endpoints = []
+        for _, endpoint, (_, raw) in setup(snapshot) + tail([]):
+            endpoint = endpoint.replace("release%2Fmain", "main")
+            route = endpoint.removeprefix("/").removeprefix("repos/example/project/")
+            (routes / (route.translate(str.maketrans("/?&=:", "_____")) + ".http")).write_bytes(raw)
+            endpoints.append(endpoint)
+        result = self.cmd(self.project, BASH, ".prdkit/scripts/bash/review-onboarding.sh",
+                          "--policy-ref", "main", "--repo", "EXAMPLE/Project",
+                          "--json", "--readback", plan["plan_sha256"], check=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads(result.stdout)["readback"]["state"], "match")
+        self.assertEqual((fixture / "requests").read_text().splitlines(), [
+            "api --hostname github.com --method GET --include -H Accept: application/vnd.github+json "
+            "-H X-GitHub-Api-Version: 2022-11-28 https://api.github.com" + endpoint
+            for endpoint in endpoints * 2
+        ])
+
     def test_github_plan_uses_only_committed_regular_policy(self):
         self.install("github")
         self.write(CONFIG, b"this policy is intentionally invalid\r\n")
@@ -475,6 +507,7 @@ class AInstalled(unittest.TestCase):
         self.assertEqual(plan["plan"]["policy_ref"], "refs/heads/main")
         self.assertEqual(plan["plan"]["review_policy"]["approval_authority"], "project")
         self.evaluate("local-readback", "--readback", plan["plan_sha256"])
+        self.evaluate("wrong-digest", "--readback", "a" * 64)
         self.write(MAP, b"!")
         self.pin()
         self.evaluate("invalid-check-map")
@@ -522,8 +555,148 @@ class AInstalled(unittest.TestCase):
 
 
 class GitHubReadback(unittest.TestCase):
-    def test_transport_fixtures(self):
+    @classmethod
+    def setUpClass(cls):
         sys.path.insert(0, str(ROOT / "scripts"))
+        cls.addClassCleanup(sys.path.pop, 0)
+
+    def check_replay(self, name, responses, expected, calls):
+        from review_onboarding import EXITS
+        from review_onboarding_github import readback
+
+        with self.subTest(fixture=name):
+            plan = dict(repo="example/project", branch="release/main", policy_sha="a" * 40,
+                        required_checks={"CI / test": 12345})
+            transport = FixtureTransport(self, responses * 2)
+            state, findings, observed = readback(plan, transport)
+            self.assertEqual([state, EXITS[state], sorted(row["code"] for row in findings)],
+                             expected, findings)
+            self.assertEqual(len(transport.calls), calls)
+            if state == "cannot-verify":
+                self.assertIsNone(observed)
+
+    def test_optional_evidence(self):
+        match = ["match", 0, []]
+        refusal = ["cannot-verify", 3, ["incomplete-evidence"]]
+        # These optional REST fields may be absent. Only the published nullable fields accept null.
+        for section, trail, fields, reject_at in (
+            ("classic", (), ("required_status_checks", "required_pull_request_reviews", "restrictions",
+                             "required_signatures", "required_linear_history", "required_conversation_resolution",
+                             "allow_force_pushes", "allow_deletions", "allow_fork_syncing", "block_creations",
+                             "lock_branch", "enabled", "url", "name", "protection_url"), 3),
+            ("classic", ("required_status_checks",), ("strict", "url", "contexts_url", "enforcement_level"), 3),
+            ("classic", ("required_pull_request_reviews",), ("require_last_push_approval", "url",
+                                                            "dismissal_restrictions"), 3),
+            ("branch", (), ("required_approving_review_count",), 2),
+            ("branch", ("protection",), ("required_status_checks", "required_pull_request_reviews",
+                                         "enforce_admins", "restrictions", "required_signatures"), 2),
+            ("ruleset", (), ("current_user_can_bypass", "node_id", "_links", "created_at", "updated_at"), 6),
+        ):
+            for key in fields:
+                for present in (False, True):
+                    shot = deepcopy(BASE)
+                    obj = shot[section]
+                    for part in trail:
+                        obj = obj[part]
+                    obj.pop(key, None)
+                    if present:
+                        obj[key] = None
+                    reads = setup(shot) + tail([shot["ruleset"]])
+                    if section == "ruleset":
+                        reads[4] = response(paged(INDEX, 1, "includes_parents=true&"), [summary(BASE["ruleset"])])
+                    self.check_replay((section, trail, key, present), reads,
+                                      refusal if present else match, reject_at if present else 2 * len(reads))
+        shot = deepcopy(BASE)
+        shot["ruleset"].update(conditions=None, _links={"html": None})
+        reads = setup(shot) + tail([shot["ruleset"]])
+        self.check_replay("documented-nullable-ruleset-metadata", reads, match, 2 * len(reads))
+
+    def test_evidence_reconciliation(self):
+        match = ["match", 0, []]
+        refusal = ["cannot-verify", 3, ["incomplete-evidence"]]
+        changed = ["cannot-verify", 3, ["snapshot-changed"]]
+        snapshot = deepcopy(BASE)
+        rule = snapshot["ruleset"]
+        both = setup(snapshot) + tail([rule])
+        for classic, count, agrees in ((False, 1, False), (False, 0, True), (True, 2, False), (True, 1, True)):
+            shot = deepcopy(snapshot)
+            shot["branch"]["required_approving_review_count"] = count
+            reads = setup(shot, classic=classic) + tail([rule])
+            self.check_replay(("branch-side-approval-count", classic, count), reads,
+                              match if agrees else refusal, 2 * len(reads) if agrees else 3)
+        for mode in ("always", "pull_requests_only", "exempt", "never", "unknown", 1, [], None):
+            reads = setup(snapshot) + tail([dict(rule, current_user_can_bypass=mode)])
+            self.check_replay(("caller-bypass-with-empty-actors", mode), reads,
+                              match if mode == "never" else refusal, 2 * len(reads) if mode == "never" else 6)
+        index_path = paged(INDEX, 1, "includes_parents=true&")
+        index_row = dict(summary(rule), current_user_can_bypass="always")
+        reads = both[:4] + [response(index_path, [index_row])] + both[5:]
+        self.check_replay("index-caller-bypass-contradiction", reads, refusal, 6)
+        reads = both + setup(snapshot) + tail([dict(rule, current_user_can_bypass="never")])
+        self.check_replay("changed-caller-bypass-visibility", reads, changed, len(reads))
+        hidden = {key: value for key, value in rule.items() if key != "bypass_actors"}
+        fallback = setup(snapshot) + tail([hidden], org_detail=rule)
+        self.check_replay("changed-ruleset-visibility", both + fallback, changed, len(both + fallback))
+        self.check_replay("fallback-caller-bypass-contradiction",
+                          setup(snapshot) + tail([dict(hidden, current_user_can_bypass="exempt")], org_detail=rule),
+                          refusal, 7)
+        actor = {"actor_type": "Team", "actor_id": 22, "bypass_mode": "exempt"}
+        self.check_replay("fallback-caller-bypass-mode-disagreement",
+                          setup(snapshot) + tail([dict(hidden, current_user_can_bypass="never")],
+                                                 org_detail=dict(rule, bypass_actors=[actor],
+                                                                 current_user_can_bypass="exempt")),
+                          refusal, 7)
+        self.check_replay("nonempty-actors-include-caller-bypass",
+                          setup(snapshot) + tail([dict(rule, current_user_can_bypass="exempt", bypass_actors=[actor])]),
+                          ["mismatch", 1, ["unexpected-bypass"]], 12)
+        for key in ("users", "teams", "apps"):
+            shot = deepcopy(snapshot)
+            review = shot["classic"]["required_pull_request_reviews"]
+            del review["bypass_pull_request_allowances"][key]
+            subresource = response(f"{PROTECTION}/required_pull_request_reviews",
+                                   snapshot["classic"]["required_pull_request_reviews"])
+            reads = both + setup(shot) + [subresource] + tail([rule])
+            self.check_replay(("changed-classic-visibility", key), reads, changed, len(reads))
+        shot = deepcopy(snapshot)
+        shot["branch"]["required_approving_review_count"] = 1
+        reads = both + setup(shot) + tail([rule])
+        self.check_replay("changed-branch-summary-visibility", reads, changed, len(reads))
+
+    def test_advertised_pages(self):
+        snapshot = deepcopy(BASE)
+        rule = snapshot["ruleset"]
+        many = dict(rule, rules=[dict(type="commit_message_pattern",
+                                      parameters={"operator": "contains", "pattern": str(i)}) for i in range(100)])
+        # A full page without a promise of further data may end at an empty sentinel.
+        # An advertised next or last page must carry data.
+        for endpoint, prefix, full in (
+            (RULES, "", applied(many)),
+            (INDEX, "includes_parents=true&", [summary(dict(rule, id=i)) for i in range(1, 101)]),
+        ):
+            normal = setup(snapshot) + tail([many] if endpoint == RULES else [])
+            before, after = (normal[:3], normal[4:]) if endpoint == RULES else (normal[:4], normal[5:])
+            first = paged(endpoint, 1, prefix)
+            second = paged(endpoint, 2, prefix)
+            for relations in ((), ("next",), ("last",), ("next", "last")):
+                link = ", ".join(f'<https://api.github.com{second}>; rel="{rel}"' for rel in relations)
+                reads = before + [response(first, full, link=link), response(second, [])] + after
+                expected = ["cannot-verify", 3, ["incomplete-evidence"]] if relations else ["match", 0, []]
+                calls = len(before) + 2 if relations else len(reads) * 2
+                self.check_replay((endpoint, relations), reads, expected, calls)
+            terminal = f'<https://api.github.com{first}>; rel="last"'
+            next_link = f'<https://api.github.com{second}>; rel="next"'
+            refusal = ["cannot-verify", 3, ["incomplete-evidence"]]
+            for name, link in (("contradictory-links", f"{terminal}, {next_link}"),
+                               ("repeated-next", f"{next_link}, {next_link}")):
+                reads = before + [response(first, full, link=link)]
+                self.check_replay((endpoint, name), reads, refusal, len(reads))
+            reads = before + [response(first, full, link=next_link), response(second, {}, status=404)]
+            self.check_replay((endpoint, "missing-advertised-page"), reads,
+                              ["cannot-verify", 3, ["http-status"]], len(reads))
+            reads = before + [response(first, full, link=terminal), response(second, [])] + after
+            self.check_replay((endpoint, "terminal-then-sentinel"), reads, ["match", 0, []], len(reads) * 2)
+
+    def test_transport_fixtures(self):
         from review_onboarding import EXITS
         from review_onboarding_github import readback
 
