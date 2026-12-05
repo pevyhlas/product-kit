@@ -44,9 +44,11 @@ assert_file "$PROJ/.prdkit/scripts/bash/review-report.sh"
 assert_contains "$(cat "$PROJ/.prdkit/.manifest")" '.prdkit/scripts/bash/review-report.sh' 'review report helper is mapped and hashed'
 assert_file "$PROJ/.prdkit/scripts/bash/role-digest.sh"
 assert_contains "$(cat "$PROJ/.prdkit/.manifest")" '.prdkit/scripts/bash/role-digest.sh' 'role digest participates in installation integrity'
-for file in pr-state.sh ci-wait.sh pr-facts-runtime.sh pr-facts.py facts.sh facts.py review_checks.py review_check_map.py review_path_policy.py; do
+for file in pr-state.sh ci-wait.sh pr-facts-runtime.sh pr-facts.py facts.sh facts.py \
+    review_checks.py review_check_map.py review_path_policy.py \
+    review-onboarding.sh review_onboarding.py review_onboarding_github.py; do
     assert_file "$PROJ/.prdkit/scripts/bash/$file"
-    assert_contains "$(cat "$PROJ/.prdkit/.manifest")" ".prdkit/scripts/bash/$file" 'PR evidence helper participates in installation integrity'
+    assert_contains "$(cat "$PROJ/.prdkit/.manifest")" ".prdkit/scripts/bash/$file" 'review helper participates in installation integrity'
 done
 if [ -e "$PROJ/.prdkit/memory/signoff-requirements.md" ]; then _no "retired sign-off policy seeded"; else _ok "no sign-off policy seeded"; fi
 if [ -e "$PROJ/specs" ]; then _no "installer created specs/"; else _ok "installer leaves specs/ to the project"; fi
@@ -145,7 +147,8 @@ it "manifest covers every installed file and includes workflow hashes"
 assert_contains "$(cat "$PROJ/.prdkit/.manifest")" "version: $(cat "$PK_ROOT/VERSION")" "version recorded"
 expected=0
 for file in "$PROJ"/.product-kit/commands/*.md "$PROJ"/.product-kit/workflows/*.md "$PROJ"/.product-kit/templates/*.md \
-    "$PROJ"/.product-kit/scripts/*.sh "$PROJ"/.product-kit/scripts/{pr-facts,facts,review_checks,review_check_map,review_path_policy}.py \
+    "$PROJ"/.product-kit/scripts/*.sh \
+    "$PROJ"/.product-kit/scripts/{pr-facts,facts,review_checks,review_check_map,review_path_policy,review_onboarding,review_onboarding_github}.py \
     "$PROJ"/.product-kit/scripts/{agents-section,outcome-checkpoint}.md \
     "$PROJ"/.product-kit/scripts/template-residue.tsv; do
     case "$(basename "$file")" in
