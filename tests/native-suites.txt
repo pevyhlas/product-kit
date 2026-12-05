@@ -31,6 +31,7 @@ test_multi_repo_harness.sh
 test_check_review.sh
 test_review_gate.sh
 test_review_lenses.sh
+test_review_onboarding.sh
 test_review_path_policy.sh
 test_review_record_format.sh
 test_review_report.sh

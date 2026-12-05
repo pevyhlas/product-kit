@@ -54,6 +54,22 @@ def valid_app_id(value):
     return positive_id(value) and value <= 2_147_483_647
 
 
+def parse_bindings(bindings):
+    """Validate exact, case-unambiguous names bound to GitHub App database IDs."""
+    apps = {}
+    folded = set()
+    for name, publisher in bindings.items():
+        require(valid_name(name), f"invalid check name {name!r}")
+        require(name.casefold() not in folded, f"ambiguous check name {name!r} (case variant)")
+        require(isinstance(publisher, str) and re.fullmatch(r"app:[1-9][0-9]*", publisher),
+                f"{name!r}: expected a positive GitHub App id (app:<id>)")
+        app = int(publisher[4:])
+        require(valid_app_id(app), f"{name!r}: GitHub App id is out of range")
+        apps[name] = app
+        folded.add(name.casefold())
+    return apps
+
+
 def parse_map(raw):
     """Return rules and App bindings (None for the original, evidence-only map)."""
     try:
@@ -68,17 +84,7 @@ def parse_map(raw):
             require(type(rules["version"]) is int and rules["version"] == 2, "expected version 2")
             bindings, rules = rules["checks"], rules["paths"]
             require(isinstance(bindings, dict) and isinstance(rules, dict), "checks and paths must be objects")
-            apps = {}
-            folded = set()
-            for name, publisher in bindings.items():
-                require(valid_name(name), f"invalid check name {name!r}")
-                require(name.casefold() not in folded, f"ambiguous check name {name!r} (case variant)")
-                require(isinstance(publisher, str) and re.fullmatch(r"app:[1-9][0-9]*", publisher),
-                        f"{name!r}: expected a positive GitHub App id (app:<id>)")
-                app = int(publisher[4:])
-                require(valid_app_id(app), f"{name!r}: GitHub App id is out of range")
-                apps[name] = app
-                folded.add(name.casefold())
+            apps = parse_bindings(bindings)
 
         for pattern, checks in rules.items():
             require(pattern.isprintable() and "\\" not in pattern and all(

@@ -232,7 +232,8 @@ conversation comment. Editing or deleting the comment removes that opt-in; a lat
 or dismissed review by that owner also ends it.
 `per-pr` allows carry on every PR for pre-production stages. Separately, `publisher-approval: diff-carry`
 lets publisher and lens approvals carry when the gate verifies that the PR diff is unchanged.
-See [CI gates](docs/ci-gates.md).
+See [CI gates](docs/ci-gates.md), including the optional
+[review onboarding plan and GitHub settings readback](docs/ci-gates.md#review-onboarding).
 The tier governs the review work in addition to this host check:
 
 | Tier | When                                           | Independent reviewers        |

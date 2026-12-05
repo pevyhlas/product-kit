@@ -1,0 +1,553 @@
+"""Replay sanitized REST responses and exercise both installed host modes without network."""
+
+from copy import deepcopy
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+ROOT, BASH = Path(sys.argv.pop(1)).resolve(), sys.argv.pop(1)
+FIXTURES = Path(__file__).parent / "fixtures" / "review-onboarding"
+PLAN_OUTCOMES = json.loads((FIXTURES / "plan-expectations.json").read_bytes())
+API_OUTCOMES = json.loads((FIXTURES / "expectations.json").read_bytes())
+BASE = json.loads((FIXTURES / "snapshot.json").read_bytes())
+REPO = "/repos/example/project"
+BRANCH = f"{REPO}/branches/release%2Fmain"
+PROTECTION = f"{BRANCH}/protection"
+RULES = f"{REPO}/rules/branches/release%2Fmain"
+INDEX = f"{REPO}/rulesets"
+POLICY = ".prdkit/memory/review-onboarding.json"
+CONFIG = ".prdkit/memory/config.md"
+MAP = ".prdkit/memory/review-checks.json"
+MANIFEST = ".prdkit/.manifest"
+DECLARATION = {"version": 1, "required_checks": {"CI / test": "app:12345"}}
+OVERLAP = {"paths": [{"glob": "docs/**", "min_tier": "T1", "require": ["code"]},
+                     {"glob": "**", "min_tier": "T3"}], "tiers": {"T3": ["design", "code"]}}
+DISJOINT = {"paths": [{"glob": "src/**", "min_tier": "T3", "require": ["design"]},
+                      {"glob": "docs/**", "min_tier": "T1", "require": ["code"]}]}
+
+
+def compact(value):
+    return json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+
+
+def paged(path, page, prefix=""):
+    return f"{path}?{prefix}per_page=100&page={page}"
+
+
+def response(path, value, *, status=200, process=None, link=None):
+    raw = value if isinstance(value, bytes) else json.dumps(value).encode()
+    headers = b"Content-Type: application/json; charset=utf-8\r\n"
+    if link:
+        headers += f"Link: {link}\r\n".encode()
+    return ("GET", path, (int(status >= 400) if process is None else process,
+                          f"HTTP/2.0 {status} Fixture\n".encode() + headers + b"\r\n" + raw))
+
+
+class FixtureTransport:
+    def __init__(self, case, responses):
+        self.case = case
+        self.responses = responses
+        self.calls = []
+
+    def __call__(self, method, path):
+        position = len(self.calls)
+        self.calls.append((method, path))
+        self.case.assertLess(position, len(self.responses), f"unexpected call: {(method, path)}")
+        expected_method, expected_path, reply = self.responses[position]
+        self.case.assertEqual((method, path), (expected_method, expected_path))
+        return reply
+
+
+def applied(ruleset):
+    return [dict(row, ruleset_id=ruleset["id"], ruleset_source_type=ruleset["source_type"],
+                 ruleset_source=ruleset["source"]) for row in ruleset["rules"]]
+
+
+def summary(ruleset):
+    return {key: value for key, value in ruleset.items() if key not in ("rules", "bypass_actors")}
+
+
+def setup(snapshot, classic=True):
+    classic_response = response(PROTECTION, snapshot["classic"] if classic else snapshot["classic_absent"],
+                                status=200 if classic else 404)
+    return [response(REPO, snapshot["repository"]), response(BRANCH, snapshot["branch"]), classic_response]
+
+
+def tail(rulesets, *, inactive=(), org_detail=None, branch_pages=None):
+    rows = [row for ruleset in rulesets for row in applied(ruleset)]
+    pages = [rows] if branch_pages is None else branch_pages
+    reads = [response(paged(RULES, page), body) for page, body in enumerate(pages, 1)]
+    reads.append(response(paged(INDEX, 1, "includes_parents=true&"),
+                          [summary(rule) for rule in (*rulesets, *inactive)]))
+    for rule in sorted(rulesets, key=lambda rule: rule["id"]):
+        reads.append(response(f"{INDEX}/{rule['id']}?includes_parents=true", rule))
+        if org_detail is not None and rule["id"] == org_detail["id"]:
+            reads.append(response(f"/orgs/example/rulesets/{rule['id']}", org_detail))
+    return reads
+
+
+def traces():
+    """Mutate response evidence only; expectations are maintained separately."""
+    snapshot = deepcopy(BASE)
+    rule = snapshot["ruleset"]
+    both = setup(snapshot) + tail([rule])
+    classic = setup(snapshot) + tail([])
+    ruleset = setup(snapshot, classic=False) + tail([rule])
+    yield "classic-and-inherited", both * 2
+    yield "classic-only", classic * 2
+    yield "ruleset-only", ruleset * 2
+    inactive = [dict(rule, id=rid, enforcement=status) for rid, status in
+                [(101, "disabled"), (102, "evaluate"), (103, "active")]]
+    yield "inactive-and-nonapplicable", (setup(snapshot) + tail([], inactive=inactive)) * 2
+    linear = dict(rule, rules=[{"type": "required_linear_history"}])
+    yield "active-without-checks", (setup(snapshot) + tail([linear])) * 2
+
+    changed = deepcopy(snapshot)
+    changed["classic"]["enforce_admins"]["enabled"] = False
+    yield "admin-bypass", (setup(changed) + tail([])) * 2
+    changed = deepcopy(snapshot)
+    allowances = changed["classic"]["required_pull_request_reviews"]["bypass_pull_request_allowances"]
+    allowances.update(users=[{"id": 11}], teams=[{"id": 22}], apps=[{"id": 33}])
+    yield "classic-actors", (setup(changed) + tail([])) * 2
+    actors = [
+        {"actor_type": "Integration", "actor_id": 12345, "bypass_mode": "pull_request"},
+        {"actor_type": "Team", "actor_id": 22, "bypass_mode": "exempt"},
+        {"actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "always"},
+        {"actor_type": "DeployKey", "actor_id": None, "bypass_mode": "exempt"},
+        {"actor_type": "OrganizationAdmin", "bypass_mode": "always"},
+        {"actor_type": "User", "actor_id": 33, "bypass_mode": "always"},
+    ]
+    yield "inherited-actors", (setup(snapshot) + tail([dict(rule, bypass_actors=actors)])) * 2
+    yield "changed-bypass", both + setup(snapshot) + tail([dict(rule, bypass_actors=actors)])
+    reordered = deepcopy(rule)
+    reordered["rules"].reverse()
+    yield "same-evidence-reordered", both + setup(snapshot) + tail([reordered])
+
+    hidden = dict(rule)
+    del hidden["bypass_actors"]
+    yield "organization-detail-fallback", (setup(snapshot) + tail([hidden], org_detail=rule)) * 2
+    own_rule = dict(rule, source_type="Repository", source="example/project")
+    missing = dict(own_rule)
+    del missing["bypass_actors"]
+    yield "missing-bypass", setup(snapshot) + tail([missing])
+    yield "null-bypass", setup(snapshot) + tail([dict(rule, bypass_actors=None)])
+    unknown_parent = setup(snapshot) + tail([hidden], org_detail=rule)
+    yield "parent-forbidden", unknown_parent[:-1] + [response("/orgs/example/rulesets/314", {}, status=403)]
+
+    path = f"{PROTECTION}/required_pull_request_reviews"
+    changed = deepcopy(snapshot)
+    del changed["classic"]["required_pull_request_reviews"]["bypass_pull_request_allowances"]["apps"]
+    full_review = snapshot["classic"]["required_pull_request_reviews"]
+    yield "classic-allowance-subresource", (setup(changed) + [response(path, full_review)] + tail([])) * 2
+    disagree = deepcopy(full_review)
+    disagree["bypass_pull_request_allowances"]["users"] = [{"id": 11}]
+    yield "classic-allowance-disagreement", setup(changed) + [response(path, disagree)]
+    unavailable = dict(full_review)
+    del unavailable["bypass_pull_request_allowances"]
+    changed["classic"]["required_pull_request_reviews"] = unavailable
+    yield "classic-hidden-org-allowances", setup(changed) + [response(path, unavailable)]
+    changed["repository"]["owner"]["type"] = "User"
+    yield "classic-personal-allowance-omitted", (setup(changed) + [response(path, unavailable)] + tail([])) * 2
+    for name, value, status, process in (
+        ("forbidden-classic", {"message": "Forbidden"}, 403, 1),
+        ("generic-classic-404", {"message": "Not Found"}, 404, 1),
+        ("malformed-body", b'{"value":', 200, 0),
+        ("successful-http-failed-process", snapshot["classic"], 200, 1),
+    ):
+        yield name, classic[:2] + [response(PROTECTION, value, status=status, process=process)]
+    yield "contradictory-protected", setup(snapshot, classic=False) + tail([])
+    changed = deepcopy(snapshot)
+    changed["branch"]["protection"]["enabled"] = True
+    yield "contradictory-classic-indication", setup(changed, classic=False)
+    yield "unknown-rule", setup(snapshot) + [
+        response(paged(RULES, 1), applied(dict(rule, rules=[{"type": "future_rule"}])))]
+    yield "inconsistent-detail", both[:-1] + [response(f"{INDEX}/314?includes_parents=true", linear)]
+
+    patterns = [dict(type="commit_message_pattern", parameters={"operator": "contains", "pattern": str(i)})
+                for i in range(1000)]
+    many = dict(rule, rules=patterns[:100])
+    extra_rule = deepcopy(rule)
+    extra_rule["id"] = 315
+    extra_rule["rules"][0]["parameters"]["required_status_checks"] = [{"context": "Extra", "integration_id": 7}]
+    full_page, extra_page = applied(many), applied(extra_rule)
+    page_one = response(paged(RULES, 1), full_page)
+    page_two = response(paged(RULES, 2), extra_page)
+    yield "extra-on-page-two", (setup(snapshot) + tail([many, extra_rule], branch_pages=[full_page, extra_page])) * 2
+    yield "full-page-then-empty", (setup(snapshot) + tail([many], branch_pages=[full_page, []])) * 2
+    yield "repeated-index-id", setup(snapshot) + [response(paged(RULES, 1), []), response(
+        paged(INDEX, 1, "includes_parents=true&"), [summary(rule), dict(summary(rule), name="Different name")])]
+    yield "lost-final-page", setup(snapshot) + [page_one, ("GET", paged(RULES, 2), (1, b""))]
+    yield "repeated-page", setup(snapshot) + [page_one, response(paged(RULES, 2), full_page)]
+    yield "contradictory-pagination", setup(snapshot) + [response(
+        paged(RULES, 1), extra_page, link=f'<https://api.github.com{paged(RULES, 2)}>; rel="next"')]
+    yield "page-cap", setup(snapshot) + [
+        response(paged(RULES, i + 1), applied(dict(rule, rules=patterns[100 * i:100 * (i + 1)])))
+        for i in range(10)]
+    yield "moved-between-snapshots", both + setup(snapshot) + tail([own_rule])
+
+    for name, rows in (
+        ("missing-check", [("different", 7)]),
+        ("extra-check", [("CI / test", 12345), ("Extra", 1)]),
+        ("wrong-app", [("CI / test", 9)]),
+        ("two-apps", [("CI / test", 12345), ("CI / test", 9)]),
+        ("casefold-collision", [("CI / test", 12345), ("ci / TEST", 12345)]),
+        ("duplicate-declaration", [("CI / test", 12345)] * 2),
+        ("classic-null-app", [("CI / test", None)]),
+        ("classic-any-app", [("CI / test", -1)]),
+    ):
+        changed = deepcopy(snapshot)
+        checks = changed["classic"]["required_status_checks"]
+        checks["contexts"] = list(dict.fromkeys(context for context, _ in rows))
+        checks["checks"] = [{"context": context, "app_id": app} for context, app in rows]
+        if name == "missing-check":
+            del changed["classic"]["required_status_checks"]
+        yield name, (setup(changed) + tail([])) * 2
+    changed = deepcopy(snapshot)
+    del changed["classic"]["required_status_checks"]["checks"]
+    yield "classic-context-only", (setup(changed) + tail([])) * 2
+    yield "bound-and-unbound", (setup(changed) + tail([rule])) * 2
+    for name, row in (
+        ("ruleset-any-app", {"context": "CI / test", "integration_id": -1}),
+        ("ruleset-absent-app", {"context": "CI / test"}),
+    ):
+        changed = deepcopy(rule)
+        changed["rules"][0]["parameters"]["required_status_checks"] = [row]
+        yield name, (setup(snapshot, classic=False) + tail([changed])) * 2
+    for name, row in (
+        ("missing-classic-app", {"context": "CI / test"}),
+        ("invalid-app-id", {"context": "CI / test", "app_id": True}),
+    ):
+        changed = deepcopy(snapshot)
+        changed["classic"]["required_status_checks"]["checks"] = [row]
+        yield name, setup(changed)
+    changed = deepcopy(snapshot)
+    del changed["classic"]["required_pull_request_reviews"]
+    yield "no-pr-route", (setup(changed) + tail([])) * 2
+    with_workflow = dict(rule, rules=[*rule["rules"], snapshot["workflow"]])
+    yield "workflow-evidence", (setup(snapshot) + tail([with_workflow])) * 2
+    bad_workflow = dict(rule, rules=[dict(type="workflows", parameters={"workflows": [{"path": "review.yml"}]})])
+    yield "incomplete-workflow", setup(snapshot) + [response(paged(RULES, 1), applied(bad_workflow))]
+
+    for name, change in (
+        ("changed-repo-name", {"full_name": "Example/Renamed"}),
+        ("changed-default", {"default_branch": "new-default"}),
+    ):
+        yield name, [response(REPO, dict(snapshot["repository"], **change))]
+    changed = deepcopy(snapshot)
+    changed["repository"]["id"] = 200
+    yield "changed-repo-id", both + setup(changed) + tail([rule])
+    yield "changed-tip", both + [response(REPO, snapshot["repository"]), response(
+        BRANCH, dict(snapshot["branch"], commit={"sha": "b" * 40}))]
+    changed = deepcopy(snapshot)
+    changed["branch"]["protected"] = False
+    yield "unprotected", (setup(changed, classic=False) + tail([])) * 2
+
+
+class AInstalled(unittest.TestCase):
+    def cmd(self, root, *args, check=True, **kwargs):
+        return subprocess.run(args, cwd=root, env=self.env, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, check=check, **kwargs)
+
+    def git(self, root, *args, **kwargs):
+        return self.cmd(root, "git", *args, **kwargs).stdout.decode().strip()
+
+    def commit(self, root, title):
+        self.git(root, "add", "-A")
+        self.git(root, "commit", "-qm", title)
+        return self.git(root, "rev-parse", "HEAD")
+
+    def write(self, name, value):
+        target = self.project / name
+        target.write_bytes(value if isinstance(value, bytes) else (compact(value) + "\n").encode())
+
+    def policy(self, paths, *, owner="user:42"):
+        routing = f"- review-path-policy: {compact(paths)}\n" if paths else ""
+        github = (f"- review-host: github\n- review-owner: {owner}\n"
+                  "- review-publishers: user:12,bot:34\n") if not self.local else ""
+        return ("## Configuration\n" + github + "- review-lenses: code=bot:34, design=user:12\n"
+                "- owner-approval: exact-head-opt-in\n- publisher-approval: diff-carry\n" + routing).encode()
+
+    def pin(self):
+        sha = self.commit(self.project, "Update trusted fixture")
+        if not self.local:
+            self.git(self.project, "update-ref", "refs/remotes/origin/main", sha)
+        return sha
+
+    def evaluate(self, expectation, *args, default=True, text=False):
+        argv = ("--policy-ref", "main")
+        if default and not self.local:
+            argv += ("--repo", "EXAMPLE/Project")
+        result = self.cmd(self.project, BASH, ".prdkit/scripts/bash/review-onboarding.sh",
+                          *argv, *args, *(("--json",) if not text else ()), check=False)
+        state, status, codes = PLAN_OUTCOMES[expectation]
+        self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+        self.assertEqual(result.stderr, b"")
+        self.assertFalse(self.transport_calls.exists(), "plan/trapped read called gh")
+        if text:
+            self.assertTrue(result.stdout.endswith(state.replace("-", " ").upper().encode() + b"\n"))
+            return result.stdout.decode()
+        report = json.loads(result.stdout)
+        self.assertEqual(report["version"], 1)
+        self.assertEqual(report["readback"]["state"], state)
+        self.assertEqual([row["code"] for row in report["readback"]["findings"]], codes)
+        self.assertIsNone(report["readback"]["observed"])
+        if report["plan"] is not None:
+            self.assertEqual(report["plan_sha256"], hashlib.sha256(compact(report["plan"]).encode()).hexdigest())
+        else:
+            self.assertIsNone(report["plan_sha256"])
+        return report
+
+    def install(self, host):
+        self.local = host == "none"
+        work = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.project = work / "project"
+        self.project.mkdir()
+        tools = work / "tools"
+        tools.mkdir()
+        self.transport_calls = work / "transport-called"
+        gh = tools / "gh"
+        gh.write_text(f'#!/bin/sh\n: > "{self.transport_calls}"\nexit 91\n')
+        gh.chmod(0o755)
+        self.env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}", GIT_ALLOW_PROTOCOL="",
+                        GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+        kit = self.project / ".product-kit"
+        kit.mkdir()
+        for path in ("scripts", "commands", "workflows", "templates"):
+            shutil.copytree(ROOT / path, kit / path)
+        new_files = ("review-onboarding.sh", "review_onboarding.py", "review_onboarding_github.py")
+        for name in new_files:
+            if (kit / "scripts" / name).is_file():
+                (kit / "scripts" / name).rename(work / name)
+        for repo in (kit, self.project):
+            self.git(repo, "init", "-q", "-b", "main")
+            self.git(repo, "config", "user.email", "test@example.com")
+            self.git(repo, "config", "user.name", "Test")
+        (kit / "VERSION").write_text("10.0.0\n")
+        self.commit(kit, "Source before onboarding")
+        (self.project / ".gitmodules").write_text(
+            '[submodule ".product-kit"]\n\tpath = .product-kit\n\turl = https://example.invalid/kit.git\n')
+        self.commit(self.project, "Install from old pin")
+        installer = ".product-kit/scripts/init.sh"
+        self.cmd(self.project, BASH, installer, "--host", host, "--copy")
+        bin_dir = self.project / ".prdkit/scripts/bash"
+        self.assertFalse((bin_dir / new_files[0]).exists())
+        self.write(".prdkit/memory/constitution.md", b"# Policy\n- **Rigor**: light\n")
+        self.write(".prdkit/memory/agents.md", b"# Agents\n\n## Review registry\n"
+                   b"| Identity | Role |\n|---|---|\n| code | reviewer |\n| design | reviewer |\n")
+        self.git(self.project, "remote", "add", "origin", "git@github.com:Example/Project.git")
+        self.git(self.project, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+        self.pin()
+        for name in new_files:
+            if (work / name).is_file():
+                (work / name).rename(kit / "scripts" / name)
+        (kit / "VERSION").write_text("10.1.0\n")
+        pin = self.commit(kit, "Source with onboarding")
+        self.pin()
+        upgraded = self.cmd(self.project, BASH, installer, "--upgrade", check=False)
+        self.assertEqual(upgraded.returncode, 0, upgraded.stdout + upgraded.stderr)
+        self.evaluate("opt-out")
+        self.assertTrue((bin_dir / new_files[0]).is_file())
+        self.assertTrue(os.access(bin_dir / new_files[0], os.X_OK))
+        self.assertTrue((bin_dir / new_files[1]).is_file())
+        self.assertEqual((bin_dir / new_files[2]).exists(), not self.local)
+        self.assertFalse((self.project / POLICY).exists())
+        sha = self.pin()
+        result = self.cmd(self.project, BASH, ".prdkit/scripts/bash/check-adoption.sh",
+                          "--require-source", "--head", sha, "--json", check=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        status = json.loads(result.stdout)
+        self.assertEqual((status["source_verification"], status["source_revision"]), ("verified", pin))
+
+    def test_github_plan_uses_only_committed_regular_policy(self):
+        self.install("github")
+        self.write(CONFIG, b"this policy is intentionally invalid\r\n")
+        self.pin()
+        self.evaluate("opt-out", "--readback", "a" * 64)
+        self.write(CONFIG, self.policy(OVERLAP))
+        self.write(POLICY, DECLARATION)
+        self.write(MAP, {"version": 2, "checks": {"CI / test": "app:12345"}, "paths": {"src/**": ["CI / test"]}})
+        manifest = self.project / MANIFEST
+        original = manifest.read_bytes()
+        manifest.write_bytes(b"".join(row for row in original.splitlines(keepends=True) if not row.startswith(b"host: ")))
+        sha = self.pin()
+        before = self.evaluate("legacy-header")
+        plan = before["plan"]
+        self.assertEqual((plan["policy_ref"], plan["policy_sha"]), ("refs/remotes/origin/main", sha))
+        self.assertEqual(plan["required_checks"], {"CI / test": 12345})
+        self.assertEqual(plan["conditional_checks"]["kind"], "app-bound")
+        review = plan["review_policy"]
+        self.assertEqual(review["paths"], [OVERLAP["paths"][1], OVERLAP["paths"][0]])
+        self.assertEqual(review["tier_lenses"]["T3"], ["code", "design"])
+        self.assertEqual(review["owners"], ["user:42"])
+        self.assertEqual(review["publishers"], ["bot:34", "user:12"])
+        self.assertEqual(review["lens_publishers"], {"code": ["bot:34"], "design": ["user:12"]})
+        self.assertEqual((review["owner_approval"], review["publisher_approval"]), ("exact-head-opt-in", "diff-carry"))
+        self.assertEqual(plan["expected_bypass_actors"], [])
+        text = self.evaluate("legacy-header", text=True)
+        self.assertIn("an overlapping lower floor is not an exemption", text)
+        self.assertIn("An uncovered path fails", text)
+        self.assertIn("All applicable path and effective-tier lenses", text)
+        self.git(self.project, "checkout", "-qb", "candidate")
+        self.write(POLICY, b"invalid candidate policy")
+        self.commit(self.project, "Candidate declaration")
+        self.write(CONFIG, b"invalid dirty config")
+        self.git(self.project, "add", CONFIG)
+        self.write(MANIFEST, b"host: none\n")
+        self.assertEqual(self.evaluate("committed-only"), before)
+        invalid = self.evaluate("wrong-digest", "--readback", "a" * 64)
+        self.assertEqual(invalid["plan"], plan)
+        for expected, args in (
+            ("missing-repo", ()),
+            ("wrong-repo", ("--repo", "Other/Project")),
+            ("bad-branch", ("--policy-ref", "main")),
+        ):
+            self.evaluate(expected, *args, default=False)
+        self.git(self.project, "remote", "set-url", "origin", "https://example.invalid/example/project")
+        self.evaluate("invalid-origin")
+        self.git(self.project, "remote", "set-url", "origin", "https://github.com/example/project.git")
+        self.git(self.project, "remote", "set-url", "--add", "origin", "https://github.com/example/other.git")
+        self.evaluate("ambiguous-origin")
+        self.git(self.project, "config", "--unset-all", "remote.origin.url")
+        self.git(self.project, "config", "remote.origin.url", "ssh://git@github.com/example/project.git")
+        self.git(self.project, "update-ref", "-d", "refs/remotes/origin/main")
+        self.evaluate("missing-ref")
+        self.git(self.project, "symbolic-ref", "refs/remotes/origin/main", "refs/heads/main")
+        self.evaluate("symbolic-ref")
+        self.git(self.project, "symbolic-ref", "--delete", "refs/remotes/origin/main")
+        self.write(CONFIG, self.policy(DISJOINT))
+        self.write(MANIFEST, original)
+        self.write(POLICY, DECLARATION)
+        self.pin()
+        disjoint = self.evaluate("disjoint-floors")["plan"]
+        self.assertEqual(disjoint["review_policy"]["paths"], list(reversed(DISJOINT["paths"])))
+        self.write(MAP, {"docs/**": ["CI / legacy"]})
+        self.pin()
+        self.assertEqual(self.evaluate("legacy-map")["plan"]["conditional_checks"]["kind"], "evidence-only")
+
+    def test_local_and_malformed_policy(self):
+        self.install("none")
+        self.evaluate("opt-out")
+        self.write(CONFIG, self.policy(OVERLAP))
+        bad_declarations = [
+            b'{"version":1,"version":1,"required_checks":{"CI":"app:1"}}',
+            b'{"version":1,"required_checks":{"CI":"app:1","CI":"app:1"}}',
+            b'{"version":1,"required_checks":{"CI":"app:1","ci":"app:1"}}',
+            b'{"version":1,"required_checks":{"CI":"app:1"},"bypass_actors":[]}',
+            b'{"version":NaN,"required_checks":{"CI":"app:1"}}',
+            b'{"version":true,"required_checks":{"CI":"app:1"}}',
+            b'{"version":1.0,"required_checks":{"CI":"app:1"}}',
+            b'{"version":1,"required_checks":{"\xff":"app:1"}}',
+            b'{"version":1,"required_checks":{}}',
+        ] + [dict(version=1, required_checks={"CI": app}) for app in
+             ("app:0", "app:-1", "app:2147483648", "app:01", "123", True)]
+        for item in bad_declarations:
+            with self.subTest(declaration=item):
+                self.write(POLICY, item)
+                self.pin()
+                self.evaluate("invalid-declaration")
+        self.write(POLICY, DECLARATION)
+        self.pin()
+        plan = self.evaluate("local")
+        self.assertEqual(plan["plan"]["policy_ref"], "refs/heads/main")
+        self.assertEqual(plan["plan"]["review_policy"]["approval_authority"], "project")
+        self.evaluate("local-readback", "--readback", plan["plan_sha256"])
+        self.write(MAP, b"!")
+        self.pin()
+        self.evaluate("invalid-check-map")
+        for name, app in [("CI / test", "app:5"), ("ci / TEST", "app:12345")]:
+            self.write(MAP, {"version": 2, "checks": {name: app}, "paths": {"docs/**": [name]}})
+            self.pin()
+            self.evaluate("conflicting-check-binding")
+        (self.project / MAP).unlink()
+        self.write(CONFIG, self.policy({"paths": [{"glob": "**", "min_tier": "T2", "require": ["missing"]}]}))
+        self.pin()
+        self.evaluate("unmapped-lens")
+        self.write(CONFIG, self.policy(OVERLAP).replace(b"- review-path-policy:", b"- Review-path-policy:"))
+        self.pin()
+        self.evaluate("invalid-policy")
+        self.write(CONFIG, self.policy(OVERLAP))
+        (self.project / POLICY).unlink()
+        (self.project / POLICY).symlink_to("config.md")
+        self.pin()
+        self.evaluate("symlink-opt-in")
+        (self.project / POLICY).unlink()
+        self.write(POLICY, DECLARATION)
+        self.pin()
+        blob = self.git(self.project, "rev-parse", f"HEAD:{POLICY}")
+        (self.project / ".git/objects" / blob[:2] / blob[2:]).unlink()
+        self.evaluate("unreadable-opt-in")
+
+    def test_github_issuer_registry_and_unsupported_host(self):
+        self.install("github")
+        self.write(POLICY, DECLARATION)
+        self.write(CONFIG, self.policy(None))
+        self.pin()
+        self.evaluate("invalid-policy")
+        self.write(CONFIG, self.policy(OVERLAP, owner="user:<numeric owner id>"))
+        self.pin()
+        self.evaluate("invalid-issuers")
+        self.write(CONFIG, self.policy(OVERLAP))
+        self.write(".prdkit/memory/agents.md", b"## Review registry\n| Identity | Role |\n|---|---|\n"
+                   b"| code | maker |\n| design | reviewer |\n")
+        self.pin()
+        self.evaluate("ineligible-lens")
+        self.write(MANIFEST, b"host: other\n")
+        self.pin()
+        report = self.evaluate("unsupported-host")
+        self.assertIn("Unsupported Product-Kit host", report["readback"]["findings"][0]["message"])
+
+
+class GitHubReadback(unittest.TestCase):
+    def test_transport_fixtures(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from review_onboarding import EXITS
+        from review_onboarding_github import readback
+
+        collected = dict(traces())
+        self.assertEqual(set(collected), set(API_OUTCOMES))
+        plan = dict(repo="example/project", branch="release/main", policy_sha="a" * 40,
+                    required_checks={"CI / test": 12345})
+        for name, responses in collected.items():
+            with self.subTest(fixture=name):
+                transport = FixtureTransport(self, responses)
+                state, findings, observed = readback(plan, transport)
+                self.assertEqual(len(transport.calls), len(responses))
+                self.assertEqual([state, EXITS[state], sorted(row["code"] for row in findings)],
+                                 API_OUTCOMES[name], findings)
+                if state == "cannot-verify":
+                    self.assertIsNone(observed)
+                    self.assertTrue(all(row["source"].startswith(("/repos/", "/orgs/")) for row in findings))
+                    continue
+                self.assertEqual((observed["repo"], observed["branch"], observed["policy_sha"]),
+                                 (plan["repo"], plan["branch"], plan["policy_sha"]))
+                self.assertIn("observed_at", observed)
+                if name == "classic-and-inherited":
+                    self.assertEqual(observed["checks"], [
+                        dict(context="CI / test", app_id=12345, sources=["classic", "ruleset:Organization:example:314"])])
+                    self.assertEqual(observed["bypass_actors"], [])
+                    self.assertTrue(observed["require_pull_request"])
+                if name in ("classic-only", "inactive-and-nonapplicable", "ruleset-only"):
+                    source = "ruleset:Organization:example:314" if name == "ruleset-only" else "classic"
+                    self.assertEqual(observed["pull_request_sources"], [source])
+                if name == "workflow-evidence":
+                    self.assertEqual(len(observed["checks"]), 1)
+                    self.assertEqual(observed["workflow_rules"][0]["workflows"][0]["repository_id"], 101)
+                if name == "extra-on-page-two":
+                    self.assertIn(dict(context="Extra", app_id=7, sources=["ruleset:Organization:example:315"]),
+                                  observed["checks"])
+                if name == "inherited-actors":
+                    self.assertEqual({row["bypass_mode"] for row in observed["bypass_actors"]},
+                                     {"always", "pull_request", "exempt"})
+                if name == "no-pr-route":
+                    self.assertFalse(observed["require_pull_request"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

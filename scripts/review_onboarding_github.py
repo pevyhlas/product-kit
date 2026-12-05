@@ -1,0 +1,616 @@
+"""Read a complete, stable default-branch settings inventory through GitHub CLI."""
+
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+import json
+import os
+import re
+import selectors
+import shutil
+import subprocess
+import time
+from urllib.parse import parse_qs, quote, urlsplit
+
+from review_check_map import positive_id, unique_object, valid_app_id, valid_name
+from review_onboarding import canonical
+from review_path_policy import invalid_constant
+
+
+PAGE_SIZE = 100
+MAX_PAGES = 10
+MAX_CALLS = 100
+MAX_BYTES = 4 * 1024 * 1024
+CLASSIC = "classic"
+NUMBERED_ACTORS = ("Integration", "RepositoryRole", "Team", "User")
+PR_FLAGS = ("dismiss_stale_reviews_on_push", "require_code_owner_review",
+            "require_last_push_approval", "required_review_thread_resolution")
+NO_PARAMETERS = ("creation", "deletion", "non_fast_forward", "required_linear_history", "required_signatures")
+PATTERNS = ("branch_name_pattern", "commit_author_email_pattern", "commit_message_pattern",
+            "committer_email_pattern")
+CLASSIC_STATUS_FIELDS = ("contexts", "checks", "strict", "url", "contexts_url", "enforcement_level")
+CLASSIC_PR_FIELDS = ("dismiss_stale_reviews", "require_code_owner_reviews", "required_approving_review_count")
+CLASSIC_BOOL_SECTIONS = ("required_signatures", "required_linear_history", "required_conversation_resolution",
+                         "block_creations", "lock_branch")
+CLASSIC_SECTIONS = ("required_status_checks", "required_pull_request_reviews", "enforce_admins", "restrictions")
+
+
+class Unverifiable(Exception):
+    def __init__(self, source, message, code="incomplete-evidence"):
+        super().__init__(message)
+        self.finding = dict(code=code, source=source, message=message)
+
+
+def evidence(condition, source, message):
+    if not condition:
+        raise Unverifiable(source, message)
+
+
+def fields(obj, required, optional=()):
+    return isinstance(obj, dict) and set(required) <= obj.keys() <= set(required) | set(optional)
+
+
+def flag(obj, name):
+    return type(obj.get(name)) is bool
+
+
+def count(value, maximum):
+    return type(value) is int and 0 <= value <= maximum
+
+
+def sorted_rows(rows):
+    return sorted(rows, key=canonical)
+
+
+class GhTransport:
+    def __init__(self, executable):
+        self.executable = executable
+        self.deadline = time.monotonic() + 120
+
+    def __call__(self, method, endpoint):
+        argv = [self.executable, "api", "--hostname", "github.com", "--method", method, "--include",
+                "-H", "Accept: application/vnd.github+json", "-H", "X-GitHub-Api-Version: 2022-11-28", endpoint]
+        env = dict(os.environ, GH_PROMPT_DISABLED="1", GH_PAGER="cat", PAGER="cat", NO_COLOR="1",
+                   GH_NO_UPDATE_NOTIFIER="1", GH_NO_EXTENSION_UPDATE_NOTIFIER="1", CLICOLOR_FORCE="0")
+        for key in ("GH_DEBUG", "DEBUG", "GH_FORCE_TTY"):
+            env.pop(key, None)
+        deadline = min(self.deadline, time.monotonic() + 15)
+        try:
+            with subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL) as process, selectors.DefaultSelector() as selector:
+                try:
+                    selector.register(process.stdout, selectors.EVENT_READ)
+                    raw = bytearray()
+                    while True:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0 or not selector.select(remaining):
+                            raise subprocess.TimeoutExpired(argv, 15)
+                        chunk = os.read(process.stdout.fileno(), min(65536, MAX_BYTES + 1 - len(raw)))
+                        if not chunk:
+                            break
+                        raw.extend(chunk)
+                        if len(raw) > MAX_BYTES:
+                            raise Unverifiable(endpoint, "GitHub response exceeds the read limit", "transport-failed")
+                    return process.wait(timeout=max(0, deadline - time.monotonic())), bytes(raw)
+                finally:
+                    if process.returncode is None:
+                        process.kill()
+        except subprocess.TimeoutExpired as exc:
+            raise Unverifiable(endpoint, "GitHub read timed out", "transport-failed") from exc
+        except OSError as exc:
+            raise Unverifiable(endpoint, "Cannot run GitHub CLI", "transport-failed") from exc
+
+
+def http_response(raw, endpoint, process_status):
+    parts = re.split(rb"\r?\n\r?\n", raw, maxsplit=1)
+    if len(parts) != 2:
+        raise Unverifiable(endpoint, "GitHub CLI did not return a complete HTTP response", "transport-failed")
+    head, body = parts
+    status_line, *lines = head.split(b"\n")
+    status_line = status_line.removesuffix(b"\r")
+    status = re.fullmatch(rb"HTTP/(?:1\.[01]|2(?:\.0)?|3(?:\.0)?) ([1-5][0-9]{2})(?: [ -~]*)?", status_line)
+    if not status:
+        raise Unverifiable(endpoint, "Invalid HTTP status from GitHub CLI", "invalid-response")
+    headers = defaultdict(list)
+    for line in lines:
+        key, sep, value = line.partition(b":")
+        if not sep or not re.fullmatch(rb"[A-Za-z0-9_-]+", key):
+            raise Unverifiable(endpoint, "Invalid HTTP headers from GitHub CLI", "invalid-response")
+        headers[key.lower()].append(value.strip())
+    code = int(status[1])
+    if code == 200 and process_status:
+        raise Unverifiable(endpoint, "GitHub CLI failed while reading a successful HTTP response", "transport-failed")
+    return code, headers, body
+
+
+def check_links(headers, endpoint, number, length):
+    """Treat Link as a consistency check; only numbered, constructed paths are requested."""
+    seen = {}
+    for header in headers[b"link"]:
+        for entry in re.split(rb",\s*(?=<)", header):
+            match = re.fullmatch(rb'\s*<([^<>]+)>;\s*rel="(next|prev|first|last)"\s*', entry)
+            evidence(match and match[2] not in seen, endpoint, "Unrecognized or repeated pagination link")
+            try:
+                query = parse_qs(urlsplit(match[1].decode("ascii")).query, keep_blank_values=True)
+                page, = query.get("page", ())
+                evidence(re.fullmatch(r"[1-9][0-9]{0,8}", page) and query.get("per_page") == [str(PAGE_SIZE)],
+                         endpoint, "Pagination link has unexpected page parameters")
+            except ValueError as exc:
+                raise Unverifiable(endpoint, "Invalid pagination link") from exc
+            seen[match[2]] = int(page)
+    for relation, expected in ((b"first", 1), (b"prev", number - 1), (b"next", number + 1)):
+        evidence(relation not in seen or seen[relation] == expected, endpoint, "Nonconsecutive pagination link")
+    last = seen.get(b"last")
+    evidence(last is None or last >= max(number, seen.get(b"next", number)),
+             endpoint, "Contradictory last page")
+    evidence(length == PAGE_SIZE or (b"next" not in seen and last in (None, number)),
+             endpoint, "A short page contradicts the pagination links")
+    return last
+
+
+def check_rows(rows, app_key, source, *, optional_app=False):
+    evidence(isinstance(rows, list), source, "Expected an array of structured status checks")
+    checks = []
+    for row in rows:
+        required = ("context",) if optional_app else ("context", app_key)
+        evidence(fields(row, required, (app_key,)) and valid_name(row["context"]),
+                 source, "Status check is missing a valid context or App identity")
+        app = row.get(app_key)
+        unbound = type(app) is int and app == -1 or app is None and (not optional_app or app_key not in row)
+        evidence(unbound or valid_app_id(app), source, "Status check has an invalid GitHub App ID")
+        checks.append((row["context"], None if unbound else app))
+    return sorted_rows(checks)
+
+
+def classic_checks(section, source):
+    if section is None:
+        return []
+    evidence(fields(section, ("contexts",), CLASSIC_STATUS_FIELDS) and isinstance(section["contexts"], list) and
+             all(map(valid_name, section["contexts"])), source, "Classic status contexts are incomplete")
+    checks = check_rows(section.get("checks", []), "app_id", source)
+    contexts = section["contexts"]
+    level = section.get("enforcement_level")
+    evidence("enforcement_level" not in section or level in ("off", "non_admins", "everyone"),
+             source, "Unrecognized classic status enforcement level")
+    evidence("strict" not in section or flag(section, "strict"), source, "Malformed classic strict setting")
+    evidence(bool(checks or contexts) == (level != "off"), source, "Classic status enforcement is contradictory")
+    structured = dict(checks)
+    aliases = Counter(contexts)
+    checks.extend((name, None) for name in contexts if name not in structured)
+    # A compatibility alias is consumed once. Repeating it within this declaration is ambiguous.
+    checks.extend((name, app) for name, app in structured.items() if aliases[name] > 1)
+    return sorted_rows(checks)
+
+
+def classic_review(section, source):
+    evidence(fields(section, CLASSIC_PR_FIELDS, ("require_last_push_approval", "url", "dismissal_restrictions",
+                                                 "bypass_pull_request_allowances")) and
+             flag(section, "dismiss_stale_reviews") and
+             flag(section, "require_code_owner_reviews") and
+             count(section.get("required_approving_review_count"), 6) and
+             ("require_last_push_approval" not in section or flag(section, "require_last_push_approval")),
+             source, "Classic PR review settings are incomplete")
+    flags = {key: section[key] for key in CLASSIC_PR_FIELDS}
+    flags["require_last_push_approval"] = section.get("require_last_push_approval", False)
+    groups = {}
+    if "bypass_pull_request_allowances" in section:
+        allowances = section["bypass_pull_request_allowances"]
+        evidence(fields(allowances, (), ("users", "teams", "apps")), source,
+                 "Unrecognized classic PR bypass allowances")
+        for name, rows in allowances.items():
+            evidence(isinstance(rows, list) and all(isinstance(row, dict) and positive_id(row.get("id"))
+                                                    for row in rows), source, "Malformed classic PR bypass actors")
+            ids = [row["id"] for row in rows]
+            evidence(len(ids) == len(set(ids)), source, "Repeated classic PR bypass actor")
+            groups[name] = sorted(ids)
+    return flags, groups
+
+
+def ruleset_bypass(rows, source, owner_type):
+    evidence(isinstance(rows, list), source, "Ruleset bypass actors are not visible as an array")
+    actors = []
+    for row in rows:
+        evidence(fields(row, ("actor_type", "bypass_mode"), ("actor_id",)), source, "Incomplete ruleset bypass actor")
+        kind, mode, actor_id = row["actor_type"], row["bypass_mode"], row.get("actor_id")
+        identified = (
+            (kind in NUMBERED_ACTORS and positive_id(actor_id))
+            or (kind == "OrganizationAdmin" and owner_type == "Organization"
+                and (actor_id is None or type(actor_id) is int and actor_id >= 0))
+            or (kind == "DeployKey" and "actor_id" in row and actor_id is None and mode != "pull_request")
+        )
+        evidence(identified and mode in ("always", "pull_request", "exempt"), source,
+                 "Unrecognized ruleset bypass actor or mode")
+        actors.append(dict(actor_type=kind, actor_id=None if kind == "OrganizationAdmin" else actor_id,
+                           bypass_mode=mode))
+    evidence(len({canonical(row) for row in actors}) == len(actors), source, "Repeated ruleset bypass actor")
+    return sorted_rows(actors)
+
+
+def app_workflows(params, source):
+    evidence(fields(params, ("workflows",), ("do_not_enforce_on_create",)) and
+             ("do_not_enforce_on_create" not in params or flag(params, "do_not_enforce_on_create")) and
+             isinstance(params["workflows"], list) and params["workflows"], source,
+             "Incomplete workflow rule")
+    for row in params["workflows"]:
+        evidence(fields(row, ("path", "repository_id"), ("ref", "sha")) and
+                 valid_name(row["path"]) and positive_id(row["repository_id"]) and
+                 ("ref" not in row or valid_name(row["ref"])) and
+                 ("sha" not in row or isinstance(row["sha"], str) and re.fullmatch(r"[a-f0-9]{40}", row["sha"])),
+                 source, "Incomplete workflow file reference")
+    return dict(params, workflows=sorted_rows(params["workflows"]))
+
+
+def other_branch_rule(kind, params):
+    """Recognize documented unrelated shapes without interpreting their policy."""
+    if kind in NO_PARAMETERS:
+        return params is None
+    if kind == "update":
+        return params is None or (fields(params, ("update_allows_fetch_and_merge",)) and
+                                  flag(params, "update_allows_fetch_and_merge"))
+    if kind in PATTERNS:
+        return (fields(params, ("operator", "pattern"), ("name", "negate")) and
+                params["operator"] in ("starts_with", "ends_with", "contains", "regex") and
+                all(isinstance(params[key], str) for key in ("name", "pattern") if key in params) and
+                ("negate" not in params or flag(params, "negate")))
+    if kind == "required_deployments":
+        return (fields(params, ("required_deployment_environments",)) and
+                isinstance(params["required_deployment_environments"], list) and
+                all(map(valid_name, params["required_deployment_environments"])))
+    if kind == "code_scanning":
+        keys = ("tool", "alerts_threshold", "security_alerts_threshold")
+        return (fields(params, ("code_scanning_tools",)) and isinstance(params["code_scanning_tools"], list) and
+                bool(params["code_scanning_tools"]) and
+                all(fields(tool, keys) and valid_name(tool["tool"]) and
+                    tool["alerts_threshold"] in ("none", "errors", "errors_and_warnings", "all") and
+                    tool["security_alerts_threshold"] in ("none", "critical", "high_or_higher", "medium_or_higher", "all")
+                    for tool in params["code_scanning_tools"]))
+    if kind == "merge_queue":
+        limits = dict(check_response_timeout_minutes=360, max_entries_to_build=100, max_entries_to_merge=100,
+                      min_entries_to_merge=100, min_entries_to_merge_wait_minutes=360)
+        return (fields(params, (*limits, "grouping_strategy", "merge_method")) and
+                all(count(params[key], maximum) for key, maximum in limits.items()) and
+                params["check_response_timeout_minutes"] > 0 and
+                params["grouping_strategy"] in ("ALLGREEN", "HEADGREEN") and
+                params["merge_method"] in ("MERGE", "SQUASH", "REBASE"))
+    return False
+
+
+def branch_rule(row, source):
+    evidence(fields(row, ("type",), ("parameters", "ruleset_id", "ruleset_source_type", "ruleset_source")) and
+             valid_name(row["type"]), source, "Expected an identifiable branch rule")
+    kind, params = row["type"], row.get("parameters")
+    if kind == "required_status_checks":
+        evidence(fields(params, ("required_status_checks", "strict_required_status_checks_policy"),
+                        ("do_not_enforce_on_create",)) and flag(params, "strict_required_status_checks_policy") and
+                 ("do_not_enforce_on_create" not in params or flag(params, "do_not_enforce_on_create")),
+                 source, "Incomplete ruleset status-check parameters")
+        checks = check_rows(params["required_status_checks"], "integration_id", source, optional_app=True)
+        evidence(checks, source, "Active status-check rule has no checks")
+        params = dict(params, required_status_checks=checks)
+    elif kind == "pull_request":
+        evidence(fields(params, (*PR_FLAGS, "required_approving_review_count"),
+                        ("allowed_merge_methods", "require_extra_approval_for_unattributed_changes")) and
+                 all(flag(params, key) for key in PR_FLAGS) and count(params["required_approving_review_count"], 10) and
+                 ("require_extra_approval_for_unattributed_changes" not in params or
+                  flag(params, "require_extra_approval_for_unattributed_changes")),
+                 source, "Incomplete or unsupported pull request rule")
+        if "allowed_merge_methods" in params:
+            methods = params["allowed_merge_methods"]
+            evidence(isinstance(methods, list) and methods and
+                     all(method in ("merge", "squash", "rebase") for method in methods) and
+                     len(set(methods)) == len(methods), source, "Unrecognized allowed merge methods")
+            params = dict(params, allowed_merge_methods=sorted(methods))
+    elif kind == "workflows":
+        params = app_workflows(params, source)
+    else:
+        evidence(other_branch_rule(kind, params) and (params is not None or "parameters" not in row),
+                 source, "Unrecognized or incomplete active branch rule")
+    return dict(type=kind, parameters=params)
+
+
+class GitHub:
+    def __init__(self, plan, transport):
+        self.plan = plan
+        self.repo = plan["repo"]
+        self.owner = self.repo.split("/")[0]
+        self.repo_endpoint = f"/repos/{self.repo}"
+        branch = quote(plan["branch"], safe="")
+        self.branch_endpoint = f"{self.repo_endpoint}/branches/{branch}"
+        self.protection = f"{self.branch_endpoint}/protection"
+        self.branch_rules = f"{self.repo_endpoint}/rules/branches/{branch}"
+        self.index = f"{self.repo_endpoint}/rulesets"
+        self.transport = transport
+        self.calls = 0
+
+    def get(self, endpoint, *, classic_absence=False):
+        self.calls += 1
+        if self.calls > MAX_CALLS:
+            raise Unverifiable(endpoint, "GitHub read exhausted its total call budget", "transport-failed")
+        process_status, raw = self.transport("GET", endpoint)
+        if len(raw) > MAX_BYTES:
+            raise Unverifiable(endpoint, "GitHub response exceeds the read limit", "transport-failed")
+        code, headers, body = http_response(raw, endpoint, process_status)
+        if code != 200 and not (code == 404 and classic_absence):
+            raise Unverifiable(endpoint, f"GitHub returned HTTP {code}; check read access and retry", "http-status")
+        try:
+            media, = headers[b"content-type"]
+            if media.split(b";")[0].strip().lower() not in (b"application/json", b"application/vnd.github+json"):
+                raise ValueError("unexpected media type")
+            value = json.loads(body.decode("utf-8"), parse_constant=invalid_constant, object_pairs_hook=unique_object)
+        except (ValueError, RecursionError) as exc:
+            raise Unverifiable(endpoint, "GitHub did not return valid JSON evidence", "invalid-response") from exc
+        if code == 404:
+            if isinstance(value, dict) and value.get("message") == "Branch not protected":
+                return None, headers
+            raise Unverifiable(endpoint, "HTTP 404 did not establish classic protection absence", "http-status")
+        evidence(value is not None, endpoint, "GitHub returned null instead of evidence")
+        return value, headers
+
+    def paged(self, endpoint, parent_query=""):
+        seen = set()
+        last_page = None
+        for number in range(1, MAX_PAGES + 1):
+            page_path = f"{endpoint}?{parent_query}per_page={PAGE_SIZE}&page={number}"
+            rows, headers = self.get(page_path)
+            evidence(isinstance(rows, list) and len(rows) <= PAGE_SIZE and
+                     all(isinstance(row, dict) for row in rows), page_path, "Expected a bounded array of objects")
+            try:
+                entries = {canonical(row) for row in rows}
+            except (ValueError, RecursionError) as exc:
+                raise Unverifiable(page_path, "Cannot normalize paged evidence") from exc
+            evidence(len(entries) == len(rows) and seen.isdisjoint(entries), page_path, "Repeated paged entries")
+            seen.update(entries)
+            last = check_links(headers, page_path, number, len(rows))
+            evidence(last is None or last_page is None or last == last_page, page_path, "Last page changed")
+            if last is not None:
+                last_page = last
+            evidence(last_page is None or
+                     (number < last_page and len(rows) == PAGE_SIZE) or number == last_page or
+                     (number == last_page + 1 and not rows), page_path, "Pages contradicted the reported last page")
+            yield from rows
+            if len(rows) < PAGE_SIZE:
+                return
+        raise Unverifiable(endpoint, "No short page confirmed the end of the inventory within the page budget")
+
+    def binding(self):
+        repo, _ = self.get(self.repo_endpoint)
+        owner = repo.get("owner") if isinstance(repo, dict) else None
+        if not (isinstance(owner, dict) and valid_name(owner.get("login")) and
+                owner["login"].lower() == self.owner and owner.get("type") in ("User", "Organization") and
+                positive_id(repo.get("id")) and valid_name(repo.get("full_name")) and
+                repo["full_name"].lower() == self.repo and repo.get("default_branch") == self.plan["branch"]):
+            raise Unverifiable(self.repo_endpoint, "Live repository or default branch does not bind to the plan",
+                               "live-binding")
+        branch, _ = self.get(self.branch_endpoint)
+        if not (isinstance(branch, dict) and branch.get("name") == self.plan["branch"] and
+                isinstance(branch.get("commit"), dict) and branch["commit"].get("sha") == self.plan["policy_sha"]):
+            raise Unverifiable(self.branch_endpoint, "Live default-branch tip differs; update and review a new plan",
+                               "live-binding")
+        evidence(flag(branch, "protected") and isinstance(branch.get("protection"), dict),
+                 self.branch_endpoint, "Branch protection facts are incomplete")
+        return repo["id"], owner["type"], branch["protected"], branch["protection"]
+
+    def classic(self, owner_type, protected, summary):
+        document, _ = self.get(self.protection, classic_absence=True)
+        summary_status = summary.get("required_status_checks")
+        enabled = summary.get("enabled")
+        evidence("enabled" not in summary or type(enabled) is bool,
+                 self.branch_endpoint, "Unrecognized classic protection indicator")
+        positive = enabled is True
+        contexts, summary_checks = [], []
+        if summary_status is not None:
+            evidence(fields(summary_status, (), CLASSIC_STATUS_FIELDS), self.branch_endpoint,
+                     "Invalid classic check summary")
+            level = summary_status.get("enforcement_level")
+            contexts = summary_status.get("contexts", [])
+            summary_checks = check_rows(summary_status.get("checks", []), "app_id", self.branch_endpoint)
+            evidence(("enforcement_level" not in summary_status or level in ("off", "non_admins", "everyone")) and
+                     isinstance(contexts, list) and all(map(valid_name, contexts)) and
+                     (level != "off" or not (contexts or summary_checks)), self.branch_endpoint,
+                     "Contradictory classic check summary")
+            positive |= bool(contexts or summary_checks) or level in ("non_admins", "everyone")
+        positive |= any(summary.get(key) is not None for key in
+                        ("required_pull_request_reviews", "restrictions", "enforce_admins"))
+        for key in CLASSIC_BOOL_SECTIONS:
+            section = summary.get(key)
+            if section is not None:
+                evidence(isinstance(section, dict) and flag(section, "enabled"), self.branch_endpoint,
+                         "Invalid classic protection summary")
+                positive |= section["enabled"]
+        if document is None:
+            evidence(not positive, self.protection, "Classic absence contradicts the branch protection summary")
+            return None
+        evidence(protected and enabled is not False and fields(
+            document, ("enforce_admins",), (*CLASSIC_SECTIONS, *CLASSIC_BOOL_SECTIONS, "url", "enabled", "name",
+                                           "protection_url", "allow_force_pushes", "allow_deletions",
+                                           "allow_fork_syncing")) and
+                 fields(document["enforce_admins"], ("enabled",), ("url",)) and
+                 flag(document["enforce_admins"], "enabled") and
+                 ("enabled" not in document or document["enabled"] is True),
+                 self.protection, "Classic admin enforcement is missing or contradicts branch protection facts")
+        checks = classic_checks(document.get("required_status_checks"), self.protection)
+        evidence(set(contexts) <= {name for name, _ in checks} and set(summary_checks) <= set(checks),
+                 self.protection, "Classic status requirements contradict the branch protection summary")
+        section = document.get("required_pull_request_reviews")
+        review, actors = None, []
+        if section is not None:
+            review, groups = classic_review(section, self.protection)
+            if len(groups) != 3:
+                endpoint = f"{self.protection}/required_pull_request_reviews"
+                detail, _ = self.get(endpoint)
+                confirmed, expanded = classic_review(detail, endpoint)
+                evidence(review == confirmed and all(expanded.get(key) == value for key, value in groups.items()),
+                         endpoint, "Classic PR review responses disagree")
+                personal_absence = owner_type == "User" and not groups and all(
+                    "bypass_pull_request_allowances" not in item for item in (section, detail))
+                evidence(len(expanded) == 3 or personal_absence, endpoint, "Classic PR bypass allowances are incomplete")
+                groups = expanded
+            actors = [dict(actor_type=kind, actor_id=actor_id, bypass_mode="pull_request")
+                      for key, kind in (("users", "User"), ("teams", "Team"), ("apps", "Integration"))
+                      for actor_id in groups.get(key, ())]
+        enforce_admins = document["enforce_admins"]["enabled"]
+        if not enforce_admins:
+            actors.append(dict(actor_type="ImplicitAdmin", actor_id=None, bypass_mode="always"))
+        return dict(checks=checks, review=review, bypass=sorted_rows(actors))
+
+    def provenance(self, row, endpoint, branch_rule_row=False):
+        prefix = "ruleset_" if branch_rule_row else ""
+        ruleset_id, kind, name = (row.get(prefix + field) for field in ("id", "source_type", "source"))
+        evidence(positive_id(ruleset_id) and kind in ("Repository", "Organization", "Enterprise") and
+                 valid_name(name), endpoint, "Ruleset provenance is incomplete")
+        name = name.lower()
+        evidence((kind == "Repository" and name == self.repo) or
+                 kind == "Organization" and name == self.owner or kind == "Enterprise",
+                 endpoint, "Ruleset provenance does not bind to this repository")
+        return ruleset_id, kind, name
+
+    def rulesets(self, owner_type):
+        applied = defaultdict(list)
+        seen = set()
+        for row in self.paged(self.branch_rules):
+            provenance = self.provenance(row, self.branch_rules, branch_rule_row=True)
+            evidence(provenance[1] != "Enterprise", self.branch_rules, "Cannot inventory an enterprise ruleset")
+            rule = branch_rule(row, self.branch_rules)
+            identity = provenance, canonical(rule)
+            evidence(identity not in seen, self.branch_rules, "Repeated normalized branch rule")
+            seen.add(identity)
+            applied[provenance].append(rule)
+        index = {}
+        for row in self.paged(self.index, parent_query="includes_parents=true&"):
+            identity = self.provenance(row, self.index)
+            evidence(identity[0] not in index and row.get("enforcement") in ("active", "disabled", "evaluate") and
+                     ("target" not in row or row["target"] in ("branch", "tag", "push", "repository")),
+                     self.index, "Ruleset index has repeated or unrecognized identity or enforcement")
+            index[identity[0]] = identity, row
+
+        rulesets = {}
+        for identity, rules in sorted(applied.items()):
+            ruleset_id, kind, name = identity
+            summary_id, summary = index.get(ruleset_id, (None, {}))
+            evidence(summary_id == identity and summary.get("enforcement") == "active" and
+                     summary.get("target", "branch") == "branch" and
+                     (kind != "Organization" or owner_type == "Organization"), self.index,
+                     "Applied branch rules did not reconcile with the inherited ruleset index")
+            endpoint = f"{self.index}/{ruleset_id}?includes_parents=true"
+            document, _ = self.get(endpoint)
+            self.validate_detail(document, identity, rules, endpoint)
+            if kind == "Organization" and "bypass_actors" not in document:
+                endpoint = f"/orgs/{name}/rulesets/{ruleset_id}"
+                document, _ = self.get(endpoint)
+                self.validate_detail(document, identity, rules, endpoint)
+            actors = ruleset_bypass(document.get("bypass_actors"), endpoint, owner_type)
+            if "bypass_actors" in summary:
+                evidence(ruleset_bypass(summary["bypass_actors"], self.index, owner_type) == actors, self.index,
+                         "Ruleset index and detail disagree about bypass actors")
+            if "rules" in summary:
+                evidence(isinstance(summary["rules"], list) and
+                         sorted_rows(branch_rule(row, self.index) for row in summary["rules"]) == sorted_rows(rules),
+                         self.index, "Ruleset index and detail disagree about applicable rules")
+            label = f"ruleset:{kind}:{name}:{ruleset_id}"
+            rulesets[label] = dict(rules=sorted_rows(rules), bypass=actors)
+        return rulesets
+
+    def validate_detail(self, document, identity, rules, endpoint):
+        evidence(isinstance(document, dict) and self.provenance(document, endpoint) == identity and
+                 document.get("target") == "branch" and document.get("enforcement") == "active" and
+                 isinstance(document.get("rules"), list), endpoint, "Ruleset detail is incomplete or inconsistent")
+        details = sorted_rows(branch_rule(row, endpoint) for row in document["rules"])
+        evidence(details == sorted_rows(rules), endpoint, "Ruleset detail did not reconcile with applied branch rules")
+
+    def snapshot(self):
+        repo_id, owner_type, protected, summary = self.binding()
+        classic = self.classic(owner_type, protected, summary)
+        rulesets = self.rulesets(owner_type)
+        evidence(protected == (classic is not None or bool(rulesets)), self.branch_endpoint,
+                 "Branch protection flag does not reconcile with classic and applied ruleset evidence")
+        return dict(repo_id=repo_id, owner_type=owner_type, classic=classic, rulesets=rulesets)
+
+
+def inventory(plan, snapshot):
+    checks = defaultdict(set)
+    declarations = set()
+    actors, workflows, pr_sources = [], [], []
+
+    def collect(rows, source):
+        counts = Counter(rows)
+        for pair, n in counts.items():
+            if n > 1 or source in checks[pair]:
+                declarations.add(pair[0])
+            checks[pair].add(source)
+
+    classic = snapshot["classic"]
+    if classic is not None:
+        collect(classic["checks"], CLASSIC)
+        actors.extend(dict(row, source=CLASSIC) for row in classic["bypass"])
+        if classic["review"] is not None:
+            pr_sources.append(CLASSIC)
+    for source, ruleset in snapshot["rulesets"].items():
+        actors.extend(dict(row, source=source) for row in ruleset["bypass"])
+        for rule in ruleset["rules"]:
+            kind, params = rule["type"], rule["parameters"]
+            if kind == "required_status_checks":
+                collect(params["required_status_checks"], source)
+            elif kind == "pull_request":
+                pr_sources.append(source)
+            elif kind == "workflows":
+                workflows.append(dict(params, source=source))
+
+    findings = []
+    by_name = defaultdict(list)
+    for pair in checks:
+        by_name[pair[0].casefold()].append(pair)
+    expected = plan["required_checks"]
+    handled = set()
+    for identities in by_name.values():
+        pairs = sorted_rows(identities)
+        names = {name for name, _ in pairs}
+        handled.update(names)
+        sources = ", ".join(sorted(set().union(*(checks[pair] for pair in pairs))))
+        if len(pairs) > 1 or names & declarations:
+            findings.append(dict(code="ambiguous-check", source=sources,
+                                 message=f"Ambiguous required check identities: {canonical(pairs)}"))
+            continue
+        name, app = pairs[0]
+        if app is None:
+            findings.append(dict(code="unbound-check", source=sources,
+                                 message=f"{name!r} is required without a pinned GitHub App"))
+        elif name not in expected:
+            findings.append(dict(code="extra-check", source=sources,
+                                 message=f"Unexpected required check {name!r} from app:{app}"))
+        elif app != expected[name]:
+            findings.append(dict(code="wrong-app", source=sources,
+                                 message=f"{name!r} requires app:{app}; the plan requires app:{expected[name]}"))
+    for name in expected.keys() - handled:
+        findings.append(dict(code="missing-check", message=f"Require {name!r} from app:{expected[name]} in GitHub"))
+    for actor in actors:
+        label = actor["actor_type"]
+        if actor["actor_id"] is not None:
+            label += f" {actor['actor_id']}"
+        findings.append(dict(code="unexpected-bypass", source=actor["source"],
+                             message=f"Unexpected {label} bypass ({actor['bypass_mode']})"))
+    if not pr_sources:
+        findings.append(dict(code="missing-pr-requirement", message="Enable an active PR requirement for this branch"))
+    observed = dict(repo=plan["repo"], branch=plan["branch"], policy_sha=plan["policy_sha"],
+                    repo_id=snapshot["repo_id"], owner_type=snapshot["owner_type"],
+                    checks=sorted_rows(dict(context=name, app_id=app, sources=sorted(sources))
+                                       for (name, app), sources in checks.items()),
+                    require_pull_request=bool(pr_sources), pull_request_sources=sorted(pr_sources),
+                    bypass_actors=sorted_rows(actors), workflow_rules=sorted_rows(workflows),
+                    observed_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    return ("mismatch" if findings else "match"), sorted_rows(findings), observed
+
+
+def readback(plan, transport=None):
+    if transport is None:
+        executable = shutil.which("gh")
+        if not executable:
+            return "invalid", [dict(code="missing-runtime", message="Install GitHub CLI for GitHub readback.")], None
+        transport = GhTransport(executable)
+    host = GitHub(plan, transport)
+    try:
+        snapshot = host.snapshot()
+        if snapshot != host.snapshot():
+            raise Unverifiable(host.repo_endpoint, "GitHub settings or binding changed during readback; retry",
+                               "snapshot-changed")
+        return inventory(plan, snapshot)
+    except Unverifiable as exc:
+        return "cannot-verify", [exc.finding], None
