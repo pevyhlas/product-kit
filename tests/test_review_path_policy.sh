@@ -92,6 +92,24 @@ assert_eq 1 "$(grep -c 'Review path policy: floor T2;' <<< "$OUTPUT")"
 assert_not_contains "$OUTPUT" $'docs/z\nline'
 git checkout -q --detach "$head"
 
+it 'both ends of a rename from the target can require different lenses'
+git checkout -q --detach "$base"
+mkdir -p docs
+printf 'original\n' > docs/old
+git add docs/old && git commit -qm 'target contains old path' || exit 1
+git update-ref "$ref" HEAD
+policy '- review-path-policy: {"paths":[{"glob":"**","min_tier":"T0"},{"glob":"docs/old","min_tier":"T2","require":["code"]},{"glob":"docs/new","require":["design"]}]}'
+git mv docs/old docs/new
+mkdir -p specs/changes
+printf '**Tier**: T1\n' > "$record"
+git add "$record" && git commit -qm 'rename into a second policy path' || exit 1
+gate
+assert_eq 3 "$STATUS" "$OUTPUT"
+assert_eq '["none","T2",[["code","docs/old","not-checked"],["design","docs/new","not-checked"]]]' "$(jq -c \
+    '[.authority,.tier,[.review_path_policy.required_lenses[]|[.lens,.reasons[0].path,.state]]]' <<< "$OUTPUT")"
+git checkout -q --detach "$head"
+git update-ref "$ref" "$base"
+
 it 'attempted keys cannot hide behind Markdown, bad framing or malformed sections'
 for key in '-review-path-policy:' '-  REVIEW-PATH-POLICY:' $'-\treview-path-policy:' \
     $'- review-path-policy\302\240:' $'- review-path-policy\342\200\257:' \
