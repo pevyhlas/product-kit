@@ -186,7 +186,8 @@ review_read_fields() { # legacy|local|path root policy ref workspace; section on
     RC_ERROR=""
     fields="$(review_policy_fields "$mode" "$work/path-issuers")" ||
         { RC_ERROR="${fields:-Cannot parse trusted review policy}"; return 1; }
-    fields="$(printf '%s' "$fields" | tr -d ' \t\r' | sed 's/bot://g;s/user://g')" || return 1
+    REVIEW_ACCOUNT_FIELDS="$(printf '%s' "$fields" | tr -d ' \t\r')" || return 1
+    fields="$(printf '%s' "$REVIEW_ACCOUNT_FIELDS" | sed 's/bot://g;s/user://g')" || return 1
     IFS=';' read -r REVIEW_PUBLISHERS REVIEW_OWNERS REVIEW_LENSES REVIEW_OWNER_APPROVAL REVIEW_PUBLISHER_APPROVAL <<< "$fields"
     if [ -n "$REVIEW_LENSES" ]; then
         RC_ERROR="Cannot read trusted review-lenses registry in agents.md"

@@ -28,6 +28,91 @@ adapter from the manifest at its trusted policy commit and refuses `host: none`.
 PR binding requires `authority: host`; a direct `check-review.sh` reads the local installation's
 manifest. After switching modes, review the workflow registration separately.
 
+## Review onboarding
+
+The optional installed `review-onboarding.sh` (Python 3.11+, standard library only) renders
+the committed review policy and can compare it with the GitHub default branch's current
+settings. It is read-only. There is no apply mode.
+
+1. Upgrade the trusted gate and, if used, the [registered launcher](#launcher-contract).
+   Have the owner review the declaration and any policy changes as a diff under the previous
+   trusted policy. A candidate checkout is not trusted readback policy.
+2. Commit `.prdkit/memory/review-onboarding.json` on that branch. For example:
+
+   ```json
+   {
+     "version": 1,
+     "required_checks": {
+       "CI / test": "app:12345",
+       "CI / analysis": "app:67890"
+     }
+   }
+   ```
+
+   List every unconditional required status check by exact context and GitHub App ID.
+   At least one App-bound check is required. The App ID is separate from owner and publisher
+   account IDs. The [path-conditional map](#path-conditional-check-runs) is shown separately
+   (a legacy map is evidence only). If a check is in both maps, its spelling and App ID must
+   agree. The file is unseeded; leaving it absent opts out.
+3. After the reviewed change lands, run from the consumer repository. Use the same literal
+   short policy branch as the launcher. GitHub mode takes the commit from
+   `refs/remotes/origin/<branch>`, which `refs/remotes/origin/HEAD` must name. The single
+   github.com `origin` fetch URL must agree with `--repo`. Prepare those refs yourself; the
+   helper never fetches. In `host: none`, commit the host selector in `.prdkit/.manifest`
+   and omit `--repo`; the named local branch supplies the committed plan.
+
+   ```bash
+   bash .prdkit/scripts/bash/review-onboarding.sh --policy-ref main --repo OWNER/NAME
+   ```
+
+   Review the plan and retain its SHA-256 digest. The [trusted path policy](#trusted-path-policy)
+   owns the tier floors and lens obligations. A T3 `**` default overlaps every lower row;
+   one T3 path raises the whole PR. For a narrow exemption, explicitly describe the owned
+   and exempt zones without an overlapping T3 catch-all. Uncovered paths fail the gate.
+4. Make any approved GitHub settings changes manually under the owner's separate authorization.
+   The plan expects an active PR requirement and no bypass actors on any applicable source,
+   including implicit admin bypass. Verify the settings using the reviewed digest:
+
+   ```bash
+   bash .prdkit/scripts/bash/review-onboarding.sh --policy-ref main --repo OWNER/NAME \
+     --readback REVIEWED_PLAN_SHA256
+   ```
+
+   The digest is checked before any API call. Readback requires authenticated `gh` and binds
+   the live default branch and tip to the plan. If the branch or tip changed, review a new plan.
+   Requests start at `https://api.github.com`; `gh` can follow redirects. Readback refuses
+   a different repository name, changed repository ID, or a different branch name.
+
+Use the narrowest operator credential that can see the required evidence: repository
+**Metadata: read** for repository metadata, active branch rules, and the repository ruleset
+index and detail endpoints; **Contents: read** for the branch tip; **Administration: read**
+for classic protection.
+GitHub omits ruleset bypass actors unless the caller has write access at that level.
+Repository rulesets may need repository **Administration: write**; inherited organization
+rulesets need write access at the owner and the organization detail endpoint requires
+organization **Administration: write**. Keep this credential separate from required workflows.
+Hidden actors, unsupported shapes and incomplete or changing inventories cannot be verified.
+
+`--json` returns one object with `version`, `plan`, `plan_sha256` and `readback` (`state`,
+`findings`, `observed`). The digest hashes the plan alone as compact UTF-8 JSON with sorted
+keys, ASCII escapes and no trailing newline. A complete observation shows the source of each
+check and bypass actor, the PR requirement, and any separate workflow rules.
+
+| Exit | State | Meaning |
+|---|---|---|
+| 0 | `not-requested` | Valid GitHub plan; readback was not requested. |
+| 0 | `match` | A complete, stable GitHub inventory matches the reviewed plan. |
+| 1 | `mismatch` | Complete evidence shows a check, bypass or PR requirement differs. |
+| 2 | `invalid` | Invalid options, configuration, runtime or reviewed digest. |
+| 3 | `cannot-verify` | Live binding or a complete, stable inventory could not be established. |
+| 4 | `unavailable-no-host` | Valid `host: none` plan, with or without readback; no host was contacted. |
+| 5 | `not-configured` | No committed opt-in declaration. |
+
+Two reads narrow the race window; they are not an atomic settings snapshot. A match does not
+verify exact-head checks or approvals, CODEOWNERS coverage, or the registered workflow's
+identity. Keep the launcher registration and spoof checks in place. No verdict grants merge
+authority.
+
 ## PR and CI evidence
 
 ```bash

@@ -1,0 +1,69 @@
+{
+  "repository": {
+    "id": 100,
+    "full_name": "Example/Project",
+    "owner": {"login": "Example", "type": "Organization"},
+    "default_branch": "release/main"
+  },
+  "branch": {
+    "name": "release/main",
+    "commit": {"sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+    "protected": true,
+    "protection": {}
+  },
+  "classic": {
+    "enforce_admins": {"enabled": true},
+    "required_status_checks": {
+      "strict": true,
+      "contexts": ["CI / test"],
+      "checks": [{"context": "CI / test", "app_id": 12345}]
+    },
+    "required_pull_request_reviews": {
+      "dismiss_stale_reviews": false,
+      "require_code_owner_reviews": false,
+      "required_approving_review_count": 1,
+      "bypass_pull_request_allowances": {"users": [], "teams": [], "apps": []}
+    }
+  },
+  "classic_absent": {"message": "Branch not protected", "status": "404"},
+  "ruleset": {
+    "id": 314,
+    "name": "Branch rules",
+    "source_type": "Organization",
+    "source": "example",
+    "target": "branch",
+    "enforcement": "active",
+    "bypass_actors": [],
+    "rules": [
+      {
+        "type": "required_status_checks",
+        "parameters": {
+          "strict_required_status_checks_policy": true,
+          "required_status_checks": [{"context": "CI / test", "integration_id": 12345}]
+        }
+      },
+      {
+        "type": "pull_request",
+        "parameters": {
+          "dismiss_stale_reviews_on_push": false,
+          "require_code_owner_review": false,
+          "require_last_push_approval": false,
+          "required_approving_review_count": 1,
+          "required_review_thread_resolution": false
+        }
+      }
+    ]
+  },
+  "workflow": {
+    "type": "workflows",
+    "parameters": {
+      "workflows": [
+        {
+          "path": ".github/workflows/review.yml",
+          "repository_id": 101,
+          "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ]
+    }
+  }
+}

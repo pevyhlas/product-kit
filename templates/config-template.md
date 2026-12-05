@@ -98,6 +98,11 @@ single-line assignments under `## Configuration`:
 See the [review gate docs](https://github.com/pevyhlas/product-kit/blob/main/docs/ci-gates.md#trusted-path-policy)
 for the full contract.
 
+For an optional review onboarding plan and GitHub settings readback, declare the checks
+required on every PR in a separate committed `.prdkit/memory/review-onboarding.json`.
+See [review onboarding](https://github.com/pevyhlas/product-kit/blob/main/docs/ci-gates.md#review-onboarding);
+the installer does not create that file.
+
 Keep one level-two heading named Configuration, and never repeat that heading
 name at any level, even in an example. Write policy entries exactly as shown;
 the section ends at the next ATX `#` or `##` heading, or the end of the file.
