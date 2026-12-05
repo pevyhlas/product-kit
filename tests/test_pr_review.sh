@@ -478,10 +478,15 @@ fi
 it 'trusted closures without a policy router or evaluator require the key to be absent'
 git checkout -q --detach "$BASE"
 helper=.prdkit/scripts/bash/review-policy-lib.sh
+checker=.prdkit/scripts/bash/check-review.sh
+# Hide the router from the launcher while keeping the real native checker runnable.
+sed -n '/^review_path_config() (/,/^)$/p' "$helper" > "$FIX/native-router"
+sed '/^source .*review-policy-lib\.sh"/r '"$FIX/native-router" "$checker" > "$FIX/legacy-checker"
+cp "$FIX/legacy-checker" "$checker"
 sed '/^review_path_config() (/,/^)$/d' "$helper" > "$FIX/legacy-policy-lib"
 cp "$FIX/legacy-policy-lib" "$helper"
 git rm -q .prdkit/scripts/bash/review_path_policy.py
-git add "$helper" && git commit -qm 'trusted closure predates path policy' || exit 1
+git add "$helper" "$checker" && git commit -qm 'trusted closure lacks a launcher-visible path router' || exit 1
 git branch -f main HEAD
 bindings "$HEAD_SHA"; launch
 assert_eq 0 "$STATUS" "$OUTPUT"
