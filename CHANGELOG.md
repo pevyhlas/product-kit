@@ -11,6 +11,27 @@ change by change.
 
 ## [Unreleased]
 
+## [3.5.0] — 2026-12-05 — optional code host and path-based review policy
+
+### Added
+
+- Opt-in trusted `review-path-policy` raises the effective review tier by changed path and
+  requires mapped lenses by path or effective tier (#253, #196; minor release). Opted-in
+  gate output adds floor and lens evidence in text and `review_path_policy` in JSON; a missing
+  exact-head lens, an approval minimum unmet at the lifted tier, invalid policy, an uncovered
+  path, or an unavailable evaluator or trusted input can turn a pass into exit 1. In `host: none`,
+  valid floors and lenses are advisory and invalid policy still fails. Absent-key behavior is
+  unchanged when the trusted config is readable or demonstrably absent; an unreadable local
+  config now fails instead of being treated as absent.
+
+- `init.sh --host none` supports a complete offline Git lifecycle, including structural
+  review and close without a PR, a full reviewed-commit locator in history, and local
+  diagnostics and facts (#291). Local passes use exit 0 and `authority: structural`; T1–T3
+  warn that approval was not host-verified. Switching to local mode retires unedited
+  GitHub helpers; invalid host headers refuse. GitHub remains the default with its existing
+  verdicts and file contract. The new manifest header changes its digest; refresh any
+  pinned `adoption-manifest-sha256` in the normal reviewed upgrade, and regenerate cached facts.
+
 ### Changed (breaking)
 
 - `cleanup-change.sh` now refuses any leftover `.prdkit/ledger`, including empty directories
@@ -68,25 +89,6 @@ change by change.
   identifies the current PR head as the tip at submission. A PR that passed using such an
   approval for a required publisher or owner slot now fails (exit 1), including with
   `publisher-approval: diff-carry`. The `reviews_repointed` evidence is unchanged (#299).
-
-### Added
-
-- Opt-in trusted `review-path-policy` raises the effective review tier by changed path and
-  requires mapped lenses by path or effective tier (#253, #196; minor release). Opted-in
-  gate output adds floor and lens evidence in text and `review_path_policy` in JSON; a missing
-  exact-head lens, an approval minimum unmet at the lifted tier, invalid policy, an uncovered
-  path, or an unavailable evaluator or trusted input can turn a pass into exit 1. In `host: none`,
-  valid floors and lenses are advisory and invalid policy still fails. Absent-key behavior is
-  unchanged when the trusted config is readable or demonstrably absent; an unreadable local
-  config now fails instead of being treated as absent.
-
-- `init.sh --host none` supports a complete offline Git lifecycle, including structural
-  review and close without a PR, a full reviewed-commit locator in history, and local
-  diagnostics and facts (#291). Local passes use exit 0 and `authority: structural`; T1–T3
-  warn that approval was not host-verified. Switching to local mode retires unedited
-  GitHub helpers; invalid host headers refuse. GitHub remains the default with its existing
-  verdicts and file contract. The new manifest header changes its digest; refresh any
-  pinned `adoption-manifest-sha256` in the normal reviewed upgrade, and regenerate cached facts.
 
 ## [3.4.0] — 2026-12-03 — opt-in approval carry
 
