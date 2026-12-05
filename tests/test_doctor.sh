@@ -630,7 +630,7 @@ git add -A >/dev/null; git commit -qm spec >/dev/null
 it "a consistent 1.0 spec passes with no advisories"
 run bash "$DOCTOR" --json
 assert_eq 0 "$STATUS" "doctor passes"
-assert_contains "$OUTPUT" '"findings":[],"advisories":[],"trace":{"code-path":0,"planned-closed":0,"planned-unknown":0,"retired-cited":0,"unallocated":0,"part-need":0,"change-restates":0,"change-undefined":0,"template-placeholder":0,"unconfirmed-default":0,"template-residue-skipped":0}' "nothing to report; each trace check counted by its code"
+assert_contains "$OUTPUT" '"findings":[],"advisories":[],"trace":{"code-path":0,"record":0,"record-state":0,"planned-closed":0,"planned-unknown":0,"retired-cited":0,"unallocated":0,"part-need":0,"change-restates":0,"change-undefined":0,"template-placeholder":0,"unconfirmed-default":0,"template-residue-skipped":0}' "nothing to report; each trace check counted by its code"
 assert_contains "$OUTPUT" '"readiness":"not-evaluated"' "never a readiness claim"
 assert_eq 0 "$(printf '%s\n' "$OUTPUT" | jq '.budget_excess_reading_lines')" "no reading-budget excess"
 
