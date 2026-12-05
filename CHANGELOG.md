@@ -64,13 +64,18 @@ change by change.
   reviews or in local-only mode, exit 3 in a GitHub preview). GitHub JSON includes the existing
   `warnings` field when this occurs. Git read failures, invalid LF text, and non-regular
   entries still block (#297).
+- The review gate no longer counts an approval reported on a different commit when push activity
+  identifies the current PR head as the tip at submission. A PR that passed using such an
+  approval for a required publisher or owner slot now fails (exit 1), including with
+  `publisher-approval: diff-carry`. The `reviews_repointed` evidence is unchanged (#299).
 
 ### Added
 
 - Opt-in trusted `review-path-policy` raises the effective review tier by changed path and
   requires mapped lenses by path or effective tier (#253, #196; minor release). Opted-in
   gate output adds floor and lens evidence in text and `review_path_policy` in JSON; a missing
-  exact-head lens, invalid policy, or uncovered path can turn a pass into exit 1. In `host: none`,
+  exact-head lens, an approval minimum unmet at the lifted tier, invalid policy, an uncovered
+  path, or an unavailable evaluator or trusted input can turn a pass into exit 1. In `host: none`,
   valid floors and lenses are advisory and invalid policy still fails. Absent-key behavior is
   unchanged when the trusted config is readable or demonstrably absent; an unreadable local
   config now fails instead of being treated as absent.

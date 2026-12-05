@@ -3,8 +3,8 @@
 #
 # Invariants:
 # Only the latest exact-head submission per eligible non-author account can grant approval by default.
-# A review counts on the commit that was the branch tip when it was submitted: GitHub can re-point
-# a review to a later head, so push activity on the head ref decides where it was given.
+# Push activity can rebind a moved review to the branch tip at submission, but cannot turn a
+# review reported on another commit into an exact-head review.
 # A publisher's latest submission can also grant approval from the parent of a validated close head.
 # Under trusted diff-carry policy, a publisher's latest submission can grant approval from a
 # verified submission-time tip with a byte-identical PR diff against its own trusted-target merge base.
@@ -96,7 +96,7 @@ github_review_fetch() { # URL private-work expected-head expected-base
 # and then reports the new head as the review's commit. Server-side push activity on the head ref
 # shows when each commit arrived: a review reported on a commit that arrived only after the review
 # was submitted was moved there, and was given on the tip the ref had at submission (or on an
-# unknown commit when the activity does not show one). Rewrite such reviews to that commit.
+# unknown commit when the activity does not show one). Do not rebind a moved review to the PR head.
 github_review_bind_pushes() { # private work directory and PR head
     local work="$1" head="$2" submitted repo ref encoded bound
     repointed='[]'
@@ -142,11 +142,10 @@ github_review_bind_pushes() { # private work directory and PR head
         # existing binding for exact-head and owner decisions; require the tip for carry.
         def bind:
             tip(.submittedAt) as $tip |
+            (if moved then .commit.oid = (if $tip==$head then "unknown" else $tip end) else . end) |
             (if $mode=="diff-carry" and .state=="APPROVED" then
-                (if moved then .commit.oid = $tip else . end) |
                 .publisher_origin = (if .commit.oid!=$head and $tip!="unknown" and $tip==.commit.oid and
                     carry_chain(.submittedAt) then $tip else null end)
-            elif moved then .commit.oid = $tip
             else . end) |
             # The close exception also needs the commit to have been the tip at submission.
             .at_tip = ($tip!="unknown" and $tip==.commit.oid);

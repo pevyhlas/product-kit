@@ -64,6 +64,7 @@ Owner carry requires a verified ancestor and the policy-surface check.
   approvals on the current head.
 - `diff-carry`: let the latest submitted publisher or lens approval carry from a verified
   ancestor when the gate proves the PR diff against the trusted target is byte-identical.
+  Lenses required by `review-path-policy` still need an approval on the current head.
   Owner approvals and required checks keep their separate rules.
 
 Optionally use `review-lenses` in `## Configuration` to assign accounts to the existing
