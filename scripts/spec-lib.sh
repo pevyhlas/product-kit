@@ -2120,8 +2120,8 @@ spec_changes() { # root
 # Header-only mode emits no task rows (for bounds and close). Create checks only Tags.
 # task, part (empty for unassigned), checked (0/1), source line, issue (malformed/outside);
 # tags, normalized value, source line, issue. Status also emits the open task count
-# for specified records. No semantic dependency on tags.
-spec_change_metadata() { # file [tags|status|create]
+# for specified records. Hygiene projects raw lines with the same example/task recognition.
+spec_change_metadata() { # file [tags|status|create|hygiene]
     local file="$1" expected rows mode="${2:-}" kind label line
     verify_lf_file "$file" || return 1
     expected="$(wc -l < "$file")" || return 1
@@ -2137,7 +2137,16 @@ spec_change_metadata() { # file [tags|status|create]
             }
             return out
         }
-        { if (mode == "status") specified_line($0); if (metadata_skip($0)) next }
+        {
+            if (mode == "status") specified_line($0)
+            skipped = metadata_skip($0)
+            if (mode == "hygiene") {
+                kind = skipped ? "example" : (change_task($0) ? "task" : "text")
+                print NR "\037" kind "\037" $0
+                next
+            }
+            if (skipped) next
+        }
         /^##+[[:space:]]/ {
             if (!section) {
                 section = 1
@@ -2170,6 +2179,7 @@ spec_change_metadata() { # file [tags|status|create]
         }
         END {
             if (NR != expected) exit 1
+            if (mode == "hygiene") exit
             if (mode == "status" && (open = specified_tasks()) != "-") print "specified\037" open
             n = split(mode == "create" ? "Tags" : "Parts Journeys Tags", labels, " ")
             for (i = 1; i <= n; i++) {
@@ -2180,6 +2190,7 @@ spec_change_metadata() { # file [tags|status|create]
             issue = value != "" && tags == "" ? "Malformed Tags (use comma-separated lowercase letters, digits, spaces, hyphens, underscores or periods)" : ""
             print "tags\037" (issue == "" ? tags : "") "\037" field_line["Tags"] "\037" issue
         }' "$file")" || return 1
+    if [ "$mode" = hygiene ]; then printf '%s\n' "$rows"; return; fi
     if [ -n "$mode" ]; then
         while IFS="$SPEC_SEP" read -r kind label line; do
             if [ "$kind" = duplicate ]; then

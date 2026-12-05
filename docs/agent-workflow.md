@@ -62,9 +62,10 @@ closed change's worktree at once (branches are kept). See [feature delivery](fea
 
 ## Helpers
 
-`status.sh` and `doctor.sh` give mechanical observations in text or JSON from local files and
-Git only; `bounds.sh <change>` lists the constraints, non-goals and qualities in a change's
-scope. Label semantic judgments and keep them apart from what a helper observed. No helper
-evaluates product usefulness.
+`status.sh` and `doctor.sh` give mechanical observations in text or JSON. Most come from local
+files and Git; the optional code host supplies the merged PR count when available.
+`bounds.sh <change>` lists the constraints, non-goals and qualities in a change's scope.
+Label semantic judgments and keep them apart from what a helper observed. No helper evaluates
+product usefulness.
 
 [`check-review.sh`](ci-gates.md) verifies the tier’s required GitHub approvals on the PR’s exact head.

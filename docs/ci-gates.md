@@ -788,6 +788,17 @@ check by a stable code, so CI can ratchet a count down without failing on every 
 Doctor lists merged records held open only by an outcome checkpoint separately (under
 `information` in JSON). This row is informational even with `--strict`.
 
+`trace.record` counts individual change-record hygiene advisories, including delivered task lines,
+review narrative and task-level headings. Each advisory names its file and line. The separate
+`trace["record-state"]` counts State sections over 50 reading lines. For State, each physical line
+from the heading through the end of the section counts once per 100 Unicode characters, rounded
+up, with at least one reading line even for a blank line. The existing whole-record budget is
+independent. The record checks use Python 3 when available.
+
+The optional `record-max-age-days` and `record-max-merged-prs` settings in `.prdkit/memory/config.md`
+add `record` advisories when exceeded. They apply only to open records without open children or an
+outcome checkpoint, and only when the [merged PR count](commands.md#public-command-reference) is known.
+
 `trace["template-placeholder"]` counts literal fill-in slots left in the project files those
 templates seed, including constitution and agent policy, active configuration and spec files.
 It ignores installed templates, explanatory examples and owner quotes.

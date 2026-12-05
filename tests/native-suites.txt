@@ -11,6 +11,7 @@ test_host_modes.sh
 test_status.sh
 test_outcome_progress.sh
 test_doctor.sh
+test_record_signals.sh
 test_inbox.sh
 test_accepted_change_benchmark.sh
 test_diagnostics_inventory.sh

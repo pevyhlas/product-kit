@@ -209,7 +209,7 @@ class Snapshot(Collector):
         # These are the external utilities used by the shipped local collectors.
         tools = {}
         for name in ("awk", "basename", "bash", "cat", "cksum", "cmp", "cut", "date", "dd",
-                     "dirname", "find", "git", "grep", "head", "mkdir", "mktemp", "od", "readlink",
+                     "dirname", "find", "git", "grep", "head", "mkdir", "mktemp", "od", "python3", "readlink",
                      "rm", "sed", "sha256sum", "shasum", "sort", "stat", "tail", "tr", "uniq", "wc"):
             path = shutil.which(name, path=self.env.get("PATH"))
             if path:

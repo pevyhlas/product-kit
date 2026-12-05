@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Read a single GitHub PR's reviews and, for owner opt-in, its conversation comments.
+# Read GitHub PR evidence, including reviews and merged PR attribution.
 #
 # Invariants:
 # Only the latest exact-head submission per eligible non-author account can grant approval by default.
@@ -22,6 +22,25 @@
 # response for account identity and read only the exact marker lines for opt-in.
 # Unavailable, malformed or mismatched pages cannot grant approval or opt-in.
 # shellcheck disable=SC2034,SC2016 # Public outputs; jq/GraphQL variables are literal.
+
+github_merged_pull_requests() { # root; raw paginated merged PR inventory
+    local url repo query LC_ALL=C
+    local github_origin='^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+)$'
+    url="$(git -C "$1" remote get-url --all origin)" || return 1
+    [[ "$url" =~ $github_origin ]] || return 1
+    repo="${BASH_REMATCH[2]%.git}"
+    case "$repo/" in *'/./'*|*'/../'*|*'//'*) return 1 ;; esac
+    query='query PrdkitMergedChangePRs($owner:String!, $name:String!, $endCursor:String) {
+      repository(owner:$owner,name:$name) { nameWithOwner
+        pullRequests(states:MERGED, first:100, after:$endCursor, orderBy:{field:CREATED_AT,direction:ASC}) {
+          totalCount nodes { number headRefName } pageInfo { hasNextPage endCursor }
+        }
+      }
+    }'
+    printf '%s\n' "$repo"
+    GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 exec gh api graphql --hostname github.com --paginate --slurp \
+        -f query="$query" -f owner="${repo%/*}" -f name="${repo#*/}"
+}
 
 github_review_policy() {
     local root="$1" at="$2" config

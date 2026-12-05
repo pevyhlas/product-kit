@@ -19,6 +19,12 @@ change by change.
   lost visibility and advertised empty pages. A valid `host: none` plan returns exit 4 even
   without `--readback`. No existing gate behavior or output changes (#254; patch-level addition).
 
+- Doctor reports change-record hygiene and oversized State sections at `file:line`; its JSON
+  trace adds `record` and `record-state`. These advisories can make `doctor.sh --strict` exit 1;
+  ordinary doctor exit behavior is unchanged. Status adds per-change `merged_prs` and
+  `planned_markers` to text and JSON, and can read merged PR evidence through the GitHub adapter
+  (#172, #174, #177).
+
 ### Changed
 
 - Clarify what `publisher-approval: diff-carry` proves: a continuous push chain from submission

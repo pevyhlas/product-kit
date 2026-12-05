@@ -607,6 +607,47 @@ while IFS="$SEP" read -r id _ _ _ _ _ _ _ _ _ _ _ ws ns loc; do
     open_tasks="$(spec_specified_tasks "$file")"
     if [ "$open_tasks" = 0 ]; then advise_empty_specified "$id"; fi
 done <<< "$open_changes"
+
+# Project the same open records and parent links as status. Query the host only for opted-in
+# thresholds and only when a record without a child or outcome checkpoint needs the count.
+record_count=0; record_state_count=0
+if [ -n "$open_changes" ] && [ -f "$SCRIPT_DIR/record_signals.py" ] && command -v python3 >/dev/null; then
+    record_age="$(prdkit_config_value "$root" record-max-age-days 2>/dev/null || true)"
+    record_prs="$(prdkit_config_value "$root" record-max-merged-prs 2>/dev/null || true)"
+    record_parents="$(awk -F "$SEP" '{ gsub(/`/, "", $7); if ($7 != "" && $7 != "none") print $7 }' <<< "$open_changes")"
+    merged_prs=""
+    tried_prs=false
+    while IFS="$SEP" read -r id _ opened _ _ _ _ _ _ _ _ _ _ _ loc; do
+        [ -n "$id" ] || continue
+        file="specs/changes/$id.md"
+        [ "$loc" = . ] || file="$loc/$file"
+        path="$file"; case "$path" in /*) ;; *) path="$root/$path" ;; esac
+        merged=unknown
+        if [[ "$record_age" =~ ^(0|[1-9][0-9]*)$ || "$record_prs" =~ ^(0|[1-9][0-9]*)$ ]] &&
+            ! grep -qxF -- "$id" <<< "$record_parents" &&
+            checkpoint="$(spec_change_progress "$path" 2>/dev/null)" && [ -z "$checkpoint" ]; then
+            if ! $tried_prs; then
+                merged_prs="$(diagnostic_merged_pr_counts "$root" "$host" "$open_changes")"
+                tried_prs=true
+            fi
+            merged="$(diagnostic_change_pr_count "$id" "$merged_prs")"
+        fi
+        if rows="$(spec_change_metadata "$path" hygiene 2>/dev/null |
+            python3 -I -B -X utf8 "$SCRIPT_DIR/record_signals.py" doctor \
+                "$file" "$opened" "$today" "$merged" "$record_age" "$record_prs" 2>/dev/null)"; then
+            while IFS="$SEP" read -r code advisory; do
+                case "$code" in
+                    record) record_count=$((record_count + 1)) ;;
+                    record-state) record_state_count=$((record_state_count + 1)) ;;
+                    *) continue ;;
+                esac
+                advisories+=("$advisory")
+            done <<< "$rows"
+        fi
+    done <<< "$open_changes"
+fi
+trace_json="$trace_json,\"record\":$record_count,\"record-state\":$record_state_count"
+
 planned_closed=""; planned_unknown=""
 rows="$(verify_lines spec_planned_at "$root")"
 while IFS="$SEP" read -r id where; do

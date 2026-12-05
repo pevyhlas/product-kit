@@ -14,6 +14,24 @@ diagnostic_string() { # absent values are unknown, never invented defaults
     if [ -n "$1" ]; then printf '"%s"' "$(json_escape "$1")"; else printf null; fi
 }
 
+diagnostic_merged_pr_counts() { # root host open-change rows; empty when unavailable
+    local rows
+    [ "$2" = github ] && [ -n "$3" ] && [ -f "$SCRIPT_DIR/github-reviews-lib.sh" ] || return 0
+    if rows="$(python3 -I -B -X utf8 "$SCRIPT_DIR/record_signals.py" merged \
+        "$BASH" "$SCRIPT_DIR/github-reviews-lib.sh" "$1" <<< "$3" 2>/dev/null)"; then
+        printf '%s\n' "$rows"
+    fi
+}
+
+diagnostic_change_pr_count() { # change ID, merged PR inventory
+    local key=$'\n'"$1$SPEC_SEP" rows="$2"
+    case "$rows" in
+        '') printf 'unknown\n' ;;
+        *"$key"*) rows="${rows#*"$key"}"; printf '%s\n' "${rows%%$'\n'*}" ;;
+        *) printf '0\n' ;;
+    esac
+}
+
 diagnostic_adoption() { # root [--text] -> local observations
     local root="$1" version='' layout mixed=false host binding='' ref=''
     host="$(install_manifest_host "$root/.prdkit/.manifest" 2>/dev/null)" || host=invalid

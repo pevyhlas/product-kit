@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # status.sh — Derived, read-only status from the spec, open change records (in every registered
-# worktree), the owner inbox, records and local git. No network calls, including lazy fetches in
-# a partial clone. Readiness always needs evidence review.
+# worktree), the owner inbox, records and local git. The configured host supplies the merged PR
+# count when available. Git itself never fetches objects. Readiness always needs evidence review.
 #
 # Usage: status.sh [--json]
 set -euo pipefail
@@ -57,11 +57,14 @@ fi)"
 changes="$(verify_lines spec_open_changes "$root" "$archive_index")"
 inbox="$(verify_lines spec_inbox "$root")"
 records="$(verify_lines spec_records "$root")"
+merged_prs="$(diagnostic_merged_pr_counts "$root" "$host" "$changes")"
+planned_rows=""
+if [ -n "$changes" ]; then planned_rows="$(verify_lines spec_planned_at "$root")"; fi
 
 change_root_at() { case "$1" in /*) printf '%s\n' "$1" ;; *) printf '%s/%s\n' "$root" "$1" ;; esac; }
 known_task_parts() { awk -F "$SEP" '$1 == "part" { printf " %s", $2 } END { print " " }' <<< "$1"; }
-change_metadata() { # open rows -> same rows with tags, task tallies, and invalid assignments appended
-    local row id loc change_root metadata tallies graph known other_items other_headers root_parts
+change_metadata() { # open rows -> same rows with PR/marker counts and task metadata appended
+    local row id loc change_root metadata tallies graph known other_items other_headers root_parts merged planned
     root_parts="$(known_task_parts "$part_graph")" || return 1
     while IFS= read -r row; do
         [ -n "$row" ] || continue
@@ -99,7 +102,10 @@ change_metadata() { # open rows -> same rows with tags, task tallies, and invali
                 if ("" in total) printf "%d:%d", checked[""], total[""]
                 print "\037" invalid "\037" open
             }')" || return 1
-        printf '%s\037%s\n' "$row" "$tallies" || return 1
+        merged="$(diagnostic_change_pr_count "$id" "$merged_prs")"
+        planned="$(awk -F "$SEP" -v id="$id" -v number="${id%%-*}-" '
+            $1 == id || $1 == number { count++ } END { print count + 0 }' <<< "$planned_rows")"
+        printf '%s\037%s\037%s\037%s\n' "$row" "$merged" "$planned" "$tallies" || return 1
     done <<< "$1"
 }
 detailed_changes="$(verify_lines change_metadata "$changes")"
@@ -322,7 +328,7 @@ if $json; then
         sep=,
     done <<< "$items"
     printf '],"changes":['; sep=""
-    while IFS="$SEP" read -r id title opened step waits nxt parent total passed failed maxatt stalled_items ws ns loc tags tallies unassigned invalid open_tasks; do
+    while IFS="$SEP" read -r id title opened step waits nxt parent total passed failed maxatt stalled_items ws ns loc merged planned tags tallies unassigned invalid open_tasks; do
         [ -n "$id" ] || continue
         [ -z "$open_tasks" ] || step=specified
         flag=false; case "$unclosed" in *" $id "*) flag=true ;; esac
@@ -331,6 +337,8 @@ if $json; then
             "$(js "$nxt")" "$(js "$parent")" "$(js "$loc")" "$flag" "$ws" "$ns" \
             "$(ju "$total")" "$(ju "$passed")" "$(ju "$failed")" "$(ju "$maxatt")" "$(js "$stalled_items")"
         change_metadata_json "$tags" "$tallies" "$unassigned" "$invalid"
+        printf ',"merged_prs":%s,"planned_markers":%s' \
+            "$(if [ "$merged" = unknown ]; then js "$merged"; else ju "$merged"; fi)" "$(ju "$planned")"
         [ -z "$open_tasks" ] || printf ',"open_tasks":%s' "$(ju "$open_tasks")"
         printf '}'; sep=,
     done <<< "$detailed_changes"
@@ -385,7 +393,7 @@ if $json; then
     exit 0
 fi
 
-printf 'Product-Kit status — %s (derived from local files and git; read-only)\n' "$today"
+printf 'Product-Kit status — %s (read-only)\n' "$today"
 diagnostic_adoption "$root" --text
 case "$layout" in
     none) printf '\nNo spec yet — start specs/product.md or specs/SPEC.md (.prdkit/workflows/init.md).\n' ;;
@@ -448,8 +456,8 @@ while IFS="$SEP" read -r kind part parent; do
 done <<< "$part_graph"
 
 render_changes() {
-    local id title opened step waits nxt parent total passed failed maxatt stalled_items ws ns loc tags tallies unassigned invalid open_tasks a tally counts
-    while IFS="$SEP" read -r id title opened step waits nxt parent total passed failed maxatt stalled_items ws ns loc tags tallies unassigned invalid open_tasks; do
+    local id title opened step waits nxt parent total passed failed maxatt stalled_items ws ns loc merged planned tags tallies unassigned invalid open_tasks a tally counts
+    while IFS="$SEP" read -r id title opened step waits nxt parent total passed failed maxatt stalled_items ws ns loc merged planned tags tallies unassigned invalid open_tasks; do
         [ -n "$id" ] || continue
         a="$(age "$opened")"
         printf '  %s — %s\n' "$id" "$title"
@@ -464,6 +472,7 @@ render_changes() {
         [ "$failed" -eq 0 ] || printf ', %s failing or blocked' "$failed"
         [ "$maxatt" -eq 0 ] || printf ', up to %s attempts' "$maxatt"
         printf '\n'
+        printf '    merged PRs: %s; planned markers: %s\n' "$merged" "$planned"
         [ -z "$tags" ] || printf '    tags: %s\n' "$tags"
         for tally in $tallies; do
             counts="${tally#*:}"
