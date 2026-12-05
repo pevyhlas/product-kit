@@ -19,6 +19,14 @@ change by change.
   lost visibility and advertised empty pages. A valid `host: none` plan returns exit 4 even
   without `--readback`. No existing gate behavior or output changes (#254; patch-level addition).
 
+### Changed
+
+- Clarify what `publisher-approval: diff-carry` proves: a continuous push chain from submission
+  to the current head with a byte-identical net PR diff. It does not verify that the pushes were
+  base updates, who made them, or base changes reverted in between; the 3.4.0 entry's "after a
+  base update" names the intended use, not a checked condition. Keep `exact-head` where approvals
+  must stay bound to the reviewed commit. Documentation only; no gate behavior changes (#307).
+
 ## [3.5.0] — 2026-12-05 — optional code host and path-based review policy
 
 ### Added
