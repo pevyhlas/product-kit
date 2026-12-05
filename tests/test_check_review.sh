@@ -478,18 +478,10 @@ assert_contains "$OUTPUT" '"tier":"T3"'
 assert_contains "$OUTPUT" "its floor is T3, from the trusted base (origin/$DEFAULT) ($OTHER)"
 OTHER_EDIT="$(git rev-parse HEAD)"
 
-it "each unreadable tier in a touched trusted record contributes a T3 floor"
-git checkout -q --detach "$MULTI_BASE" &&
-    rm "$OTHER" && ln -s 001-greet.md "$OTHER" && git add "$OTHER" &&
-    git commit -qm "trusted record is a symlink" &&
-    SYMLINK_TIP="$(git rev-parse HEAD)" && git checkout -q multiple-records || exit 1
+it "each unparseable tier in a touched LF-valid trusted record contributes a T3 floor"
 for trusted_text in '# No tier\n' '**Tier**: T4\n' '**Tier**: T1 — includes T2\n' \
-    '**Tier**: T3\n**Tier**: T1\n' '**Tier**: T3' '**Tier**: T3\r\n' symlink; do
-    if [ "$trusted_text" = symlink ]; then
-        git update-ref "refs/remotes/origin/$DEFAULT" "$SYMLINK_TIP" || exit 1
-    else
-        printf '%b' "$trusted_text" | trusted_edit "refs/remotes/origin/$DEFAULT" "$OTHER" || exit 1
-    fi
+    '**Tier**: T3\n**Tier**: T1\n'; do
+    printf '%b' "$trusted_text" | trusted_edit "refs/remotes/origin/$DEFAULT" "$OTHER" || exit 1
     run bash "$CHECK" --json 001-greet
     assert_eq 1 "$STATUS" "the carrier declares T1 with trusted input [$trusted_text]"
     assert_eq "The record at the trusted base (origin/$DEFAULT) names no readable tier ($OTHER); floor raised to T3" \
@@ -498,6 +490,31 @@ for trusted_text in '# No tier\n' '**Tier**: T4\n' '**Tier**: T1 — includes T2
     assert_contains "$OUTPUT" "its floor is T3, from the trusted base (origin/$DEFAULT) ($OTHER)"
     git update-ref "refs/remotes/origin/$DEFAULT" "$MULTI_BASE"
 done
+
+it "invalid LF text and non-regular trusted entries block even a T3 carrier"
+record T3
+for trusted_input in missing-lf crlf symlink gitlink tree; do
+    git checkout -q --detach "$MULTI_BASE" && git rm -q "$OTHER" || exit 1
+    case "$trusted_input" in
+        missing-lf) printf '**Tier**: T3' > "$OTHER" && git add "$OTHER" || exit 1 ;;
+        crlf) printf '**Tier**: T3\r\n' > "$OTHER" && git add "$OTHER" || exit 1 ;;
+        symlink) ln -s 001-greet.md "$OTHER" && git add "$OTHER" || exit 1 ;;
+        gitlink) git update-index --add --cacheinfo "160000,$MULTI_BASE,$OTHER" || exit 1 ;;
+        tree)
+            mkdir "$OTHER" && printf '# Notes\n' > "$OTHER/notes.md" &&
+                git add "$OTHER/notes.md" || exit 1 ;;
+    esac
+    git commit -qm "trusted record: $trusted_input" &&
+        git update-ref "refs/remotes/origin/$DEFAULT" HEAD &&
+        git checkout -q multiple-records || exit 1
+    run bash "$CHECK" --json 001-greet
+    assert_eq 1 "$STATUS" "$trusted_input blocks a carrier declaring T3"
+    assert_eq "The record at the trusted base (origin/$DEFAULT) names no readable tier ($OTHER), so the trusted minimum is unknown; fix it there first" \
+        "$(jq -r '.problems[]?' <<< "$OUTPUT")" "$trusted_input remains a trusted record problem"
+    assert_eq '' "$(jq -r '.warnings[]?' <<< "$OUTPUT")" "$trusted_input is not a tier warning"
+done
+git reset -q --hard "$OTHER_EDIT"
+git update-ref "refs/remotes/origin/$DEFAULT" "$MULTI_BASE"
 
 it "unusual names stay intact and unavailable trusted objects say to fetch, not repair"
 git reset -q --hard "$CARRIER_HEAD"

@@ -175,7 +175,7 @@ tier_floor_of() { # rev -> the highest tier the record names there, if any
 raise_floor() { # tier where
     if [ -n "$1" ] && { [ -z "$floor" ] || [[ "$1" > "$floor" ]]; }; then floor="$1"; floor_at="$2"; fi
 }
-trusted_floor() { # rev where file: absent records give no floor; unknown tiers give T3
+trusted_floor() { # rev where file: absent records give no floor; unknown tiers in LF-valid blobs give T3
     local entry named shown blob
     if ! entry="$(GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 git --literal-pathspecs -C "$root" \
         -c core.quotePath=true ls-tree --full-tree "$1" -- "$3" 2>/dev/null)"; then
@@ -191,14 +191,17 @@ trusted_floor() { # rev where file: absent records give no floor; unknown tiers 
                 problems+=("Cannot read $shown at $2: fetch the complete local history, trees and record blobs")
                 return 0
             fi
-            if verify_lf_file "$work/floor-record" && named="$(record_tiers < "$work/floor-record")" &&
-                [[ "$named" == T[0-3] ]]; then
-                raise_floor "$named" "$2 ($shown)"
+            if verify_lf_file "$work/floor-record" && named="$(record_tiers < "$work/floor-record")"; then
+                if [[ "$named" == T[0-3] ]]; then
+                    raise_floor "$named" "$2 ($shown)"
+                else
+                    raise_floor T3 "$2 ($shown)"
+                    warnings+=("The record at $2 names no readable tier ($shown); floor raised to T3")
+                fi
                 return 0
             fi ;;
     esac
-    raise_floor T3 "$2 ($shown)"
-    warnings+=("The record at $2 names no readable tier ($shown); floor raised to T3")
+    problems+=("The record at $2 names no readable tier ($shown), so the trusted minimum is unknown; fix it there first")
 }
 trusted_floors() { # file
     [ -z "$policy_at" ] || trusted_floor "$policy_at" "the trusted base (${trusted_default#refs/remotes/})" "$1"
