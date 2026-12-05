@@ -24,115 +24,12 @@
 # shellcheck disable=SC2034,SC2016 # Public outputs; jq/GraphQL variables are literal.
 
 github_review_policy() {
-    local root="$1" at="$2" config fields registry area entry
+    local root="$1" at="$2" config
     RC_ERROR="Cannot read trusted review policy at ${at:-origin/HEAD}"
     [ -n "$at" ] || return 1
     config="$(git -C "$root" show "$at:.prdkit/memory/config.md" | review_text_stream)" || return 1
     config="$(printf '%s\n' "$config" | spec_review_config_section 2>&1)" || { RC_ERROR="$config"; return 1; }
-    fields="$(printf '%s\n' "$config" | LC_ALL=C awk "$SPEC_REVIEW_SPACES_AWK"'
-        function normalized(s) {
-            gsub(/`/, "", s)
-            gsub(/\305\277/, "s", s) # long s also case-folds to an ASCII key letter
-            return tolower(spaces(s))
-        }
-        function fail(reason, key) {
-            print reason ((key in line) ? " (config.md line " line[key] ")" : "")
-            exit 1
-        }
-        # Older mawk can reject three or more entries with a repeated group.
-        function valid_accounts(value, owners_only,   ids,n,i) {
-            n=split(value, ids, ",")
-            for (i=1;i<=n;i++) {
-                sub(/^[[:space:]]+/, "", ids[i]); sub(/[[:space:]]+$/, "", ids[i])
-                if (owners_only ? ids[i]!~/^user:[1-9][0-9]*$/ : ids[i]!~/^(bot|user):[1-9][0-9]*$/)
-                    return 0
-            }
-            return n>0
-        }
-        {
-            ntext=normalized($0)
-            if (match(ntext,/review-(lenses|publishers)/) && substr(ntext,RSTART+RLENGTH) ~ /[:=]/) {
-                key=substr(ntext,RSTART,RLENGTH)
-                if (index($0,"- " key ":")!=1)
-                    malformed="Invalid " key " key at config.md line " NR ": expected - " key ": <value>"
-            }
-            # Only the approval key label assigns its mode; suffixed keys or values of other
-            # keys stay unrelated.
-            label=ntext; sub(/^[-*+_ ]*/, "", label)
-            if (match(label,/^(owner|publisher)-approval/) && substr(label,RLENGTH+1) ~ /^[*_ ]*[:=]/) {
-                key=substr(label,1,RLENGTH)
-                if (index($0,"- " key ":")!=1)
-                    malformed="Invalid " key " key at config.md line " NR ": expected - " key ": <value>"
-            }
-        }
-        /^- (review-(host|publishers|owner|publisher-isolation|lenses)|(owner|publisher)-approval):/ {
-            key=$0; sub(/:.*/, "", key); sub(/^- /,"",key)
-            sub(/^[^:]*:[[:space:]]*/,""); sub(/[[:space:]]+$/,"")
-            values[key]=$0; count[key]++; line[key]=NR
-        }
-        END {
-            if (malformed) fail(malformed)
-            pub=values["review-publishers"]; lenses=values["review-lenses"]
-            if (count["review-host"]!=1 || values["review-host"]!="github" ||
-                count["review-owner"]!=1 || !valid_accounts(values["review-owner"], 1)) {
-                if (count["review-lenses"]) fail("Trusted policy requires review-host: github and numeric review-owner")
-                fail("Trusted policy requires review-host: github, numeric review-publishers and numeric review-owner")
-            }
-            if (count["review-publishers"] || !count["review-lenses"]) {
-                if (count["review-publishers"]!=1 || !valid_accounts(pub, 0))
-                    fail("Trusted policy requires review-host: github, numeric review-publishers and numeric review-owner", "review-publishers")
-            }
-            if (count["review-lenses"]) {
-                if (count["review-lenses"]!=1 || !length(lenses)) fail("Expected one nonempty review-lenses mapping", "review-lenses")
-                gsub(/[[:space:]]*,[[:space:]]*/, ",", lenses)
-                n=split(lenses, entries, ",")
-                for (i=1;i<=n;i++) {
-                    if (entries[i]!~/^[a-z0-9][a-z0-9_.-]*=(bot|user):[1-9][0-9]*(\|(bot|user):[1-9][0-9]*)*$/)
-                        fail("Invalid review-lenses entry: " entries[i], "review-lenses")
-                    split(entries[i], pair, "=")
-                    if (area[pair[1]]++) fail("Duplicate review-lenses area: " pair[1], "review-lenses")
-                    m=split(pair[2], ids, "[|]")
-                    for (j=1;j<=m;j++) {
-                        id=ids[j]; num=id; sub(/^[^:]+:/,"",num)
-                        if ((num in typed) && typed[num]!=id) fail("Conflicting review-lenses account types: " id, "review-lenses")
-                        typed[num]=id
-                        if (!(id in mapped)) union=union (length(union)?",":"") id
-                        mapped[id]=1
-                    }
-                }
-                if (count["review-publishers"]) {
-                    gsub(/[[:space:]]/, "", pub); n=split(pub, ids, ",")
-                    for (i=1;i<=n;i++) {
-                        if (!(ids[i] in mapped)) fail("review-publishers differs from the review-lenses union", "review-publishers")
-                        listed[ids[i]]=1
-                    }
-                    for (id in mapped) if (!(id in listed)) fail("review-publishers differs from the review-lenses union", "review-publishers")
-                }
-                pub=union
-            }
-            if (count["review-publisher-isolation"]) fail("review-publisher-isolation is unsupported by the native review gate", "review-publisher-isolation")
-            mode=values["owner-approval"]
-            if (count["owner-approval"] && (count["owner-approval"]!=1 ||
-                (mode!="exact-head" && mode!="exact-head-opt-in" && mode!="per-pr")))
-                fail("Expected one owner-approval value: exact-head, exact-head-opt-in or per-pr", "owner-approval")
-            publisher=values["publisher-approval"]
-            if (count["publisher-approval"] && (count["publisher-approval"]!=1 ||
-                (publisher!="exact-head" && publisher!="diff-carry")))
-                fail("Expected one publisher-approval value: exact-head or diff-carry", "publisher-approval")
-            print pub ";" values["review-owner"] ";" lenses ";" (mode ? mode : "exact-head") ";" publisher
-        }')" || { RC_ERROR="${fields:-Cannot parse trusted review policy}"; return 1; }
-    fields="$(printf '%s' "$fields" | tr -d ' \t\r' | sed 's/bot://g;s/user://g')"
-    IFS=';' read -r REVIEW_PUBLISHERS REVIEW_OWNERS REVIEW_LENSES REVIEW_OWNER_APPROVAL REVIEW_PUBLISHER_APPROVAL <<< "$fields"
-    if [ -n "$REVIEW_LENSES" ]; then
-        RC_ERROR="Cannot read trusted review-lenses registry in agents.md"
-        registry="$(git -C "$root" show "$at:.prdkit/memory/agents.md" | review_text_stream | review_registry)" || return 1
-        while IFS= read -r entry; do
-            area="${entry%%=*}"
-            RC_ERROR="review-lenses area '$area' must name one eligible reviewer in trusted agents.md"
-            [ "$(review_eligibility "$registry" "$area")" = reviewer ] || return 1
-        done <<< "${REVIEW_LENSES//,/$'\n'}"
-    fi
-    RC_ERROR=""
+    review_read_fields legacy "$root" "$at" <<< "$config"
 }
 
 github_review_page() { # repo number cursor [connection [owner-approval mode]]; exec in a dedicated process
@@ -413,23 +310,28 @@ github_review_decide() { # private-work head close-parent [file of verified owne
                     .approval=null | .rejected=null | .blocking += [$entry + {commit:$r.commit.oid}]
                 elif $r.state=="DISMISSED" then .approval=null | .rejected=null
                 else . end
-            elif $r.commit.oid==$head and $r.state=="APPROVED" then
-               .approval=$entry | .blocking=[]
+             elif $r.commit.oid==$head and $r.state=="APPROVED" then
+                .approval=(if $r.role=="publisher" then $entry + {given_on:$head,kind:"exact-head"} else $entry end) |
+                .blocking=[]
              elif $r.role=="publisher" and $r.state=="APPROVED" and $r==$submissions[-1] and
                  (($r.commit.oid==$close_parent and $r.at_tip==true) or
                      $diff_verified[$r.publisher_origin // "unknown"]) then
-                .approval=(if $r.commit.oid==$close_parent and $r.at_tip==true then $entry
-                    else $entry + {given_on:$r.publisher_origin} end) | .blocking=[]
+                 .approval=(if $r.commit.oid==$close_parent and $r.at_tip==true then
+                     $entry + {given_on:$close_parent,kind:"close-parent"}
+                     else $entry + {given_on:$r.publisher_origin,kind:"diff-carry"} end) | .blocking=[]
            else
                (if $r.commit.oid==$head then .approval=null else . end) |
                if $r.state=="CHANGES_REQUESTED" then .blocking += [$entry + {commit:$r.commit.oid}] else . end
            end))' "$work/pages")" || return 1
-    approvals="$(jq -c '[.[].approval | select(.!=null and .commit==null) | del(.given_on)]' <<< "$decisions")" || return 1
+     approvals="$(jq -c '[.[].approval | select(.!=null and .commit==null) | del(.given_on,.kind)]' <<< "$decisions")" || return 1
     blocking="$(jq -c '[.[].blocking[]]' <<< "$decisions")" || return 1
     if [ "$REVIEW_PUBLISHER_APPROVAL" = diff-carry ]; then
         reviews_carried="$(jq -c --arg head "$expected" '
-            [.[].approval | select(.given_on!=null) | {review,reviewer,given_on,$head}]' <<< "$decisions")" || return 1
-    fi
+             [.[].approval | select(.kind=="diff-carry") | {review,reviewer,given_on,$head}]' <<< "$decisions")" || return 1
+     fi
+     if [ "${path_route:-absent}" = active ]; then
+         jq -c '[.[].approval | select(.role=="publisher") | del(.role)]' <<< "$decisions" > "$work/path-replay" || return 1
+     fi
     if $per_pr; then
         # Prefer exact-head evidence. Only select a carried approval if it is needed.
         carried_owner="$(jq -c '[.[].approval | select(.role=="owner")] |
@@ -555,7 +457,11 @@ host_review_prepare() {
         problems+=("Incomplete GitHub adapter: reinstall review_checks.py and review_check_map.py")
         return 0
     fi
-    if github_review_policy "$root" "$policy_at"; then
+    if [ "${path_route:-absent}" = active ] || github_review_policy "$root" "$policy_at"; then
+        if [ "${path_route:-absent}" = unreadable ]; then
+            problems+=("Cannot read trusted .prdkit/memory/config.md at $policy_at to check review-path-policy")
+            return 0
+        fi
         lenses="$REVIEW_LENSES"
         owner_approval="$REVIEW_OWNER_APPROVAL"
         publisher_approval="$REVIEW_PUBLISHER_APPROVAL"
@@ -636,7 +542,7 @@ host_review_finish() {
     local approved changed_at owner_required base_trusted=false
     [ -z "$3" ] || base_trusted=true
     # Apply the minimum to the effective tier, after trusted floor and path validation.
-    if [ -n "$lenses" ] && [ "$tier" = T3 ] && [[ ",$lenses," != *,design=* ]]; then
+    if [ "${path_route:-absent}" != active ] && [ -n "$lenses" ] && [ "$tier" = T3 ] && [[ ",$lenses," != *,design=* ]]; then
         problems+=("T3 requires a review-lenses mapping for design")
     fi
     if $reviews_fetched; then
@@ -695,7 +601,7 @@ host_review_finish() {
                 case "$tier" in
                     T1|T2) jq -e 'any(.[]; .review!=null)' <<< "$areas" >/dev/null ||
                         problems+=("$tier requires an independent approval for at least one mapped area") ;;
-                    T3) if [[ ",$lenses," == *,design=* ]]; then
+                    T3) if [ "${path_route:-absent}" != active ] && [[ ",$lenses," == *,design=* ]]; then
                             jq -e 'any(.[]; .area=="design" and .review!=null)' <<< "$areas" >/dev/null ||
                                 problems+=("T3 requires an independent approval for the design area")
                         fi ;;

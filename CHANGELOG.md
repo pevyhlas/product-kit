@@ -61,6 +61,14 @@ change by change.
 
 ### Added
 
+- Opt-in trusted `review-path-policy` raises the effective review tier by changed path and
+  requires mapped lenses by path or effective tier (#253, #196; minor release). Opted-in
+  gate output adds floor and lens evidence in text and `review_path_policy` in JSON; a missing
+  exact-head lens, invalid policy, or uncovered path can turn a pass into exit 1. In `host: none`,
+  valid floors and lenses are advisory and invalid policy still fails. Absent-key behavior is
+  unchanged when the trusted config is readable or demonstrably absent; an unreadable local
+  config now fails instead of being treated as absent.
+
 - `init.sh --host none` supports a complete offline Git lifecycle, including structural
   review and close without a PR, a full reviewed-commit locator in history, and local
   diagnostics and facts (#291). Local passes use exit 0 and `authority: structural`; T1–T3

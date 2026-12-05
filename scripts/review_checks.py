@@ -10,7 +10,7 @@ import sys
 
 # The gate starts Python in isolated mode; explicitly load the installed sibling.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from review_check_map import names_for_path, parse_map, positive_id, require, unique_object, valid_app_id, valid_name
+from review_check_map import changed_paths, names_for_path, parse_map, positive_id, require, unique_object, valid_app_id, valid_name
 sys.path.pop(0)
 
 
@@ -35,23 +35,6 @@ RUNS = """query PrdkitPathCheckRuns($suite:ID!, $endCursor:String) {
 WORKFLOW = """query PrdkitPathCheckWorkflow($suite:ID!) {
   node(id:$suite) { ... on CheckSuite { id workflowRun { resourcePath } } }
 }"""
-
-
-def changed_paths(root, start, head):
-    reason = "Cannot read the net diff for path checks from a single trusted merge base"
-    require(bool(start), reason)
-    git_env = dict(os.environ, GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="")
-    diff = subprocess.run(
-        ["git", "-C", root, "diff", "--name-status", "-z", "--no-renames", "--no-ext-diff",
-         "--no-textconv", "--no-relative", "--ignore-submodules=none", start, head, "--"],
-        env=git_env, stdin=subprocess.DEVNULL, capture_output=True, check=False,
-    )
-    require(diff.returncode == 0 and (not diff.stdout or diff.stdout.endswith(b"\0")), reason)
-    fields = diff.stdout.split(b"\0")[:-1]
-    require(len(fields) % 2 == 0 and all(fields[1::2]), reason)
-    require(all(status in {b"A", b"D", b"M", b"T"} for status in fields[::2]),
-            "Unknown Git path status in the net diff for path checks")
-    return sorted(map(os.fsdecode, set(fields[1::2])))
 
 
 def github_api(*args):
@@ -242,7 +225,8 @@ def gate(root, start, head, repo, work):
     rows = []
     lines = []
     problems = []
-    for row, detail in evaluate(rules, apps, changed_paths(root, start, head), repo, head):
+    paths = sorted(map(os.fsdecode, changed_paths(root, start, head, context="path checks")))
+    for row, detail in evaluate(rules, apps, paths, repo, head):
         rows.append(row)
         label = "Path check {name} (app:{app}): {state}".format(**row) + detail
         lines.append(f"{label} — paths: {json.dumps(row['paths'])}")

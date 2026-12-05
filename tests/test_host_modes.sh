@@ -263,6 +263,52 @@ assert_eq 0 "$STATUS" "$OUTPUT"
 assert_contains "$OUTPUT" '"CHANGE_ID":"004-next-work"'
 assert_eq '' "$(cat "$HOST_CALLS")" 'no hosted or Git network invocation'
 
+it 'local path policy reports advisory lifts and lenses and permits offline close'
+local_policy="$(make_inited_project --host none)"; track_tmp "$local_policy"
+cd "$local_policy" || exit 1
+git branch -M main
+fill_seeded_policy "$local_policy" || exit 1
+printf '\n## Review registry\n| Identity | Role |\n|---|---|\n| code | reviewer |\n| design | reviewer |\n' >> .prdkit/memory/agents.md
+cat > .prdkit/memory/config.md <<'EOF'
+## Configuration
+- review-t0-paths: docs/
+- review-lenses: code=bot:1001, design=user:1004
+- review-path-policy: {"paths":[{"glob":"**","min_tier":"T0"},{"glob":"docs/**","require":["code"]},{"glob":"implementation","min_tier":"T3"},{"glob":".prdkit/history/log/**","require":["design"]}]}
+EOF
+git add -A && git commit -qm 'local trusted path policy' || exit 1
+git remote add origin guard::never-contact || exit 1
+git checkout -qb 001-local-policy
+mkdir -p specs/changes docs
+record=specs/changes/001-local-policy.md
+printf '**Tier**: T0\n' > "$record"
+printf 'docs\n' > docs/note
+git add -A && git commit -qm docs || exit 1
+run guarded "$bin/check-review.sh" --json 001-local-policy
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq '["structural","T0","not-applicable","not-checked",null,1]' "$(jq -c \
+    '[.authority,.tier,.review_path_policy.issuer_policy.state,.review_path_policy.required_lenses[0].state,
+      .review_path_policy.required_lenses[0].approval,(.warnings|length)]' <<< "$OUTPUT")"
+printf '**Tier**: T1\n' > "$record"
+printf 'code\n' > implementation
+git add -A && git commit -qm 'implementation' || exit 1
+run guarded "$bin/check-review.sh" --json 001-local-policy
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'T3 review minimum was not host-verified.'
+assert_contains "$OUTPUT" 'Review path policy raises T1 to T3'
+assert_contains "$OUTPUT" 'Required lens design was not host-verified'
+run guarded "$bin/close-change.sh" 001-local-policy 'Reviewed locally'
+assert_eq 0 "$STATUS" "$OUTPUT"
+run guarded "$bin/check-review.sh" --json 001-local-policy
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq '["T3",["builtin-tier","path"]]' "$(jq -c \
+    '[.tier,[.review_path_policy.required_lenses[]|select(.lens=="design")|.reasons[].kind]]' <<< "$OUTPUT")"
+run offline "$bin/check-review.sh" --json 001-local-policy
+assert_eq 1 "$STATUS"; assert_contains "$OUTPUT" 'Python 3.11 or newer'
+printf '## Configuration\n- review-path-policy: {}\n' | trusted_edit refs/heads/main .prdkit/memory/config.md
+run guarded "$bin/check-review.sh" --json 001-local-policy
+assert_eq 1 "$STATUS"; assert_eq invalid "$(jq -r .review_path_policy.status <<< "$OUTPUT")"
+assert_eq '' "$(cat "$HOST_CALLS")" 'opted-in local gate used no hosted or network tools'
+
 it 'GitHub is the default and the same gate really invokes the host adapter'
 hosted="$(make_inited_project)"; track_tmp "$hosted"
 cd "$hosted" || exit 1
@@ -384,6 +430,8 @@ printf '[submodule ".product-kit"]\n\tpath = .product-kit\n\turl = https://examp
 run bash "$installer" --symlink --host none
 assert_eq 0 "$STATUS" "$OUTPUT"
 assert_symlink .claude/commands/prdkit.md
+assert_file "$bin/review_path_policy.py"
+assert_contains "$(cat .prdkit/.manifest)" 'scripts/bash/review_path_policy.py'
 git add -A && git commit -qm 'pinned local install' || exit 1
 run bash "$bin/check-adoption.sh" --require-source --head HEAD --json
 assert_eq 0 "$STATUS" "$OUTPUT"
@@ -391,6 +439,8 @@ assert_eq verified "$(jq -r .source_verification <<< "$OUTPUT")"
 run bash "$installer" --upgrade --host github
 assert_eq 0 "$STATUS" "$OUTPUT"
 assert_symlink .claude/commands/prdkit.md
+assert_file "$bin/review_path_policy.py"
+assert_contains "$(cat .prdkit/.manifest)" 'scripts/bash/review_path_policy.py'
 git add -A && git commit -qm 'pinned hosted install' || exit 1
 run bash "$bin/check-adoption.sh" --require-source --head HEAD --json
 assert_eq 0 "$STATUS" "$OUTPUT"

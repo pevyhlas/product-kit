@@ -315,4 +315,91 @@ policy "$publishers" '- review-t0-paths: docs/' '- review-integration-branches: 
 gate; assert_eq 0 "$STATUS" "$OUTPUT"
 run bash .prdkit/scripts/bash/check-review.sh --json --base origin/integration 001-reviewed
 assert_eq 3 "$STATUS" 'configured base qualifies for structural preview'
+
+it 'trusted path policy lifts T1 evidence to T3 and checks each exact-head lens'
+git show "$base:$registry" | trusted_edit "$ref" "$registry"
+tier T1
+mkdir -p docs; printf 'note\n' > docs/note
+git add docs/note && git commit -qm protected || exit 1
+head="$(git rev-parse HEAD)"; fx_pr 7 "$head"
+lift='- review-path-policy: {"paths":[{"glob":"**","min_tier":"T0"},{"glob":"docs/**","min_tier":"T3","require":["code"]}],"tiers":{"T3":["code","design"]}}'
+policy "$separate" "$lift"
+review APPROVED 1001; gate
+assert_eq 1 "$STATUS" 'the pinned base passes on ordinary T1 evidence'
+assert_eq '["host","T3","T1","satisfied","missing"]' "$(jq -c \
+    '[.authority,.tier,.review_path_policy.declared_tier,.review_path_policy.required_lenses[].state]' <<< "$OUTPUT")"
+assert_contains "$OUTPUT" 'T3 also requires a review-owner'
+assert_contains "$OUTPUT" 'Missing required lens design'
+review APPROVED 1003; review APPROVED 1006; review APPROVED 1004; gate
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq 'code:1001:exact-head design:1004:exact-head' "$(jq -r \
+    '[.review_path_policy.required_lenses[]|"\(.lens):\(.approval.reviewer):\(.approval.kind)"]|join(" ")' <<< "$OUTPUT")"
+fx_review 7 'Dismissed.' '{"state":"DISMISSED","author":{"databaseId":1004},"submittedAt":"2026-01-03T00:00:00Z"}'
+gate; assert_eq 0 "$STATUS" 'the remaining mapped reviewer can qualify'
+assert_eq 1006 "$(jq '.review_path_policy.required_lenses[1].approval.reviewer' <<< "$OUTPUT")"
+
+it 'author, owner and unrelated approvals do not satisfy an explicitly required lens'
+policy '- review-lenses: code=bot:1001|user:1003|user:1002, design=user:1004' "$lift"
+printf '[]\n' > "$GH_STUB_DIR/reviews/7.json"
+review APPROVED 1003; review APPROVED 1002; review APPROVED 1004; review APPROVED 1009; gate
+assert_eq 1 "$STATUS"; assert_contains "$OUTPUT" 'Missing required lens code:'
+assert_eq '["missing",null,true]' "$(jq -c \
+    '[.review_path_policy.required_lenses[0]|.state,.approval,(.reasons|length==2)]' <<< "$OUTPUT")"
+policy '- review-lenses: code=bot:1001, design=bot:1001|user:1004' "$lift"
+review APPROVED 1001; gate
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq 1 "$(jq '[.review_path_policy.required_lenses[].approval.review] | unique | length' <<< "$OUTPUT")"
+review CHANGES_REQUESTED 1004; gate
+assert_eq 1 "$STATUS"; assert_contains "$OUTPUT" 'Outstanding CHANGES_REQUESTED'
+assert_eq '["satisfied","satisfied"]' "$(jq -c '[.review_path_policy.required_lenses[].state]' <<< "$OUTPUT")"
+
+it 'missing, malformed and seeded issuers prevent loading evidence without hiding obligations'
+for issuer in '- review-publishers: bot:<numeric account id>' '- review-owner: user:<numeric owner id>' \
+    '* review-host = github' '- review-publishers: user:1004'; do
+    {
+        printf '%s\n' '## Configuration' "$separate" "$lift" "$issuer"
+        [[ "$issuer" == *review-host* ]] || printf '%s\n' '- review-host: github'
+        [[ "$issuer" == *review-owner* ]] || printf '%s\n' '- review-owner: user:1003'
+    } | trusted_edit "$ref" "$config"
+    : > "$GH_STUB_DIR/requests"
+    gate; assert_eq 1 "$STATUS" "$OUTPUT"
+    assert_eq '["evaluated","T3","not-checked","not-checked"]' "$(jq -c \
+        '[.review_path_policy|.status,.effective_tier,.required_lenses[].state]' <<< "$OUTPUT")"
+    assert_contains "$OUTPUT" 'issuer policy:'
+    assert_not_contains "$OUTPUT" 'Missing required lens'
+    assert_eq '' "$(cat "$GH_STUB_DIR/requests")"
+done
+printf '%s\n' '## Configuration' '- review-host: github' '- review-publishers: bot:<numeric account id>' \
+    '- review-owner: user:<numeric owner id>' '- review-path-policy: {"paths":[{"glob":"**","min_tier":"T0"}]}' |
+    trusted_edit "$ref" "$config"
+gate; assert_eq 1 "$STATUS"
+assert_eq '["missing",["review-owner:placeholder","review-publishers:placeholder"]]' "$(jq -c \
+    '.review_path_policy.issuer_policy|[.state,[.entries[]|"\(.key):\(.state)"]]' <<< "$OUTPUT")"
+policy "$separate" "$lift"
+partial_page="$GH_STUB_DIR/routes/graphql_PrdkitReviews-7.json"
+printf '{"errors":[{"message":"partial review page"}]}\n' > "$partial_page"
+gate
+rm "$partial_page"
+assert_eq 1 "$STATUS"; assert_eq unavailable "$(jq -r .authority <<< "$OUTPUT")"
+assert_eq '["not-checked","not-checked"]' "$(jq -c '[.review_path_policy.required_lenses[].state]' <<< "$OUTPUT")"
+assert_not_contains "$OUTPUT" 'Missing required lens'
+for identity in unknown implementation duplicate; do
+    policy "- review-lenses: $identity=bot:1001, design=user:1004" "$lift"
+    gate; assert_eq 1 "$STATUS"; assert_contains "$OUTPUT" "area '$identity' must name one eligible reviewer"
+done
+
+it 'a valid T0 change can require a lens, but a lift does not bypass the structural T0 check'
+tier T0
+policy "$separate" '- review-t0-paths: docs/' \
+    '- review-path-policy: {"paths":[{"glob":"**","min_tier":"T0","require":["code"]}]}'
+gate; assert_eq 1 "$STATUS"; assert_contains "$OUTPUT" 'Missing required lens code'
+review APPROVED 1001; gate; assert_eq 0 "$STATUS" "$OUTPUT"
+printf 'implementation\n' > outside-docs
+git add outside-docs && git commit -qm outside-docs || exit 1
+fx_pr 7 "$(git rev-parse HEAD)"
+policy "$separate" '- review-t0-paths: docs/' \
+    '- review-path-policy: {"paths":[{"glob":"**","min_tier":"T0"},{"glob":"outside-docs","min_tier":"T2"}]}'
+review APPROVED 1001; gate
+assert_eq 1 "$STATUS"; assert_contains "$OUTPUT" 'T0 is docs only'
+assert_eq T2 "$(jq -r .tier <<< "$OUTPUT")"
 finish

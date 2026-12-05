@@ -1082,6 +1082,33 @@ online; assert_eq 0 "$STATUS" "T3 design and owner approvals can both carry: $OU
 assert_eq "per-pr $lens_parent 1" \
     "$(jq -r '.owner_approval | [.mode,.commit,(.commits_since|length)] | join(" ")' <<< "$OUTPUT")"
 
+it 'only the built-in T3 lens can carry from the closing parent'
+close_config="$(git rev-parse origin/main)"
+for explicit in false true; do
+    {
+        git show "$close_config:.prdkit/memory/config.md"
+        if $explicit; then
+            printf '%s\n' '- review-path-policy: {"paths":[{"glob":"**","min_tier":"T0"},{"glob":".prdkit/history/log/**","require":["design"]}]}'
+        else
+            printf '%s\n' '- review-path-policy: {"paths":[{"glob":"**","min_tier":"T0"}]}'
+        fi
+    } | trusted_edit refs/remotes/origin/main .prdkit/memory/config.md
+    online
+    if $explicit; then
+        assert_eq 1 "$STATUS"; assert_contains "$OUTPUT" 'Missing required lens design'
+        assert_eq '["missing",["builtin-tier","path"],null]' "$(jq -c \
+            '.review_path_policy.required_lenses[0]|[.state,[.reasons[].kind],.approval]' <<< "$OUTPUT")"
+    else
+        assert_eq 0 "$STATUS" "$OUTPUT"
+        assert_eq "close-parent $lens_parent" "$(jq -r \
+            '.review_path_policy.required_lenses[0].approval|[.kind,.given_on]|join(" ")' <<< "$OUTPUT")"
+    fi
+    assert_eq 1001 "$(jq '.areas[0].reviewer' <<< "$OUTPUT")" 'ordinary area credit still carries'
+done
+publisher_review APPROVED "$moved" '{"submittedAt":"2026-01-06T00:00:00Z"}'
+online; assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq exact-head "$(jq -r '.review_path_policy.required_lenses[0].approval.kind' <<< "$OUTPUT")"
+
 it 'trusted diff-carry credits the latest publisher approval across a pure base update'
 git checkout -q --detach "$BASE"; git update-ref refs/remotes/origin/main "$BASE"
 printf '%s\n' {1..12} | trusted_edit refs/remotes/origin/main source.txt
@@ -1174,6 +1201,18 @@ run bash "$CHECK" --pr "$PR" 001-reviewed
 assert_contains "$OUTPUT" 'Publisher approval mode: diff-carry'
 assert_contains "$OUTPUT" "GitHub reports review 1001 by 1001 on $moved, which was pushed after the review; it was given on $given."
 assert_contains "$OUTPUT" "Publisher review 1001 by 1001, given on $given, counts at $moved."
+
+it 'a repointed diff-carry approval keeps ordinary credit but cannot satisfy an explicit lens'
+{
+    git show "$enabled_base:.prdkit/memory/config.md" | sed 's/^- review-publishers:.*/- review-lenses: design=bot:1001/'
+    printf '%s\n' '- review-path-policy: {"paths":[{"glob":"**","min_tier":"T0"}],"tiers":{"T3":["design"]}}'
+} | trusted_edit refs/remotes/origin/main .prdkit/memory/config.md
+git show "$lens_base:.prdkit/memory/agents.md" |
+    trusted_edit refs/remotes/origin/main .prdkit/memory/agents.md
+online; assert_eq 1 "$STATUS"; assert_contains "$OUTPUT" 'Missing required lens design'
+assert_eq '["host","missing",1001,1001]' "$(jq -c \
+    '[.authority,.review_path_policy.required_lenses[0].state,.areas[0].reviewer,.reviews_carried[0].reviewer]' <<< "$OUTPUT")"
+git update-ref refs/remotes/origin/main "$enabled_base"
 
 it 'the close exception and diff-carry are independent'
 before_close="$moved"

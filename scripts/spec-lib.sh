@@ -2380,10 +2380,22 @@ SPEC_REVIEW_SPACES_AWK='function spaces(s) {
     return s
 }'
 
+SPEC_REVIEW_KEY_LABEL_AWK='function key_label(s) {
+    gsub(/`/, "", s)
+    gsub(/\305\277/, "s", s)
+    s=tolower(spaces(s))
+    sub(/^ *([-+*] *|[0-9]+[.)] *)/, "", s)
+    sub(/^[ *_]+/, "", s)
+    return s
+}'
+
 # Validate the whole raw config before emitting policy. Blank prefix lines preserve
 # assignment line numbers. An absent level-two Configuration heading emits no policy.
+# The optional routing file identifies attempted path-policy labels even if the
+# section is invalid; it never supplies accepted policy.
 spec_review_config_section() {
-    LC_ALL=C awk -v diagnostic="${1:-/dev/stderr}" "$SPEC_REVIEW_SPACES_AWK"'
+    LC_ALL=C awk -v diagnostic="${1:-/dev/stderr}" -v routing="${2:-}" \
+        "$SPEC_REVIEW_SPACES_AWK$SPEC_REVIEW_KEY_LABEL_AWK"'
         # Only the underline check exempts examples. Raw ATX duplicate and marker
         # checks below still see every line, including examples.
         function underline_check(s,   tail,mark,at) {
@@ -2419,9 +2431,10 @@ spec_review_config_section() {
                 }
             }
         }
-        function scan(raw,n,   s,title,level) {
+        function scan(raw,n,   s,title,level,in_example,is_config,label) {
             # Legacy mawk can collapse adjacent optional spaces to just one.
             s=raw; sub(/\r$/, "", s); sub(/^(   |  | )/, "", s)
+            in_example=(fence != "" || comment)
             underline_check(s)
             nonblank=(spaces(raw) ~ /[^[:space:]]/)
             if (match(s,/^#+/) && RLENGTH<=6 && substr(s,RLENGTH+1) ~ /^([ \t]|$)/) {
@@ -2432,6 +2445,7 @@ spec_review_config_section() {
                 sub(/[[:space:]]+$/, "", title); sub(/#+$/, "", title)
                 gsub(/^[[:space:]]+|[[:space:]]+$/, "", title)
                 if (tolower(title)=="configuration") {
+                    is_config=1
                     if (!first) first=n; else if (!duplicate) duplicate=n
                     if (level==2 && !start) start=n
                 }
@@ -2442,6 +2456,17 @@ spec_review_config_section() {
                 if (s ~ /<!--|-->/ || s ~ /^[[:space:]]*(```|~~~)/) marker=n
             }
             if (start && !stop && n>start) body[n]=raw
+            if (routing != "") {
+                if (is_config) candidate=1
+                else if (level && level<=2 && !in_example) candidate=0
+                if (!in_example && s ~ /^(=+|-+)[ \t]*$/ &&
+                    tolower(previous) ~ /^ *configuration *$/) candidate=1
+                previous=spaces(raw)
+                if (candidate) {
+                    label=key_label(raw)
+                    if (label ~ /^review-path-policy[ *_]*([:=]|$)/) print n > routing
+                }
+            }
         }
         { scan($0,NR) }
         END {

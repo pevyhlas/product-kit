@@ -133,7 +133,9 @@ or the owner disposes of the change, `.prdkit/scripts/bash/close-change.sh <id> 
 For a custom local integration branch, pass `--base <branch>` to both. The close entry adds
 the full reviewed pre-close commit; keep that commit reachable if the project needs the locator
 to resolve. An optional `--pr` is display text only. T1–T3 report that the review minimum
-was not host-verified. Follow the same task and change-level disposition rules as below.
+was not host-verified. Use the effective tier and surface any path-policy warnings and
+their reasons with project-owned review evidence. Follow the same task and change-level
+disposition rules as below.
 
 After authorized local integration, `cleanup-change.sh --closed` can remove eligible closed
 worktrees. Run `check-delivery.sh --local-only --json` for a local handover and name the
@@ -195,6 +197,11 @@ one approval. Check `areas` in the live gate JSON for the account and review tha
 each concern. T1 and T2 need at least one mapped approval; the worker still verifies
 all applicable T2 concerns. T3 needs a mapped `design` approval and the separate owner.
 
+With [trusted path policy](https://github.com/pevyhlas/product-kit/blob/main/docs/ci-gates.md#trusted-path-policy),
+use the gate's effective tier, including any path floor. Dispatch each named required lens with the reasons in
+`review_path_policy.required_lenses`, and address each missing lens. Configured lenses
+need approvals given on the checked SHA, including at T0.
+
 Run `.prdkit/scripts/bash/check-review.sh --pr <url> --head <sha> <change-id>` and the
 required checks. With merge authority, merge only the checked SHA (`--match-head-commit`).
 Without `--pr` a successful structural preview exits 3 and cannot authorize merge.
@@ -253,7 +260,8 @@ or trusted policy allows carry under `owner-approval: per-pr`. A head-bound exce
 still needs a fresh decision for the new head.
 
 Push the closing commit and rerun the gate on that SHA. Obtain any fresh approvals the gate
-requires after applying the publisher, lens and owner carry rules above.
+requires after applying the publisher, lens and owner rules above. The closing log entry
+can itself trigger a path floor or lens; configured lenses on the closing SHA need fresh approval.
 The PR, not the record,
 carries any handoff to whoever merges. Do not change scope,
 acceptance or policy after review without reviewing the affected changes. Later defects use
