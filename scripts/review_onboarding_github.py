@@ -403,6 +403,7 @@ class GitHub:
 
     def paged(self, endpoint, normalize, parent_query=""):
         seen = set()
+        inventory = []
         last_page = None
         advertised_through = 0
         for number in range(1, MAX_PAGES + 1):
@@ -431,9 +432,11 @@ class GitHub:
             evidence(len(rows) == PAGE_SIZE or number >= advertised_through, page_path,
                      "A short page contradicts the pagination links")
             facts = [normalize(row, page_path) for row in rows]
-            self.record(page_path, "repository", links=links, rows=sorted_rows(facts))
+            inventory.extend(facts)
             yield from facts
             if len(rows) < PAGE_SIZE:
+                # Page boundaries and links validate the scan, not its inventory.
+                self.record(endpoint, "repository", rows=sorted_rows(inventory))
                 return
         raise Unverifiable(endpoint, "No short page confirmed the end of the inventory within the page budget")
 

@@ -696,6 +696,58 @@ class GitHubReadback(unittest.TestCase):
             reads = before + [response(first, full, link=terminal), response(second, [])] + after
             self.check_replay((endpoint, "terminal-then-sentinel"), reads, ["match", 0, []], len(reads) * 2)
 
+    def test_paged_snapshots(self):
+        snapshot = deepcopy(BASE)
+        rule = snapshot["ruleset"]
+        match = ["match", 0, []]
+        changed = ["cannot-verify", 3, ["snapshot-changed"]]
+
+        def pages(endpoint, prefix, rows):
+            first = paged(endpoint, 1, prefix)
+            second = paged(endpoint, 2, prefix)
+            return [response(first, rows[:100], link=f'<https://api.github.com{second}>; rel="next", '
+                                                     f'<https://api.github.com{second}>; rel="last"'),
+                    response(second, rows[100:], link=f'<https://api.github.com{first}>; rel="prev", '
+                                                      f'<https://api.github.com{first}>; rel="first"')]
+
+        def swapped(rows):
+            return rows[:99] + [rows[100], rows[99]]
+
+        unrelated = [{"type": kind} for kind in ("creation", "deletion", "non_fast_forward",
+                                                "required_linear_history", "required_signatures", "update")]
+        rulesets = [dict(rule, id=i, rules=unrelated if i < 17 else unrelated[:-1]) for i in range(1, 18)]
+        applied_rows = [row for item in rulesets for row in applied(item)]
+
+        def applied_scan(rows, details):
+            return setup(snapshot) + pages(RULES, "", rows) + tail(details, branch_pages=[[]])[1:]
+
+        first = applied_scan(applied_rows, rulesets)
+        reads = first + applied_scan(swapped(applied_rows), rulesets)
+        self.check_replay("applied-rules-reordered-across-pages", reads, match, len(reads))
+        revised = dict(rulesets[-1], rules=unrelated[:4] + unrelated[-1:])
+        rows = applied_rows[:-5] + applied(revised)
+        reads = first + applied_scan(swapped(rows), rulesets[:-1] + [revised])
+        self.check_replay("applied-rule-changed-across-pages", reads, changed, len(reads))
+
+        own = dict(rule, source_type="Repository", source="example/project")
+        index_rows = [summary(dict(rule if i <= 60 else own, id=i, enforcement="disabled"))
+                      for i in range(1, 102)]
+
+        def index_scan(rows):
+            return setup(snapshot) + tail([])[:1] + pages(INDEX, "includes_parents=true&", rows)
+
+        first = index_scan(index_rows)
+        reads = first + index_scan(swapped(index_rows))
+        self.check_replay("inherited-index-reordered-across-pages", reads, match, len(reads))
+        for name, changes in (
+            ("content", {"enforcement": "evaluate"}),
+            ("provenance", {"source_type": rule["source_type"], "source": rule["source"]}),
+            ("visibility", {"bypass_actors": []}),
+        ):
+            rows = index_rows[:-1] + [dict(index_rows[-1], **changes)]
+            reads = first + index_scan(swapped(rows))
+            self.check_replay(f"inherited-index-changed-{name}-across-pages", reads, changed, len(reads))
+
     def test_transport_fixtures(self):
         from review_onboarding import EXITS
         from review_onboarding_github import readback
