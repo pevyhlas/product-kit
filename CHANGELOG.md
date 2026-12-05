@@ -58,6 +58,10 @@ change by change.
   prints `PASS` or the accompanying notes and warnings; its exit status is unchanged.
   `init.sh --check --host <mode>` now includes the selected host in the suggested upgrade
   command when switching modes (#291).
+- A record with no readable `**Tier**` on the trusted base now sets a T3 floor and emits a
+  warning instead of causing a refusal (exit 1). A valid T3 repair can pass (exit 0 with
+  required reviews or in local-only mode, exit 3 in a GitHub preview). GitHub JSON includes
+  the existing `warnings` field when this occurs. Git object read failures still refuse (#297).
 
 ### Added
 

@@ -164,20 +164,36 @@ assert_contains "$OUTPUT" "its floor is T3, from the change's start" "names the 
 git checkout -q 001-greet; git branch -q -D 004-floor 004-floor-branch
 git update-ref "refs/remotes/origin/$DEFAULT" "$TRUSTED_TIP"
 
-it "a record on a trusted branch must name a readable tier, or the minimum is unknown"
-record T1
-for bad in T4 TBD T1junk T4/T1 'TBD (formerly T1)' 'T1, T3' 'T1; T3' 'T1 T3'; do
-    git show HEAD:specs/changes/001-greet.md | sed "s|\*\*Tier\*\*: T[0-3]|**Tier**: $bad|" |
-        trusted_edit "refs/remotes/origin/$DEFAULT" specs/changes/001-greet.md
-    run bash "$CHECK"
-    assert_eq 1 "$STATUS" "a trusted record with **Tier**: $bad fails"
-    assert_contains "$OUTPUT" "The record at the trusted base (origin/$DEFAULT) has a malformed **Tier** value" "says why"
-    assert_contains "$OUTPUT" "expected **Tier**: T0–T3"
-    if [ "$bad" = 'T1, T3' ]; then
-        assert_contains "$OUTPUT" "the reason names a different tier (T3)" "names the trusted record's conflict"
+it "an approved repair of a malformed trusted tier can pass at T3"
+REPAIR_PATH=specs/changes/001-greet.md
+printf '# Change: Greeting\n\n**Tier**: T3 (includes the T2 lane)\n' |
+    trusted_edit "refs/remotes/origin/$DEFAULT" "$REPAIR_PATH" || exit 1
+git reset -q --hard origin/HEAD || exit 1
+use_gh_stub || exit 1
+REPAIR_PR=https://github.com/owner/repo/pull/7
+REPAIR_WARNING="The record at the trusted base (origin/$DEFAULT) names no readable tier ($REPAIR_PATH); floor raised to T3"
+for claim in T3 T2; do
+    record "$claim"
+    approve_head && fx_owner_review 7 APPROVED "$(git rev-parse HEAD)" || exit 1
+    expected=1; [ "$claim" != T3 ] || expected=0
+    run bash "$CHECK" --pr "$REPAIR_PR"
+    assert_eq "$expected" "$STATUS" "a $claim repair PR"
+    assert_contains "$OUTPUT" "Warning: $REPAIR_WARNING"
+    if [ "$expected" = 0 ]; then
+        assert_contains "$OUTPUT" 'PASS 001-greet: T3 review minimum met'
+    else
+        assert_contains "$OUTPUT" "The record claims $claim, but its floor is T3"
     fi
-    git update-ref "refs/remotes/origin/$DEFAULT" "$TRUSTED_TIP"
+    run bash "$CHECK" --pr "$REPAIR_PR" --json
+    assert_eq "$expected" "$STATUS" "a $claim repair PR (JSON)"
+    assert_eq "$REPAIR_WARNING" "$(jq -r '.warnings[]?' <<< "$OUTPUT")"
+    assert_eq "$expected" "$(jq '.problems | length' <<< "$OUTPUT")"
 done
+git reset -q --hard "$REVIEWED"
+git update-ref "refs/remotes/origin/$DEFAULT" "$TRUSTED_TIP"
+
+it "a readable tier is still the floor at the trusted base"
+record T1
 git show HEAD:specs/changes/001-greet.md | sed 's/\*\*Tier\*\*: T1/**Tier**: T3 — a reason for T3/' |
     trusted_edit "refs/remotes/origin/$DEFAULT" specs/changes/001-greet.md
 run bash "$CHECK"
@@ -462,14 +478,24 @@ assert_contains "$OUTPUT" '"tier":"T3"'
 assert_contains "$OUTPUT" "its floor is T3, from the trusted base (origin/$DEFAULT) ($OTHER)"
 OTHER_EDIT="$(git rev-parse HEAD)"
 
-it "an ambiguous or unreadable tier in a touched trusted record fails closed"
-for trusted_text in '**Tier**: T3\n**Tier**: T1\n' '**Tier**: T3'; do
-    printf '%b' "$trusted_text" | trusted_edit "refs/remotes/origin/$DEFAULT" "$OTHER"
-    run bash "$CHECK" 001-greet
-    assert_eq 1 "$STATUS"
-    assert_contains "$OUTPUT" "The record at the trusted base (origin/$DEFAULT) names no readable tier"
-    assert_contains "$OUTPUT" "$OTHER"
-    assert_contains "$OUTPUT" "fix it there first"
+it "each unreadable tier in a touched trusted record contributes a T3 floor"
+git checkout -q --detach "$MULTI_BASE" &&
+    rm "$OTHER" && ln -s 001-greet.md "$OTHER" && git add "$OTHER" &&
+    git commit -qm "trusted record is a symlink" &&
+    SYMLINK_TIP="$(git rev-parse HEAD)" && git checkout -q multiple-records || exit 1
+for trusted_text in '# No tier\n' '**Tier**: T4\n' '**Tier**: T1 — includes T2\n' \
+    '**Tier**: T3\n**Tier**: T1\n' '**Tier**: T3' '**Tier**: T3\r\n' symlink; do
+    if [ "$trusted_text" = symlink ]; then
+        git update-ref "refs/remotes/origin/$DEFAULT" "$SYMLINK_TIP" || exit 1
+    else
+        printf '%b' "$trusted_text" | trusted_edit "refs/remotes/origin/$DEFAULT" "$OTHER" || exit 1
+    fi
+    run bash "$CHECK" --json 001-greet
+    assert_eq 1 "$STATUS" "the carrier declares T1 with trusted input [$trusted_text]"
+    assert_eq "The record at the trusted base (origin/$DEFAULT) names no readable tier ($OTHER); floor raised to T3" \
+        "$(jq -r '.warnings[]?' <<< "$OUTPUT")"
+    assert_eq 1 "$(jq '.problems | length' <<< "$OUTPUT")" "the low declaration is the only problem"
+    assert_contains "$OUTPUT" "its floor is T3, from the trusted base (origin/$DEFAULT) ($OTHER)"
     git update-ref "refs/remotes/origin/$DEFAULT" "$MULTI_BASE"
 done
 
@@ -484,14 +510,15 @@ printf '# Change: Trusted copy\n\n**Tier**: T3\n' |
 run bash "$CHECK" 001-greet
 assert_eq 1 "$STATUS"
 assert_contains "$OUTPUT" "its floor is T3, from the trusted base (origin/$DEFAULT) ($QUOTED)"
+record T3
 blob="$(git rev-parse "origin/HEAD:$ODD")"
 object="$(git rev-parse --git-path "objects/${blob:0:2}/${blob:2}")"
 mv -- "$object" "$_SCRATCH_CWD/missing-tier-blob" || exit 1
-run bash "$CHECK" 001-greet
+run bash "$CHECK" --json 001-greet
 mv -- "$_SCRATCH_CWD/missing-tier-blob" "$object" || exit 1
-assert_eq 1 "$STATUS"
-assert_contains "$OUTPUT" "Cannot read $QUOTED at the trusted base (origin/$DEFAULT): fetch"
-assert_not_contains "$OUTPUT" "fix it there first"
+assert_eq 1 "$STATUS" "an unreadable object blocks even a T3 declaration"
+assert_contains "$(jq -r '.problems[]' <<< "$OUTPUT")" "Cannot read $QUOTED at the trusted base (origin/$DEFAULT): fetch"
+assert_eq '' "$(jq -r '.warnings[]?' <<< "$OUTPUT")"
 git reset -q --hard "$OTHER_EDIT"
 git update-ref "refs/remotes/origin/$DEFAULT" "$MULTI_BASE"
 
