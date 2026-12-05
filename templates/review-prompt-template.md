@@ -66,6 +66,12 @@ Return:
   for the relevant IDs and terms (never a required input). A copy the diff adds or edits is
   medium; a contradiction it creates (an old copy of a changed fact) is high; untouched older
   duplication is low, with a pointer.
+- **Record hygiene**: From the diff and available record, check: Does the PR delete the tasks it
+  delivers? Does it add plan, execution or verdict text to the record? Does the record restate a
+  spec item? Does the PR leave a rule, hold or carry that stays true after merge only in a change record?
+  Name its home: a spec line, `specs/records.md` for a hold, or a named open record for unfinished
+  work. Put hygiene-only observations before `## Findings` and outside Counts: Medium for a hold
+  or constraint, Low otherwise. Report a contradiction with the live spec as a spec finding.
 - Anything not verifiable from the package; never guess a pass.
 - In local mode, return the report and disposition bound to {HEAD_SHA} for durable project
   evidence. In GitHub mode, submit a normal review under your own configured account for {HEAD_SHA}. Use

@@ -9,11 +9,19 @@
 Preserve operative hold and waiver rows and their referenced authority entries. Move long quotes
 out of the rows by checked reference ([protocol.md](protocol.md)), never by shortening the scope.
 
-Rewrite within the budgets, by tightening and splitting, never by dropping items. Keep current truth, decisions with their alternatives
-and revisit conditions, why-it-works assumptions, and retired IDs (one line each). Drop to git: history,
-amendment notes, superseded wording and resolved questions. Keep a rejected alternative that is
-still a plausible proposal; it prevents re-proposals. `.prdkit/history/archive.md` grows into git
-instead: condense its older entries harder; their details stay at the referenced commits.
+Rewrite within the budgets, by tightening and splitting, never by dropping items. Keep current
+truth, standing decisions (see the optional [decision disposition checklist](spec.md#decision-disposition)),
+why-it-works assumptions and retired IDs (one line each). Drop to git: history, amendment notes,
+superseded wording and resolved questions. `.prdkit/history/archive.md` grows into git instead:
+condense its older entries harder; their details stay at the referenced commits.
+
+Keep every open task, acceptance row, hold and carry as live text in the record, an open child
+record or its spec home before shortening State. Keep current attempts, authority and outcome
+checkpoints; fold superseded State into the current snapshot, with history in git, the PR or
+durable evidence. For open records, Git pointers are provenance only; they never bind. Close an
+over-budget record when it meets the [closing rules](review.md#closing); otherwise split it into
+independently shippable changes. Never shrink it into history pointers.
+
 Start a missing `.prdkit/history/log.md` from `history-log-template.md`. Fold each
 `.prdkit/history/log/<id>.md` into `.prdkit/history/log.md` at its newest end (on top, unless the log lists the
 oldest change first), ordered like the log by date, then change number, and delete the entry

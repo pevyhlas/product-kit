@@ -68,12 +68,13 @@ edited in the same PR. Sections of one file; skip a section that has nothing rea
    scope/policy. Live-only claims need live proof; without it they stay unverified. Existing acceptance
    rows and policy-required checks remain gates unless the authorized owner explicitly changes them;
    never demote a failing check to finish. Put non-gating observations and their next check on the PR.
-8. **State**: step, attempts per item and blocker, what blockers wait on, holds with their source,
-   branch and PR, authority per action, next action, and for a programme or continuing follow-up
-   queue its outcome checkpoint ([planning.md](planning.md), Protect the outcome). Update it before
-   every stop; it is the only status source an agent maintains; the PR's Current status is a
-   concise projection, refreshed after a material gate, hold, limit or next-action change and
-   before handover.
+8. **State**: current step, what it waits on, next action and authority per action. Keep current attempt
+   counts per item and blocker, holds with their sources, branch and PR, and the outcome checkpoint
+   for a programme or continuing follow-up queue ([planning.md](planning.md), Protect the outcome).
+   [Compact superseded entries](compact.md).
+   Update State before every stop; it is the only status source an agent maintains. The PR's
+   Current status is a concise projection, refreshed after a material gate, hold, limit or
+   next-action change and before handover.
 
 ## While building
 
@@ -100,7 +101,8 @@ edited in the same PR. Sections of one file; skip a section that has nothing rea
 ## Review, merge and closing
 
 Before dispatching review, merging, closing, or finalizing a parent or another record in this PR,
-read [review.md](review.md).
+read [review.md](review.md). For decision records, see the optional
+[decision disposition checklist](spec.md#decision-disposition).
 
 ### Spec first, delivery later
 
