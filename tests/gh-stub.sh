@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fixture-only GitHub host. Never delegates to a real gh or makes a network request.
 # See use_gh_stub and fx_* in lib.sh. Routes may be replaced by files under routes/.
-# Each repos/<owner>/<repo> directory has its own routes; owner/repo can use the legacy top level.
+# Each repos/<owner>/<repo> directory has its own routes; without repos/, owner/repo uses the top level.
 # Contents reads return raw bytes from repo.git and append repo, ref and path to file-reads.
 set -euo pipefail
 : "${GH_STUB_DIR:?use_gh_stub must select a fixture directory}"
@@ -15,6 +15,11 @@ esac
 endpoint=""; query=""; filter=""; paginate=false; method=GET; include=false; slurp=false; escapes=false; hostname=""
 owner=owner; name=repo; number=1; after=""; head=""; suite=""
 fields=""; content_ref=""
+multi_repo=false
+if [ -d "$GH_STUB_DIR/repos" ]; then
+    multi_repo=true
+    unset owner name
+fi
 while [ "$#" -gt 0 ]; do
     case "$1" in
         graphql) endpoint=graphql ;;
@@ -44,12 +49,48 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 emit() { if [ -n "$filter" ]; then jq -r "$filter"; else cat; fi; }
+valid_repo() {
+    [[ "$1" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$ && "$1" != */. && "$1" != */.. ]]
+}
+checkout_repo() {
+    local origin checkout candidate name match=""
+    origin="$(git remote get-url origin 2>/dev/null)" || origin=""
+    case "$origin" in
+        ''|/*) ;;
+        *) checkout="$(git rev-parse --show-toplevel)" || return 1
+           origin="$checkout/$origin" ;;
+    esac
+    for candidate in "$GH_STUB_DIR"/repos/*/*; do
+        name="${candidate#"$GH_STUB_DIR/repos/"}"
+        valid_repo "$name" && [ "$origin" -ef "$candidate/repo.git" ] || continue
+        [ -z "$match" ] || { echo 'gh stub: several fixtures match the checkout origin' >&2; return 1; }
+        match="$name"
+    done
+    [ -n "$match" ] || { echo 'gh stub: no fixture for the checkout origin' >&2; return 1; }
+    printf '%s\n' "$match"
+}
+select_suite_fixture() {
+    local check_file candidate
+    for check_file in "$GH_STUB_DIR"/repos/*/*/check-suites/*.json; do
+        candidate="${check_file#"$GH_STUB_DIR/repos/"}"; candidate="${candidate%/check-suites/*}"
+        valid_repo "$candidate" && [ -f "$check_file" ] || continue
+        jq -e --arg suite "$suite" 'has($suite)' "$check_file" >/dev/null || continue
+        [ -z "$suite_file" ] || { echo "gh stub: several matches for suite $suite" >&2; exit 1; }
+        suite_file="$check_file"
+        repo="$candidate"
+    done
+    [ -n "$suite_file" ] || { echo "gh stub: no fixture for suite $suite" >&2; exit 1; }
+    head="${suite_file##*/}"; head="${head%.json}"
+}
 select_fixture() {
-    if [[ "$repo" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$ ]] && [[ "$repo" != */. && "$repo" != */.. ]]; then
-        if [ -d "$GH_STUB_DIR/repos/$repo" ]; then
+    if "$multi_repo"; then
+        [ -n "$repo" ] || repo="$(checkout_repo)" || exit 1
+        if valid_repo "$repo" && [ -d "$GH_STUB_DIR/repos/$repo" ]; then
             fixture="$GH_STUB_DIR/repos/$repo"
             return
         fi
+    else
+        repo="${repo:-owner/repo}"
         [ "$repo" != owner/repo ] || return 0
     fi
     echo "gh stub: no fixture for repository $repo" >&2
@@ -63,7 +104,7 @@ decode_uri() { # GitHub contents paths and ref query values may be URL-encoded.
 
 fixture="$GH_STUB_DIR"
 if [ "$command" = repo-view ]; then
-    repo="${endpoint:-owner/repo}"
+    repo="$endpoint"
     select_fixture
     branch=""
     if [ -d "$fixture/repo.git" ]; then
@@ -77,19 +118,19 @@ if [ "$command" = repo-view ]; then
     exit
 fi
 
-repo="$owner/$name"
+repo=""
 route="$endpoint"
 case "${endpoint%%\?*}" in
     repos/*/*)
         rest="${endpoint#repos/}"
         owner="${rest%%/*}"; rest="${rest#*/}"
         repo="$owner/${rest%%[/?]*}"
-        route="${endpoint#"repos/$repo/"}"
-        select_fixture ;;
-    graphql) select_fixture ;;
+        route="${endpoint#"repos/$repo/"}" ;;
+    graphql)
+        if [ -n "${owner+x}${name+x}" ]; then repo="${owner-}/${name-}"; fi ;;
 esac
 alias_route="${route%%\?*}"
-operation=""
+operation=""; suite_file=""
 if [ "$endpoint" = graphql ]; then
     operation="$(printf '%s\n' "$query" | awk '
         !found && /^[[:space:]]*(query|mutation)[[:space:]]+[A-Za-z_]/ {
@@ -99,7 +140,15 @@ if [ "$endpoint" = graphql ]; then
         END { if (found) print operation }')"
     [ -n "$operation" ] || { echo 'gh stub: a named GraphQL operation is required' >&2; exit 2; }
     route="graphql:$operation"
+    if "$multi_repo" && [ -z "$repo" ]; then
+        case "$operation" in
+            PrdkitPathCheckRuns|PrdkitPathCheckWorkflow)
+                [ -n "$suite" ] || exit 1
+                select_suite_fixture ;;
+        esac
+    fi
 fi
+select_fixture
 case "${GH_STUB_FAIL:-}" in
     "$route"|"$endpoint"|"$alias_route"|"$route:$after") echo "gh stub: injected failure: $route" >&2; exit 1 ;;
 esac
@@ -149,7 +198,7 @@ fi
 if [ "$endpoint" = graphql ]; then
     case "$operation" in
         PrdkitPathCheckSuites|PrdkitPathCheckRuns|PrdkitPathCheckWorkflow)
-            if [ -n "$suite" ]; then
+            if [ -n "$suite" ] && [ -z "$suite_file" ]; then
                 for check_file in "$fixture/check-suites/"*.json; do
                     if jq -e --arg suite "$suite" 'has($suite)' "$check_file" >/dev/null; then
                         head="${check_file##*/}"; head="${head%.json}"

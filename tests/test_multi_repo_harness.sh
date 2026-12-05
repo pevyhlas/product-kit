@@ -60,6 +60,84 @@ run gh repo view clones/owner --json nameWithOwner
 assert_eq 1 "$STATUS" 'checkout storage does not register a repository fixture'
 assert_contains "$OUTPUT" 'no fixture for repository clones/owner'
 
+it 'implicit requests use the checkout origin, including exact-head CI'
+in_checkout() { ( cd "$1" && shift && "$@" ); }
+root="$GH_STUB_DIR/clones/owner/repo"
+linked="$GH_STUB_DIR/clones/owner/linked"
+head="$(git -C "$linked" rev-parse HEAD)" || exit 1
+for repo in owner/repo owner/linked; do
+    routes="$fixtures/$repo/routes"
+    conclusion=SUCCESS
+    [ "$repo" != owner/linked ] || conclusion=FAILURE
+    jq -n --arg repo "$repo" --arg head "$head" '
+        {data:{repository:{nameWithOwner:$repo,pullRequest:{
+            number:7,headRefOid:$head,baseRefOid:$head,baseRefName:"main",
+            state:"OPEN",isDraft:false,mergeable:"UNKNOWN",mergeStateStatus:"BLOCKED",
+            baseRef:{name:"main",branchProtectionRule:null}}}}}
+    ' > "$routes/graphql_PrdkitPRFacts.json" || exit 1
+    jq -n --arg repo "$repo" --arg head "$head" --arg conclusion "$conclusion" '
+        {data:{repository:{nameWithOwner:$repo,pullRequest:{
+            number:7,headRefOid:$head,baseRefName:"main",
+            commits:{nodes:[{commit:{oid:$head,statusCheckRollup:{contexts:{
+                totalCount:1,pageInfo:{hasNextPage:false,endCursor:null},
+                nodes:[{__typename:"CheckRun",id:"ci",name:"CI",status:"COMPLETED",
+                        conclusion:$conclusion,detailsUrl:null,permalink:null,
+                        checkSuite:{app:null},isRequired:true}]
+            }}}}]}}}}}
+    ' > "$routes/graphql_PrdkitCheckFacts.json" || exit 1
+    printf '%s\n' '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"CI"}]}}]' \
+        > "$routes/rules_branches_main_per_page_100_page_1.json" || exit 1
+done
+run in_checkout "$root" bash .prdkit/scripts/bash/ci-wait.sh 7 --head "$head"
+assert_eq 0 "$STATUS" "root CI passes: $OUTPUT"
+run in_checkout "$linked" bash .prdkit/scripts/bash/ci-wait.sh 7 --head "$head"
+assert_eq 1 "$STATUS" 'implicit linked CI fails'
+assert_contains "$OUTPUT" $'CI\tFAILURE\t-' 'implicit CI reports the linked check result'
+
+run in_checkout "$linked" gh api pulls/7 --jq .source
+assert_eq 0 "$STATUS"
+assert_eq owner/linked "$OUTPUT" 'implicit REST uses the linked fixture'
+run in_checkout "$linked" gh api graphql -f 'query=query PrdkitReviews { viewer { login } }' --jq .source
+assert_eq 0 "$STATUS"
+assert_eq owner/linked "$OUTPUT" 'implicit GraphQL uses the linked fixture'
+
+it 'implicit checkout lookups refuse an unregistered or ambiguous origin'
+unregistered="$GH_STUB_DIR/unregistered"
+git init -q "$unregistered" &&
+    git -C "$unregistered" remote add origin "$GH_STUB_DIR/unregistered.git" || exit 1
+run in_checkout "$unregistered" gh repo view --json nameWithOwner
+assert_eq 1 "$STATUS" 'an unregistered origin fails'
+ln -s "$fixtures/owner/linked" "$fixtures/owner/alias" || exit 1
+run in_checkout "$linked" gh repo view --json nameWithOwner
+assert_eq 1 "$STATUS" 'an origin shared by two registered fixtures fails'
+rm "$fixtures/owner/alias" || exit 1
+
+it 'suite-only GraphQL lookups require exactly one registered match'
+suite_dir="$fixtures/owner/linked/check-suites"
+mkdir -p "$suite_dir" "$fixtures/other/repo/check-suites" || exit 1
+printf '%s\n' '{"suite-linked":{"app":{"databaseId":1},"runs":[],"workflowRun":{"databaseId":42}}}' \
+    > "$suite_dir/$head.json" || exit 1
+run gh api graphql -f 'query=query PrdkitPathCheckSuites { fixture }' \
+    -F owner=owner -F name=linked -f head="$head" --jq .data.repository.object.checkSuites.nodes[0].id
+assert_eq 0 "$STATUS"
+assert_eq suite-linked "$OUTPUT"
+for operation in PrdkitPathCheckRuns PrdkitPathCheckWorkflow; do
+    case "$operation" in
+        PrdkitPathCheckRuns) filter=.data.node.repository.nameWithOwner; expected=owner/linked ;;
+        PrdkitPathCheckWorkflow) filter=.data.node.workflowRun.databaseId; expected=42 ;;
+    esac
+    run gh api graphql -f "query=query $operation { fixture }" -f suite=suite-linked --jq "$filter"
+    assert_eq 0 "$STATUS" "$operation finds the linked suite"
+    assert_eq "$expected" "$OUTPUT" "$operation returns the linked suite's data"
+    run gh api graphql -f "query=query $operation { fixture }" -f suite=suite-missing
+    assert_eq 1 "$STATUS" "$operation refuses a missing suite"
+done
+cp "$suite_dir/$head.json" "$fixtures/other/repo/check-suites/" || exit 1
+for operation in PrdkitPathCheckRuns PrdkitPathCheckWorkflow; do
+    run gh api graphql -f "query=query $operation { fixture }" -f suite=suite-linked
+    assert_eq 1 "$STATUS" "$operation refuses a suite shared by two fixtures"
+done
+
 it 'record states are committed independently and closed is distinguishable from missing'
 record=specs/changes/001-example.md
 history=.prdkit/history/log/001-example.md
