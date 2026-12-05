@@ -145,7 +145,7 @@ it "manifest covers every installed file and includes workflow hashes"
 assert_contains "$(cat "$PROJ/.prdkit/.manifest")" "version: $(cat "$PK_ROOT/VERSION")" "version recorded"
 expected=0
 for file in "$PROJ"/.product-kit/commands/*.md "$PROJ"/.product-kit/workflows/*.md "$PROJ"/.product-kit/templates/*.md \
-    "$PROJ"/.product-kit/scripts/*.sh "$PROJ"/.product-kit/scripts/{pr-facts,facts,review_checks,review_check_map}.py \
+    "$PROJ"/.product-kit/scripts/*.sh "$PROJ"/.product-kit/scripts/{pr-facts,facts,review_checks,review_check_map,review_path_policy}.py \
     "$PROJ"/.product-kit/scripts/{agents-section,outcome-checkpoint}.md \
     "$PROJ"/.product-kit/scripts/template-residue.tsv; do
     case "$(basename "$file")" in
