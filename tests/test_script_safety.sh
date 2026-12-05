@@ -833,7 +833,7 @@ it "kit scripts use the approved runtime allowlist"
 # A new runtime needs a justified, owner-approved change to this allowlist.
 # Keep language runtimes distinct from ordinary system tools and the existing
 # GitHub/JSON CLIs. This best-effort check inventories static commands and shebangs.
-# Optional, owner-approved Python 3.11+ stdlib runtime for the two PR evidence helpers.
+# Optional, owner-approved Python 3.11+ stdlib runtime for diagnostic and review helpers.
  runtime_allowlist=(sh bash awk sed jq python3)
  # The package builder uses POSIX getconf NAME_MAX for the destination filesystem.
  kit_tools=(basename cat chmod cmp cp cut date dd dirname env find getconf gh git grep head hostname ln mkdir mkfifo mktemp mv od openssl ps readlink rm rmdir sha256sum shasum sleep sort stat tail touch tr uname wc)
@@ -889,7 +889,8 @@ while IFS= read -r -d '' file; do scripts+=("$file"); done < <(
         ! -path scripts/template-residue.tsv ! -path scripts/maintainer/generate-template-residue.py \
         ! -path scripts/pr-facts.py ! -path scripts/facts.py ! -path scripts/review_checks.py \
         ! -path scripts/review_check_map.py ! -path scripts/review_path_policy.py \
-        ! -path scripts/review_onboarding.py ! -path scripts/review_onboarding_github.py -print0)
+        ! -path scripts/review_onboarding.py ! -path scripts/review_onboarding_github.py \
+        ! -path scripts/record_signals.py -print0)
 assert_eq "" "$(cd "$PK_ROOT" && runtime_check "${scripts[@]}")" "every script beneath scripts/ stays within the runtime allowlist"
 
 it "status, doctor and bounds read arrows, dashes and accents beside IDs, links and names"

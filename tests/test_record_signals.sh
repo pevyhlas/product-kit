@@ -148,7 +148,7 @@ for id in 001-clean 002-zero 003-parent 004-checkpoint 005-child 006-boundary; d
     {
         printf '# Change: %s\n' "$id"
         case "$id" in
-            005-child) printf '**Parent**: `003-parent`\n' ;;
+            005-child) printf '%s\n' "**Parent**: \`003-parent\`" ;;
         esac
         case "$id" in
             005-child|006-boundary) printf '**Opened**: 2026-10-10\n' ;;
