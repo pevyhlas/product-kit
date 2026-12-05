@@ -27,6 +27,7 @@ test_adoption_gate.sh
 test_pinned_source.sh
 test_install_source_inputs.sh
 test_local_objects.sh
+test_multi_repo_harness.sh
 test_check_review.sh
 test_review_gate.sh
 test_review_lenses.sh
