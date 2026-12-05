@@ -155,9 +155,12 @@ working tree do not need to be clean. The [review workflow](../workflows/review.
 specifies when the pack is collected, verified and attached.
 
 Without `--head`, the current `HEAD` is used. Pass `--base` to use the same base as the package
-builder; otherwise the helper uses the unique merge base with the locally available `origin/HEAD`.
+builder; otherwise the helper uses the unique merge base with local `main` or `master` in
+`host: none`, or the locally available `origin/HEAD` in GitHub mode.
 It never fetches. Python 3.11+ (stdlib only) is needed;
-`jq` isn't. Only `--pr` with `gh` available triggers a host read through `pr-state.sh`. A missing,
+`jq` isn't. Local mode uses no host evidence, even with `--pr`; it reports
+`not collected: host is none`. In GitHub mode, only `--pr` with `gh` available triggers a
+host read through `pr-state.sh`. A missing,
 failed or mismatched PR snapshot is **not collected**, never green. Check names and links from
 the snapshot are preserved exactly. The PR's base tip can differ from the local diff's merge base.
 With verified facts, that summary is the place to read the collected status; without facts the

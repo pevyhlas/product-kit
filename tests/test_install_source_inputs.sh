@@ -19,7 +19,7 @@ partial_mapping_proof() (
     # Wrap the real mapper in this caller only; pinned and installed fixture bytes stay pristine.
     install_file_targets() {
         if [ "$1" = templates/config-template.md ]; then
-            printf '%s.prdkit/templates/config-template.md\n' "${4:-}"
+            printf '%s.prdkit/templates/config-template.md\n' "${5:-}"
             return 1
         fi
         (source "$PK_ROOT/scripts/install-lib.sh" && install_file_targets "$@")

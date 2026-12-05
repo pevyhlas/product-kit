@@ -4,6 +4,10 @@
 **Writes**: `.prdkit/memory/constitution.md`, the first `specs/` files.
 **Result**: a filled constitution, a current spec, open owner questions.
 
+Use the installation mode recorded in `.prdkit/.manifest`. For an offline project, install
+with `init.sh --host none` from local kit source and commit the installation and policy on the
+local integration branch. GitHub is the default when no host is recorded.
+
 Run `.prdkit/scripts/bash/doctor.sh`; stop if it reports unsupported kit formats. Infer stack, commands and present behavior from the repository; ask only about purpose,
 authority and real constraints, each with a recommendation. Fill the constitution from its
 template without broadening the owner's instructions; remove the Rigor marker only after the

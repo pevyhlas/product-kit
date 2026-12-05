@@ -1,5 +1,9 @@
 # Configuration
 
+To change installation mode, preview `init.sh --check --host <mode>` and, with project
+authorization, run `init.sh --upgrade --host <mode>` from a clean checkout. The mode is
+`none` or `github`; `review-host:` in project policy is a GitHub gate setting, not the installer selector.
+
 **Inputs**: the requested policy or capability change, existing project files.
 **Writes**: files under `.prdkit/memory/`, optional `.prdkit/agents/` definitions.
 **Result**: the applied change and its effect on open changes.

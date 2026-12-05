@@ -48,7 +48,7 @@ it 'a partial mapping cannot become a successful partial install'
 PROJ="$(make_project)"; track_tmp "$PROJ"
 cat >> "$PROJ/.product-kit/scripts/install-lib.sh" <<'EOF'
 install_file_targets() {
-    printf '%s.claude/commands/prdkit.md\n' "${4:-}"
+    printf '%s.claude/commands/prdkit.md\n' "${5:-}"
     return 1
 }
 EOF

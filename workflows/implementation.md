@@ -3,13 +3,15 @@
 **Inputs**: a ready change from [planning.md](planning.md), canonical specs/design, actual code and
 tests, current dependency evidence and project policy.
 **Writes**: code/tests, the change's Tasks/Acceptance/State, optional ignored execution detail and
-the same PR's context/evidence. Spec changes are limited to approved deltas and honest enforcement
+the change's durable context and evidence. Spec changes are limited to approved deltas and honest enforcement
 or delivery markers; new product/design decisions return to Product-Kit's existing process.
-**Result**: verified PR-scoped implementation ready for review and closing in the same PR
+**Result**: verified implementation ready for review and closing in the same delivery range
 ([review.md](review.md)), or a recorded blocker/decision.
 
 The upstream flow owns intent, architecture and design. Execution normally consumes that definition;
 it does not run a second feature-specification exercise or routinely ask the owner to approve it again.
+For local delivery, preserve the context, disposition and evidence described below against the
+exact change commit; use the [local review path](review.md#local-review-closing-and-integration).
 
 ## Plan, tasks, analyze
 

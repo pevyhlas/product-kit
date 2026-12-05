@@ -602,11 +602,11 @@ bounded 120 "$root/fsck.out" "$root/fsck.err" git -C "$objects" fsck --full --no
 
 extract() {
     local file entry mode kind blob path
-    for file in check-review.sh common.sh spec-lib.sh spec-navigation-lib.sh review-policy-lib.sh github-reviews-lib.sh review_checks.py; do
+    for file in check-review.sh common.sh spec-lib.sh spec-navigation-lib.sh review-policy-lib.sh github-reviews-lib.sh review_checks.py review_check_map.py manifest-host-lib.sh; do
         path=".prdkit/scripts/bash/$file"
         entry="$(git -C "$objects" ls-tree "$policy" -- "$path")" || return 1
-        # Older trusted checkers do not have the optional path-check reader.
-        if [ "$file" = review_checks.py ] && [ -z "$entry" ]; then continue; fi
+        # Older trusted checkers may not have these path-check modules.
+        case "$file" in review_checks.py|review_check_map.py|manifest-host-lib.sh) [ -n "$entry" ] || continue ;; esac
         read -r mode kind blob path <<< "$entry"
         case "$mode:$kind:$path" in
             "100644:blob:.prdkit/scripts/bash/$file"|"100755:blob:.prdkit/scripts/bash/$file") ;;
@@ -614,14 +614,39 @@ extract() {
         esac
         git -C "$objects" cat-file blob "$blob" > "$root/trusted/$file" || return 1
     done
+    entry="$(git -C "$objects" ls-tree "$policy" -- .prdkit/.manifest)" || return 1
+    if [ -n "$entry" ]; then
+        read -r mode kind blob path <<< "$entry"
+        case "$mode:$kind:$path" in 100644:blob:.prdkit/.manifest|100755:blob:.prdkit/.manifest) ;; *) return 1 ;; esac
+        mkdir "$objects/.prdkit" &&
+            git -C "$objects" cat-file blob "$blob" > "$objects/.prdkit/.manifest" || return 1
+    fi
 }
 phase=extract
 bounded 120 "$root/extract.out" "$root/extract.err" /bin/bash --noprofile --norc -euc \
     "$(declare -f extract)"$'\n''objects="$1"; policy="$2"; root="$3"; extract' \
     _ "$objects" "$policy" "$root" || refuse extract closure
-# Source ONLY the two enumerated, policy-bound native parsers; never adjacent caller files.
+# Source only enumerated, policy-bound native parsers; never adjacent caller files.
 source "$root/trusted/common.sh"
 source "$root/trusted/spec-lib.sh"
+if [ -f "$root/trusted/manifest-host-lib.sh" ]; then
+    source "$root/trusted/manifest-host-lib.sh"
+    if ! selected_host="$(install_manifest_host "$objects/.prdkit/.manifest" 2>&1)"; then
+        policy_error="$selected_host"
+        refuse binding invalid-policy
+    fi
+    if [ "$selected_host" != github ]; then
+        policy_error='Trusted Product-Kit policy selects host: none; the GitHub launcher requires host: github.'
+        refuse binding invalid-policy
+    fi
+elif [ -f "$objects/.prdkit/.manifest" ]; then
+    # Legacy closures can proceed only when P contains no explicit host selection.
+    # This is a presence check; only the trusted reader can interpret a selection.
+    if LC_ALL=C grep -E '^[[:space:]]*host([[:space:]:=]|$)' "$objects/.prdkit/.manifest" >/dev/null; then
+        policy_error='Trusted Product-Kit policy has a host header but no trusted manifest reader.'
+        refuse binding invalid-policy
+    elif [ "$?" -ne 1 ]; then refuse binding invalid-policy; fi
+fi
 if ! spec_trusted_refs "$objects" --policy-errors "$root/policy-error" > "$root/approved"; then
     # Only the trusted reader's line-numbered message, never raw tool stderr.
     [ ! -s "$root/policy-error" ] || policy_error="$(cat "$root/policy-error")"

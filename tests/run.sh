@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Product-Kit test runner. Runs each selected suite in its own Bash process.
-# The default selection is every tests/test_*.sh file.
+# The default selection is every tests/test_*.sh file, including the offline host lifecycle.
 #
 # Usage: bash tests/run.sh [-v] [--native] [--shard K/N] [--list]
 # --native uses the macOS allowlist and weights; --list prints the plan without running it.

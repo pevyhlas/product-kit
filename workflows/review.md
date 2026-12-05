@@ -1,18 +1,18 @@
 # Review, merge and closing
 
-**Inputs**: a change with its acceptance results, its record, PR and diff, the spec it
+**Inputs**: a change with its acceptance results, record and diff, a PR in GitHub mode, the spec it
 touches, the reviewers registered in `.prdkit/memory/agents.md`, and project policy.
-**Writes**: the review package, reports and GitHub reviews on the PR, the final PR
+**Writes**: the review package, reports, durable change evidence, any GitHub reviews and PR
 context, the log entry (`.prdkit/history/log/<id>.md`) and the record's deletion.
-**Result**: a closed change whose exact head may merge, or review pending or a recorded blocker.
+**Result**: a closed change ready for authorized integration, review pending, or a recorded blocker.
 
 Read this before dispatching review, merging or closing. [change.md](change.md) opens and builds
 the change; the tier is in [protocol.md](protocol.md).
 
 ## Review
 
-Check task deletions against the PR's delivery. A deleted task is delivered unless the PR
-description lists it on a `Drops: <change-id> T004, T005` line. Do not check off, annotate
+Check task deletions against the delivery. A deleted task is delivered unless the PR description
+or durable local change evidence lists it on a `Drops: <change-id> T004, T005` line. Do not check off, annotate
 or log delivered tasks.
 
 The reviewer is a fresh context that did not implement the change. Reviews are run by the worker,
@@ -39,7 +39,7 @@ not instead of trusted policy, the full source, or review approval.
 
 Once per round at the exact head, run
 `.prdkit/scripts/bash/facts.sh <change-id>` with the package's `--base` and `--head`.
-Add `--pr <number>` when the PR number and host access are available. Use the verified facts
+In GitHub mode add `--pr <number>` when the PR number and host access are available. Use the verified facts
 summary for the exact-head CI observation, including failures or **not collected**. Without
 facts the index states that the package did not collect it. Do not turn missing optional CI
 into a reviewer research question or infer a pass. Verify any required CI before relying on it.
@@ -53,7 +53,9 @@ copied pair fails the check. Reviewers use the bound summary as authoritative fo
 answers, not as a source of binding obligations. Open the verified index only for needed
 detail. Commands marked `maintainer-rerun-only` record provenance; shell-less reviewers must
 not try to run them. Facts are evidence, never a gate decision.
-CI may optionally recompute them with `facts.sh --verify`. See `docs/review-packages.md` in the kit
+Rerun collection under the current mode before dispatch; an old hosted pair is not current
+local evidence after a switch. CI may optionally recompute them with `facts.sh --verify`.
+See `docs/review-packages.md` in the kit
 source for details and `facts.sh --help` for attachment syntax.
 
 For committed work run `.prdkit/scripts/bash/build-review-package.sh <change-id> <base> [head]`,
@@ -91,7 +93,8 @@ procedures in L0–L2 or the change record are low (advisory); tag them `defer: 
 
 Critical and high findings block, medium blocks under `Rigor: full`, low is advisory. A failed
 tool run is not a product FAIL and an absent reviewer is not approval. Preserve each report
-verbatim on the PR; the change record will be deleted on close and the local cache is not its
+verbatim in the project's durable evidence location (on the PR in GitHub mode); the change record
+will be deleted on close and the local cache is not its
 durable public home. When the reviewer is configured in the tier map, prepare the header with
 `.prdkit/scripts/bash/review-report.sh scaffold`. Keep the original scaffold and send a copy
 and the format from `review-report.sh --help` with the prompt. Before publication, use
@@ -103,7 +106,9 @@ without `--scaffold` verifies stamp values; only `--scaffold` against the coordi
 original does.
 Report lint is formatting evidence, not approval.
 
-For GitHub evidence, `.prdkit/scripts/bash/pr-state.sh` snapshots the PR and
+### GitHub evidence and submission
+
+In GitHub mode, `.prdkit/scripts/bash/pr-state.sh` snapshots the PR and
 `.prdkit/scripts/bash/ci-wait.sh <pr-number> --head <sha>` waits for that head's required
 checks. Neither substitutes for the trusted review gate or confers merge authority. Reruns
 are off by default; only opt in with operator-approved failure signatures.
@@ -116,7 +121,27 @@ inspect the fixes, prior findings and affected obligations with the full diff av
 Never dispatch a round with no source change just to regenerate a package. If a closing commit
 needs a fresh approval, the reviewer can inspect the closing delta and approve the new SHA.
 
+## Local review, closing and integration
+
+When `.prdkit/.manifest` selects `host: none`, use the same review obligations and the
+constitution's independent review and acceptance requirements. Keep reports, decisions, checks
+and runtime unknowns in durable project evidence, bound to the exact reviewed commit and
+environment. A structural pass verifies neither project approval nor acceptance.
+
+Run `.prdkit/scripts/bash/check-review.sh <id>` and, after required acceptance and review pass
+or the owner disposes of the change, `.prdkit/scripts/bash/close-change.sh <id> "<intent> — <IDs> — <disposition>"`.
+For a custom local integration branch, pass `--base <branch>` to both. The close entry adds
+the full reviewed pre-close commit; keep that commit reachable if the project needs the locator
+to resolve. An optional `--pr` is display text only. T1–T3 report that the review minimum
+was not host-verified. Follow the same task and change-level disposition rules as below.
+
+After authorized local integration, `cleanup-change.sh --closed` can remove eligible closed
+worktrees. Run `check-delivery.sh --local-only --json` for a local handover and name the
+preserved branch and commit. Any separate publishing, release or deployment needs its own authority.
+
 ## Merge
+
+The remaining merge and PR steps apply in GitHub mode.
 
 Apply the same tier minimums as 2.x to the current PR head. T0 needs no positive review;
 the live gate must still pass. At T1–T3 obtain an `APPROVED` review from at least one

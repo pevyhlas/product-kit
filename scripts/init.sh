@@ -30,6 +30,7 @@
 #   --without NAME  Stop installing an optional subsystem; --upgrade removes its files.
 #                   Refused while the project still uses it
 #   --check         Read-only drift report against the install manifest (no changes)
+#   --host <mode>   github (default) or none. Change an install with --upgrade; preview with --check.
 #   --force         Overwrite project-owned templates/memory from Product-Kit (use with care)
 #   --target DIR    Target project root (default: current git root, else cwd)
 #   -h, --help      Show this help
@@ -77,6 +78,7 @@ TARGET=""
 HARNESS_RAW=""
 WITH_RAW=""
 WITHOUT_RAW=""
+REQUESTED_HOST=""
 REMOVE_OPTIONS_FILES=""
 IGNORE_ENTRIES=".prdkit/cache/ .worktrees/ .prdkit/.install-lock .prdkit/.install-state"
 
@@ -87,6 +89,11 @@ while [ $# -gt 0 ]; do
         --upgrade) UPGRADE=true ;;
         --check) CHECK=true ;;
         --force) FORCE=true ;;
+        --host)
+            shift
+            install_host_validate "${1:-}" || exit 2
+            REQUESTED_HOST="$1"
+            ;;
         --harness)
             shift
             [ $# -gt 0 ] || { echo "Error: --harness requires a value (claude|opencode|codex|agents|all)" >&2; exit 2; }
@@ -134,11 +141,38 @@ TPL_DIR="$PRDKIT_DIR/templates"
 MEM_DIR="$PRDKIT_DIR/memory"
 SCRIPT_OUT="$PRDKIT_DIR/scripts/bash"
 MANIFEST="$PRDKIT_DIR/.manifest"
+RECORDED_HOST="$(install_manifest_host "$MANIFEST")" || exit 1
 INITIAL_MANIFEST=absent
 [ ! -f "$MANIFEST" ] || INITIAL_MANIFEST="$(install_hash_stream < "$MANIFEST")"
 if [ "$INITIAL_MANIFEST" != absent ] && ! install_manifest_format "$MANIFEST"; then
     echo 'Invalid .prdkit/.manifest: expected LF text with unique version, harnesses, mode (copy or symlink), options (none or agent-tiers), and SHA-256 entries for installed kit paths; nothing was written.' >&2
     exit 1
+fi
+HOST="${REQUESTED_HOST:-$RECORDED_HOST}"
+INITIAL_MARKER=absent
+if [ -f "$PRDKIT_DIR/.install-state" ] && [ ! -L "$PRDKIT_DIR/.install-state" ]; then
+    INITIAL_MARKER="$(install_hash_stream < "$PRDKIT_DIR/.install-state")"
+    resume_host="$(install_manifest_value "$PRDKIT_DIR/.install-state" host optional)" ||
+        { echo 'Invalid host in .prdkit/.install-state; nothing was written.' >&2; exit 1; }
+    if [ -n "$resume_host" ]; then
+        install_host_validate "$resume_host" || exit 1
+        if [ -n "$REQUESTED_HOST" ] && [ "$REQUESTED_HOST" != "$resume_host" ]; then
+            echo "Interrupted installation selected host $resume_host; retry that host with --upgrade." >&2
+            exit 1
+        fi
+        HOST="$resume_host"
+    fi
+fi
+if [ "$INITIAL_MANIFEST" != absent ] && [ "$HOST" != "$RECORDED_HOST" ] && ! $UPGRADE && ! $CHECK; then
+    echo 'Changing the installed host requires --upgrade; preview with --check --host.' >&2
+    exit 1
+fi
+if [ "$HOST" = none ] || [ "$RECORDED_HOST" = none ]; then
+    if git -C "$TARGET" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        spec_objects_local "$TARGET" ||
+            { echo 'Cannot install without fetching missing Git objects; make the required objects available locally.' >&2; exit 1; }
+    fi
+    export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""
 fi
 # --- Resolve install harnesses -----------------------------------------------
 # Product-Kit's core is markdown + bash, so commands can be installed for more
@@ -300,6 +334,12 @@ fi
 
 # --- Helpers -----------------------------------------------------------------
 
+render_manifest_header() {
+    printf 'version: %s\nharnesses: %s\nmode: %s\noptions: %s\nhost: %s\n' \
+        "$PK_VERSION" "$HARNESSES" "$($MODE_COPY && echo copy || echo symlink)" "${OPTIONS:-none}" "$HOST"
+    if has_harness agents; then printf 'agents-section: %s\n' "$(render_agents_section | install_hash_stream)"; fi
+}
+
 # sha256 of a file's content. Follows symlinks, so a symlinked command hashes
 # its target content. sha256sum (Linux) with a shasum fallback (macOS).
 hash_file() {
@@ -316,11 +356,11 @@ hash_file() {
 list_kit_files() {
     local src
     for src in "$PK_ROOT"/commands/prdkit*.md "$PK_ROOT"/workflows/*.md \
-        "$PK_ROOT"/scripts/*.sh "$PK_ROOT"/scripts/{pr-facts,facts,review_checks}.py \
+        "$PK_ROOT"/scripts/*.sh "$PK_ROOT"/scripts/{pr-facts,facts,review_checks,review_check_map}.py \
         "$PK_ROOT"/scripts/{agents-section,outcome-checkpoint}.md "$PK_ROOT"/scripts/template-residue.tsv \
         "$PK_ROOT"/templates/*.md; do
         [ -e "$src" ] || continue
-        install_file_targets "${src#"$PK_ROOT"/}" "$HARNESSES" "$OPTIONS" "$src"$'\t' || return 1
+        install_file_targets "${src#"$PK_ROOT"/}" "$HARNESSES" "$OPTIONS" "$HOST" "$src"$'\t' || return 1
     done
 }
 # A process-substitution reader sees only EOF if its producer fails mid-list.
@@ -353,7 +393,7 @@ if [ "$INITIAL_MANIFEST" != absent ]; then
         BEGIN { n=split(optional, paths, " "); for (i=1; i<=n; i++) current[paths[i]]=1 }
         !manifest && !NF { manifest=1; next }
         !manifest { current[$2]=1; next }
-        /^(version|harnesses|mode|options|agents-section): / || $0 ~ /^[[:space:]]*$/ { next }
+        /^(version|harnesses|mode|options|host|agents-section): / || $0 ~ /^[[:space:]]*$/ { next }
         { path=substr($0, 67); if (!(path in current)) { if (seen[path]++) bad=1; print } }
         END { exit bad }
     ' <<< "$KIT_FILES"$'\n\n'"$PREVIOUS_MANIFEST")" || {
@@ -685,7 +725,9 @@ if $CHECK; then
         echo "Everything up to date — nothing to do."
         exit 0
     fi
-    echo "Run 'bash .product-kit/scripts/init.sh --upgrade' to apply the safe changes."
+    host_arg=""
+    if [ "$HOST" != "$RECORDED_HOST" ]; then host_arg=" --host $HOST"; fi
+    echo "Run 'bash .product-kit/scripts/init.sh --upgrade$host_arg' to apply the safe changes."
     exit 1
 fi
 
@@ -803,9 +845,17 @@ if [ "$INITIAL_MANIFEST" != "$current_manifest" ]; then
     echo 'Error: manifest changed while preparing the install; retry to resolve current ownership/harness settings.' >&2
     exit 1
 fi
+current_marker=absent
+if [ -f "$PRDKIT_DIR/.install-state" ] && [ ! -L "$PRDKIT_DIR/.install-state" ]; then
+    current_marker="$(install_hash_stream < "$PRDKIT_DIR/.install-state")"
+fi
+if [ "$INITIAL_MARKER" != "$current_marker" ]; then
+    echo 'Error: installer progress changed during preflight; retry the install.' >&2
+    exit 1
+fi
 record_progress() {
     INSTALL_PHASE="$1"; INSTALL_PATH="$2"
-    printf 'phase: %s\npath: %s\nsource-version: %s\n' "$1" "$2" "$PK_VERSION" > "$PRDKIT_DIR/.install-state"
+    printf 'phase: %s\npath: %s\nsource-version: %s\nhost: %s\n' "$1" "$2" "$PK_VERSION" "$HOST" > "$PRDKIT_DIR/.install-state"
 }
 record_progress prepare .prdkit
 
@@ -1130,13 +1180,7 @@ manifest_tmp="$MANIFEST.tmp"
 record_progress manifest .prdkit/.manifest
 rm -f "$manifest_tmp"
 {
-    echo "version: $PK_VERSION"
-    echo "harnesses: $HARNESSES"
-    echo "mode: $([ "$MODE_COPY" = true ] && echo copy || echo symlink)"
-    echo "options: ${OPTIONS:-none}"
-    if has_harness agents; then
-        printf 'agents-section: %s\n' "$(render_agents_section | install_hash_stream)"
-    fi
+    render_manifest_header
     while IFS=$'\t' read -r src rel; do
         dest="$TARGET/$rel"
         [ -e "$dest" ] || continue

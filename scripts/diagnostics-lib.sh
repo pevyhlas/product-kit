@@ -15,7 +15,11 @@ diagnostic_string() { # absent values are unknown, never invented defaults
 }
 
 diagnostic_adoption() { # root [--text] -> local observations
-    local root="$1" version='' layout mixed=false
+    local root="$1" version='' layout mixed=false host binding='' ref=''
+    host="$(install_manifest_host "$root/.prdkit/.manifest" 2>/dev/null)" || host=invalid
+    if [ "$host" = none ] && binding="$(spec_local_integration "$root" 2>/dev/null)"; then
+        ref="${binding%%$'\t'*}"
+    fi
     if [ -f "$root/.prdkit/.manifest" ]; then
         version="$(install_manifest_value "$root/.prdkit/.manifest" version || true)"
     fi
@@ -23,9 +27,12 @@ diagnostic_adoption() { # root [--text] -> local observations
     [ -z "$(spec_mixed_forms "$root")" ] || mixed=true
     if [ "${2:-}" = --text ]; then
         printf 'Installed kit version (manifest): %s\nSpec layout: %s\n' "${version:-unknown}" "$layout"
+        if [ "$host" = none ]; then printf 'Product-Kit host: none\nLocal integration branch: %s\n' "${ref:-unavailable}"; fi
     else
-        printf '{"installed_version":%s,"spec_layout":"%s","mixed_spec_forms":%s}' \
+        printf '{"installed_version":%s,"spec_layout":"%s","mixed_spec_forms":%s' \
             "$(diagnostic_string "$version")" "$layout" "$mixed"
+        if [ "$host" = none ]; then printf ',"host":"none","local_integration_ref":%s' "$(diagnostic_string "$ref")"; fi
+        printf '}'
     fi
 }
 

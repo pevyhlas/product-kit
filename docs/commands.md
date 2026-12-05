@@ -54,10 +54,12 @@ lowercase ASCII letters, digits and hyphens, regardless of locale.
 For projects with a UI, the optional L1 [design summary](../workflows/spec.md#layout) uses the
 installed `design-template.md`; no separate command is needed.
 
-The installed `pr-state.sh` and `ci-wait.sh` scripts collect
+In GitHub mode, the installed `pr-state.sh` and `ci-wait.sh` scripts collect
 [GitHub PR and exact-head CI evidence](ci-gates.md#pr-and-ci-evidence). `facts.sh` produces a
 [review facts pack](review-packages.md#exact-head-facts-pack). These helpers are not slash commands
 or gates.
+In local mode, use the [structural gate and close](ci-gates.md#local-structural-gate);
+`facts.sh` remains available for local evidence.
 
 The installed `role-digest.sh` script extracts [role-specific policy context](review-packages.md#role-digests)
 as local evidence. It is not a slash command or a gate.
@@ -70,3 +72,4 @@ version from the spec layout. In JSON, `adoption.installed_version` comes from
 layout family, `none` if no spec is recognized, or `unsupported` for an unsupported layout.
 `adoption.mixed_spec_forms` flags competing single-file and split specs. The install version
 does not certify the spec or the installed files.
+Local installations also report `adoption.host: "none"` and the local integration ref when readable.

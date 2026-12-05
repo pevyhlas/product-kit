@@ -67,6 +67,7 @@ set -e
 SCRIPT_DIR="$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/common.sh"
 source "$SCRIPT_DIR/spec-lib.sh"
+source "$SCRIPT_DIR/manifest-host-lib.sh"
 source "$SCRIPT_DIR/review-policy-lib.sh"
 source "$SCRIPT_DIR/review-bounds-lib.sh"
 source "$SCRIPT_DIR/review-context-lib.sh"
@@ -120,6 +121,11 @@ if ! REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)"; then
     echo "ERROR: run inside the change's Git checkout" >&2
     exit 1
 fi
+host="$(install_manifest_host "$REPO_ROOT/.prdkit/.manifest")" || exit 2
+if [ "$host" = none ]; then
+    spec_objects_local "$REPO_ROOT" || { echo 'ERROR: local Git cannot read missing objects offline' >&2; exit 1; }
+    export GIT_ALLOW_PROTOCOL=""
+fi
 for rev in "$BASE_SHA" "$HEAD_SHA"; do
     if ! git -C "$REPO_ROOT" rev-parse --verify --quiet "${rev}^{commit}" >/dev/null 2>&1; then
         echo "ERROR: '$rev' does not resolve to a commit in this repository" >&2
@@ -143,7 +149,14 @@ fi
 # BASE decides what the focused delta leaves out, so with --since it must be where the change
 # leaves the integration branch. Any other commit on the branch would drop the commits between
 # SINCE and BASE from both patches while the package still looked complete.
-trusted_tips="$(spec_trusted_refs "$REPO_ROOT" --tips)"
+if [ "$host" = none ]; then
+    trusted_tips="$(spec_local_integration "$REPO_ROOT")" ||
+        { [ "$?" -eq 2 ] || { echo 'ERROR: cannot read the local integration branch' >&2; exit 1; }; }
+    base_label='the local integration branch'
+else
+    trusted_tips="$(spec_trusted_refs "$REPO_ROOT" --tips)"
+    base_label='a trusted integration branch'
+fi
 trusted_refs="$(printf '%s\n' "$trusted_tips" | cut -f1)"
 base_is_merge_base=false; merge_bases=""; BASE_REF=""; BASE_AT=""
 POLICY_AT="$(printf '%s\n' "$trusted_tips" | sed -n 1p | cut -f2)"
@@ -164,11 +177,15 @@ while IFS=$'\t' read -r trusted tip; do
 done <<<"$trusted_tips"
 if [ -n "$SINCE" ]; then
     if [ -z "$trusted_refs" ]; then
+        if [ "$host" = none ]; then
+            echo 'ERROR: --since needs a committed local main or master to check BASE against; otherwise build the full package' >&2
+            exit 1
+        fi
         echo "ERROR: --since needs a trusted integration branch to check BASE against: set origin/HEAD (git remote set-head origin --auto) and fetch it, or build the full package without --since" >&2
         exit 1
     fi
     if ! $base_is_merge_base; then
-        echo "ERROR: with --since, BASE must be the change's current merge base with a trusted integration branch ($(printf '%s' "$trusted_refs" | sed 's#^refs/remotes/##' | tr '\n' ' ' | sed 's/ $//')), and is not: $BASE_SHA${merge_bases:+; merge base(s) found:$merge_bases}. Pass the current merge base as BASE, or build the full package without --since" >&2
+        echo "ERROR: with --since, BASE must be the change's current merge base with $base_label ($(printf '%s' "$trusted_refs" | sed 's#^refs/remotes/##' | tr '\n' ' ' | sed 's/ $//')), and is not: $BASE_SHA${merge_bases:+; merge base(s) found:$merge_bases}. Pass the current merge base as BASE, or build the full package without --since" >&2
         exit 1
     fi
 fi
@@ -551,11 +568,13 @@ Use remaining files only to investigate a finding or resolve an obligation:
 ## Package bindings
 
 EOF
+    review_binding='only an approval on this exact PR head counts'
+    if [ "$host" = none ]; then review_binding='record local review and acceptance evidence against this exact commit'; fi
     cat <<EOF
 - Full range: $BASE_SHA..$HEAD_SHA
 - Change size: ${change_size:-no diffstat entries} (see [diffstat.txt](diffstat.txt))
 - Focused delta (delta.patch): $DELTA
-- Review commit: $HEAD_SHA (only an approval on this exact PR head counts).
+- Review commit: $HEAD_SHA ($review_binding).
 - This package captures committed context; it does not certify review readiness.
 EOF
 } > "$PACKAGE_DIR/index.md"
