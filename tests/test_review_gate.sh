@@ -1175,6 +1175,34 @@ assert_contains "$OUTPUT" 'Publisher approval mode: diff-carry'
 assert_contains "$OUTPUT" "GitHub reports review 1001 by 1001 on $moved, which was pushed after the review; it was given on $given."
 assert_contains "$OUTPUT" "Publisher review 1001 by 1001, given on $given, counts at $moved."
 
+it 'push activity cannot promote an approval reported on another commit to the current head'
+later="$(git commit-tree "$moved^{tree}" -p "$moved" -m 'temporary head')"
+pushed "$moved" "$t1" "$later" "$t3" "$moved" 2026-01-06T00:00:00Z
+for mode in exact-head diff-carry; do
+    publisher_policy "- publisher-approval: $mode"
+    printf '[]\n' > "$f"
+    publisher_review APPROVED "$later" "{\"submittedAt\":\"$t2\"}"
+    fx_owner_review 7 APPROVED "$later" "{\"submittedAt\":\"$t2\"}"
+    online
+    assert_eq 1 "$STATUS" "$mode: moved approvals do not pass"
+    assert_contains "$OUTPUT" 'requires an independent review-publishers APPROVED review' "$mode: publisher is missing"
+    assert_contains "$OUTPUT" "requires a review-owner APPROVED review on the exact PR head $moved" "$mode: T3 owner is missing"
+    assert_eq true "$(jq --arg head "$moved" --arg later "$later" '
+        .reviews == [] and (.reviews_carried // []) == [] and
+        [.reviews_repointed[] | [.reviewer,.reported,.given_on]] ==
+        [[1001,$later,$head],[1003,$later,$head]]' <<< "$OUTPUT")" "$mode: moved reviews remain evidence only"
+
+    printf '[]\n' > "$f"
+    publisher_review APPROVED "$moved" "{\"submittedAt\":\"$t2\"}"
+    fx_owner_review 7 APPROVED "$moved" "{\"submittedAt\":\"$t2\"}"
+    online
+    assert_eq 0 "$STATUS" "$mode: reviews reported on the head still count"
+    assert_eq true "$(jq '[.reviews[].role] == ["publisher","owner"] and (.reviews_repointed | not)' <<< "$OUTPUT")"
+done
+git update-ref refs/remotes/origin/main "$enabled_base"
+pushed "$given" "$t1" "$moved" "$t3"
+cp "$f.diff-carry" "$f"
+
 it 'the close exception and diff-carry are independent'
 before_close="$moved"
 close_reviewed

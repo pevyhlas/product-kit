@@ -64,6 +64,10 @@ change by change.
   reviews or in local-only mode, exit 3 in a GitHub preview). GitHub JSON includes the existing
   `warnings` field when this occurs. Git read failures, invalid LF text, and non-regular
   entries still block (#297).
+- The review gate no longer counts an approval reported on a different commit when push activity
+  identifies the current PR head as the tip at submission. A PR that passed using such an
+  approval for a required publisher or owner slot now fails (exit 1), including with
+  `publisher-approval: diff-carry`. The `reviews_repointed` evidence is unchanged (#299).
 
 ### Added
 
