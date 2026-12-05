@@ -31,7 +31,12 @@ CLASSIC_STATUS_FIELDS = ("contexts", "checks", "strict", "url", "contexts_url", 
 CLASSIC_PR_FIELDS = ("dismiss_stale_reviews", "require_code_owner_reviews", "required_approving_review_count")
 CLASSIC_BOOL_SECTIONS = ("required_signatures", "required_linear_history", "required_conversation_resolution",
                          "block_creations", "lock_branch")
-CLASSIC_SECTIONS = ("required_status_checks", "required_pull_request_reviews", "enforce_admins", "restrictions")
+CLASSIC_FIELDS = ("required_status_checks", "required_pull_request_reviews", "enforce_admins", "restrictions",
+                  *CLASSIC_BOOL_SECTIONS, "url", "enabled", "name", "protection_url", "allow_force_pushes",
+                  "allow_deletions", "allow_fork_syncing")
+RULESET_IDENTITY = ("id", "source_type", "source", "enforcement")
+RULESET_METADATA = ("name", "target", "bypass_actors", "current_user_can_bypass", "node_id", "_links", "conditions",
+                    "rules", "created_at", "updated_at")
 
 
 class Unverifiable(Exception):
@@ -181,16 +186,21 @@ def classic_checks(section, source):
     return sorted_rows(checks)
 
 
-def classic_review(section, source):
-    evidence(fields(section, CLASSIC_PR_FIELDS, ("require_last_push_approval", "url", "dismissal_restrictions",
-                                                 "bypass_pull_request_allowances")) and
+def classic_review(section, source, *, summary=False):
+    optional = ("require_last_push_approval", "url", "dismissal_restrictions", "bypass_pull_request_allowances")
+    required = CLASSIC_PR_FIELDS
+    if summary:
+        optional += (required[-1],)
+        required = required[:-1]
+    evidence(fields(section, required, optional) and
              flag(section, "dismiss_stale_reviews") and
              flag(section, "require_code_owner_reviews") and
-             count(section.get("required_approving_review_count"), 6) and
+             ("required_approving_review_count" not in section or count(section["required_approving_review_count"], 6)) and
              ("require_last_push_approval" not in section or flag(section, "require_last_push_approval")),
              source, "Classic PR review settings are incomplete")
-    flags = {key: section[key] for key in CLASSIC_PR_FIELDS}
-    flags["require_last_push_approval"] = section.get("require_last_push_approval", False)
+    flags = {key: section[key] for key in (*CLASSIC_PR_FIELDS, "require_last_push_approval") if key in section}
+    if not summary:
+        flags.setdefault("require_last_push_approval", False)
     groups = {}
     if "bypass_pull_request_allowances" in section:
         allowances = section["bypass_pull_request_allowances"]
@@ -391,23 +401,25 @@ class GitHub:
 
     def classic(self, owner_type, protected, summary):
         document, _ = self.get(self.protection, classic_absence=True)
+        evidence(fields(summary, (), CLASSIC_FIELDS), self.branch_endpoint, "Unrecognized classic protection summary")
         summary_status = summary.get("required_status_checks")
         enabled = summary.get("enabled")
         evidence("enabled" not in summary or type(enabled) is bool,
                  self.branch_endpoint, "Unrecognized classic protection indicator")
         positive = enabled is True
-        contexts, summary_checks = [], []
+        contexts, summary_checks, summary_level = [], [], None
         if summary_status is not None:
             evidence(fields(summary_status, (), CLASSIC_STATUS_FIELDS), self.branch_endpoint,
                      "Invalid classic check summary")
-            level = summary_status.get("enforcement_level")
+            summary_level = summary_status.get("enforcement_level")
             contexts = summary_status.get("contexts", [])
             summary_checks = check_rows(summary_status.get("checks", []), "app_id", self.branch_endpoint)
-            evidence(("enforcement_level" not in summary_status or level in ("off", "non_admins", "everyone")) and
+            evidence(("enforcement_level" not in summary_status or summary_level in ("off", "non_admins", "everyone")) and
                      isinstance(contexts, list) and all(map(valid_name, contexts)) and
-                     (level != "off" or not (contexts or summary_checks)), self.branch_endpoint,
+                     ("strict" not in summary_status or flag(summary_status, "strict")) and
+                     (summary_level != "off" or not (contexts or summary_checks)), self.branch_endpoint,
                      "Contradictory classic check summary")
-            positive |= bool(contexts or summary_checks) or level in ("non_admins", "everyone")
+            positive |= bool(contexts or summary_checks) or summary_level in ("non_admins", "everyone")
         positive |= any(summary.get(key) is not None for key in
                         ("required_pull_request_reviews", "restrictions", "enforce_admins"))
         for key in CLASSIC_BOOL_SECTIONS:
@@ -419,19 +431,28 @@ class GitHub:
         if document is None:
             evidence(not positive, self.protection, "Classic absence contradicts the branch protection summary")
             return None
-        evidence(protected and enabled is not False and fields(
-            document, ("enforce_admins",), (*CLASSIC_SECTIONS, *CLASSIC_BOOL_SECTIONS, "url", "enabled", "name",
-                                           "protection_url", "allow_force_pushes", "allow_deletions",
-                                           "allow_fork_syncing")) and
+        evidence(protected and enabled is not False and fields(document, ("enforce_admins",), CLASSIC_FIELDS) and
                  fields(document["enforce_admins"], ("enabled",), ("url",)) and
                  flag(document["enforce_admins"], "enabled") and
                  ("enabled" not in document or document["enabled"] is True),
                  self.protection, "Classic admin enforcement is missing or contradicts branch protection facts")
-        checks = classic_checks(document.get("required_status_checks"), self.protection)
-        evidence(set(contexts) <= {name for name, _ in checks} and set(summary_checks) <= set(checks),
+        enforce_admins = document["enforce_admins"]["enabled"]
+        admin_summary = summary.get("enforce_admins")
+        evidence(admin_summary is None or
+                 (fields(admin_summary, ("enabled",), ("url",)) and admin_summary["enabled"] is enforce_admins),
+                 self.protection, "Classic admin enforcement contradicts the branch protection summary")
+        status = document.get("required_status_checks")
+        checks = classic_checks(status, self.protection)
+        evidence(set(contexts) <= {name for name, _ in checks} and set(summary_checks) <= set(checks) and
+                 (summary_level is None or bool(checks) == (summary_level != "off")) and
+                 all(summary_status[key] == status[key] for key in ("strict", "enforcement_level")
+                     if summary_status and status and key in summary_status and key in status),
                  self.protection, "Classic status requirements contradict the branch protection summary")
         section = document.get("required_pull_request_reviews")
+        pr_summary = summary.get("required_pull_request_reviews")
         review, actors = None, []
+        evidence(pr_summary is None or section is not None, self.protection,
+                 "Classic PR reviews are missing from the protection detail")
         if section is not None:
             review, groups = classic_review(section, self.protection)
             if len(groups) != 3:
@@ -444,10 +465,14 @@ class GitHub:
                     "bypass_pull_request_allowances" not in item for item in (section, detail))
                 evidence(len(expanded) == 3 or personal_absence, endpoint, "Classic PR bypass allowances are incomplete")
                 groups = expanded
+            if pr_summary is not None:
+                summarized, allowances = classic_review(pr_summary, self.branch_endpoint, summary=True)
+                evidence(all(review.get(key) == value for key, value in summarized.items()) and
+                         all(groups.get(key) == ids for key, ids in allowances.items()), self.protection,
+                         "Classic PR review settings contradict the branch protection summary")
             actors = [dict(actor_type=kind, actor_id=actor_id, bypass_mode="pull_request")
                       for key, kind in (("users", "User"), ("teams", "Team"), ("apps", "Integration"))
                       for actor_id in groups.get(key, ())]
-        enforce_admins = document["enforce_admins"]["enabled"]
         if not enforce_admins:
             actors.append(dict(actor_type="ImplicitAdmin", actor_id=None, bypass_mode="always"))
         return dict(checks=checks, review=review, bypass=sorted_rows(actors))
@@ -477,7 +502,8 @@ class GitHub:
         index = {}
         for row in self.paged(self.index, parent_query="includes_parents=true&"):
             identity = self.provenance(row, self.index)
-            evidence(identity[0] not in index and row.get("enforcement") in ("active", "disabled", "evaluate") and
+            evidence(fields(row, RULESET_IDENTITY, RULESET_METADATA) and identity[0] not in index and
+                     row["enforcement"] in ("active", "disabled", "evaluate") and
                      ("target" not in row or row["target"] in ("branch", "tag", "push", "repository")),
                      self.index, "Ruleset index has repeated or unrecognized identity or enforcement")
             index[identity[0]] = identity, row
@@ -510,7 +536,8 @@ class GitHub:
         return rulesets
 
     def validate_detail(self, document, identity, rules, endpoint):
-        evidence(isinstance(document, dict) and self.provenance(document, endpoint) == identity and
+        evidence(fields(document, (*RULESET_IDENTITY, "target", "rules"), RULESET_METADATA) and
+                 self.provenance(document, endpoint) == identity and
                  document.get("target") == "branch" and document.get("enforcement") == "active" and
                  isinstance(document.get("rules"), list), endpoint, "Ruleset detail is incomplete or inconsistent")
         details = sorted_rows(branch_rule(row, endpoint) for row in document["rules"])

@@ -155,6 +155,23 @@ def traces():
     yield "classic-hidden-org-allowances", setup(changed) + [response(path, unavailable)]
     changed["repository"]["owner"]["type"] = "User"
     yield "classic-personal-allowance-omitted", (setup(changed) + [response(path, unavailable)] + tail([])) * 2
+    for name, protection_summary, omitted in (
+        ("classic-summary-checks-hidden", {"required_status_checks": {"enforcement_level": "everyone"}},
+         "required_status_checks"),
+        ("classic-summary-admin-disagreement", {"enforce_admins": {"enabled": False}}, None),
+        ("classic-summary-pr-hidden", {"required_pull_request_reviews": full_review}, "required_pull_request_reviews"),
+        ("classic-summary-bypass-disagreement",
+         {"required_pull_request_reviews": dict(full_review, bypass_pull_request_allowances={"apps": [{"id": 33}]})},
+         None),
+        ("unknown-classic-summary-field", {"unrecognized_branch_setting": True}, None),
+    ):
+        changed = deepcopy(snapshot)
+        changed["branch"]["protection"] = protection_summary
+        if omitted:
+            del changed["classic"][omitted]
+        yield name, setup(changed)
+    yield "unknown-ruleset-detail-field", both[:-1] + [
+        response(f"{INDEX}/314?includes_parents=true", dict(rule, unrecognized_ruleset_setting=True))]
     for name, value, status, process in (
         ("forbidden-classic", {"message": "Forbidden"}, 403, 1),
         ("generic-classic-404", {"message": "Not Found"}, 404, 1),
