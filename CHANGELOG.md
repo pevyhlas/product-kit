@@ -24,8 +24,9 @@ change by change.
 - Clarify what `publisher-approval: diff-carry` proves: a continuous push chain from submission
   to the current head with a byte-identical net PR diff. It does not verify that the pushes were
   base updates, who made them, or base changes reverted in between; the 3.4.0 entry's "after a
-  base update" names the intended use, not a checked condition. Keep `exact-head` where approvals
-  must stay bound to the reviewed commit. Documentation only; no gate behavior changes (#307).
+  base update" names the intended use, not a checked condition. Where approvals must stay bound
+  to the reviewed commit, keep `exact-head`, which disables diff-carry (the closing-commit
+  exception still applies). Documentation only; no gate behavior changes (#307).
 
 ## [3.5.0] — 2026-12-05 — optional code host and path-based review policy
 

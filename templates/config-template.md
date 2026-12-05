@@ -62,9 +62,10 @@ Owner carry requires a verified ancestor and the policy-surface check.
 
 - `exact-head` (also the default when absent): require independent publisher and lens
   approvals on the current head.
-- `diff-carry`: let the latest submitted publisher or lens approval carry from a verified
-  ancestor when the gate proves the PR diff against the trusted target is byte-identical
-  after any continuous push chain; it does not prove the pushes were base updates.
+- `diff-carry`: let the latest submitted publisher or lens approval carry from the branch tip
+  at submission when a continuous push chain connects it to the current head and both PR
+  diffs against the current trusted target are byte-identical. It does not prove the pushes
+  were base updates.
   Lenses required by `review-path-policy` still need an approval on the current head.
   Owner approvals and required checks keep their separate rules.
 
