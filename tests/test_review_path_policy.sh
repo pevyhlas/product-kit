@@ -51,6 +51,15 @@ gate; assert_eq 3 "$STATUS" "$OUTPUT"
 assert_eq '["T1",["record","path","path"],["docs/**","docs/note"]]' "$(jq -c \
     '.review_path_policy.floor|[.tier,[.sources[].kind],[.sources[]|select(.kind=="path")|.glob]]' <<< "$OUTPUT")"
 
+it 'an unreadable trusted tier takes precedence over a lower path floor and keeps its warning'
+trusted_before="$(git rev-parse "$ref")"
+printf '**Tier**: unknown\n' | trusted_edit "$ref" "$record"
+policy '- review-path-policy: {"paths":[{"glob":"**","min_tier":"T0"},{"glob":"docs/**","min_tier":"T2"}]}'
+gate
+assert_eq "[1,\"T3\",[\"The record at the trusted base (origin/main) names no readable tier ($record); floor raised to T3\"],\"T3\",{\"tier\":\"T3\",\"sources\":[{\"kind\":\"record\",\"detail\":\"the trusted base (origin/main) ($record)\"}]}]" \
+    "$(jq -c --argjson exit "$STATUS" '[$exit,.tier,.warnings,.review_path_policy.effective_tier,.review_path_policy.floor]' <<< "$OUTPUT")"
+git update-ref "$ref" "$trusted_before"
+
 it 'only the target supplies the merge base; candidate and working config do not select policy'
 git branch integration "$base"
 git checkout -q integration

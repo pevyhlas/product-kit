@@ -261,7 +261,7 @@ def write_lines(path, lines):
     path.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
 
 
-def render(report, mapping, replay, host, head, legacy_warning, work):
+def render(report, mapping, replay, host, head, work):
     problems = [error["message"] for error in report["errors"]]
     issuer = report["issuer_policy"]
     if issuer["entries"]:
@@ -295,7 +295,6 @@ def render(report, mapping, replay, host, head, legacy_warning, work):
         elif row["state"] != "missing":
             text.append(f"Required lens {lens}: {row['state']} — {why}")
     write_json(work / "path-policy.json", report)
-    write_json(work / "path-policy-warnings.json", ([legacy_warning] if legacy_warning else []) + report["warnings"])
     write_lines(work / "path-policy-problems", problems)
     write_lines(work / "path-policy-text", text)
     write_lines(work / "path-policy-warnings", report["warnings"])
@@ -308,10 +307,10 @@ def main(action, directory, *args):
         write_json(work / "path-obligations", [report, mapping])
         write_lines(work / "path-tier", [f'{report["effective_tier"] or "unknown"} {report["status"]}'])
     elif action == "render":
-        host, head, authority, warning = args
+        host, head, authority = args
         report, mapping = load_json(work / "path-obligations")
         replay = load_json(work / "path-replay") if authority == "host" else None
-        render(report, mapping, replay, host, head, warning, work)
+        render(report, mapping, replay, host, head, work)
     else:
         raise ValueError(f"Unknown action {action!r}")
 
