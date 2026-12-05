@@ -280,6 +280,73 @@ must have its own per-change entry at the closing commit; the shared log alone c
 establish a close.
 See [the configuration template](../templates/config-template.md) for key syntax.
 
+### Trusted path policy
+
+The optional `review-path-policy` assignment is a single-line JSON object in trusted
+`.prdkit/memory/config.md`. It requires Python 3.11+ (standard library only). With the
+key absent, the gate retains its existing requirements and output.
+
+The key, `review-lenses` bindings and `agents.md` registry come from the committed
+policy tip (**P**): `origin/HEAD` in GitHub mode. The gate finds the single merge base
+(**S**) of the pinned, trusted integration target (**T**) and checked head (**H**).
+Rules apply to the net diff from **S** to **H**. Deletions, both sides of renames,
+mode and type changes, gitlinks, change records and closing log entries count. Copies
+count only at the destination if the source is unchanged. Target-only changes and
+working-tree or index changes do not count. In `host: none`, P and T are the same
+committed local integration tip (`main`, `master` fallback, or a local `--base`).
+
+- `paths` is a nonempty array. Each row has a unique `glob` and one or both of
+  `min_tier` (`T0`–`T3`) and `require` (a list of lenses). Every changed path
+  must match at least one row with a `min_tier`. For a catch-all or tier-only policy,
+  add `{"glob":"**","min_tier":"T0"}`. Overlapping rows take the highest floor and
+  combine their lens requirements.
+- Optional `tiers` maps individual tier tokens to lists of lenses. Only the effective
+  tier's list applies. Lists are nonempty and contain distinct lowercase names bound
+  to typed numeric accounts in `review-lenses` and eligible reviewers in `agents.md`.
+  Unused rules are validated too. Duplicate JSON members and unknown fields are refused.
+- Globs match the entire repository-relative path, case-sensitively and without Unicode
+  normalization. `*` and `?` match zero or more characters and one character respectively
+  within a component; a whole `**` spans zero or more components (`**/*.md` includes
+  root files; `src/**` includes a leaf named `src`). Leading dots and spaces are literal.
+  Patterns must be printable with no empty, `.` or `..` component, leading `!`, brackets,
+  backslashes, consecutive `**` components, or `**` embedded in a component. There is
+  no negation, character class, brace expansion or basename search. Use JSON `\u003c`
+  or `\u003e` to avoid literal Markdown comment markers in a value.
+
+The effective tier is the maximum of the declaration, existing record and L0 floors,
+and matching path floors. A new path floor raises the approval minimum without requiring
+a record edit. The existing refusal for lowering a legacy floor and the structural T0
+docs-only check still apply. T0 can require a lens even with no base approval minimum.
+At T3 with a lens mapping, `design` is required as before.
+
+GitHub satisfies explicitly configured lenses only with independent mapped publisher
+reviews given on H, after push-activity correction and submission replay. An owner
+or the PR author cannot satisfy a lens. One account may cover several lenses. The
+lowest numeric eligible account is reported for each lens. Publisher diff-carry
+and closing-parent carry still count for ordinary approvals and a solely built-in
+`design` requirement. Recheck the closing SHA for new requirements and obtain fresh
+explicit lens approvals there. Owner carry and [App check bindings](#path-conditional-check-runs)
+are separate. Missing or invalid issuer policy is reported by configuration key,
+including seeded placeholders; the gate does not report missing reviews when it could
+not load evidence.
+
+With the key present, `--json` adds `review_path_policy`:
+
+| Field | Meaning |
+|---|---|
+| `status` | `evaluated`, `invalid`, or `unavailable`; an evaluated result can still fail issuer, review or structural checks. |
+| `declared_tier`, `effective_tier` | The record's declaration and calculated tier, or `null` when unknown. Top-level `tier` uses the effective tier when known. |
+| `floor` | Highest floor independent of the declaration, with its winning `sources` (`path` with glob and path, `record` or `l0` with detail); `null` when unknown. |
+| `required_lenses` | Each lens, all its `path`, `tier` or `builtin-tier` reasons, its state (`satisfied`, `missing` or `not-checked`), and its approval or `null`. Approval records give `reviewer`, `review`, `given_on` and `kind`. |
+| `issuer_policy` | `configured`, `missing`, `invalid`, `not-checked` or `not-applicable`, and affected keys with their states. |
+| `errors`, `warnings` | Named configuration or range errors and local advisories. Git paths with undecodable bytes include `path_bytes_hex` and an escaped display `path`. |
+
+A would-pass GitHub preview exits 3 with obligations `not-checked`. In `host: none`,
+valid structure still exits 0: a lifted floor and required lenses are advisory, with
+their reasons and the existing unverified-minimum warning for effective T1–T3. Policy
+errors still exit 1 in both modes. Upgrade the gate and any registered launcher before
+enabling the key; have the owner review activation under the previous policy.
+
 ### Closing-commit approval
 
 A publisher or lens reviewer's latest submitted `APPROVED` review can count from the parent

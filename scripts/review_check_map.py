@@ -1,11 +1,31 @@
-"""Shared path-to-check grammar and matching."""
+"""Shared changed-path inventory and component matching."""
 
 from fnmatch import fnmatchcase
 import json
+import os
 import re
+import subprocess
 
 
 CONFIG = ".prdkit/memory/review-checks.json"
+
+
+def changed_paths(root, start, head, *, context):
+    """Return the raw path bytes of the net diff, with renames split into both sides."""
+    reason = f"Cannot read the net diff for {context} from a single trusted merge base"
+    require(bool(start), reason)
+    git_env = dict(os.environ, GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="")
+    diff = subprocess.run(
+        ["git", "-C", root, "diff", "--name-status", "-z", "--no-renames", "--no-ext-diff",
+         "--no-textconv", "--no-relative", "--ignore-submodules=none", start, head, "--"],
+        env=git_env, stdin=subprocess.DEVNULL, capture_output=True, check=False,
+    )
+    require(diff.returncode == 0 and (not diff.stdout or diff.stdout.endswith(b"\0")), reason)
+    fields = diff.stdout.split(b"\0")[:-1]
+    require(len(fields) % 2 == 0 and all(fields[1::2]), reason)
+    require(all(status in {b"A", b"D", b"M", b"T"} for status in fields[::2]),
+            f"Unknown Git path status in the net diff for {context}")
+    return sorted(set(fields[1::2]))
 
 
 def require(condition, reason):

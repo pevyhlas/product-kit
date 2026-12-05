@@ -602,11 +602,11 @@ bounded 120 "$root/fsck.out" "$root/fsck.err" git -C "$objects" fsck --full --no
 
 extract() {
     local file entry mode kind blob path
-    for file in check-review.sh common.sh spec-lib.sh spec-navigation-lib.sh review-policy-lib.sh github-reviews-lib.sh review_checks.py review_check_map.py manifest-host-lib.sh; do
+    for file in check-review.sh common.sh spec-lib.sh spec-navigation-lib.sh review-policy-lib.sh github-reviews-lib.sh review_checks.py review_check_map.py review_path_policy.py manifest-host-lib.sh; do
         path=".prdkit/scripts/bash/$file"
         entry="$(git -C "$objects" ls-tree "$policy" -- "$path")" || return 1
-        # Older trusted checkers may not have these path-check modules.
-        case "$file" in review_checks.py|review_check_map.py|manifest-host-lib.sh) [ -n "$entry" ] || continue ;; esac
+        # Older trusted checkers may not have these modules.
+        case "$file" in review_checks.py|review_check_map.py|review_path_policy.py|manifest-host-lib.sh) [ -n "$entry" ] || continue ;; esac
         read -r mode kind blob path <<< "$entry"
         case "$mode:$kind:$path" in
             "100644:blob:.prdkit/scripts/bash/$file"|"100755:blob:.prdkit/scripts/bash/$file") ;;
@@ -653,6 +653,45 @@ if ! spec_trusted_refs "$objects" --policy-errors "$root/policy-error" > "$root/
     refuse binding invalid-policy
 fi
 grep -qxF "$canonical" "$root/approved" || refuse binding unapproved-target
+
+path_policy_route() ( # the frozen policy workspace; print active or absent
+    set -o pipefail
+    source "$root/trusted/review-policy-lib.sh" || return 1
+    mkdir "$root/path-routing" || return 1
+    if declare -F review_path_config >/dev/null; then
+        review_path_config "$objects" "$policy" "$root/path-routing" || return 1
+    else
+        # Before the native router existed, only an absent policy is supported.
+        # The trusted section reader still owns section boundaries and validation.
+        local blob spaces_awk='function spaces(s) { return s }'
+        blob="$(_spec_regular_blob_at "$objects" "$policy" .prdkit/memory/config.md)" || return 1
+        : > "$root/path-routing/path-lines" || return 1
+        if [ -n "$blob" ]; then
+            _spec_history_git "$objects" cat-file blob "$blob" |
+                LC_ALL=C tr -d '\000' | spec_review_config_section |
+                LC_ALL=C awk "${SPEC_REVIEW_SPACES_AWK:-$spaces_awk}"'
+                    {
+                        s=tolower(spaces($0)); gsub(/`/,"",s)
+                        sub(/^[[:space:]]*([-+*][[:space:]]*|[0-9]+[.)][[:space:]]*)/, "", s)
+                        sub(/^[[:space:]*_]+/, "", s)
+                        if (s ~ /^review-path-policy[[:space:]*_]*([:=]|$)/) print NR
+                    }' > "$root/path-routing/path-lines" || return 1
+        fi
+    fi
+    if [ -s "$root/path-routing/path-lines" ]; then printf 'active\n'; else printf 'absent\n'; fi
+)
+path_route="$(path_policy_route 2> "$root/path-route.err")" || refuse binding invalid-policy
+path_policy=false
+case "$path_route" in
+    active)
+        path_policy=true
+        if [ ! -f "$root/trusted/review_path_policy.py" ] || [ ! -f "$root/trusted/review_check_map.py" ]; then
+            policy_error='Trusted review-path-policy requires upgraded Product-Kit review_path_policy.py and review_check_map.py.'
+            refuse extract closure
+        fi ;;
+    absent) ;;
+    *) refuse binding invalid-policy ;;
+esac
 
 select_carrier() {
     local start path id bases introduced_count modified="" blob tasks
@@ -744,7 +783,10 @@ if [ "$native_exit" -eq 0 ]; then
     # Previously installed checkers bind policy_at but do not emit policy_ref.
     jq -e --arg id "$selected" --arg pr "https://github.com/$repository/pull/$pr" \
         --arg h "$head" --arg ref "$canonical" --arg p "$policy" --arg t "$target" \
-        --arg policy_ref "$policy_tracking" '
+        --arg policy_ref "$policy_tracking" --argjson path_policy "$path_policy" '
+        def tier: IN("T0","T1","T2","T3");
+        def oid: type=="string" and test("^[0-9a-f]{40}\\z");
+        def path_reason: (.glob|type=="string" and length>0) and (.path|type=="string" and length>0);
         .result == "pass" and .authority == "host" and .problems == [] and .change == $id and
         .pr == $pr and .head == $h and .pr_head == $h and .head_is_pr_head == true and
         .base == $ref and .base_trusted == true and .policy_at == $p and
@@ -763,6 +805,33 @@ if [ "$native_exit" -eq 0 ]; then
                  ((.review|type=="string") and any($reviews[]; .role=="publisher" and
                      .reviewer==$a.reviewer and .review==$a.review)))) and
             ($tier=="T0" or any(.areas[]; .review!=null and ($tier!="T3" or .area=="design")))
+         else true end) and
+        (if $path_policy then
+            .tier as $tier | .reviews as $reviews | has("areas") as $mapped | .review_path_policy |
+            .status == "evaluated" and (.declared_tier|tier) and .effective_tier == $tier and
+            (.floor.tier|tier) and (.floor.sources|type=="array") and
+            ([.floor.tier,.declared_tier]|max == $tier) and
+            .errors == [] and (.warnings|type=="array") and
+            .issuer_policy == {state:"configured",entries:[]} and
+            (.required_lenses|type=="array") and
+            (if $mapped and $tier=="T3" then any(.required_lenses[];
+                .lens=="design" and any(.reasons[]; .kind=="builtin-tier"))
+             else true end) and
+            ([.required_lenses[].lens] | length == (unique|length)) and
+            all(.required_lenses[];
+                .lens as $lens | .approval as $a |
+                all(.reasons[]; .kind=="builtin-tier") as $builtin_only |
+                (.lens|type=="string" and test("^[a-z0-9][a-z0-9_.-]*\\z")) and
+                .state=="satisfied" and
+                (.reasons|type=="array" and length>0) and
+                all(.reasons[]; (.kind=="path" and path_reason) or
+                    (.kind=="tier" and .tier==$tier) or
+                    (.kind=="builtin-tier" and .tier=="T3" and $tier=="T3" and $lens=="design")) and
+                ($a.review|type=="string" and test("^[1-9][0-9]*\\z")) and
+                ($a.given_on|oid) and
+                (($a.kind=="exact-head" and $a.given_on==$h) or
+                 ($builtin_only and ($a.kind|IN("close-parent","diff-carry")) and $a.given_on!=$h)) and
+                any($reviews[]; .role=="publisher" and .reviewer==$a.reviewer and .review==$a.review))
          else true end) and
         (.tier == "T0" or
          ((.tier | IN("T1","T2","T3")) and any(.reviews[]; .role=="publisher") and

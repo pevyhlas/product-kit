@@ -48,6 +48,180 @@ review_eligibility() { # registry identity -> reviewer|maker|ambiguous|unregiste
         }'
 }
 
+review_policy_fields() { # mode [issuer results file]; section on stdin
+    LC_ALL=C awk -v mode="$1" -v issuers="${2:-}" "$SPEC_REVIEW_SPACES_AWK$SPEC_REVIEW_KEY_LABEL_AWK"'
+        function normalized(s) {
+            gsub(/`/, "", s)
+            gsub(/\305\277/, "s", s)
+            return tolower(spaces(s))
+        }
+        function fail(reason, key) {
+            print reason ((key in line) ? " (config.md line " line[key] ")" : "")
+            exit 1
+        }
+        # Older mawk can reject three or more entries with a repeated group.
+        function valid_accounts(value, owners_only,   ids,n,i) {
+            n=split(value, ids, ",")
+            for (i=1;i<=n;i++) {
+                sub(/^[[:space:]]+/, "", ids[i]); sub(/[[:space:]]+$/, "", ids[i])
+                if (owners_only ? ids[i]!~/^user:[1-9][0-9]*$/ : ids[i]!~/^(bot|user):[1-9][0-9]*$/)
+                    return 0
+            }
+            return n>0
+        }
+        function issuer(key, valid, placeholder, optional,   state) {
+            if (count[key]+mistyped[key]>1) state="duplicate"
+            else if (mistyped[key]) state="invalid"
+            else if (!count[key]) { if (!optional) state="missing" }
+            else if (placeholder!="!" && values[key]==placeholder) state="placeholder"
+            else if (!valid) state="invalid"
+            if (state!="") print key "\t" state >> issuers
+            return state==""
+        }
+        {
+            if (mode!="legacy") {
+                identified=key_label($0)
+                if (identified ~ /^review-path-policy[ *_]*([:=]|$)/) next
+                if (match(identified,/^review-(host|owner|publishers|lenses)/) &&
+                    substr(identified,RLENGTH+1) ~ /^[ *_]*([:=]|$)/) {
+                    key=substr(identified,1,RLENGTH)
+                    if (index($0,"- " key ":")!=1) mistyped[key]++
+                }
+            }
+            ntext=normalized($0)
+            if (match(ntext,/review-(lenses|publishers)/) && substr(ntext,RSTART+RLENGTH) ~ /[:=]/) {
+                key=substr(ntext,RSTART,RLENGTH)
+                if (index($0,"- " key ":")!=1) {
+                    message="Invalid " key " key at config.md line " NR ": expected - " key ": <value>"
+                    if (mode=="legacy") malformed=message
+                    else if (key=="review-lenses") malformed_lenses=message
+                }
+            }
+            # Only the approval key label assigns its mode; suffixed keys or values of other
+            # keys stay unrelated.
+            label=ntext; sub(/^[-*+_ ]*/, "", label)
+            if (match(label,/^(owner|publisher)-approval/) && substr(label,RLENGTH+1) ~ /^[*_ ]*[:=]/) {
+                key=substr(label,1,RLENGTH)
+                if (index($0,"- " key ":")!=1 && mode!="local")
+                    malformed="Invalid " key " key at config.md line " NR ": expected - " key ": <value>"
+            }
+        }
+        /^- (review-(host|publishers|owner|publisher-isolation|lenses)|(owner|publisher)-approval):/ {
+            key=$0; sub(/:.*/, "", key); sub(/^- /,"",key)
+            sub(/^[^:]*:[[:space:]]*/,""); sub(/[[:space:]]+$/,"")
+            values[key]=$0; count[key]++; line[key]=NR
+        }
+        END {
+            pub=values["review-publishers"]; lenses=values["review-lenses"]
+            if (mode=="legacy") {
+                if (malformed) fail(malformed)
+                if (count["review-host"]!=1 || values["review-host"]!="github" ||
+                    count["review-owner"]!=1 || !valid_accounts(values["review-owner"], 1)) {
+                    if (count["review-lenses"]) fail("Trusted policy requires review-host: github and numeric review-owner")
+                    fail("Trusted policy requires review-host: github, numeric review-publishers and numeric review-owner")
+                }
+                if (count["review-publishers"] || !count["review-lenses"]) {
+                    if (count["review-publishers"]!=1 || !valid_accounts(pub, 0))
+                        fail("Trusted policy requires review-host: github, numeric review-publishers and numeric review-owner", "review-publishers")
+                }
+            } else if (mode=="path") {
+                issuer("review-host", values["review-host"]=="github", "!", 0)
+                issuer("review-owner", valid_accounts(values["review-owner"], 1), "user:<numeric owner id>", 0)
+                pub_ok=issuer("review-publishers", valid_accounts(pub, 0), "bot:<numeric account id>",
+                    count["review-lenses"]+mistyped["review-lenses"])
+            }
+            if (malformed_lenses) fail(malformed_lenses)
+            if (mistyped["review-lenses"]) fail("Invalid review-lenses key: expected - review-lenses: <value>")
+            if (count["review-lenses"]) {
+                if (count["review-lenses"]!=1 || !length(lenses)) fail("Expected one nonempty review-lenses mapping", "review-lenses")
+                gsub(/[[:space:]]*,[[:space:]]*/, ",", lenses)
+                n=split(lenses, entries, ",")
+                for (i=1;i<=n;i++) {
+                    if (entries[i]!~/^[a-z0-9][a-z0-9_.-]*=(bot|user):[1-9][0-9]*(\|(bot|user):[1-9][0-9]*)*$/)
+                        fail("Invalid review-lenses entry: " entries[i], "review-lenses")
+                    split(entries[i], pair, "=")
+                    if (area[pair[1]]++) fail("Duplicate review-lenses area: " pair[1], "review-lenses")
+                    m=split(pair[2], ids, "[|]")
+                    for (j=1;j<=m;j++) {
+                        id=ids[j]; num=id; sub(/^[^:]+:/,"",num)
+                        if ((num in typed) && typed[num]!=id) fail("Conflicting review-lenses account types: " id, "review-lenses")
+                        typed[num]=id
+                        if (!(id in mapped)) union=union (length(union)?",":"") id
+                        mapped[id]=1
+                    }
+                }
+                if (count["review-publishers"] && (mode=="legacy" || pub_ok)) {
+                    gsub(/[[:space:]]/, "", pub); n=split(pub, ids, ",")
+                    for (i=1;i<=n;i++) {
+                        if (!(ids[i] in mapped)) differs=1
+                        listed[ids[i]]=1
+                    }
+                    for (id in mapped) if (!(id in listed)) differs=1
+                    if (differs) {
+                        if (mode=="legacy") fail("review-publishers differs from the review-lenses union", "review-publishers")
+                        print "review-publishers\tinvalid" >> issuers
+                    }
+                }
+                pub=union
+            }
+            if (mode!="local") {
+                if (malformed) fail(malformed)
+                if (count["review-publisher-isolation"]) fail("review-publisher-isolation is unsupported by the native review gate", "review-publisher-isolation")
+                owner=values["owner-approval"]
+                if (count["owner-approval"] && (count["owner-approval"]!=1 ||
+                    (owner!="exact-head" && owner!="exact-head-opt-in" && owner!="per-pr")))
+                    fail("Expected one owner-approval value: exact-head, exact-head-opt-in or per-pr", "owner-approval")
+                publisher=values["publisher-approval"]
+                if (count["publisher-approval"] && (count["publisher-approval"]!=1 ||
+                    (publisher!="exact-head" && publisher!="diff-carry")))
+                    fail("Expected one publisher-approval value: exact-head or diff-carry", "publisher-approval")
+            }
+            print pub ";" values["review-owner"] ";" lenses ";" (owner ? owner : "exact-head") ";" publisher
+        }'
+}
+
+# shellcheck disable=SC2034 # Policy outputs consumed by the review gate and adapter.
+review_read_fields() { # legacy|local|path root policy ref workspace; section on stdin
+    local mode="$1" root="$2" at="$3" work="${4:-}" fields registry blob area entry
+    RC_ERROR=""
+    fields="$(review_policy_fields "$mode" "$work/path-issuers")" ||
+        { RC_ERROR="${fields:-Cannot parse trusted review policy}"; return 1; }
+    fields="$(printf '%s' "$fields" | tr -d ' \t\r' | sed 's/bot://g;s/user://g')" || return 1
+    IFS=';' read -r REVIEW_PUBLISHERS REVIEW_OWNERS REVIEW_LENSES REVIEW_OWNER_APPROVAL REVIEW_PUBLISHER_APPROVAL <<< "$fields"
+    if [ -n "$REVIEW_LENSES" ]; then
+        RC_ERROR="Cannot read trusted review-lenses registry in agents.md"
+        if [ "$mode" = legacy ]; then
+            registry="$(git -C "$root" show "$at:.prdkit/memory/agents.md" | review_text_stream | review_registry)" || return 1
+        else
+            blob="$(_spec_regular_blob_at "$root" "$at" .prdkit/memory/agents.md 2>/dev/null)" &&
+                [ -n "$blob" ] &&
+                _spec_history_git "$root" cat-file blob "$blob" > "$work/path-registry" 2>/dev/null &&
+                verify_lf_file "$work/path-registry" allow-empty &&
+                registry="$(review_registry < "$work/path-registry")" || return 2
+        fi
+        while IFS= read -r entry; do
+            area="${entry%%=*}"
+            RC_ERROR="review-lenses area '$area' must name one eligible reviewer in trusted agents.md"
+            [ "$(review_eligibility "$registry" "$area")" = reviewer ] || return 1
+        done <<< "${REVIEW_LENSES//,/$'\n'}"
+    fi
+    RC_ERROR=""
+}
+
+review_path_config() ( # root policy commit work; write section, attempted line numbers and any error
+    local root="$1" at="$2" work="$3" blob
+    export GIT_ALLOW_PROTOCOL=""
+    : > "$work/path-config" && : > "$work/path-lines" && : > "$work/path-section-error" || return 1
+    blob="$(_spec_regular_blob_at "$root" "$at" .prdkit/memory/config.md 2>/dev/null)" || return 1
+    if [ -n "$blob" ]; then
+        _spec_history_git "$root" cat-file blob "$blob" > "$work/path-config" 2>/dev/null || return 1
+    fi
+    # Route even a malformed attempted key; only a verified raw blob can activate policy.
+    LC_ALL=C tr -d '\000' < "$work/path-config" > "$work/path-scan" || return 1
+    spec_review_config_section "$work/path-section-error" "$work/path-lines" \
+        < "$work/path-scan" > "$work/path-section" || [ -s "$work/path-section-error" ]
+)
+
 record_tiers() { # stdin -> one line per **Tier** field; '?' for malformed, with any conflicting tier
     awk -v mode="${1:-}" "$SPEC_CHANGE_TAG_AWK"'
         BEGIN {

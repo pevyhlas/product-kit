@@ -475,6 +475,82 @@ if [ -f .prdkit/scripts/bash/review_check_map.py ]; then
     git branch -f main "$BASE"
 fi
 
+it 'trusted closures without a policy router or evaluator require the key to be absent'
+git checkout -q --detach "$BASE"
+helper=.prdkit/scripts/bash/review-policy-lib.sh
+checker=.prdkit/scripts/bash/check-review.sh
+# Hide the router from the launcher while keeping the real native checker runnable.
+sed -n '/^review_path_config() (/,/^)$/p' "$helper" > "$FIX/native-router"
+sed '/^source .*review-policy-lib\.sh"/r '"$FIX/native-router" "$checker" > "$FIX/legacy-checker"
+cp "$FIX/legacy-checker" "$checker"
+sed '/^review_path_config() (/,/^)$/d' "$helper" > "$FIX/legacy-policy-lib"
+cp "$FIX/legacy-policy-lib" "$helper"
+git rm -q .prdkit/scripts/bash/review_path_policy.py
+git add "$helper" "$checker" && git commit -qm 'trusted closure lacks a launcher-visible path router' || exit 1
+git branch -f main HEAD
+bindings "$HEAD_SHA"; launch
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq complete "$(jq -r .launcher "$FIX/stdout")"
+printf '%s\n' '- review-path-policy: {"paths":[{"glob":"**","min_tier":"T0"}]}' >> .prdkit/memory/config.md
+git commit -qam 'opt in before upgrading the trusted closure' || exit 1
+git branch -f main HEAD
+bindings "$HEAD_SHA"; launch
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_eq '[null,"extract","closure"]' "$(jq -c '[.native_exit,.error.stage,.error.code]' "$FIX/stdout")"
+git branch -f main "$BASE"
+
+it 'trusted opt-in requires the extracted evaluator and a bound successful lens result'
+git checkout -q --detach "$BASE"
+printf '%s\n' '- review-lenses: code=bot:1001' \
+    '- review-path-policy: {"paths":[{"glob":"**","min_tier":"T0"},{"glob":"docs/**","require":["code"]}]}' \
+    >> .prdkit/memory/config.md
+git add .prdkit/memory/config.md && git commit -qm 'trusted path policy' || exit 1
+PATH_POLICY_BASE="$(git rev-parse HEAD)"
+git branch -f main "$PATH_POLICY_BASE"
+bindings "$HEAD_SHA"; launch
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq '["complete","host","T0","satisfied","exact-head"]' "$(jq -c \
+    '[.launcher,.native.authority,.native.tier,.native.review_path_policy.required_lenses[0]| if type=="object" then .state,.approval.kind else . end]' \
+    "$FIX/stdout")"
+PATH_NATIVE="$(jq -c .native "$FIX/stdout")"
+printf '[]\n' > "$GH_STUB_DIR/reviews/7.json"; launch
+assert_eq 1 "$STATUS"; assert_eq missing "$(jq -r '.native.review_path_policy.required_lenses[0].state' "$FIX/stdout")"
+for mutation in missing-helper symlink-helper missing-result missing-lens wrong-reason wrong-sha wrong-review inconsistent-tier; do
+    git checkout -q --detach "$PATH_POLICY_BASE"
+    helper=.prdkit/scripts/bash/review_path_policy.py
+    case "$mutation" in
+        missing-helper) git rm -q "$helper" ;;
+        symlink-helper) rm "$helper"; ln -s review_check_map.py "$helper" ;;
+        *)
+            case "$mutation" in
+                missing-result) filter='del(.review_path_policy)' ;;
+                missing-lens) filter='.review_path_policy.required_lenses[0] |= (.state="missing" | .approval=null)' ;;
+                wrong-reason) filter='.review_path_policy.required_lenses[0].reasons[0].kind="unknown"' ;;
+                wrong-sha) filter='.review_path_policy.required_lenses[0].approval.given_on="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"' ;;
+                wrong-review) filter='.review_path_policy.required_lenses[0].approval.review="42"' ;;
+                inconsistent-tier) filter='.review_path_policy.effective_tier="T1"' ;;
+            esac
+            # Keep frozen-policy binding otherwise consistent: the fixture prints the fetched tip.
+            printf '#!/bin/bash\nnative=%q\n' "$(jq -c "$filter" <<< "$PATH_NATIVE")" > "$FIX/path-native"
+            cat >> "$FIX/path-native" <<'EOF'
+while [ "$#" -gt 0 ] && [ "$1" != --repo ]; do shift; done
+at="$(git -C "$2" rev-parse origin/HEAD)"
+jq -c --arg at "$at" '.policy_at=$at | .diagnostics.policy_at=$at | .diagnostics.base_at=$at' <<< "$native"
+EOF
+            cp "$FIX/path-native" .prdkit/scripts/bash/check-review.sh ;;
+    esac
+    git add -A && git commit -qm "$mutation" || exit 1
+    git branch -f main HEAD
+    bindings "$HEAD_SHA"; launch
+    assert_eq 1 "$STATUS" "$mutation"
+    assert_eq refused "$(jq -r .launcher "$FIX/stdout")"
+    case "$mutation" in
+        *-helper) assert_eq '[null,"extract","closure"]' "$(jq -c '[.native_exit,.error.stage,.error.code]' "$FIX/stdout")" ;;
+        *) assert_eq '[0,"native","inconsistent-result"]' "$(jq -c '[.native_exit,.error.stage,.error.code]' "$FIX/stdout")" ;;
+    esac
+done
+git branch -f main "$BASE"
+
 it 'only the manifest at trusted P selects the host'
 git checkout -q --detach "$BASE"
 sed 's/^host: github$/host: none/' .prdkit/.manifest > "$FIX/manifest"

@@ -64,6 +64,7 @@ Owner carry requires a verified ancestor and the policy-surface check.
   approvals on the current head.
 - `diff-carry`: let the latest submitted publisher or lens approval carry from a verified
   ancestor when the gate proves the PR diff against the trusted target is byte-identical.
+  Lenses required by `review-path-policy` still need an approval on the current head.
   Owner approvals and required checks keep their separate rules.
 
 Optionally use `review-lenses` in `## Configuration` to assign accounts to the existing
@@ -80,6 +81,22 @@ Use separate IDs if separate Apps perform the reviews. You may omit `review-publ
 with lenses; if present it must list exactly the same set of typed accounts as the
 mapping. T3 requires a `design` mapping and a distinct owner approval. Without lenses
 the publisher list and tier minimums work as before.
+
+Opt into `review-path-policy` to raise tiers and require named lenses from changed paths
+or the effective tier. Upgrade the trusted gate and any registered review launcher first,
+then have the owner review activation. The activation change is judged by the previous
+trusted policy. Include explicit floors for governance files such as this config and
+the project's gate workflows. The `**` row supplies an explicit default for other paths.
+For example, with `compatibility` and `design` registered in `agents.md`, add these
+single-line assignments under `## Configuration`:
+
+```text
+- review-lenses: compatibility=bot:1001, design=user:1004
+- review-path-policy: {"paths":[{"glob":"**","min_tier":"T0"},{"glob":".prdkit/memory/config.md","min_tier":"T3"},{"glob":".github/workflows/**","min_tier":"T3"},{"glob":"formats/**","min_tier":"T2","require":["compatibility"]}],"tiers":{"T2":["compatibility"]}}
+```
+
+See the [review gate docs](https://github.com/pevyhlas/product-kit/blob/main/docs/ci-gates.md#trusted-path-policy)
+for the full contract.
 
 Keep one level-two heading named Configuration, and never repeat that heading
 name at any level, even in an example. Write policy entries exactly as shown;

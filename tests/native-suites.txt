@@ -30,6 +30,7 @@ test_local_objects.sh
 test_check_review.sh
 test_review_gate.sh
 test_review_lenses.sh
+test_review_path_policy.sh
 test_review_record_format.sh
 test_review_report.sh
 test_role_digest.sh

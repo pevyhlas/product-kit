@@ -11,6 +11,7 @@
 # Only trusted policy (per-PR or that owner's opt-in) lets a T3 owner approval carry from an ancestor. Net
 # changes on the policy surface must match the head's single merge base with the trusted target.
 # With lenses, only a mapped independent publisher covers an area; T3 requires design.
+# Trusted path policy raises the tier from the bound net diff; explicitly required lenses need exact-head approval.
 # Trusted path-check bindings require the named App on the exact head and reject ambiguous required names.
 # PR-authored record text does not grant approval.
 #
@@ -56,6 +57,19 @@ else
     source "$SCRIPT_DIR/github-reviews-lib.sh"
 fi
 head="$(git -C "$root" rev-parse --verify --quiet "$head_ref^{commit}")" || { echo "Not a commit here: $head_ref" >&2; exit 2; }
+work="$(mktemp -d)" || exit 1
+trap 'rm -rf "$work"' EXIT
+
+probe_path_policy() {
+    path_route=absent
+    [ -n "$policy_at" ] || return 0
+    if ! review_path_config "$root" "$policy_at" "$work"; then
+        path_route=unreadable
+    elif [ -s "$work/path-lines" ]; then
+        path_route=active
+    fi
+}
+
 if [ "$host" = none ]; then
     binding="$(spec_local_integration "$root" "$base_ref")" ||
         { echo 'No readable local integration branch: commit main or master, pass --base <local-integration-branch>, or make the required objects available locally.' >&2; exit 2; }
@@ -72,6 +86,7 @@ if [ "$host" = none ]; then
     base_ref="$base_canonical"
     trusted_default="$base_canonical"
     policy_at="$import_base"
+    probe_path_policy
     base_trusted=true # a usable range for structure only; not host trust
     online=false
 else
@@ -86,7 +101,29 @@ if [ -n "$base_ref" ]; then
 elif git -C "$root" rev-parse --verify --quiet "origin/HEAD^{commit}" >/dev/null; then
     base_ref=origin/HEAD
 fi
-approved_refs="$(spec_trusted_refs "$root")"
+trusted_default="$(git -C "$root" symbolic-ref --quiet refs/remotes/origin/HEAD 2>/dev/null || true)"
+policy_at=""
+case "$trusted_default" in
+    refs/remotes/*) policy_at="$(git -C "$root" rev-parse --verify --quiet "$trusted_default^{commit}" || true)" ;;
+esac
+probe_path_policy
+if [ "$path_route" = active ]; then
+    approved_refs="$trusted_default"
+    if [ ! -s "$work/path-section-error" ] && verify_lf_file "$work/path-config"; then
+        approved_refs="$(printf '%s\n' "$trusted_default"; spec_configured_integration_refs < "$work/path-section")"
+    fi
+else
+    probed_at="$policy_at"
+    approved_refs="$(spec_trusted_refs "$root")"
+    trusted_default="$(printf '%s\n' "$approved_refs" | sed -n 1p)"
+    policy_at=""
+    [ -z "$trusted_default" ] || policy_at="$(git -C "$root" rev-parse --verify --quiet "$trusted_default^{commit}" || true)"
+    if [ "$policy_at" != "$probed_at" ]; then
+        probe_path_policy
+        # A moving default must not authorize a target from a different policy snapshot.
+        if [ "$path_route" = active ]; then approved_refs="$trusted_default"; fi
+    fi
+fi
 import_base=""
 base_trusted=false
 base_canonical=""
@@ -97,9 +134,6 @@ fi
 if [ "${PRDKIT_CLOSE_CHECK_HISTORY:-}" = 1 ] && $base_trusted; then
     spec_require_history_tips "$root" "$import_base" || exit 1
 fi
-trusted_default="$(printf '%s\n' "$approved_refs" | sed -n 1p)"
-policy_at=""
-[ -z "$trusted_default" ] || policy_at="$(git -C "$root" rev-parse --verify --quiet "$trusted_default^{commit}" || true)"
 $base_trusted || import_base=""
 fi
 if [ "${PRDKIT_CLOSE_CHECK_HISTORY:-}" = 1 ] && [ "$host" = none ]; then
@@ -111,8 +145,23 @@ authority=none; pr_head=""; approvals='[]'; blocking='[]'; head_is_pr_head=false
 lenses=""; areas='[]'; reviews_fetched=false
 owner_evidence=""; rejected_owner_commits='[]'; repointed='[]'
 publisher_approval=""; reviews_carried='[]'; close_parent=""
-owner_policy_change=""; path_checks=""
-work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
+owner_policy_change=""; path_checks=""; path_policy=""
+declared_tier=""; floor=""; floor_at=""; floor_kind=""; legacy_known=false
+
+path_policy_refuse() { # status code entry message; route failure before Python can render
+    local issuer=not-checked declared=null
+    [ "$host" != none ] || issuer=not-applicable
+    [ -z "$declared_tier" ] || declared="\"$declared_tier\""
+    problems+=("$4")
+    path_policy="$(printf '{"status":"%s","declared_tier":%s,"effective_tier":null,"floor":null,"required_lenses":[],"issuer_policy":{"state":"%s","entries":[]},"warnings":[],"errors":[{"code":"%s","entry":"%s","message":"%s"}]}' \
+        "$1" "$declared" "$issuer" "$2" "$3" "$(json_escape "$4")")"
+}
+
+if [ "$path_route" = active ]; then
+    export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""
+elif [ "$path_route" = unreadable ] && [ "$host" = none ]; then
+    problems+=("Cannot read trusted .prdkit/memory/config.md at $policy_at to check review-path-policy")
+fi
 if [ -z "$policy_at" ]; then
     problems+=("No trusted integration base: origin/HEAD does not resolve here, so there is no policy to check against; establish it (git remote set-head origin --auto) with its history fetched")
 elif [ -z "$base_ref" ]; then
@@ -138,7 +187,9 @@ if [ -n "$policy_at" ]; then
         problems+=("$policy_label's constitution must name exactly one Rigor, light or full (- **Rigor**: light); fix .prdkit/memory/constitution.md on the integration branch")
 fi
 if [ "$host" = none ]; then authority=structural
-else host_review_prepare "$root" "$policy_at" "$base_canonical" "$import_base" "$head" "$pr_url" "$work" "$online"; fi
+elif [ "$path_route" != active ]; then
+    host_review_prepare "$root" "$policy_at" "$base_canonical" "$import_base" "$head" "$pr_url" "$work" "$online"
+elif $online; then authority=unavailable; fi
 record_history_available=false
 if $base_trusted; then
     history_status=0
@@ -162,18 +213,20 @@ tier_expected() { # malformed parse result -> diagnostic hint
 }
 highest_tier() { grep -x 'T[0-3]' | sort | tail -n 1; } # tiers on stdin -> the highest
 tier_floor_of() { # rev -> the highest tier the record names there, if any
-    if [ "$host" = none ]; then
+    if [ "$host" = none ] || [ "$path_route" = active ]; then
         local blob tiers
         blob="$(_spec_regular_blob_at "$root" "$1" "$path")" || return 1
         [ -n "$blob" ] || return 0
-        tiers="$(git -C "$root" cat-file blob "$blob" | record_tiers --floor)" || return 1
+        tiers="$(_spec_history_git "$root" cat-file blob "$blob" | record_tiers --floor)" || return 1
         highest_tier <<< "$tiers" || true
     else
         { git -C "$root" show "$1:$path" 2>/dev/null || true; } | record_tiers --floor | highest_tier || true
     fi
 }
-raise_floor() { # tier where
-    if [ -n "$1" ] && { [ -z "$floor" ] || [[ "$1" > "$floor" ]]; }; then floor="$1"; floor_at="$2"; fi
+raise_floor() { # tier where [kind]
+    if [ -n "$1" ] && { [ -z "$floor" ] || [[ "$1" > "$floor" ]]; }; then
+        floor="$1"; floor_at="$2"; floor_kind="${3:-record}"
+    fi
 }
 trusted_floor() { # rev where file: absent records give no floor; unknown tiers in LF-valid blobs give T3
     local entry named shown blob
@@ -231,7 +284,8 @@ touched_record_floors() {
 # a trailing / names a directory), and never the kit's policy, another change record or the L0/L1
 # spec. Prints the paths that do not qualify; fails when the diff cannot be read.
 t0_paths() { # rev -> configured entries, one per line
-    if [ "$host" = none ]; then cat "$work/t0-config"
+    if [ "$path_route" = active ]; then cat "$work/path-section"
+    elif [ "$host" = none ]; then cat "$work/t0-config"
     else { git -C "$root" show "$1:.prdkit/memory/config.md" 2>/dev/null || true; } | spec_review_config_section 2>/dev/null; fi | awk '
         /^- review-t0-paths:/ {
             n++; value = $0; sub(/^- review-t0-paths:[[:space:]]*/, "", value)
@@ -366,9 +420,17 @@ else
         \?*) problems+=("The record has a malformed **Tier** value: $(tier_expected "$claims")") ;;
         *) problems+=("The record names no review tier (**Tier**: T0–T3)") ;;
     esac
+    declared_tier="$tier"
     # Use the same pinned import commit as the history scan for the effective tier and path checks.
-    if [ -n "$base_ref" ] &&
-        bases="$(GIT_NO_REPLACE_OBJECTS=1 git -C "$root" merge-base --all "${import_base:-$base_ref}" "$head" 2>/dev/null)"; then
+    if [ "$path_route" = active ]; then
+        bases=""
+        if $base_trusted && [ "$(_spec_history_git "$root" rev-parse --is-shallow-repository)" = false ]; then
+            bases="$(GIT_ALLOW_PROTOCOL="" _spec_history_git "$root" merge-base --all "$import_base" "$head" 2>/dev/null)" || bases=""
+        fi
+    elif [ -n "$base_ref" ]; then
+        bases="$(GIT_NO_REPLACE_OBJECTS=1 git -C "$root" merge-base --all "${import_base:-$base_ref}" "$head" 2>/dev/null)" || bases=""
+    else bases=""; fi
+    if [ -n "$bases" ]; then
         if [[ "$bases" == *$'\n'* ]]; then
             problems+=("$base_ref and $head have multiple merge bases; merge the target into the branch to establish one change start")
         elif [[ "$bases" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
@@ -378,11 +440,13 @@ else
     # A branch may raise its tier, never lower it. Every touched record contributes its tier on
     # the trusted default branch, the import base and the change's start. Only the carrier also
     # contributes tiers from branch commits. An L0 edit (specs/product.md, specs/product/) is T3.
-    floor=""; floor_at=""
+    before_floors="${#problems[@]}"
     trusted_floors "$path"
     if [ -n "$start" ]; then
-        if [ "$host" = none ] && ! git -C "$root" rev-list --full-history "$start..$head" -- "$path" > "$work/record-commits"; then
-            problems+=("Cannot read the change record's commit history; make the required objects available locally")
+        if [ "$host" = none ] || [ "$path_route" = active ]; then
+            if ! GIT_ALLOW_PROTOCOL="" _spec_history_git "$root" rev-list --full-history "$start..$head" -- "$path" > "$work/record-commits"; then
+                problems+=("Cannot read the change record's commit history; make the required objects available locally")
+            fi
         fi
         while IFS= read -r commit; do
             [ -n "$commit" ] || continue
@@ -391,15 +455,17 @@ else
             else
                 problems+=("Cannot read $path at $commit; make the required objects available locally")
             fi
-        done < <(if [ "$host" = none ]; then cat "$work/record-commits"
+        done < <(if [ "$host" = none ] || [ "$path_route" = active ]; then cat "$work/record-commits"
             else git -C "$root" rev-list --full-history "$start..$head" -- "$path" 2>/dev/null || true; fi)
         if $record_history_available; then touched_record_floors; fi
         if [ "$start" != "$head" ]; then
-            if ! changed_l0="$(changed_since "$start" specs/product.md specs/product)" && [ "$host" = none ]; then
+            if ! changed_l0="$(changed_since "$start" specs/product.md specs/product)" &&
+                { [ "$host" = none ] || [ "$path_route" = active ]; }; then
                 problems+=("Cannot determine L0 changes; make the required objects available locally")
-            elif [ -n "$changed_l0" ]; then raise_floor T3 "its L0 edit ($changed_l0)"; fi
+            elif [ -n "$changed_l0" ]; then raise_floor T3 "its L0 edit ($changed_l0)" l0; fi
         fi
     fi
+    if $record_history_available && [ "${#problems[@]}" -eq "$before_floors" ]; then legacy_known=true; fi
     if [ -n "$tier" ] && [ -n "$floor" ] && [[ "$tier" < "$floor" ]]; then
         problems+=("The record claims $tier, but its floor is $floor, from $floor_at: a branch may raise its tier, never lower it; claim **Tier**: $floor")
         tier="$floor"
@@ -426,7 +492,7 @@ else
     if [ "$tier" = T0 ] && ! $record_only && [ -n "$policy_at" ] && [ -n "$start" ]; then
         # The tier is checked, not taken as the record's claim.
         t0_policy_ok=true
-        if [ "$host" = none ]; then
+        if [ "$host" = none ] && [ "$path_route" != active ]; then
             if ! config_blob="$(_spec_regular_blob_at "$root" "$policy_at" .prdkit/memory/config.md)" ||
                 { [ -n "$config_blob" ] &&
                     ! { git -C "$root" cat-file blob "$config_blob" > "$work/config" &&
@@ -454,6 +520,71 @@ else
         problems+=("No change range from $base_ref to $head")
     fi
 fi
+
+review_path_python() {
+    python3 -I -B -X utf8 "$SCRIPT_DIR/review_path_policy.py" "$1" "$work" "${@:2}" 2> "$work/path-python-error"
+}
+
+evaluate_path_policy() {
+    local line duplicate="" assignment mode=path mapping_state=valid issuer_state=read read_status=0
+    local label='.prdkit/memory/config.md' runtime
+    runtime="Cannot evaluate review-path-policy: install or upgrade Product-Kit (review_path_policy.py and review_check_map.py) and use Python 3.11 or newer"
+    {
+        IFS= read -r line && [[ "$line" =~ ^[1-9][0-9]*$ ]] || return 1
+        IFS= read -r duplicate || duplicate=""
+    } < "$work/path-lines"
+    if [ -n "$duplicate" ]; then
+        path_policy_refuse invalid duplicate-assignment review-path-policy \
+            "Duplicate review-path-policy assignments at $label lines $line and $duplicate"
+    elif ! verify_lf_file "$work/path-config"; then
+        path_policy_refuse invalid invalid-framing review-path-policy \
+            "$label line $line: review-path-policy requires NUL-free, CR-free, LF-terminated policy text"
+    elif [ -s "$work/path-section-error" ]; then
+        path_policy_refuse invalid invalid-section review-path-policy \
+            "$label line $line: review-path-policy: $(cat "$work/path-section-error")"
+    elif ! assignment="$(sed -n "${line}p" "$work/path-section")" || [[ "$assignment" != '- review-path-policy: '* ]]; then
+        path_policy_refuse invalid invalid-assignment review-path-policy \
+            "$label line $line: expected - review-path-policy: <one-line JSON object> in ## Configuration"
+    elif ! { [ -f "$SCRIPT_DIR/review_path_policy.py" ] && [ -f "$SCRIPT_DIR/review_check_map.py" ] &&
+        command -v python3 >/dev/null &&
+        python3 -I -B -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; }; then
+        path_policy_refuse unavailable unavailable-runtime review-path-policy "$runtime"
+    else
+        [ "$host" != none ] || mode=local
+        : > "$work/path-issuers" || return 1
+        review_read_fields "$mode" "$root" "$policy_at" "$work" < "$work/path-section" || read_status=$?
+        if [ "$read_status" -eq 0 ]; then
+            printf '%s\n' "$REVIEW_LENSES" > "$work/path-mapping" || return 1
+        else
+            mapping_state=invalid
+            [ "$read_status" -ne 2 ] || mapping_state=unavailable
+            printf '%s\n' "$RC_ERROR" > "$work/path-mapping-error" || return 1
+        fi
+        printf '%s' "${assignment#- review-path-policy: }" > "$work/path-value" || return 1
+        if ! review_path_python evaluate "$root" "$import_base" "$start" "$head" "$declared_tier" \
+            "$floor" "$floor_kind" "$floor_at" "$host" "$line" "$mapping_state" "$issuer_state" "$legacy_known" ||
+            [ ! -s "$work/path-obligations" ] || ! IFS=' ' read -r effective path_state < "$work/path-tier"; then
+            path_policy_refuse unavailable unavailable-runtime review-path-policy "$runtime"
+            return 0
+        fi
+        case "$effective:$path_state" in
+            T[0-3]:evaluated|T[0-3]:invalid) tier="$effective" ;;
+            unknown:invalid|unknown:unavailable) ;;
+            *) return 1 ;;
+        esac
+        path_evaluated=true
+    fi
+}
+
+path_evaluated=false; path_state=""
+if [ "$path_route" = active ]; then
+    if ! evaluate_path_policy; then
+        path_policy_refuse unavailable unavailable-result review-path-policy "Cannot read the review-path-policy evaluation for $head"
+    fi
+    if [ "$host" = github ] && [ "$path_state" = evaluated ] && [ ! -s "$work/path-issuers" ]; then
+        host_review_prepare "$root" "$policy_at" "$base_canonical" "$import_base" "$head" "$pr_url" "$work" "$online"
+    fi
+fi
 if $reviews_fetched; then
     # The record lookup uses <deletion commit>^ for a closed record.
     if [ "$record_at" = "$head^" ] && [ "${#problems[@]}" -eq 0 ]; then
@@ -464,6 +595,17 @@ if [ "$host" = none ]; then
     case "$tier" in T[1-3]) warnings+=("$tier review minimum was not host-verified.") ;; esac
 else
     host_review_finish "$root" "$policy_at" "$import_base" "$start" "$head" "$tier" "$close_parent" "$work" "$close_entry_path"
+fi
+if $path_evaluated; then
+    if review_path_python render "$host" "$head" "$authority" &&
+        [ -f "$work/path-policy-problems" ] && [ -f "$work/path-policy-text" ] &&
+        [ -f "$work/path-policy-warnings" ] &&
+        IFS= read -r path_policy < "$work/path-policy.json" && [ -n "$path_policy" ]; then
+        while IFS= read -r problem; do problems+=("$problem"); done < "$work/path-policy-problems"
+        while IFS= read -r advisory; do warnings+=("$advisory"); done < "$work/path-policy-warnings"
+    else
+        path_policy_refuse unavailable unavailable-result review-path-policy "Cannot render the review-path-policy result for $head"
+    fi
 fi
 result=pass; [ "${#problems[@]}" -eq 0 ] || result=fail
 # Advisory: a reviewed PR-scoped record still at this head would merge open (review.md, Closing).
@@ -499,6 +641,7 @@ if $json; then
     if [ "$host" = none ] || [ "${#warnings[@]}" -ne 0 ]; then
         printf ',"warnings":%s' "$(json_array ${warnings[@]+"${warnings[@]}"})"
     fi
+    if [ -n "$path_policy" ]; then printf ',"review_path_policy":%s' "$path_policy"; fi
     if $diagnostics; then
         printf ',"diagnostics":{"base_ref":"%s","base_at":"%s","policy_ref":"%s","policy_at":"%s","head":"%s"}' \
             "$(json_escape "$base_canonical")" "$import_base" "$(json_escape "$trusted_default")" "$policy_at" "$head"
@@ -516,6 +659,9 @@ else
 fi
 if ! $json; then
     for warning in ${warnings[@]+"${warnings[@]}"}; do printf 'Warning: %s\n' "$warning"; done
+    if $path_evaluated && [ -s "$work/path-policy.json" ]; then
+        cat "$work/path-policy-text"
+    fi
     if [ -s "$work/path-checks-text" ]; then cat "$work/path-checks-text"; fi
     if [ -n "$owner_evidence" ]; then
         jq -r '(if .mode=="exact-head-opt-in" then
