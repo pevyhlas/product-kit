@@ -663,13 +663,13 @@ path_policy_route() ( # the frozen policy workspace; print active or absent
     else
         # Before the native router existed, only an absent policy is supported.
         # The trusted section reader still owns section boundaries and validation.
-        local blob
+        local blob spaces_awk='function spaces(s) { return s }'
         blob="$(_spec_regular_blob_at "$objects" "$policy" .prdkit/memory/config.md)" || return 1
         : > "$root/path-routing/path-lines" || return 1
         if [ -n "$blob" ]; then
             _spec_history_git "$objects" cat-file blob "$blob" |
                 LC_ALL=C tr -d '\000' | spec_review_config_section |
-                LC_ALL=C awk "${SPEC_REVIEW_SPACES_AWK:-function spaces(s) { return s }}"'
+                LC_ALL=C awk "${SPEC_REVIEW_SPACES_AWK:-$spaces_awk}"'
                     {
                         s=tolower(spaces($0)); gsub(/`/,"",s)
                         sub(/^[[:space:]]*([-+*][[:space:]]*|[0-9]+[.)][[:space:]]*)/, "", s)

@@ -475,6 +475,25 @@ if [ -f .prdkit/scripts/bash/review_check_map.py ]; then
     git branch -f main "$BASE"
 fi
 
+it 'trusted closures without a policy router or evaluator require the key to be absent'
+git checkout -q --detach "$BASE"
+helper=.prdkit/scripts/bash/review-policy-lib.sh
+sed '/^review_path_config() (/,/^)$/d' "$helper" > "$FIX/legacy-policy-lib"
+cp "$FIX/legacy-policy-lib" "$helper"
+git rm -q .prdkit/scripts/bash/review_path_policy.py
+git add "$helper" && git commit -qm 'trusted closure predates path policy' || exit 1
+git branch -f main HEAD
+bindings "$HEAD_SHA"; launch
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq complete "$(jq -r .launcher "$FIX/stdout")"
+printf '%s\n' '- review-path-policy: {"paths":[{"glob":"**","min_tier":"T0"}]}' >> .prdkit/memory/config.md
+git commit -qam 'opt in before upgrading the trusted closure' || exit 1
+git branch -f main HEAD
+bindings "$HEAD_SHA"; launch
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_eq '[null,"extract","closure"]' "$(jq -c '[.native_exit,.error.stage,.error.code]' "$FIX/stdout")"
+git branch -f main "$BASE"
+
 it 'trusted opt-in requires the extracted evaluator and a bound successful lens result'
 git checkout -q --detach "$BASE"
 printf '%s\n' '- review-lenses: code=bot:1001' \
