@@ -136,6 +136,55 @@ use_gh_stub() { # [fixture directory]
     track_tmp "$GH_STUB_DIR"
 }
 
+# The first repository is the root; the rest are linked test repositories.
+# Each uses the same record ID, a bare origin under repos/ and a checkout under clones/.
+fx_repo_set() { # owner/root=state [owner/linked=state ...]; call use_gh_stub first
+    local entry repo state seed fixture checkout step
+    local record=specs/changes/001-example.md history=.prdkit/history/log/001-example.md
+    [ "$#" -gt 0 ] && [ -n "${GH_STUB_DIR:-}" ] || return 1
+    for entry in "$@"; do
+        repo="${entry%%=*}"; state="${entry#*=}"
+        if ! [[ "$repo" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$ ]] || [[ "$repo" = */. || "$repo" = */.. ]]; then
+            echo "Invalid fixture repository: $repo" >&2
+            return 1
+        fi
+        case "$state" in
+            open) step=building ;;
+            specified) step=specified ;;
+            closed) step=review ;;
+            missing) step= ;;
+            *) echo "Invalid fixture record state: $state" >&2; return 1 ;;
+        esac
+        fixture="$GH_STUB_DIR/repos/$repo"
+        checkout="$GH_STUB_DIR/clones/$repo"
+        seed="$(make_inited_project --host github)" || return 1
+        track_tmp "$seed"
+        [ -f "$seed/.prdkit/.manifest" ] || return 1
+        git -C "$seed" branch -M main &&
+            git -C "$seed" add -A &&
+            git -C "$seed" commit -qm installed || return 1
+        if [ -n "$step" ]; then
+            mkdir -p "$seed/${record%/*}" &&
+                printf '# Change: Example\n\n**Opened**: 2026-01-01 · **Tier**: T1 · **Parent**: none\n\n## State\n\n**Step**: %s\n' \
+                    "$step" > "$seed/$record" &&
+                git -C "$seed" add -- "$record" &&
+                git -C "$seed" commit -qm 'prepare record' || return 1
+        fi
+        if [ "$state" = closed ]; then
+            mkdir -p "$seed/${history%/*}" &&
+                printf '%s\n' '- 2026-01-02 001-example: Example' > "$seed/$history" &&
+                git -C "$seed" rm -q -- "$record" &&
+                git -C "$seed" add -- "$history" &&
+                git -C "$seed" commit -qm 'close record' || return 1
+        fi
+        mkdir -p "$fixture" "${checkout%/*}" &&
+            git clone -q --bare "$seed" "$fixture/repo.git" &&
+            git clone -q "$fixture/repo.git" "$checkout" &&
+            git -C "$checkout" config user.email t@example.com &&
+            git -C "$checkout" config user.name test || return 1
+    done
+}
+
 fx_pr() { # number head [JSON overrides, including head/base/author]
     local overrides="${3:-}"
     [ -n "$overrides" ] || overrides='{}'

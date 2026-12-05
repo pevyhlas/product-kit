@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
 # Fixture-only GitHub host. Never delegates to a real gh or makes a network request.
 # See use_gh_stub and fx_* in lib.sh. Routes may be replaced by files under routes/.
+# Each repos/<owner>/<repo> directory has its own routes; owner/repo can use the legacy top level.
+# Contents reads return raw bytes from repo.git and append repo, ref and path to file-reads.
 set -euo pipefail
 : "${GH_STUB_DIR:?use_gh_stub must select a fixture directory}"
 printf '%s\n' "$*" >> "$GH_STUB_DIR/requests"
 [ "${GH_STUB_OFFLINE:-false}" != true ] || exit 1
-if [ "$*" = 'repo view --json nameWithOwner,url' ]; then
-    printf '%s\n' '{"nameWithOwner":"owner/repo","url":"https://github.com/owner/repo"}'
-    exit
-fi
-[ "${1:-}" = api ] || { echo 'gh stub: expected api' >&2; exit 2; }
-shift
+case "${1:-}:${2:-}" in
+    api:*) command=api; shift ;;
+    repo:view) command='repo-view'; shift 2 ;;
+    *) echo 'gh stub: expected api or repo view' >&2; exit 2 ;;
+esac
 endpoint=""; query=""; filter=""; paginate=false; method=GET; include=false; slurp=false; escapes=false; hostname=""
 owner=owner; name=repo; number=1; after=""; head=""; suite=""
+fields=""; content_ref=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
         graphql) endpoint=graphql ;;
@@ -21,6 +23,7 @@ while [ "$#" -gt 0 ]; do
         --include) include=true ;;
         --allow-escape-sequences) escapes=true ;;
         --method) shift; method="$1" ;;
+        --json) shift; fields="$1" ;;
         --jq|-q) shift; filter="$1" ;;
         --header|-H) shift ;;
         --hostname) shift; [ "$1" = github.com ] || exit 1; hostname="$1" ;;
@@ -32,6 +35,7 @@ while [ "$#" -gt 0 ]; do
                 owner) owner="$value" ;; name) name="$value" ;;
                 number|pr) number="$value" ;; endCursor|after) after="$value" ;;
                 head) head="$value" ;; suite) suite="$value" ;;
+                ref) content_ref="$value" ;;
                 *) echo "gh stub: unknown field $key" >&2; exit 2 ;;
             esac ;;
         --*) echo "gh stub: unknown option $1" >&2; exit 2 ;;
@@ -40,7 +44,50 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 emit() { if [ -n "$filter" ]; then jq -r "$filter"; else cat; fi; }
-route="${endpoint#repos/*/*/}"
+select_fixture() {
+    if [[ "$repo" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$ ]] && [[ "$repo" != */. && "$repo" != */.. ]]; then
+        if [ -d "$GH_STUB_DIR/repos/$repo" ]; then
+            fixture="$GH_STUB_DIR/repos/$repo"
+            return
+        fi
+        [ "$repo" != owner/repo ] || return 0
+    fi
+    echo "gh stub: no fixture for repository $repo" >&2
+    exit 1
+}
+default_ref() { git --git-dir="$fixture/repo.git" symbolic-ref HEAD; }
+decode_uri() { # GitHub contents paths and ref query values may be URL-encoded.
+    local text="${1//\\/\\\\}"
+    printf '%b' "${text//%/\\x}"
+}
+
+fixture="$GH_STUB_DIR"
+if [ "$command" = repo-view ]; then
+    repo="${endpoint:-owner/repo}"
+    select_fixture
+    branch=""
+    if [ -d "$fixture/repo.git" ]; then
+        ref="$(default_ref)"
+        branch="${ref#refs/heads/}"
+    fi
+    jq -cn --arg repo "$repo" --arg branch "$branch" --arg fields "$fields" '
+        {nameWithOwner:$repo,url:("https://github.com/"+$repo),
+         defaultBranchRef:(if $branch=="" then null else {name:$branch} end)}
+        | with_entries(select(.key as $key | $fields | split(",") | index($key)))' | emit
+    exit
+fi
+
+repo="$owner/$name"
+route="$endpoint"
+case "${endpoint%%\?*}" in
+    repos/*/*)
+        rest="${endpoint#repos/}"
+        owner="${rest%%/*}"; rest="${rest#*/}"
+        repo="$owner/${rest%%[/?]*}"
+        route="${endpoint#"repos/$repo/"}"
+        select_fixture ;;
+    graphql) select_fixture ;;
+esac
 alias_route="${route%%\?*}"
 operation=""
 if [ "$endpoint" = graphql ]; then
@@ -56,34 +103,34 @@ fi
 case "${GH_STUB_FAIL:-}" in
     "$route"|"$endpoint"|"$alias_route"|"$route:$after") echo "gh stub: injected failure: $route" >&2; exit 1 ;;
 esac
-override="$GH_STUB_DIR/routes/$(printf '%s' "$route" | tr '/?&=:' '_____').json"
-if [ "$operation" = PrdkitReviews ] && [ -f "$GH_STUB_DIR/routes/graphql_PrdkitReviews-$number.json" ]; then
-    override="$GH_STUB_DIR/routes/graphql_PrdkitReviews-$number.json"
+override="$fixture/routes/$(printf '%s' "$route" | tr '/?&=:' '_____').json"
+if [ "$operation" = PrdkitReviews ] && [ -f "$fixture/routes/graphql_PrdkitReviews-$number.json" ]; then
+    override="$fixture/routes/graphql_PrdkitReviews-$number.json"
 fi
 if [ "$operation" = PrdkitCheckFacts ]; then
-    if [ -f "$GH_STUB_DIR/rerun" ] && [ -f "$GH_STUB_DIR/routes/graphql_PrdkitCheckFacts-rerun.json" ]; then
-        override="$GH_STUB_DIR/routes/graphql_PrdkitCheckFacts-rerun.json"
+    if [ -f "$fixture/rerun" ] && [ -f "$fixture/routes/graphql_PrdkitCheckFacts-rerun.json" ]; then
+        override="$fixture/routes/graphql_PrdkitCheckFacts-rerun.json"
     elif [ -n "$after" ]; then
-        case "$after" in cursor-[0-9]*) override="$GH_STUB_DIR/routes/graphql_PrdkitCheckFacts-$after.json" ;; *) exit 2 ;; esac
-    elif [ -f "$GH_STUB_DIR/routes/graphql_PrdkitCheckFacts-later.json" ]; then
-        if [ -f "$GH_STUB_DIR/read-check-facts" ]; then
-            override="$GH_STUB_DIR/routes/graphql_PrdkitCheckFacts-later.json"
+        case "$after" in cursor-[0-9]*) override="$fixture/routes/graphql_PrdkitCheckFacts-$after.json" ;; *) exit 2 ;; esac
+    elif [ -f "$fixture/routes/graphql_PrdkitCheckFacts-later.json" ]; then
+        if [ -f "$fixture/read-check-facts" ]; then
+            override="$fixture/routes/graphql_PrdkitCheckFacts-later.json"
         fi
-        : > "$GH_STUB_DIR/read-check-facts"
+        : > "$fixture/read-check-facts"
     fi
 fi
-if [ "$operation" = PrdkitPRFacts ] && [ -f "$GH_STUB_DIR/routes/graphql_PrdkitPRFacts-later.json" ]; then
-    if [ -f "$GH_STUB_DIR/read-pr-facts" ]; then
-        override="$GH_STUB_DIR/routes/graphql_PrdkitPRFacts-later.json"
+if [ "$operation" = PrdkitPRFacts ] && [ -f "$fixture/routes/graphql_PrdkitPRFacts-later.json" ]; then
+    if [ -f "$fixture/read-pr-facts" ]; then
+        override="$fixture/routes/graphql_PrdkitPRFacts-later.json"
     fi
-    : > "$GH_STUB_DIR/read-pr-facts"
+    : > "$fixture/read-pr-facts"
 fi
 case "$route" in
     actions/runs/*/jobs\?filter=all\&per_page=100)
         $paginate && $slurp && [ "$hostname" = github.com ] && [ -f "$override" ] || exit 2 ;;
     actions/jobs/*/rerun)
         [ "$method" = POST ] && $include && [ -f "$override" ] || exit 2
-        printf '%s\n' "$route" >> "$GH_STUB_DIR/rerun"
+        printf '%s\n' "$route" >> "$fixture/rerun"
         cat "$override"; exit ;;
     actions/jobs/*/logs)
         [ "$method" = GET ] && $include && $escapes && [ -f "${override%.json}.txt" ] || exit 2
@@ -103,23 +150,23 @@ if [ "$endpoint" = graphql ]; then
     case "$operation" in
         PrdkitPathCheckSuites|PrdkitPathCheckRuns|PrdkitPathCheckWorkflow)
             if [ -n "$suite" ]; then
-                for fixture in "$GH_STUB_DIR/check-suites/"*.json; do
-                    if jq -e --arg suite "$suite" 'has($suite)' "$fixture" >/dev/null; then
-                        head="${fixture##*/}"; head="${head%.json}"
+                for check_file in "$fixture/check-suites/"*.json; do
+                    if jq -e --arg suite "$suite" 'has($suite)' "$check_file" >/dev/null; then
+                        head="${check_file##*/}"; head="${head%.json}"
                         break
                     fi
                 done
             fi
-            [ "$owner/$name" = owner/repo ] && [[ "$head" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            [[ "$head" =~ ^[0-9a-f]{40}$ ]] || exit 1
             page_size="${GH_STUB_PAGE_SIZE:-100}"; offset=0
             if [ -n "$after" ]; then
                 [[ "$after" =~ ^cursor-([1-9][0-9]*)$ ]] || exit 1
                 offset="${BASH_REMATCH[1]}"
             fi
-            items="$GH_STUB_DIR/check-suites/$head.json"
+            items="$fixture/check-suites/$head.json"
             [ -f "$items" ] || items=/dev/null
             printf 'page %s head=%s suite=%s after=%s\n' "$operation" "$head" "$suite" "$after" >> "$GH_STUB_DIR/requests"
-            jq -n --slurpfile fixture "$items" --arg head "$head" --arg suite "$suite" --arg operation "$operation" \
+            jq -n --slurpfile fixture "$items" --arg repo "$repo" --arg head "$head" --arg suite "$suite" --arg operation "$operation" \
                 --argjson offset "$offset" --argjson size "$page_size" '
                 def page:
                     length as $total | ($offset + $size) as $next |
@@ -128,21 +175,20 @@ if [ "$endpoint" = graphql ]; then
                                endCursor:(if length > $offset then "cursor-\($next)" else null end)}};
                 ($fixture[0] // {}) |
                 if $suite == "" then
-                    {data:{repository:{nameWithOwner:"owner/repo",object:{
+                     {data:{repository:{nameWithOwner:$repo,object:{
                         oid:$head,checkSuites:(to_entries | map({id:.key,app:.value.app}) | page)}}}}
                 elif $operation == "PrdkitPathCheckWorkflow" then
                     {data:{node:{id:$suite,workflowRun:.[$suite].workflowRun}}}
                 else
                     .[$suite] | {data:{node:{
-                        id:$suite,commit:{oid:$head},repository:{nameWithOwner:"owner/repo"},app,
+                         id:$suite,commit:{oid:$head},repository:{nameWithOwner:$repo},app,
                         checkRuns:((.runs // []) | page)}}}
                 end' | emit ;;
         PrdkitReviews|PrdkitOwnerComments)
-            [ "$owner/$name" = owner/repo ] || exit 1
-            pr="$GH_STUB_DIR/pulls/$number.json"
+            pr="$fixture/pulls/$number.json"
             connection=reviews
             if [ "$operation" = PrdkitOwnerComments ]; then connection=comments; fi
-            items="$GH_STUB_DIR/$connection/$number.json"
+            items="$fixture/$connection/$number.json"
             [ -f "$pr" ] && [ -f "$items" ] || exit 1
             page_size="${GH_STUB_PAGE_SIZE:-100}"; offset=0
             if [ -n "$after" ]; then
@@ -156,9 +202,9 @@ if [ "$endpoint" = graphql ]; then
                 printf 'page %s pr=%s after=%s\n' "$operation" "$number" "$after" >> "$GH_STUB_DIR/requests"
                 next=$((offset + page_size)); more=false
                 [ "$next" -ge "$total" ] || more=true
-                jq -n --slurpfile pr "$pr" --slurpfile items "$items" --arg connection "$connection" \
+                jq -n --slurpfile pr "$pr" --slurpfile items "$items" --arg repo "$repo" --arg connection "$connection" \
                     --argjson offset "$offset" --argjson size "$page_size" --argjson more "$more" --arg cursor "cursor-$next" '
-                    $pr[0] as $p | {data:{repository:{nameWithOwner:"owner/repo",pullRequest:{
+                    $pr[0] as $p | {data:{repository:{nameWithOwner:$repo,pullRequest:{
                         number:$p.number, author:$p.author,
                         state:(if $p.merged_at!=null then "MERGED" else ($p.state|ascii_upcase) end),
                         headRefOid:$p.head.sha, headRefName:$p.head.ref, baseRefName:$p.base.ref,
@@ -178,16 +224,30 @@ case "${GH_STUB_PARTIAL:-}" in
     "$route"|"$endpoint"|"$alias_route") printf '%s\n' '{"incomplete":'; exit ;;
 esac
 case "$route" in
-    pulls/[0-9]*) emit < "$GH_STUB_DIR/$route.json" ;;
+    "repos/$repo"|"repos/$repo"\?*)
+        [ -d "$fixture/repo.git" ] || { echo "gh stub: no fixture route $route" >&2; exit 1; }
+        ref="$(default_ref)"
+        jq -cn --arg repo "$repo" --arg branch "${ref#refs/heads/}" \
+            '{full_name:$repo,default_branch:$branch}' | emit ;;
+    contents/*)
+        [ "$method" = GET ] || exit 2
+        path="$(decode_uri "${alias_route#contents/}")"
+        case "$route" in
+            *\?ref=*) ref="$(decode_uri "${route#*\?ref=}")" ;;
+            *) ref="${content_ref:-$(default_ref)}" ;;
+        esac
+        printf '%s\t%s\t%s\n' "$repo" "$ref" "$path" >> "$GH_STUB_DIR/file-reads"
+        git --git-dir="$fixture/repo.git" show --end-of-options "$ref:$path" ;;
+    pulls/[0-9]*) emit < "$fixture/$route.json" ;;
     activity\?ref=*\&per_page=100)
         # Push activity of a head ref: each matching PR's pushes, or its head pushed before any review.
         $paginate && $slurp && [ "$hostname" = github.com ] || exit 2
-        ref="${route#activity?ref=}"; ref="${ref%%&*}"; repo="${endpoint#repos/}"; repo="${repo%%/activity*}"
+        ref="${route#activity?ref=}"; ref="${ref%%&*}"
         jq -s --arg ref "$ref" --arg repo "$repo" '
             [.[] | select(.head.repo.full_name==$repo and ("refs/heads/" + .head.ref | @uri)==$ref) |
              ("refs/heads/" + .head.ref) as $name |
              (.pushes // [{after:.head.sha, timestamp:"2026-01-01T00:00:00Z"}])[] |
              {activity_type:"push", ref:$name, before:("0" * 40)} + .] |
-            to_entries | map(.value + {id:(.key + 1)}) | reverse | [.]' "$GH_STUB_DIR"/pulls/*.json | emit ;;
+             to_entries | map(.value + {id:(.key + 1)}) | reverse | [.]' "$fixture"/pulls/*.json | emit ;;
     *) echo "gh stub: no fixture route $route" >&2; exit 1 ;;
 esac
