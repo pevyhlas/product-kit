@@ -61,7 +61,7 @@ Owner carry requires a verified ancestor and the policy-surface check.
 `publisher-approval` is also read from the trusted default branch:
 
 - `exact-head` (also the default when absent): require independent publisher and lens
-  approvals on the current head.
+  approvals on the current head, apart from a validated closing commit's parent.
 - `diff-carry`: let the latest submitted publisher or lens approval carry from the branch tip
   at submission when a continuous push chain connects it to the current head and both PR
   diffs against the current trusted target are byte-identical. It does not prove the pushes
