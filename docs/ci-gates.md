@@ -304,6 +304,12 @@ activity, a timestamp tie in the chain, or a push in the submission second preve
 commit and the current head must each have one readable merge base with the trusted target,
 and their net PR diffs must be byte-identical. The gate compares the endpoints of each diff,
 so adding a temporary file and removing it before the head does not affect the comparison.
+The gate does not establish who pushed or that a push came from a base update: any continuous
+push chain that leaves the net PR diff byte-identical qualifies, and changes made to the base
+and reverted in between are not examined. GitHub's read APIs do not bind an update-branch
+operation to its caller and the base it merged. Where approvals must stay bound to the reviewed
+commit, keep `exact-head`: it disables diff-carry, leaving only the
+[closing-commit approval](#closing-commit-approval) exception.
 
 The comparison includes full object IDs. For any policy path changed by the PR, the old and
 new modes and object IDs must match across both diffs. A policy path absent from both diffs
