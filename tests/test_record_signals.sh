@@ -126,6 +126,9 @@ forms = {
     "list-tilde": (["- Example list item", "    ~~~"], "    ", ["    ~~~"]),
     "nested-fence": (["- Example list item", "  - Nested item", "      ````"], "      ", ["      ````"]),
     "fence-after-blank": (["- Example list item", "", "    ```md"], "  ", ["  ```"]),
+    "comment-reopen": (["<!--", "--> Follow-up text. <!-- Second example"], "", ["-->"]),
+    "comment-chain": (["<!-- first --> <!-- second"], "", ["-->"]),
+    "annotated-fence": (["```md example for `task`"], "", ["```"]),
 }
 signals = {
     "checked": ("Tasks", ["- [x] This task is finished"]),

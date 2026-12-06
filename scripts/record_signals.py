@@ -14,7 +14,8 @@ HEADING = re.compile(r"^ {0,3}(#{1,6})(?=[ \t]|$)(.*)$")
 BULLET = re.compile(r"^[ \t]*[-+*][ \t]+")
 CHECKBOX = re.compile(r"^\[([ xX])\][ \t]+(\S.*)$")
 PART = re.compile(r"^\(P[0-9]+(?:\.[0-9]+){0,2}\)[ \t]+")
-# Fences open at any indentation so examples nested in list items stay protected.
+# Any line that starts with a fence delimiter, at any indentation and with any annotation,
+# opens an example, so nested and annotated examples stay protected.
 FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
 CODE_INDENT = re.compile(r"^(?: {4}| {0,3}\t)")
 INLINE_TOKEN = re.compile(r"\\[\\`<]|(?<!`)`+(?!`)|<!--")
@@ -64,6 +65,11 @@ def without_comments(line):
             start = pos = end + 3
 
 
+def still_open(line):
+    """A line inside or opening a comment hides it all; the last opener decides what follows."""
+    return line.rfind("<!--") > line.rfind("-->")
+
+
 def visible_lines(lines):
     fence = ""
     comment = paragraph = indented = False
@@ -71,7 +77,7 @@ def visible_lines(lines):
     for number, row in enumerate(lines, 1):
         line = row.rstrip("\n")
         if comment:
-            comment = "-->" not in line
+            comment = "-->" not in line or still_open(line)
             continue
         marker = FENCE.fullmatch(line)
         if fence:
@@ -81,7 +87,7 @@ def visible_lines(lines):
         if indented and not line.strip(" \t"):
             blanks.append((number, line))
             continue
-        if marker and (marker[1][0] == "~" or "`" not in marker[2]):
+        if marker:
             fence = marker[1]
             paragraph = indented = False
             blanks.clear()
@@ -94,7 +100,7 @@ def visible_lines(lines):
         blanks.clear()
         indented = False
         if line.lstrip(" \t").startswith("<!--"):
-            comment = "-->" not in line
+            comment = still_open(line)
             paragraph = False
             continue
         if "<!--" in line:
