@@ -2,7 +2,7 @@
 # One conservative recognizer for prose budgets and routine context. Raw source stays canonical.
 # Bash 3.2 / POSIX awk; no network, tracker, jq or generated source writes.
 
-spec_navigation() { # file budget|stats|compact|diagnostics|target|range [reference key] [expected lines and bytes]
+spec_navigation() { # file budget|line-budgets|stats|compact|diagnostics|target|range [reference key] [expected lines and bytes]
     local terminated=1 last
     [ -f "$1" ] || { printf 'No source file: %s\n' "$1" >&2; return 2; }
     last="$(tail -c 1 "$1" && printf x)" || return 1
@@ -113,7 +113,9 @@ spec_navigation() { # file budget|stats|compact|diagnostics|target|range [refere
             prose = raw_reading - omitted_reading
             state = valid ? "valid" : (candidate ? "retained-invalid" : "absent")
             if (mode == "budget") print prose, NR
-            else if (mode == "stats")
+            else if (mode == "line-budgets") {
+                for (i = 1; i <= NR; i++) print i, (valid && i >= start && i <= end ? 0 : weight[i])
+            } else if (mode == "stats")
                 printf "projection=prdkit-navigation-v1 state=%s raw_bytes=%d raw_lines=%d raw_reading_lines=%d prose_reading_lines=%d omitted_bytes=%d omitted_lines=%d definitions=%d\n", state, raw_bytes, NR, raw_reading, prose, omitted_bytes, omitted_lines, (valid ? definitions : 0)
             else if (mode == "diagnostics") { if (candidate && invalid) print "Generated navigation retained: " reason }
             else if (mode == "range") { if (valid) print start, end }
