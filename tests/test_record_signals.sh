@@ -122,6 +122,9 @@ forms = {
     "tab": ([], "\t", []),
     "comment": (["<!--"], "", ["-->"]),
     "inline": (["Introductory text. <!--"], "", ["-->"]),
+    "list-backtick": (["- Example list item", "    ```md"], "    ", ["    ```"]),
+    "list-tilde": (["- Example list item", "    ~~~"], "    ", ["    ~~~"]),
+    "nested-fence": (["- Example list item", "  - Nested item", "      ````"], "      ", ["      ````"]),
 }
 signals = {
     "checked": ("Tasks", ["- [x] This task is finished"]),

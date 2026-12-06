@@ -119,9 +119,11 @@ SPEC_RECORD_ROW_AWK='
 
 source "$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/spec-navigation-lib.sh"
 
-# Readers ignore both kinds of Markdown fences, including shorter inner fences.
+# Readers ignore both kinds of Markdown fences, including shorter inner fences. With
+# metadata_nested set, fences open at any indentation, as in list items.
 SPEC_METADATA_SKIP_AWK='function metadata_skip(line,    marker, ending) {
-    marker = line; sub(/^(   |  | )/, "", marker)
+    marker = line
+    if (metadata_nested) sub(/^[[:space:]]+/, "", marker); else sub(/^(   |  | )/, "", marker)
     if (metadata_code != "") {
         ending = marker; sub(/[[:space:]]+$/, "", ending)
         if (length(ending) >= length(metadata_code) && (ending ~ /^`+$/ || ending ~ /^~+$/) &&
@@ -1497,7 +1499,7 @@ _spec_paragraphs() { # root [planned]
     listed="$(verify_lines spec_files "$root")" || return 1
     while IFS= read -r file; do [ -z "$file" ] || files+=("$file"); done <<< "$listed"
     [ "${#files[@]}" -gt 0 ] || return 0
-    (cd "$root" && awk -v planned="${2:-}" "$SPEC_SKIP_AWK $SPEC_METADATA_SKIP_AWK $SPEC_CODE_SPAN_AWK"'
+    (cd "$root" && awk -v planned="${2:-}" -v metadata_nested=1 "$SPEC_SKIP_AWK $SPEC_METADATA_SKIP_AWK $SPEC_CODE_SPAN_AWK"'
         function flush() { if (item != "") print where "\037" item; item = "" }
         function without_inline_comments(s,   at,end,mark,kept,closer) {
             while (s != "") {
@@ -2237,7 +2239,7 @@ spec_change_progress() { # file [required=true] [advisories] -> outcome, milesto
         [ -f "$file" ] && verify_lf_file "$file" || return 1
         expected="$(wc -l < "$file")" || return 1
     fi
-    awk -v expected="$expected" -v required="${2:-false}" -v report="${3:-}" "$SPEC_METADATA_SKIP_AWK"'
+    awk -v expected="$expected" -v required="${2:-false}" -v report="${3:-}" -v metadata_nested=1 "$SPEC_METADATA_SKIP_AWK"'
         function trim(s) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); return s }
         function uint(s) { return s ~ /^(0|[1-9][0-9]*)$/ }
         # Compare decimal strings without machine-integer overflow or floating-point rounding.

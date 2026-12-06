@@ -14,7 +14,8 @@ HEADING = re.compile(r"^ {0,3}(#{1,6})(?=[ \t]|$)(.*)$")
 BULLET = re.compile(r"^[ \t]*[-+*][ \t]+")
 CHECKBOX = re.compile(r"^\[([ xX])\][ \t]+(\S.*)$")
 PART = re.compile(r"^\(P[0-9]+(?:\.[0-9]+){0,2}\)[ \t]+")
-FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+# Fences open at any indentation so examples nested in list items stay protected.
+FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
 CODE_INDENT = re.compile(r"^(?: {4}| {0,3}\t)")
 INLINE_TOKEN = re.compile(r"\\[\\`<]|(?<!`)`+(?!`)|<!--")
 BACKTICKS = re.compile(r"`+")
@@ -80,6 +81,11 @@ def visible_lines(lines):
         if indented and not line.strip(" \t"):
             blanks.append((number, line))
             continue
+        if marker and (marker[1][0] == "~" or "`" not in marker[2]):
+            fence = marker[1]
+            paragraph = indented = False
+            blanks.clear()
+            continue
         if not paragraph and CODE_INDENT.match(line) and line.strip(" \t"):
             indented = True
             blanks.clear()
@@ -87,10 +93,6 @@ def visible_lines(lines):
         yield from blanks
         blanks.clear()
         indented = False
-        if marker and (marker[1][0] == "~" or "`" not in marker[2]):
-            fence = marker[1]
-            paragraph = False
-            continue
         if line.lstrip(" \t").startswith("<!--"):
             comment = "-->" not in line
             paragraph = False
