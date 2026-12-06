@@ -18,7 +18,8 @@ environment the environments topic lists, raw evidence under `specs/`, oversized
 files and agent projection drift. Trace advisories, counted by code under `trace` in `--json`:
 missing `Code:` paths, `planned:` markers naming a closed or no open change, retired IDs cited in
 spec text, R/Q items no part or architecture file cites, parts citing no J/R/Q, and change
-records restating spec items or citing undefined IDs. Malformed spec IDs/records, an unlogged
+records restating spec items or citing undefined IDs. Open change records also get hygiene
+advisories (an oversized State, delivered task or review residue) at their source line. Malformed spec IDs/records, an unlogged
 close, duplicate inbox identities/fields/option keys and mismatched answer revisions are errors;
 the rest are advisories that `--strict` fails. The kit's `scripts/init.sh --check` reports
 installation drift. Never repair during diagnosis or read a clean report as readiness.
