@@ -124,4 +124,9 @@ cross2="$(git commit-tree "$tree" -p "$right" -p "$left" -m cross2)"
 run review_record_history "$PROJECT" "$ID" "$cross1" "$cross2" "$WORK"
 assert_eq 1 "$STATUS"
 
+it 'a candidate-only merge with multiple bases refuses even with no record diff'
+merged="$(git commit-tree "$tree" -p "$cross1" -p "$cross2" -m merge)" || exit 1
+run review_record_history "$PROJECT" "$ID" "$BASE" "$merged" "$WORK"
+assert_eq 1 "$STATUS"
+
 finish
