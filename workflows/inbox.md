@@ -9,11 +9,12 @@ or explicitly awaiting agent processing, with a destination or a named incorpora
 
 ## What belongs here
 
-`specs/inbox.md` is a short input queue, not a backlog or decision archive. Every question must
-say what the owner needs to decide, clarify, supply or report and why the agent cannot resolve
-it from existing direction and authority. Routine implementation, scheduling within approved
-scope, verification and already-decided follow-up belong in a change's Tasks/State. A request
-for an owner-only observation is a real question; merely running an agent-owned check is not.
+`specs/inbox.md` is a short input queue, not a backlog or decision archive. State the question
+and why existing direction and authority cannot resolve it. Where applicable, give options,
+a recommendation and a reversible default under **If no answer**. Link background rather
+than inlining it. Routine implementation, scheduling within approved scope, verification and
+already-decided follow-up belong in a change's Tasks/State. Owner-only observations belong
+here; agent-owned checks do not.
 
 Use `## Waiting for you` for unresolved questions (`agent · open`). Use `## To incorporate` only
 as a temporary handoff for answers or new owner direction (`owner|agent · processing`). An
@@ -40,8 +41,8 @@ inbox template for a complete example):
 - Numbered choices use stable keys: `1. **keep — Keep the current behavior (Recommended)**: ...`.
   Keys are lowercase kebab-case, unique within the question, and never reassigned to a different
   meaning. A number is only a shortcut for the displayed revision's option. Feedback can use
-  free text instead of artificial choices. Give a recommendation and a reversible default where
-  applicable; silence, a dismissed dialog and a skipped item are not owner answers.
+  free text instead of artificial choices. Silence, a dismissed dialog and a skipped item
+  are not owner answers.
 - **Answer**, **Answer date**, **Answer source**, **Answer revision**: initially blank. Preserve
   the owner's operative words, qualifications and source; a multiline answer uses `>` quotes.
   Record the question revision the owner answered, not a newer revision encountered on resume.

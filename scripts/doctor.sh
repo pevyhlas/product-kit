@@ -163,7 +163,8 @@ budget_fix() { # limit remedy path...
         while IFS= read -r problem; do
             [ -z "$problem" ] || advisories+=("${path#"$root"/}: $problem")
         done <<< "$diagnostics"
-        [ "$reading" -gt "$limit" ] || continue
+        # A limit outside Bash's integer range cannot be exceeded by a measured count.
+        [ "$limit" != 0 ] && [ "$reading" -gt "$limit" ] 2>/dev/null || continue
         budget_excess_reading_lines=$((budget_excess_reading_lines + reading - limit))
         size="$lines lines that read"; [ "$lines" != 1 ] || size="1 line that reads"
         if [ "$reading" = "$lines" ]; then size="${size% that read*}"; else size="$size as $reading at 100 characters a line"; fi
@@ -210,7 +211,13 @@ budget 300 "$root"/specs/product/requirements.md "$root"/specs/product/qualities
     "$root"/specs/SPEC.md
 budget 200 "$root"/specs/parts/*.md "$root"/specs/parts/*/*.md
 budget_fix 150 "condense its older entries into .prdkit/history/archive.md at the next compaction (compact.md)" "$root"/.prdkit/history/log.md
-budget_fix 150 "incorporate answered items (spec.md, Resolve owner answers), review the rest with the owner (/prdkit-inbox), and keep each item's context in the files it links" "$root"/specs/inbox.md
+non_negative_integer='^(0|[1-9][0-9]*)$'
+inbox_budget="$(prdkit_config_value "$root" inbox-budget-lines 2>/dev/null || true)"
+if [[ -n "$inbox_budget" && ! "$inbox_budget" =~ $non_negative_integer ]]; then
+    findings+=(".prdkit/memory/config.md: inbox-budget-lines: expected a non-negative integer (0 or digits without leading zeros)")
+    inbox_budget=""
+fi
+budget_fix "${inbox_budget:-150}" "incorporate answered items (spec.md, Resolve owner answers), review the rest with the owner (/prdkit-inbox), and keep each item's context in the files it links" "$root"/specs/inbox.md
 budget_fix 150 "remove lifted holds, expired waivers, and DEPLOY and ATTEST lines a newer one supersedes; git keeps them. Move long owner quotes to specs/authority.md with a checked ref=; keep the full scope and end condition in the row" "$root"/specs/records.md
 # specs/authority.md is read on demand by the records checker and has no reading budget.
 
@@ -626,7 +633,7 @@ if [ -n "$open_changes" ] && [ -f "$SCRIPT_DIR/record_signals.py" ] && command -
             python3 -I -B -X utf8 "$SCRIPT_DIR/record_signals.py" doctor "$file" 2>/dev/null < "$path")"; then
             continue
         fi
-        if [[ "$record_age" =~ ^(0|[1-9][0-9]*)$ || "$record_prs" =~ ^(0|[1-9][0-9]*)$ ]] &&
+        if [[ "$record_age" =~ $non_negative_integer || "$record_prs" =~ $non_negative_integer ]] &&
             ! grep -qxF -- "$id" <<< "$record_parents" &&
             [[ $'\n'$rows != *$'\n'"checkpoint$SEP"* ]]; then
             if ! $tried_prs; then
