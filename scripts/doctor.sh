@@ -622,28 +622,32 @@ if [ -n "$open_changes" ] && [ -f "$SCRIPT_DIR/record_signals.py" ] && command -
         file="specs/changes/$id.md"
         [ "$loc" = . ] || file="$loc/$file"
         path="$file"; case "$path" in /*) ;; *) path="$root/$path" ;; esac
-        merged=unknown
+        if ! rows="$(verify_lf_file "$path" 2>/dev/null &&
+            python3 -I -B -X utf8 "$SCRIPT_DIR/record_signals.py" doctor "$file" 2>/dev/null < "$path")"; then
+            continue
+        fi
         if [[ "$record_age" =~ ^(0|[1-9][0-9]*)$ || "$record_prs" =~ ^(0|[1-9][0-9]*)$ ]] &&
             ! grep -qxF -- "$id" <<< "$record_parents" &&
-            checkpoint="$(spec_change_progress "$path" 2>/dev/null)" && [ -z "$checkpoint" ]; then
+            [[ $'\n'$rows != *$'\n'"checkpoint$SEP"* ]]; then
             if ! $tried_prs; then
                 merged_prs="$(diagnostic_merged_pr_counts "$root" "$host" "$open_changes")"
                 tried_prs=true
             fi
             merged="$(diagnostic_change_pr_count "$id" "$merged_prs")"
+            if [ "$merged" != unknown ] && thresholds="$(python3 -I -B -X utf8 \
+                "$SCRIPT_DIR/record_signals.py" thresholds "$file" "$opened" "$today" "$merged" \
+                "$record_age" "$record_prs" 2>/dev/null)"; then
+                rows+=$'\n'"$thresholds"
+            fi
         fi
-        if rows="$(spec_change_metadata "$path" hygiene 2>/dev/null |
-            python3 -I -B -X utf8 "$SCRIPT_DIR/record_signals.py" doctor \
-                "$file" "$opened" "$today" "$merged" "$record_age" "$record_prs" 2>/dev/null)"; then
-            while IFS="$SEP" read -r code advisory; do
-                case "$code" in
-                    record) record_count=$((record_count + 1)) ;;
-                    record-state) record_state_count=$((record_state_count + 1)) ;;
-                    *) continue ;;
-                esac
-                advisories+=("$advisory")
-            done <<< "$rows"
-        fi
+        while IFS="$SEP" read -r code advisory; do
+            case "$code" in
+                record) record_count=$((record_count + 1)) ;;
+                record-state) record_state_count=$((record_state_count + 1)) ;;
+                *) continue ;;
+            esac
+            advisories+=("$advisory")
+        done <<< "$rows"
     done <<< "$open_changes"
 fi
 trace_json="$trace_json,\"record\":$record_count,\"record-state\":$record_state_count"

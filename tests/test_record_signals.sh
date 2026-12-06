@@ -26,7 +26,6 @@ assert_eq '' "$(cat "$GH_STUB_DIR/requests")"
 
 it 'doctor attributes each clear shape to its section and physical source line'
 python3 - "$GH_STUB_DIR" <<'PY' || exit 1
-from itertools import product
 from pathlib import Path
 import sys
 
@@ -53,21 +52,14 @@ shapes = [
     ("- Review the next step", set()),
     ("### Checkpoint", set()),
 ]
-for number, (section, wrapper) in enumerate(
-        product(("Tasks", "Approach", "State", "Intent"), ("visible", "comment", "backtick", "tilde")), 2):
+for number, section in enumerate(("Tasks", "Approach", "State", "Intent"), 2):
     rows = base.copy()
     if section != "State":
         rows.append(f"## {section}")
     path = records / f"{number:03d}-shapes.md"
-    if wrapper == "visible":
-        expected.extend(f"{path}:{len(rows) + index}" for index, (_, sections) in enumerate(shapes, 1)
-                        if section in sections)
-    if wrapper != "visible":
-        rows.extend({"comment": ["<!--"], "backtick": ["````md", "```"],
-                     "tilde": ["~~~~md", "~~~"]}[wrapper])
+    expected.extend(f"{path}:{len(rows) + index}" for index, (_, sections) in enumerate(shapes, 1)
+                    if section in sections)
     rows.extend(text for text, _ in shapes)
-    if wrapper != "visible":
-        rows.append({"comment": "-->", "backtick": "````", "tilde": "~~~~"}[wrapper])
     path.write_text("\n".join(rows) + "\n")
 
 for number, width in enumerate((99, 100, 101, 200, 201), 30):
@@ -99,6 +91,105 @@ assert_eq 1 "$STATUS"
 assert_eq '[]' "$(jq -c .advisories <<< "$OUTPUT")"
 assert_eq "$(cat "$GH_STUB_DIR/expected-records")" "$(jq -r ".findings | $locations" <<< "$OUTPUT")"
 rm specs/changes/*-{shapes,state}.md
+
+it 'only visible Markdown contributes to doctor and status record signals'
+matrix_project="$(make_inited_project)"; track_tmp "$matrix_project"
+fill_seeded_policy "$matrix_project" || exit 1
+cd "$matrix_project" || exit 1
+git remote add origin https://github.com/owner/repo.git || exit 1
+python3 - "$GH_STUB_DIR" <<'PY' || exit 1
+from itertools import product
+from pathlib import Path
+import json
+import sys
+
+records = Path("specs/changes")
+records.mkdir(parents=True, exist_ok=True)
+Path("specs/architecture.md").write_text(
+    "# Architecture\n\n"
+    "| Part | Purpose | Maturity | Owns data | Serves | Spec |\n"
+    "|------|---------|----------|-----------|--------|------|\n"
+    "| P1 Example | shows a result | hypothesis | none | R-01 | parts/p1-example.md |\n"
+)
+Path("specs/parts").mkdir(exist_ok=True)
+Path("specs/parts/p1-example.md").write_text("# P1 Example\n")
+spec = ["# Product", "", "- **R-01 Example** (hypothesis): the result is visible.", ""]
+forms = {
+    "visible": ([], "", []),
+    "backtick": (["   ````md", "```", "~~~~", "```` not a close"], "", ["   `````"]),
+    "tilde": (["   ~~~~md", "~~~", "~~~~ not a close"], "", ["   ~~~~~"]),
+    "spaces": ([], "    ", []),
+    "tab": ([], "\t", []),
+    "comment": (["<!--"], "", ["-->"]),
+    "inline": (["Introductory text. <!--"], "", ["-->"]),
+}
+signals = {
+    "checked": ("Tasks", ["- [x] This task is finished"]),
+    "part-task": ("Tasks", ["- [ ] (P1) T001: delivered"]),
+    "review": ("State", ["Review round 2: Example only.", "**Review verdict**: PASS"]),
+    "budget": ("State", ["Reading line. " * 11] * 25),
+    "checkpoint": ("State", ["### Outcome checkpoint", "**Outcome**: Observable result"]),
+    "planned": ("State", ["planned: {id}"]),
+}
+expected = {signal: [] for signal in signals}
+for number, (form, signal) in enumerate(product(forms, signals), 100):
+    ident = f"{number}-{form}-{signal}"
+    section, content = signals[signal]
+    opener, indent, closer = forms[form]
+    visible = form == "visible"
+    base = [f"# Change: {ident}", "**Tier**: T1"]
+    if signal == "part-task":
+        base.append("**Parts**: P1")
+    opened = "2026-10-09" if signal == "checkpoint" else "2026-10-17"
+    base += [f"**Opened**: {opened}", "", "## Intent", "Keep the next step visible.", "",
+             "## State", "**Step**: intent", "**Waiting on**: nothing", "**Next**: do work", ""]
+    state_line = base.index("## State") + 1
+    if section != "State":
+        base += [f"## {section}", ""]
+    block = opener + [indent + line.format(id=ident) for line in content] + closer
+    source = f"specs/changes/{ident}.md"
+    if signal == "planned":
+        # A marker after every example checks recovery at the closing boundary.
+        spec += block + ["", f"planned: {ident}", ""]
+        expected[signal].append([ident, 1 + int(visible)])
+    else:
+        if signal == "checkpoint":
+            if not visible:
+                expected[signal].append(f"{source}:1")
+        elif visible:
+            lines = [state_line] if signal == "budget" else range(len(base) + 1, len(base) + 1 + len(content))
+            expected[signal].extend(f"{source}:{line}" for line in lines)
+        base += block
+    (records / f"{ident}.md").write_text("\n".join(base) + "\n")
+
+control = (records / "100-visible-checked.md").read_text().split("## Tasks")[0]
+control = control.replace("2026-10-17", "2026-10-09")
+(records / "099-no-checkpoint.md").write_text(control)
+expected["checkpoint"].append("specs/changes/099-no-checkpoint.md:1")
+Path("specs/product.md").write_text("\n".join(spec) + "\n")
+(Path(sys.argv[1]) / "markdown-expected.json").write_text(json.dumps(expected))
+PY
+printf '## Configuration\n\n- record-max-age-days: 7\n' > .prdkit/memory/config.md
+printf '%s\n' '[{"data":{"repository":{"nameWithOwner":"owner/repo","pullRequests":{"totalCount":0,"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}]' > "$response"
+run bash "$bin/doctor.sh" --json
+assert_eq 0 "$STATUS" "$OUTPUT"
+expected="$GH_STUB_DIR/markdown-expected.json"
+for pair in 'checked:Checked task' 'part-task:Delivered task' 'review:Review verdict or round' \
+    'budget:State has' 'checkpoint:Change has been open'; do
+    signal="${pair%%:*}"; message="${pair#*:}"
+    assert_eq "$(jq -c --arg signal "$signal" '.[$signal] | sort' "$expected")" \
+        "$(jq -c --arg message ": $message" '[.advisories[] | select(contains($message)) | split(": ")[0]] | sort' <<< "$OUTPUT")" \
+        "Markdown protection: $signal"
+done
+run bash "$bin/status.sh" --json
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq "$(jq -c '.planned | sort' "$expected")" \
+    "$(jq -c '[.changes[] | select(.id | endswith("-planned")) | [.id,.planned_markers]] | sort' <<< "$OUTPUT")" \
+    'Markdown protection: planned markers'
+run bash -c 'source "$1/spec-lib.sh" && spec_change_progress "$2"' _ "$bin" specs/changes/*-tilde-checkpoint.md
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq '' "$OUTPUT" 'shared progress reader ignores a tilde example'
+cd "$project" || exit 1
 
 it 'merged PRs require the complete host inventory and exact head branches; planned markers are local'
 cp specs/changes/001-clean.md specs/changes/002-zero.md || exit 1

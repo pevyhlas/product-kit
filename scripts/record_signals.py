@@ -10,8 +10,14 @@ import sys
 
 
 SEP = "\x1f"
-HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)\s*#*\s*$")
+HEADING = re.compile(r"^ {0,3}(#{1,6})(?=[ \t]|$)(.*)$")
 BULLET = re.compile(r"^[ \t]*[-+*][ \t]+")
+CHECKBOX = re.compile(r"^\[([ xX])\][ \t]+(\S.*)$")
+PART = re.compile(r"^\(P[0-9]+(?:\.[0-9]+){0,2}\)[ \t]+")
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+CODE_INDENT = re.compile(r"^(?: {4}| {0,3}\t)")
+INLINE_TOKEN = re.compile(r"\\[\\`<]|(?<!`)`+(?!`)|<!--")
+BACKTICKS = re.compile(r"`+")
 TASK_ID = r"T-?[0-9]+"
 DELIVERED = re.compile(
     r"^(?:delivered:|\[delivered\]|\(delivered\))"
@@ -35,30 +41,90 @@ REVIEW_NARRATIVE = re.compile(
 REVIEW_ADVISORY = "Review verdict or round narrative; keep review details with the review evidence"
 
 
+def without_comments(line):
+    """Keep prose outside inline comments and report an unclosed comment."""
+    start = pos = 0
+    visible = []
+    while True:
+        token = INLINE_TOKEN.search(line, pos)
+        if not token:
+            return "".join(visible) + line[start:], False
+        pos = token.end()
+        if token[0].startswith("`"):
+            for end in BACKTICKS.finditer(line, pos):
+                if end[0] == token[0]:
+                    pos = end.end()
+                    break
+        elif token[0] == "<!--":
+            visible.append(line[start:token.start()])
+            end = line.find("-->", pos)
+            if end == -1:
+                return "".join(visible), True
+            start = pos = end + 3
+
+
+def visible_lines(lines):
+    fence = ""
+    comment = paragraph = indented = False
+    blanks = []
+    for number, row in enumerate(lines, 1):
+        line = row.rstrip("\n")
+        if comment:
+            comment = "-->" not in line
+            continue
+        marker = FENCE.fullmatch(line)
+        if fence:
+            if marker and marker[1].startswith(fence) and not marker[2].strip(" \t"):
+                fence = ""
+            continue
+        if indented and not line.strip(" \t"):
+            blanks.append((number, line))
+            continue
+        if not paragraph and CODE_INDENT.match(line) and line.strip(" \t"):
+            indented = True
+            blanks.clear()
+            continue
+        yield from blanks
+        blanks.clear()
+        indented = False
+        if marker and (marker[1][0] == "~" or "`" not in marker[2]):
+            fence = marker[1]
+            paragraph = False
+            continue
+        if line.lstrip(" \t").startswith("<!--"):
+            comment = "-->" not in line
+            paragraph = False
+            continue
+        if "<!--" in line:
+            line, comment = without_comments(line)
+        paragraph = bool(line.strip(" \t")) and not HEADING.fullmatch(line)
+        yield number, line
+    yield from blanks
+
+
 def hygiene(lines):
     section = ""
     state_line = reading = 0
-    for row in lines:
-        if row == "\n":
-            continue
-        number, kind, raw = row.rstrip("\n").split(SEP, 2)
-        line = raw.split("<!--", 1)[0].rstrip()
-        heading = HEADING.fullmatch(line) if kind != "example" else None
+    for number, raw in visible_lines(lines):
+        line = raw.rstrip()
+        heading = HEADING.fullmatch(line)
+        if heading:
+            title = re.sub(r"[ \t]+#+$", "", heading[2]).strip(" \t")
         if heading and len(heading[1]) <= 2:
             if state_line and reading > 50:
                 yield "record-state", state_line, state_message(reading)
-            section = heading[2] if len(heading[1]) == 2 else ""
+            section = title if len(heading[1]) == 2 else ""
             state_line = number if section == "State" else 0
             reading = 0
         if state_line:
             reading += max(1, (len(raw) + 99) // 100)
-        if kind == "example" or not section:
+        if not section:
             continue
 
-        text = BULLET.sub("", line).replace("**", "")
         if heading:
-            title = heading[2]
-            if TASK_HEADING.search(title) or (
+            if section == "State" and len(heading[1]) == 3 and title == "Outcome checkpoint":
+                yield "checkpoint", number, ""
+            elif TASK_HEADING.search(title) or (
                 section == "Tasks" and len(heading[1]) > 2 and
                 title.lower() in {"plan", "execution", "execution plan"}
             ):
@@ -66,11 +132,18 @@ def hygiene(lines):
                        "keep the task outcome in Tasks and details with its evidence")
             elif REVIEW_HEADING.match(title) or (section in REVIEW_SECTIONS and title.lower() == "verdict"):
                 yield "record", number, REVIEW_ADVISORY
-        elif section == "Tasks" and kind == "task" and text.startswith(("[x]", "[X]")):
+            continue
+
+        bullet = BULLET.match(line)
+        body = line[bullet.end():] if bullet else line
+        text = body.replace("**", "")
+        task = CHECKBOX.fullmatch(body) if bullet else None
+        task_text = PART.sub("", task[2]).replace("**", "") if task else text
+        if section == "Tasks" and task and task[1] != " ":
             yield "record", number, "Checked task; remove the delivered task line"
-        elif section == "Tasks" and BULLET.match(line) and (
-            kind == "task" or re.match(rf"^{TASK_ID}\b|^delivered:", text, re.I)
-        ) and DELIVERED.search(re.sub(r"^\[ \][ \t]+", "", text)):
+        elif section == "Tasks" and bullet and (
+            task or re.match(rf"^{TASK_ID}\b|^delivered:", text, re.I)
+        ) and DELIVERED.search(task_text):
             yield "record", number, "Delivered task; remove the delivered task line"
         elif section in REVIEW_SECTIONS and REVIEW_NARRATIVE.match(text):
             yield "record", number, REVIEW_ADVISORY
@@ -151,11 +224,10 @@ def merged_counts(raw, open_ids):
 
 def main():
     mode, *args = sys.argv[1:]
-    if mode == "doctor":
-        path, *threshold_args = args
-        for code, line, message in hygiene(sys.stdin):
-            print(f"{code}{SEP}{path}:{line}: {message}")
-        for code, line, message in threshold_advisories(*threshold_args):
+    if mode in {"doctor", "thresholds"}:
+        path, *values = args
+        advisories = hygiene(sys.stdin) if mode == "doctor" else threshold_advisories(*values)
+        for code, line, message in advisories:
             print(f"{code}{SEP}{path}:{line}: {message}")
         return 0
 

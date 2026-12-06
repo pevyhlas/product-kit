@@ -119,9 +119,9 @@ SPEC_RECORD_ROW_AWK='
 
 source "$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/spec-navigation-lib.sh"
 
-# Metadata readers ignore both kinds of Markdown fences, including shorter inner fences.
+# Readers ignore both kinds of Markdown fences, including shorter inner fences.
 SPEC_METADATA_SKIP_AWK='function metadata_skip(line,    marker, ending) {
-    marker = line; sub(/^ ? ? ?/, "", marker)
+    marker = line; sub(/^(   |  | )/, "", marker)
     if (metadata_code != "") {
         ending = marker; sub(/[[:space:]]+$/, "", ending)
         if (length(ending) >= length(metadata_code) && (ending ~ /^`+$/ || ending ~ /^~+$/) &&
@@ -169,7 +169,7 @@ SPEC_CHANGE_TAG_AWK="$SPEC_METADATA_SKIP_AWK $SPEC_HEADER_AWK"'function change_w
     return metadata_header(line)
 }'
 
-# Lines inside HTML comments and code fences are format notes, never content.
+# Preserve the legacy backtick filter used by the other spec readers.
 SPEC_SKIP_AWK='function spec_skip(line) {
     if (fence) { if (line ~ /^[[:space:]]*```/) fence = 0; return 1 }
     if (line ~ /^[[:space:]]*```/) { fence = 1; return 1 }
@@ -1217,6 +1217,17 @@ function link_label(s,    out,i,c,b,n,k,v) {
     return out
 }'
 
+# Code spans close with a run of the same length. Return 0 for a literal backtick.
+SPEC_CODE_SPAN_AWK='function code_end(s, at,   rest,n) {
+    rest=substr(s,at); match(rest,/^`+/); n=RLENGTH; at+=n
+    rest=substr(s,at)
+    while (match(rest,/`+/)) {
+        if (RLENGTH==n) return at+RSTART+RLENGTH-2
+        at+=RSTART+RLENGTH-1; rest=substr(s,at)
+    }
+    return 0
+}'
+
 # Relative links in spec files (or the files given): file, line, target, resolved from the
 # repository root without its #anchor. A target in <...> runs to ">", otherwise to whitespace or
 # an unbalanced ")", so a title is dropped; %20 is a space; a leading / starts at the repository
@@ -1236,7 +1247,7 @@ spec_links() { # root [--with-destinations] [file...]
     fi
     [ "${#files[@]}" -gt 0 ] || return 0
     # Parse ASCII Markdown delimiters and decode UTF-8 case folding explicitly in the byte locale.
-    (cd "$root" && LC_ALL=C awk -v destinations="$destinations" "$SPEC_SKIP_AWK $SPEC_LINK_FOLD_AWK"'
+    (cd "$root" && LC_ALL=C awk -v destinations="$destinations" "$SPEC_SKIP_AWK $SPEC_LINK_FOLD_AWK $SPEC_CODE_SPAN_AWK"'
         function norm(p,   n, a, i, k, st, out) {
             n = split(p, a, "/"); k = 0
             for (i = 1; i <= n; i++) {
@@ -1272,16 +1283,6 @@ spec_links() { # root [--with-destinations] [file...]
             }
             if (destinations) print file "\037" row "\037" r "\037resolved\037" raw
             else if (r != "") print file "\037" row "\037" r
-        }
-        # Code spans close with a run of the same length. Return 0 for a literal backtick.
-        function code_end(s, at,   rest,n) {
-            rest=substr(s,at); match(rest,/^`+/); n=RLENGTH; at+=n
-            rest=substr(s,at)
-            while (match(rest,/`+/)) {
-                if (RLENGTH==n) return at+RSTART+RLENGTH-2
-                at+=RSTART+RLENGTH-1; rest=substr(s,at)
-            }
-            return 0
         }
         function link_punct(c) {
             return c != "" && index("!\042#$%&\047()*+,-./:;<=>?@[\\]^_`{|}~",c)
@@ -1491,28 +1492,62 @@ spec_items() { # root [--skip-invalid-journey-ids] [file...]: the spec files whe
 # The items of spec files, read as spec_items does: an item runs on to the next bullet, heading,
 # table row or blank line (a paragraph too), so a marker that wraps is read whole. Prints
 # file:line where the item starts, then its lines joined by \036. Comments and fences are skipped.
-_spec_paragraphs() { # root
+_spec_paragraphs() { # root [planned]
     local root="$1" files=() file listed
     listed="$(verify_lines spec_files "$root")" || return 1
     while IFS= read -r file; do [ -z "$file" ] || files+=("$file"); done <<< "$listed"
     [ "${#files[@]}" -gt 0 ] || return 0
-    (cd "$root" && awk "$SPEC_SKIP_AWK"'
+    (cd "$root" && awk -v planned="${2:-}" "$SPEC_SKIP_AWK $SPEC_METADATA_SKIP_AWK $SPEC_CODE_SPAN_AWK"'
         function flush() { if (item != "") print where "\037" item; item = "" }
-        FNR == 1 { flush(); fence = 0; comment = 0; file = FILENAME; gsub(/[\037\r\n]/, " ", file) }
-        { gsub(/[\036\037]/, " "); if (spec_skip($0)) { flush(); next } }
+        function without_inline_comments(s,   at,end,mark,kept,closer) {
+            while (s != "") {
+                if (inline_comment) {
+                    if (!(at = index(s, "-->"))) return kept
+                    # Do not join the ends of a marker across a hidden span.
+                    s = substr(s, at + 3); kept = kept "<!-- -->"; inline_comment = 0
+                } else {
+                    if (!match(s, /<!--|\\.|`+/)) return kept s
+                    at = RSTART; mark = substr(s, at, RLENGTH); end = at + RLENGTH - 1
+                    if (mark == "<!--") {
+                        kept = kept substr(s, 1, at - 1); inline_comment = 1
+                    } else {
+                        if (mark ~ /^`/ && (closer = code_end(s, at))) end = closer
+                        kept = kept substr(s, 1, end)
+                    }
+                    s = substr(s, end + 1)
+                }
+            }
+            return kept
+        }
+        FNR == 1 {
+            flush(); fence = comment = metadata_comment = inline_comment = 0; metadata_code = ""
+            file = FILENAME; gsub(/[\037\r\n]/, " ", file)
+        }
+        {
+            gsub(/[\036\037]/, " ")
+            if (planned && !metadata_code && !metadata_comment && !inline_comment &&
+                (item == "" || item ~ /^#/) && /^(    |(   |  | )?\t)/) { flush(); next }
+            if (!inline_comment && (planned ? metadata_skip($0) : spec_skip($0))) { flush(); next }
+            if (planned && (inline_comment || index($0, "<!--"))) $0 = without_inline_comments($0)
+        }
         /^[[:space:]]*$/ { flush(); next }
         /^[[:space:]]*([-*+]|[0-9]+\.)[[:space:]]/ || /^(#|\|)/ { flush() }
-        { line = $0; sub(/^[[:space:]]+/, "", line); if (item == "") where = file ":" FNR; item = (item == "" ? line : item "\036" line) }
+        {
+            line = $0; sub(/^[[:space:]]+/, "", line)
+            if (item == "") where = file ":" FNR
+            item = (item == "" ? line : item "\036" line)
+            if (inline_comment) flush()
+        }
         END { flush() }
     ' "${files[@]}")
 }
 
 # Change IDs that `planned: <change>` markers name (spec.md, Planned) in spec files, outside
-# comments and fenced blocks, even a marker that wraps inside `planned:` or its code span; an
+# comments and code blocks, even a marker that wraps inside `planned:` or its code span; an
 # ID without a slug ends in "-". spec_planned_at adds the file:line of the item that holds it;
 # new-change.sh reserves them.
 spec_planned_at() { # root
-    _spec_paragraphs "$1" | awk -F '\037' '{
+    _spec_paragraphs "$1" planned | awk -F '\037' '{
         t = $2; gsub(/\036/, " ", t)
         while (match(t, /planned[[:space:]]*:[[:space:]]*`?[[:space:]]*[0-9][0-9][0-9]+(-[A-Za-z0-9-]*)?/)) {
             m = substr(t, RSTART, RLENGTH); t = substr(t, RSTART + RLENGTH)
@@ -2120,8 +2155,8 @@ spec_changes() { # root
 # Header-only mode emits no task rows (for bounds and close). Create checks only Tags.
 # task, part (empty for unassigned), checked (0/1), source line, issue (malformed/outside);
 # tags, normalized value, source line, issue. Status also emits the open task count
-# for specified records. Hygiene projects raw lines with the same example/task recognition.
-spec_change_metadata() { # file [tags|status|create|hygiene]
+# for specified records.
+spec_change_metadata() { # file [tags|status|create]
     local file="$1" expected rows mode="${2:-}" kind label line
     verify_lf_file "$file" || return 1
     expected="$(wc -l < "$file")" || return 1
@@ -2139,13 +2174,7 @@ spec_change_metadata() { # file [tags|status|create|hygiene]
         }
         {
             if (mode == "status") specified_line($0)
-            skipped = metadata_skip($0)
-            if (mode == "hygiene") {
-                kind = skipped ? "example" : (change_task($0) ? "task" : "text")
-                print NR "\037" kind "\037" $0
-                next
-            }
-            if (skipped) next
+            if (metadata_skip($0)) next
         }
         /^##+[[:space:]]/ {
             if (!section) {
@@ -2179,7 +2208,6 @@ spec_change_metadata() { # file [tags|status|create|hygiene]
         }
         END {
             if (NR != expected) exit 1
-            if (mode == "hygiene") exit
             if (mode == "status" && (open = specified_tasks()) != "-") print "specified\037" open
             n = split(mode == "create" ? "Tags" : "Parts Journeys Tags", labels, " ")
             for (i = 1; i <= n; i++) {
@@ -2190,7 +2218,6 @@ spec_change_metadata() { # file [tags|status|create|hygiene]
             issue = value != "" && tags == "" ? "Malformed Tags (use comma-separated lowercase letters, digits, spaces, hyphens, underscores or periods)" : ""
             print "tags\037" (issue == "" ? tags : "") "\037" field_line["Tags"] "\037" issue
         }' "$file")" || return 1
-    if [ "$mode" = hygiene ]; then printf '%s\n' "$rows"; return; fi
     if [ -n "$mode" ]; then
         while IFS="$SPEC_SEP" read -r kind label line; do
             if [ "$kind" = duplicate ]; then
@@ -2210,12 +2237,12 @@ spec_change_progress() { # file [required=true] [advisories] -> outcome, milesto
         [ -f "$file" ] && verify_lf_file "$file" || return 1
         expected="$(wc -l < "$file")" || return 1
     fi
-    awk -v expected="$expected" -v required="${2:-false}" -v report="${3:-}" "$SPEC_SKIP_AWK"'
+    awk -v expected="$expected" -v required="${2:-false}" -v report="${3:-}" "$SPEC_METADATA_SKIP_AWK"'
         function trim(s) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); return s }
         function uint(s) { return s ~ /^(0|[1-9][0-9]*)$/ }
         # Compare decimal strings without machine-integer overflow or floating-point rounding.
         function reached(a, b) { return length(a) > length(b) || (length(a) == length(b) && "x" a >= "x" b) }
-        { if (spec_skip($0)) next }
+        { if (metadata_skip($0)) next }
         /^## / { sec = $0; block = 0; next }
         sec == "## State" && /^### / {
             block = ($0 == "### Outcome checkpoint")
