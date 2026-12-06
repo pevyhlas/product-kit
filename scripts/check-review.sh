@@ -213,15 +213,17 @@ tier_expected() { # malformed parse result -> diagnostic hint
 }
 highest_tier() { grep -x 'T[0-3]' | sort | tail -n 1; } # tiers on stdin -> the highest
 tier_floor_of() { # rev -> the highest tier the record names there, if any
+    local blob tiers entry
     if [ "$host" = none ] || [ "$path_route" = active ]; then
-        local blob tiers
         blob="$(_spec_regular_blob_at "$root" "$1" "$path")" || return 1
         [ -n "$blob" ] || return 0
         tiers="$(_spec_history_git "$root" cat-file blob "$blob" | record_tiers --floor)" || return 1
-        highest_tier <<< "$tiers" || true
-    else
-        { git -C "$root" show "$1:$path" 2>/dev/null || true; } | record_tiers --floor | highest_tier || true
+    elif ! tiers="$(_spec_history_git "$root" show "$1:$path" 2>/dev/null | record_tiers --floor)"; then
+        # A deletion or gitlink supplies no tier; an unreadable record is not a deletion.
+        entry="$(verify_lines _spec_history_git "$root" ls-tree "$1" -- "$path")" || return 1
+        case "$entry" in ""|'160000 commit '*) return 0 ;; *) return 1 ;; esac
     fi
+    highest_tier <<< "$tiers" || true
 }
 raise_floor() { # tier where [kind]
     if [ -n "$1" ] && { [ -z "$floor" ] || [[ "$1" > "$floor" ]]; }; then
@@ -266,9 +268,9 @@ trusted_floors() { # file
     fi
 }
 touched_record_floors() {
-    local file
-    if ! review_touched_paths "$root" "$start" "$head" "$work" > "$work/tier-paths" ||
-        ! verify_lf_file "$work/tier-paths" allow-empty; then
+    local file found revision shown
+    if ! verify_lf_file "$work/tier-paths" allow-empty ||
+        ! verify_lf_file "$work/record-floors" allow-empty; then
         problems+=("Cannot determine which records changed: fetch the complete local history and trees")
         return 0
     fi
@@ -278,6 +280,9 @@ touched_record_floors() {
         file="${file//%25/%}"
         [ "$file" = "$path" ] || trusted_floors "$file"
     done < "$work/tier-paths"
+    while IFS=' ' read -r found revision shown; do
+        raise_floor "$found" "commit ${revision:0:12} ($shown)"
+    done < "$work/record-floors"
 }
 # T0 is docs only: every changed path outside the record and closing metadata must be a regular,
 # non-executable file under a path the trusted config lists in review-t0-paths (literal paths;
@@ -437,27 +442,28 @@ else
             start="$bases"
         fi
     fi
-    # A branch may raise its tier, never lower it. Every touched record contributes its tier on
-    # the trusted default branch, the import base and the change's start. Only the carrier also
-    # contributes tiers from branch commits. An L0 edit (specs/product.md, specs/product/) is T3.
+    # A branch may raise its tier, never lower it. Check touched records at the trusted default,
+    # import base, change start and branch revisions. An L0 edit (specs/product.md, specs/product/) is T3.
     before_floors="${#problems[@]}"
     trusted_floors "$path"
     if [ -n "$start" ]; then
-        if [ "$host" = none ] || [ "$path_route" = active ]; then
-            if ! GIT_ALLOW_PROTOCOL="" _spec_history_git "$root" rev-list --full-history "$start..$head" -- "$path" > "$work/record-commits"; then
+        if $record_history_available; then
+            # Keep the carrier's full history: it can follow a target-side version through a merge
+            # even when the branch-side inventory does not select that path in the merge diff.
+            if ! GIT_ALLOW_PROTOCOL="" _spec_history_git "$root" rev-list --full-history "$start..$head" -- "$path" > "$work/carrier-commits" ||
+                ! verify_lf_file "$work/carrier-commits" allow-empty; then
                 problems+=("Cannot read the change record's commit history; make the required objects available locally")
-            fi
-        fi
-        while IFS= read -r commit; do
-            [ -n "$commit" ] || continue
-            if commit_floor="$(tier_floor_of "$commit")"; then
-                raise_floor "$commit_floor" "commit ${commit:0:12} ($path)"
             else
-                problems+=("Cannot read $path at $commit; make the required objects available locally")
+                while IFS= read -r commit; do
+                    if commit_floor="$(tier_floor_of "$commit")"; then
+                        raise_floor "$commit_floor" "commit ${commit:0:12} ($path)"
+                    else
+                        problems+=("Cannot read $path at $commit; make the required objects available locally")
+                    fi
+                done < "$work/carrier-commits"
             fi
-        done < <(if [ "$host" = none ] || [ "$path_route" = active ]; then cat "$work/record-commits"
-            else git -C "$root" rev-list --full-history "$start..$head" -- "$path" 2>/dev/null || true; fi)
-        if $record_history_available; then touched_record_floors; fi
+            touched_record_floors
+        fi
         if [ "$start" != "$head" ]; then
             if ! changed_l0="$(changed_since "$start" specs/product.md specs/product)" &&
                 { [ "$host" = none ] || [ "$path_route" = active ]; }; then

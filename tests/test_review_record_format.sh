@@ -32,6 +32,18 @@ scan "$BASE"
 assert_eq 0 "$STATUS"
 assert_eq '' "$OUTPUT"
 
+it 'an incomplete diff inventory refuses even when Git reports success'
+scan_without_history() (
+    git() {
+        if [ "${3:-}" = diff-tree ] && [ "${4:-}" = --stdin ]; then return 0; fi
+        command git "$@"
+    }
+    review_record_history "$PROJECT" "$ID" "$BASE" HEAD "$WORK"
+)
+run scan_without_history
+assert_eq 1 "$STATUS"
+assert_eq '' "$OUTPUT"
+
 it 'a record already at the fork still requires current format'
 old_field "$RECORD"
 git commit -qam inherited

@@ -384,7 +384,7 @@ git update-ref "refs/remotes/origin/$DEFAULT" "$MULTI_BASE"
 
 it "supporting Markdown under a change directory is not a change record"
 SUPPORT=specs/changes/001-greet/notes.md
-printf '# Supporting notes\n\n## State\n**Review**: notes, not a record field\n' |
+printf '# Supporting notes\n\n**Tier**: T3\n\n## State\n**Review**: notes, not a record field\n' |
     trusted_edit "refs/remotes/origin/$DEFAULT" "$SUPPORT" || exit 1
 git merge -qm "sync supporting notes" origin/HEAD || exit 1
 printf '\nMore notes.\n' >> "$SUPPORT"
@@ -461,13 +461,107 @@ assert_contains "$OUTPUT" "its floor is T3, from the trusted base (origin/$DEFAU
 git reset -q --hard "$CARRIER_HEAD"
 git update-ref "refs/remotes/origin/$DEFAULT" "$MULTI_BASE"
 
-it "non-carriers do not supply floors from candidate-only tiers"
+it "a non-carrier supplies a floor from a candidate-only tier"
 printf '# Change: New\n\n**Tier**: T3\n' > "$RENAMED"
 git add "$RENAMED"; git commit -qm "add a non-carrier record"
+RAISED="$(git rev-parse --short=12 HEAD)"
 run bash "$CHECK" --json 001-greet
-assert_eq 3 "$STATUS"
-assert_contains "$OUTPUT" '"tier":"T1"'
+assert_eq 1 "$STATUS"
+assert_contains "$OUTPUT" '"tier":"T3"'
+assert_contains "$OUTPUT" "its floor is T3, from commit $RAISED ($RENAMED)"
 git reset -q --hard "$CARRIER_HEAD"
+
+it "the highest branch sibling tier survives lowering and deletion"
+SIBLING=specs/changes/005-transient.md
+use_gh_stub || exit 1
+highest=T1
+for tier in T1 T2 T3 T1 deleted; do
+    if [ "$tier" = deleted ]; then
+        git rm -q -- "$SIBLING" || exit 1
+    else
+        printf '# Change: Transient sibling\n\n**Tier**: %s\n' "$tier" > "$SIBLING"
+        git add -- "$SIBLING" || exit 1
+    fi
+    git commit -qm "sibling: $tier" && approve_head || exit 1
+    if [[ "$tier" = T[0-3] && "$tier" > "$highest" ]]; then
+        highest="$tier"
+        raised="$(git rev-parse --short=12 HEAD)"
+        blob="$(git rev-parse "HEAD:$SIBLING")"
+    fi
+    run bash "$CHECK" --json --pr https://github.com/owner/repo/pull/7 001-greet
+    assert_contains "$OUTPUT" '"authority":"host"'
+    assert_contains "$OUTPUT" "\"tier\":\"$highest\"" "effective tier after $tier"
+    if [ "$highest" = T1 ]; then
+        assert_eq 0 "$STATUS" "publisher approval suffices at T1"
+    else
+        assert_eq 1 "$STATUS" "T1 under-declares after $tier"
+        assert_contains "$OUTPUT" "its floor is $highest, from commit $raised ($SIBLING)"
+    fi
+    if [ "$highest" = T3 ]; then
+        assert_contains "$OUTPUT" "T3 also requires a review-owner APPROVED review"
+    fi
+done
+
+it "an unreadable historical sibling blob fails even after deletion"
+object="$(git rev-parse --git-path "objects/${blob:0:2}/${blob:2}")"
+mv -- "$object" "$_SCRATCH_CWD/missing-sibling-blob" || exit 1
+run bash "$CHECK" 001-greet
+mv -- "$_SCRATCH_CWD/missing-sibling-blob" "$object" || exit 1
+assert_eq 1 "$STATUS"
+assert_contains "$OUTPUT" "Cannot validate the change record format: fetch the complete local history, trees and record blobs"
+assert_not_contains "$OUTPUT" "Invalid change record text in history"
+git reset -q --hard "$CARRIER_HEAD"
+
+it "renaming and lowering a high-tier sibling keeps the old revision's tier"
+printf '# Change: Sibling before the move\n\n**Tier**: T3\n' > "$SIBLING"
+git add -- "$SIBLING"; git commit -qm "add a high-tier sibling"
+raised="$(git rev-parse --short=12 HEAD)"
+git mv "$SIBLING" "$RENAMED"
+printf '# Change: Sibling before the move\n\n**Tier**: T1\n' > "$RENAMED"
+git commit -qam "rename and lower the sibling"
+run bash "$CHECK" 001-greet
+assert_eq 1 "$STATUS"
+assert_contains "$OUTPUT" "its floor is T3, from commit $raised ($SIBLING)"
+git reset -q --hard "$CARRIER_HEAD"
+
+it "a branch-only merge resolution raises the floor even after it is discarded"
+git checkout -qb sibling-resolution
+git commit --allow-empty -qm "advance the resolution branch"
+git checkout -q multiple-records
+git commit --allow-empty -qm "advance the carrier branch"
+git merge -q --no-ff --no-commit sibling-resolution >/dev/null 2>&1 || exit 1
+printf '# Change: Merge resolution\n\n**Tier**: T3\n' > "$SIBLING"
+git add -- "$SIBLING"; git commit -qm "merge with a high-tier sibling"
+raised="$(git rev-parse --short=12 HEAD)"
+git rm -q -- "$SIBLING"; git commit -qm "remove the merge edit"
+run bash "$CHECK" 001-greet
+assert_eq 1 "$STATUS"
+assert_contains "$OUTPUT" "its floor is T3, from commit $raised ($SIBLING)"
+git reset -q --hard "$CARRIER_HEAD"
+git branch -q -D sibling-resolution
+
+it "an older target revision contributes only if the branch touched the sibling there"
+printf '# Change: Target record before removal\n\n**Tier**: T3\n' |
+    trusted_edit "refs/remotes/origin/$DEFAULT" "$SIBLING" || exit 1
+old_target="$(git rev-parse origin/HEAD)"
+target_tree="$(git rev-parse "$MULTI_BASE^{tree}")"
+new_target="$(git commit-tree "$target_tree" -p "$old_target" -m 'target removes sibling')" || exit 1
+git update-ref "refs/remotes/origin/$DEFAULT" "$new_target" || exit 1
+for touch in unchanged deleted; do
+    tree="$old_target^{tree}"
+    [ "$touch" != deleted ] || tree="$target_tree"
+    side="$(git commit-tree "$tree" -p "$old_target" -m "sibling $touch on branch")" || exit 1
+    merged="$(git commit-tree "$CARRIER_HEAD^{tree}" -p "$side" -p "$new_target" -m 'sync target and keep carrier')" || exit 1
+    run bash "$CHECK" --json --head "$merged" 001-greet
+    if [ "$touch" = unchanged ]; then
+        assert_eq 3 "$STATUS" "a clean sync does not count the older target's tier"
+        assert_contains "$OUTPUT" '"tier":"T1"'
+    else
+        assert_eq 1 "$STATUS" "the pre-deletion blob counts even though no trusted snapshot contains it"
+        assert_contains "$OUTPUT" "its floor is T3, from commit ${old_target:0:12} ($SIBLING)"
+    fi
+done
+git update-ref "refs/remotes/origin/$DEFAULT" "$MULTI_BASE"
 
 it "editing another record without changing its tier still raises the floor"
 printf '\n## Notes\n\nA clarification.\n' >> "$OTHER"

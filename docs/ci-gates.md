@@ -362,7 +362,9 @@ follow after whitespace or a separator such as `·` or `—` and can repeat the 
 The gate reports a different tier in the reason as malformed and names the conflicting tier.
 The value runs to the end of the line or to a `·` that starts another `**Field**:`.
 A malformed field is reported separately from a missing one. In history, the floor keeps
-every tier a field names.
+every tier a field names. If the gate names an earlier revision of another change record,
+inspect that revision before amending the carrier's declaration and requesting reviews.
+A rename or deletion can leave that earlier tier binding even when the record is gone at the head.
 Only top-level `specs/changes/<id>.md` files are change records. The gate rejects a
 `**Review**:` field in the State of the carrier record at the fork or of a record affected
 by the branch-side history or net diff, even if a later commit removes the field. Records
