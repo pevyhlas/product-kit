@@ -672,8 +672,9 @@ runs. The pin fixes the branch identity, not its commit across runs.
 **Before any shell starts**, W's trusted parent must construct an allowlisted environment with a
 fixed fresh-host tool PATH, C locale, private HOME/GH_CONFIG_DIR/XDG_CONFIG_HOME/TMPDIR and umask
 077. Preserve only authenticated host invocation values (including GITHUB_EVENT_NAME,
-GITHUB_REPOSITORY, GITHUB_REPOSITORY_ID), the read-scoped GH_TOKEN and necessary trusted platform
-values. Retain W's immutable source, workflow/run/event identity and event in trusted run evidence.
+GITHUB_REPOSITORY, GITHUB_REPOSITORY_ID), the read-scoped GH_TOKEN, the separate
+PRDKIT_CROSS_REPO_READ_TOKEN for an opted-in spec topology, and necessary trusted platform values.
+Retain W's immutable source, workflow/run/event identity and event in trusted run evidence.
 Never infer W's authenticity from these environment variables. Validate launcher bytes as a
 contained regular Git blob (100644 or 100755) from W; no symlink/gitlink or candidate copy.
 
@@ -704,6 +705,27 @@ A live repository identity mismatch (`repository`) or a fetched policy tip diffe
 not current T. Candidate clone URLs, local Git state, hooks, config, replacements, alternates and
 credentials are never copied. Fetch is restricted to the bound github.com HTTPS repository;
 no tags, filters, submodules, shallow history or implicit object acquisition.
+
+#### Linked spec gates
+
+Upgrade the registered launcher and verify it on a protected pilot before enabling
+`spec-root`. The gate selects topology from the installed manifest committed at the trusted
+local policy tip. It keeps this repository's PR and review authority, even when the spec
+root is in another repository. Protect participating default branches and who can change
+their default branch settings. The remote default setting selects the root snapshot.
+
+Supply a short-lived `PRDKIT_CROSS_REPO_READ_TOKEN` with repository metadata and Contents
+read on the root and any consulted parent repository. The GitHub adapter maps it to
+`GH_TOKEN` only for these reads, using private configuration. Keep the receiving PR's
+existing credential separate. The trusted workflow must be able to supply read access in
+the required context; a secrets-restricted fork without it fails the gate. Do not make
+fork runs privileged or relax workflow registration to supply it.
+
+The opted-in gate requires Python 3.11+. It checks scope against immutable spec bytes
+and rechecks consulted repository identities, default refs and tips before a pass.
+Use a fresh required-workflow run before merge. A standalone preview with a read credential
+can inspect remote canon; it still cannot grant host approval. Text names the root
+repository, ref, commit and owned scope; opted-in JSON reports `multi_repo` evidence.
 
 The exact native gate/helper closure is extracted as regular blobs from P's installed
 `.prdkit/scripts/bash/`, not from H or the old merge base: `check-review.sh`, `common.sh`,

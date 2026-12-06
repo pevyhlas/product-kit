@@ -25,6 +25,8 @@ source "$SCRIPT_DIR/common.sh"
 source "$SCRIPT_DIR/spec-lib.sh"
 source "$SCRIPT_DIR/review-policy-lib.sh"
 source "$SCRIPT_DIR/manifest-host-lib.sh"
+cross_repo_read_token="${PRDKIT_CROSS_REPO_READ_TOKEN:-}"
+unset PRDKIT_CROSS_REPO_READ_TOKEN
 json=false; diagnostics=false; head_ref=HEAD; base_ref=""; repo=.; id=""
 pr_url=""; online=false
 usage='Usage: check-review.sh [--json [--diagnostics]] [--head <rev>] [--base <rev>] [--repo <dir>] [--pr <url>] [<change-id>]'
@@ -147,6 +149,56 @@ owner_evidence=""; rejected_owner_commits='[]'; repointed='[]'
 publisher_approval=""; reviews_carried='[]'; close_parent=""
 owner_policy_change=""; path_checks=""; path_policy=""
 declared_tier=""; floor=""; floor_at=""; floor_kind=""; legacy_known=false
+topology=""; topology_evidence=""; topology_summary=""; topology_status=""; topology_invalid=false
+if [ -n "$policy_at" ]; then
+    if ! topology="$(install_spec_root_at "$root" "$policy_at" 2>&1)"; then
+        problems+=("${topology:-Cannot read the committed Product-Kit manifest at $policy_at.}")
+        topology=""; topology_invalid=true
+    elif [ -n "$topology" ] && [ "$host" = none ]; then
+        install_spec_root_host_error
+        exit 2
+    fi
+fi
+
+read_topology_result() {
+    local status evidence summary
+    IFS= read -r status < "$work/topology-status" &&
+        IFS= read -r evidence < "$work/topology-evidence" &&
+        IFS= read -r summary < "$work/topology-summary" &&
+        [ -n "$evidence" ] && [ -n "$summary" ] || return 1
+    case "$status" in
+        unavailable) problems+=("$summary") ;;
+        verified) ;;
+        *) return 1 ;;
+    esac
+    topology_status="$status"; topology_evidence="$evidence"; topology_summary="$summary"
+}
+
+run_topology() {
+    rm -f "$work/topology-status" || return 1
+    PRDKIT_CROSS_REPO_READ_TOKEN="$cross_repo_read_token" \
+        python3 -I -B -X utf8 "$SCRIPT_DIR/spec_topology.py" "$1" "$work" "${@:2}" \
+        2> "$work/topology-error" && read_topology_result
+}
+
+evaluate_topology() {
+    local receiving="" policy_ref="${trusted_default#refs/remotes/origin/}"
+    if ! { [ -f "$SCRIPT_DIR/spec_topology.py" ] && [ -f "$SCRIPT_DIR/multi_repo_github.py" ] &&
+        [ -f "$SCRIPT_DIR/bounds.sh" ] && command -v python3 >/dev/null &&
+        python3 -I -B -X utf8 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; }; then
+        problems+=("Cannot evaluate spec topology: upgrade the trusted Product-Kit installation and use Python 3.11 or newer.")
+    elif [ -z "$start" ] || [ "$start" = "$head" ]; then
+        problems+=("Cannot evaluate spec topology without a bound change range.")
+    elif $online && { [ "${pr_head:-}" != "$head" ] || [ -z "${review_repo:-}" ]; }; then
+        problems+=("Cannot evaluate spec topology without a bound receiving PR.")
+    else
+        if $online; then receiving="$review_repo"; fi
+        if ! run_topology evaluate "$root" "$topology" "$receiving" "refs/heads/$policy_ref" \
+            "$policy_at" "$start" "$head" "$work/selected-record" "$id"; then
+            problems+=("Cannot read a complete spec topology result for $head.")
+        fi
+    fi
+}
 
 path_policy_refuse() { # status code entry message; route failure before Python can render
     local issuer=not-checked declared=null
@@ -187,9 +239,19 @@ if [ -n "$policy_at" ]; then
         problems+=("$policy_label's constitution must name exactly one Rigor, light or full (- **Rigor**: light); fix .prdkit/memory/constitution.md on the integration branch")
 fi
 if [ "$host" = none ]; then authority=structural
+elif $topology_invalid; then
+    if $online; then authority=unavailable; fi
 elif [ "$path_route" != active ]; then
     host_review_prepare "$root" "$policy_at" "$base_canonical" "$import_base" "$head" "$pr_url" "$work" "$online"
-elif $online; then authority=unavailable; fi
+elif $online; then
+    authority=unavailable
+    if [ -n "$topology" ] && [ -z "${problems[*]:-}" ]; then
+        if ! review_read_fields path "$root" "$policy_at" "$work" < "$work/path-section" ||
+            ! github_review_bind_pr "$pr_url" "$work" "$head" "${base_canonical#refs/remotes/origin/}"; then
+            problems+=("$RC_ERROR"); pr_head=""
+        fi
+    fi
+fi
 record_history_available=false
 if $base_trusted; then
     history_status=0
@@ -442,6 +504,7 @@ else
             start="$bases"
         fi
     fi
+    if [ -n "$topology" ] && [ "${#problems[@]}" -eq 0 ]; then evaluate_topology; fi
     # A branch may raise its tier, never lower it. Check touched records at the trusted default,
     # import base, change start and branch revisions. An L0 edit (specs/product.md, specs/product/) is T3.
     before_floors="${#problems[@]}"
@@ -613,6 +676,9 @@ if $path_evaluated; then
         path_policy_refuse unavailable unavailable-result review-path-policy "Cannot render the review-path-policy result for $head"
     fi
 fi
+if [ "$topology_status" = verified ] && [ "${#problems[@]}" -eq 0 ] && ! run_topology finish; then
+    problems+=("Cannot rebind the spec topology for $head.")
+fi
 result=pass; [ "${#problems[@]}" -eq 0 ] || result=fail
 # Advisory: a reviewed PR-scoped record still at this head would merge open (review.md, Closing).
 record_open=false
@@ -648,6 +714,7 @@ if $json; then
         printf ',"warnings":%s' "$(json_array ${warnings[@]+"${warnings[@]}"})"
     fi
     if [ -n "$path_policy" ]; then printf ',"review_path_policy":%s' "$path_policy"; fi
+    if [ -n "$topology_evidence" ]; then printf ',"multi_repo":%s' "$topology_evidence"; fi
     if $diagnostics; then
         printf ',"diagnostics":{"base_ref":"%s","base_at":"%s","policy_ref":"%s","policy_at":"%s","head":"%s"}' \
             "$(json_escape "$base_canonical")" "$import_base" "$(json_escape "$trusted_default")" "$policy_at" "$head"
@@ -664,6 +731,7 @@ else
     printf '  %s\n' "${problems[@]}"
 fi
 if ! $json; then
+    if [ "$topology_status" = verified ]; then printf '%s\n' "$topology_summary"; fi
     for warning in ${warnings[@]+"${warnings[@]}"}; do printf 'Warning: %s\n' "$warning"; done
     if $path_evaluated && [ -s "$work/path-policy.json" ]; then
         cat "$work/path-policy-text"

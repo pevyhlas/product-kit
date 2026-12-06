@@ -13,6 +13,18 @@ change by change.
 
 ### Added
 
+- GitHub repositories can opt in to a shared spec with `init.sh --spec-root self` or
+  `--spec-root owner/repo`. The linked gate verifies pinned root canon and local ownership while
+  retaining local records and reviews; missing or changed evidence refuses an opted-in pass.
+  Opted-in gates and diagnostics add `multi_repo` JSON; local-only package bounds can be
+  unavailable. Gate and bounds output includes affected local parts when reporting applicable
+  constraints. Malformed explicit scope now exits 1, and linked `bounds.sh CHANGE` needs a
+  unique merge base with `origin/HEAD` to include part edits. A root change can name a new
+  remote allocation before its part file lands. `doctor.sh` and `status.sh` accept `--resolve-linked`;
+  status counts tasks on verified allocations and reports unverified foreign task IDs as
+  `unresolved` by default. Offline writers exit 2 if the manifest also sets `spec-root`.
+  Standalone commands keep their existing behavior when no `spec-root` is set. Refresh pinned
+  `adoption-manifest-sha256` on upgrade (#285; patch-level addition).
 - Inbox escalations (`Kind: escalation`, `Blocks: <record> T###`) link owner questions to open
   numbered tasks. Status names linked tasks and adds `blocks` to escalation entries and
   `owner_blocked_tasks` to affected changes in JSON. Those changes show `waiting_on: "the owner"`.

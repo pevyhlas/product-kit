@@ -95,7 +95,7 @@ github_review_latest() {
         END { for (account in latest) print latest[account] }'
 }
 
-github_review_fetch() { # URL private-work expected-head expected-base
+github_review_bind_pr() { # URL private-work expected-head expected-base
     local url="$1" work="$2" expected="$3" base="$4"
     local re='^https://github\.com/([a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+)/pull/([1-9][0-9]*)$'
     RC_ERROR='--pr must be a github.com pull request URL'
@@ -107,8 +107,11 @@ github_review_fetch() { # URL private-work expected-head expected-base
     github_review_fetch_pages "$work" reviews || return 1
     pr_head="$(jq -r '.headRefOid' "$work/validated")" || return 1
     RC_ERROR='The PR head or target differs from the checked head and trusted base'
-    [ "$pr_head" = "$expected" ] && [ "$(jq -r .baseRefName "$work/validated")" = "$base" ] || return 1
-    github_review_bind_pushes "$work" "$expected"
+    [ "$pr_head" = "$expected" ] && [ "$(jq -r .baseRefName "$work/validated")" = "$base" ]
+}
+
+github_review_fetch() { # URL private-work expected-head expected-base
+    github_review_bind_pr "$@" && github_review_bind_pushes "$2" "$3"
 }
 
 # GitHub moves an existing review to a new head when a base merge leaves the PR diff unchanged,
@@ -181,11 +184,14 @@ github_review_fetch_pages() { # private work directory and GitHub connection (re
     : > "$work/pages" && : > "$work/cursors" || return 1
     while :; do
         (github_review_page "$review_repo" "$review_number" "$cursor" "$connection" "$REVIEW_OWNER_APPROVAL") > "$work/page" || return 1
-        jq -esc --argjson number "$review_number" --arg connection "$connection" '
+        jq -esc --argjson number "$review_number" --arg connection "$connection" \
+          --arg repo "${topology:+$review_repo}" '
           def id: type=="number" and .>0 and .==floor and .<9007199254740992;
           def sha: type=="string" and test("^[0-9a-f]{40}\\z");
           def timestamp: type=="string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z");
-          if length==1 and (.[0].errors // [])==[] then .[0].data.repository.pullRequest else null end |
+          if length==1 and (.[0].errors // [])==[] then .[0].data.repository |
+            select($repo=="" or (.nameWithOwner | type=="string" and ascii_downcase==($repo|ascii_downcase))) |
+            .pullRequest else null end |
           select(.number==$number and .state=="OPEN" and (.headRefOid|sha) and (.baseRefName|type=="string") and
             (if $connection=="reviews" then (.headRefName|type=="string" and length>0) and
                 (.headRepository==null or (.headRepository.nameWithOwner|type=="string")) else true end) and
@@ -484,7 +490,11 @@ host_review_prepare() {
         owner_approval="$REVIEW_OWNER_APPROVAL"
         publisher_approval="$REVIEW_PUBLISHER_APPROVAL"
         if $online; then
-            if github_review_fetch "$pr_url" "$work" "$head" "${target_ref#refs/remotes/origin/}" &&
+            if { if [ -n "${topology:-}" ] && [ "$path_route" = active ] && [ "${pr_head:-}" = "$head" ]; then
+                    github_review_bind_pushes "$work" "$head"
+                 else
+                    github_review_fetch "$pr_url" "$work" "$head" "${target_ref#refs/remotes/origin/}"
+                 fi; } &&
                 github_review_publisher_diffs "$root" "$work" "$head" "$target_oid"; then
                 reviews_fetched=true
             else problems+=("$RC_ERROR"); fi

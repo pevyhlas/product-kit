@@ -98,6 +98,7 @@ select_fixture() {
     exit 1
 }
 default_ref() { git --git-dir="$fixture/repo.git" symbolic-ref HEAD; }
+fixture_git() { git --git-dir="$fixture/repo.git" "$@"; }
 decode_uri() { # GitHub contents paths and ref query values may be URL-encoded.
     local text="${1//\\/\\\\}"
     printf '%b' "${text//%/\\x}"
@@ -278,8 +279,25 @@ case "$route" in
     "repos/$repo"|"repos/$repo"\?*)
         [ -d "$fixture/repo.git" ] || { echo "gh stub: no fixture route $route" >&2; exit 1; }
         ref="$(default_ref)"
-        jq -cn --arg repo "$repo" --arg branch "${ref#refs/heads/}" \
-            '{full_name:$repo,default_branch:$branch}' | emit ;;
+        id=null; [ ! -f "$fixture/id" ] || id="$(cat "$fixture/id")"
+        jq -cn --arg repo "$repo" --arg branch "${ref#refs/heads/}" --argjson id "$id" \
+            '{full_name:$repo,default_branch:$branch} + (if $id==null then {} else {id:$id} end)' | emit ;;
+    git/ref/heads/*)
+        ref="refs/heads/$(decode_uri "${route#git/ref/heads/}")"
+        sha="$(fixture_git show-ref --verify --hash "$ref")"
+        jq -cn --arg ref "$ref" --arg sha "$sha" '{ref:$ref,object:{type:"commit",sha:$sha}}' | emit ;;
+    git/commits/*)
+        sha="${route#git/commits/}"
+        [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
+        tree="$(fixture_git rev-parse "$sha^{tree}")"
+        jq -cn --arg sha "$sha" --arg tree "$tree" '{sha:$sha,tree:{sha:$tree}}' | emit ;;
+    git/trees/*\?recursive=1)
+        sha="${alias_route#git/trees/}"
+        [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
+        fixture_git ls-tree -r -t -l -z "$sha" | jq -Rs --arg sha "$sha" '
+            {sha:$sha,truncated:false,tree:(split("\u0000") | map(select(length>0) |
+              capture("^(?<mode>[^ ]+) (?<type>[^ ]+) (?<sha>[^ ]+) +(?<size>[^\\t]+)\\t(?<path>.*)$") |
+              if .type=="blob" then .size |= tonumber else del(.size) end))}' | emit ;;
     contents/*)
         [ "$method" = GET ] || exit 2
         path="$(decode_uri "${alias_route#contents/}")"

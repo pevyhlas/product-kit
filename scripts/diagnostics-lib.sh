@@ -171,3 +171,26 @@ diagnostic_configuration() ( # root -> JSON; environment changes stay in the sub
     done
     printf '],"active_harness":null,"active_model":null,"authority":"not-evaluated"}'
 )
+# shellcheck disable=SC2034 # The caller consumes the checked outputs.
+diagnostic_topology() { # checkout, selector, resolve (boolean), credential
+    local work diagnostic_dir status=0
+    local token="$4"
+    diagnostic_dir="$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    work="$(mktemp -d)" || return 1
+    if [ -f "$diagnostic_dir/spec_topology.py" ] && [ -f "$diagnostic_dir/multi_repo_github.py" ] &&
+        command -v python3 >/dev/null &&
+        python3 -I -B -X utf8 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null &&
+        PRDKIT_CROSS_REPO_READ_TOKEN="$token" \
+            python3 -I -B -X utf8 "$diagnostic_dir/spec_topology.py" diagnostic "$work" "$1" "$2" "$3" \
+            2> "$work/error" && [ -s "$work/topology-status" ]; then
+        IFS= read -r topology_json < "$work/topology-evidence" &&
+            IFS= read -r topology_text < "$work/topology-summary" &&
+            IFS= read -r topology_status < "$work/topology-status" &&
+            IFS= read -r topology_repository < "$work/topology-repository" &&
+            IFS= read -r topology_allocated_ids < "$work/topology-allocated-ids" &&
+            topology_local_parts="$(cat "$work/topology-local-parts")" &&
+            topology_parts="$(cat "$work/topology-parts")" || status=1
+    else status=1; fi
+    rm -rf "$work" || return 1
+    return "$status"
+}

@@ -134,7 +134,7 @@ install_resolve_path() { # root revision-or-empty path scratch
 
 install_source_verify() { # consumer-root consumer-revision-or-empty scratch
     local root="$1" head="$2" work="$3" source pin restriction manifest_hash repo entry
-    local version manifest_version harnesses options host mode src dest oid smode expected actual line hash path n parent count checked
+    local version manifest_version harnesses options host spec_root mode src dest oid smode expected actual line hash path n parent count checked
     # Public result fields are consumed by check-adoption.sh, not this library.
     # shellcheck disable=SC2034
     INSTALL_SOURCE_REVISION=''
@@ -181,6 +181,7 @@ install_source_verify() { # consumer-root consumer-revision-or-empty scratch
     fi
     verify_lf_file "$work/manifest" || { echo 'Invalid or unreadable adoption manifest: expected non-empty LF-terminated text'; return; }
     host="$(install_manifest_host "$work/manifest" 2>&1)" || { printf '%s\n' "$host"; return; }
+    spec_root="$(install_manifest_spec_root "$work/manifest" "$host" 2>&1)" || { printf '%s\n' "$spec_root"; return; }
     restriction="$(install_config_value "$work/config" adoption-manifest-sha256)" ||
         { echo 'Ambiguous adoption-manifest-sha256 restriction'; return; }
     manifest_hash="$(install_hash_stream < "$work/manifest")" || return 1
@@ -202,6 +203,14 @@ install_source_verify() { # consumer-root consumer-revision-or-empty scratch
         $2 == "scripts/manifest-host-lib.sh" && $1 ~ /^100(644|755) blob / { found=1 }
         END { exit !found }' "$work/source-tree"; then
         echo 'Pinned source does not support host: none'; return
+    fi
+    if [ -n "$spec_root" ] && ! LC_ALL=C awk -F '\t' '
+        $1 ~ /^100(644|755) blob / {
+            if ($2 == "scripts/spec_topology.py") topology=1
+            if ($2 == "scripts/multi_repo_github.py") adapter=1
+        }
+        END { exit !(topology && adapter) }' "$work/source-tree"; then
+        echo 'Pinned source does not support spec-root'; return
     fi
     install_object_git -C "$repo" cat-file blob "$pin:VERSION" > "$work/version" 2>/dev/null ||
         { echo 'Source proof unavailable: missing source VERSION object'; return; }
@@ -331,7 +340,7 @@ install_source_verify() { # consumer-root consumer-revision-or-empty scratch
     checked=0
     while IFS= read -r line; do
         checked=$((checked + 1))
-        case "$line" in version:*|harnesses:*|mode:*|options:*|host:*|agents-section:*|'') continue ;; esac
+        case "$line" in version:*|harnesses:*|mode:*|options:*|host:*|spec-root:*|agents-section:*|'') continue ;; esac
         hash="${line%%  *}"; path="${line#*  }"
         if ! [[ "$hash" =~ ^[0-9a-f]{64}$ ]] ||
             ! [[ "$path" =~ ^(\.prdkit/(scripts/bash|workflows|templates|memory)|\.(claude|opencode)/commands)/[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]]; then

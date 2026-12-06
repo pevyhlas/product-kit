@@ -428,11 +428,33 @@ def bounds_tools_pin(snapshot, head):
     return oid, hashes
 
 
-def bounds_fact(snapshot, change_id, base, head, unsafe_path, tools, stamps):
+def bounds_topology_state(collector):
+    """Local-only facts cannot stand in for a topology snapshot."""
+    try:
+        policy = collector.rev("refs/remotes/origin/HEAD")
+    except Refusal:
+        return ""
+    try:
+        entry = collector.git("ls-tree", "-z", policy, "--", f":(literal){MANIFEST}")
+        if not entry:
+            return ""
+        if not entry.startswith((b"100644 blob ", b"100755 blob ")):
+            return "trusted install manifest unavailable"
+        raw = collector.git("cat-file", "blob", f"{policy}:{MANIFEST}")
+        if re.search(rb"(?m)^[ \t]*spec-root([ \t\r:=]|$)", raw):
+            return "composite spec bounds unavailable from local-only capture"
+    except Refusal:
+        return "trusted install manifest unavailable"
+    return ""
+
+
+def bounds_fact(snapshot, change_id, base, head, unsafe_path, tools, stamps, topology_problem):
     # Use the package builder's implementation, but with the frozen BASE and HEAD objects.
     command = ["bash", f"{SCRIPTS}/{BOUNDS_TOOLS[0]}", ".", base, head, change_id]
     unavailable = {"command": command, "exit_status": None, "details": None, "state": "unavailable",
                    "scope_revision": None}
+    if topology_problem:
+        return {**unavailable, "helper_pin": {"matches": None}, "result": topology_problem}
     try:
         oid, expected = bounds_tools_pin(snapshot, head)
     except Refusal as exc:
@@ -469,7 +491,8 @@ def collect(collector, snapshot, change_id, base, head, pr, host="github"):
     tools = bounds_tools_read(collector)
     bounds_tools = {name: digest(data) if data is not None else None for name, data in tools.items()}
     unsafe_path = Path(snapshot.env["TMPDIR"]) / "unsafe-spec-capture"
-    bounds = bounds_fact(snapshot, change_id, base, head, unsafe_path, tools, bounds_tools)
+    bounds = bounds_fact(snapshot, change_id, base, head, unsafe_path, tools, bounds_tools,
+                         bounds_topology_state(collector) if host == "github" else "")
     snapshot_gap = None
     if unsafe_path.is_file():
         snapshot_gap = "BASE or HEAD spec inputs could not be verified"

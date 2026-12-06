@@ -248,7 +248,21 @@ context_compare_bound() {
 context_review_bounds() { # record path, resolution at HEAD (possibly historical), checked scope file
     local path="$1" rev="$2" scope_file="$3"
     local base_bounds="$PACKAGE_DIR/bounds.txt" base_scope="$CHANGE_ID" head_scope=''
-    local head_bounds_ok=true base_capture="$base_list_ok" pair_capture="$head_capture" file id entry fallback_bounds=/dev/null
+    local head_bounds_ok=true base_capture="$base_list_ok" pair_capture="$head_capture" file id entry fallback_bounds=/dev/null topology=""
+    if [ -n "$POLICY_AT" ]; then
+        source "$SCRIPT_DIR/manifest-host-lib.sh"
+        if ! topology="$(install_spec_root_at "$REPO_ROOT" "$POLICY_AT")"; then topology=unreadable; fi
+    fi
+    if [ -n "$topology" ]; then
+        printf 'unavailable\n' > "$PACKAGE_DIR/bounds-status.txt"
+        printf 'Composite spec bounds unavailable from this local review package.\n' > "$PACKAGE_DIR/bounds.stderr"
+        : > "$PACKAGE_DIR/bounds.txt"
+        : > "$CTX_TMP/head-bound-ids"
+        : > "$CTX_TMP/review-bound-ids"
+        context_gap bounds "composite spec bounds unavailable from local-only capture"
+        for file in bounds.txt bounds.stderr bounds-status.txt; do inventory "$file" "bounds from object-materialized inputs"; done
+        return
+    fi
     [ -z "$rev" ] || head_scope="$CHANGE_ID"
     [ ! -f "$CTX_TMP/spec-paths-base.unsafe" ] || pair_capture=false
     : > "$CTX_TMP/head-bound-ids"

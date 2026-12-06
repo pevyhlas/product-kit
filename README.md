@@ -108,6 +108,7 @@ Agent:  Change 012 adds requirement R-04 with the code. Acceptance A1 passes on 
 - **GitHub (`--host github`, the default)** adds production-grade, host-verified review
   authority: exact-head check-run and App binding, approval origin and carry, and the trusted
   all-PR launcher. Use it when your integration policy depends on verified GitHub evidence.
+  Products with code in several repositories can [share one spec](docs/getting-started.md#one-spec-across-repositories).
 
 <br>
 

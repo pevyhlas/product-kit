@@ -13,7 +13,7 @@ install_file_selected() { # source-path options host
     case "$1" in
         scripts/github-reviews-lib.sh|scripts/review_checks.py|scripts/pr-facts.py|scripts/pr-state.sh|scripts/ci-wait.sh|scripts/check-pr-review.sh)
             [ "$3" = github ]; return ;;
-        scripts/review_onboarding_github.py)
+        scripts/review_onboarding_github.py|scripts/multi_repo_github.py)
             [ "$3" = github ]; return ;;
         scripts/render-agents.sh|templates/agent-definition-template.md)
             case " $2 " in *' agent-tiers '*) return 0 ;; *) return 1 ;; esac ;;
@@ -30,7 +30,7 @@ install_file_targets() { # source-path harnesses options host [literal output pr
             case "$harnesses" in *' opencode '*) printf '%s.opencode/commands/%s\n' "$prefix" "$base" || return 1 ;; esac ;;
         workflows/*.md) printf '%s.prdkit/workflows/%s\n' "$prefix" "$base" ;;
         scripts/init.sh) ;;
-        scripts/*.sh|scripts/pr-facts.py|scripts/facts.py|scripts/record_signals.py|scripts/review_checks.py|scripts/review_check_map.py|scripts/review_path_policy.py|scripts/review_onboarding.py|scripts/review_onboarding_github.py|scripts/agents-section.md|scripts/outcome-checkpoint.md|scripts/template-residue.tsv)
+        scripts/*.sh|scripts/pr-facts.py|scripts/facts.py|scripts/record_signals.py|scripts/review_checks.py|scripts/review_check_map.py|scripts/review_path_policy.py|scripts/review_onboarding.py|scripts/review_onboarding_github.py|scripts/spec_topology.py|scripts/multi_repo_github.py|scripts/agents-section.md|scripts/outcome-checkpoint.md|scripts/template-residue.tsv)
             printf '%s.prdkit/scripts/bash/%s\n' "$prefix" "$base" ;;
         templates/*.md)
             printf '%s.prdkit/templates/%s\n' "$prefix" "$base" || return 1
@@ -111,9 +111,10 @@ install_manifest_harnesses() { # normalize separators and validate every name be
 }
 
 install_manifest_format() {
-    local mode options
+    local mode options host
     verify_lf_file "$1" &&
-        install_manifest_host "$1" >/dev/null &&
+        host="$(install_manifest_host "$1")" &&
+        install_manifest_spec_root "$1" "$host" >/dev/null &&
         install_manifest_value "$1" version >/dev/null &&
         install_manifest_value "$1" harnesses >/dev/null &&
         mode="$(install_manifest_value "$1" mode)" &&
@@ -121,7 +122,7 @@ install_manifest_format() {
     case "$mode" in copy|symlink) ;; *) return 1 ;; esac
     case "$options" in none|agent-tiers) ;; *) return 1 ;; esac
     LC_ALL=C awk '
-        /^(version|harnesses|mode|options|host|agents-section): / { next }
+        /^(version|harnesses|mode|options|host|spec-root|agents-section): / { next }
         NF == 0 { next }
         length($1) == 64 && $1 ~ /^[0-9a-f]+$/ && substr($0, 65, 2) == "  " &&
             substr($0, 67) ~ /^(\.(claude|opencode)\/commands\/prdkit[^\/]*\.md|\.prdkit\/(scripts\/bash|templates|memory|workflows)\/[A-Za-z0-9_.-]+)$/ &&
@@ -164,7 +165,7 @@ install_findings() {
         printf 'Invalid install manifest: expected version, harnesses, mode (copy or symlink), and options (none or agent-tiers)\n'
     while IFS= read -r line; do
         checked=$((checked + 1))
-        case "$line" in version:*|harnesses:*|mode:*|options:*|host:*|agents-section:*|'') continue ;; esac
+        case "$line" in version:*|harnesses:*|mode:*|options:*|host:*|spec-root:*|agents-section:*|'') continue ;; esac
         hash="${line%%  *}"; path="${line#*  }"
         if ! [[ "$hash" =~ ^[0-9a-f]{64}$ ]]; then printf 'Invalid manifest hash entry: %s\n' "$line"; continue; fi
         case "$path" in

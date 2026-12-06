@@ -16,6 +16,10 @@ even in a package without `--facts`.
 
 ## Read order
 
+In an opted-in repository, a package or facts pack collected from local objects alone
+reports composite bounds as unavailable. Use the root/ref/commit and owned scope from the
+[linked spec gate](ci-gates.md#linked-spec-gates) to identify the verified snapshot.
+
 The package's `index.md` and the [review prompt](../templates/review-prompt-template.md) direct
 reviewers to open `diff.patch` first, then `evidence/facts/summary.md` if the coordinator verified
 the attached pair, then the **Review obligations** section of `index.md`. Read `obligations.md`

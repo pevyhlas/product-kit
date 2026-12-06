@@ -2,7 +2,7 @@
 # doctor.sh — Read-only diagnostics: installation, spec layout and budgets, IDs, records,
 # owner inbox, raw evidence, agent context and agent projections. Never repairs anything.
 #
-# Usage: doctor.sh [--json] [--strict] [--inventory]
+# Usage: doctor.sh [--json] [--strict] [--inventory] [--resolve-linked]
 # Errors (failing findings): installation drift, malformed IDs, malformed records, agent
 # tier-map problems, a change record deleted without its .prdkit/history/log.md line.
 # --strict makes advisories fail too. Informational rows never fail.
@@ -16,18 +16,39 @@ source "$SCRIPT_DIR/spec-lib.sh"
 source "$SCRIPT_DIR/diagnostics-lib.sh"
 source "$SCRIPT_DIR/review-policy-lib.sh"
 source "$SCRIPT_DIR/template-residue-lib.sh"
-json=false; strict=false; inventory=false
+json=false; strict=false; inventory=false; resolve_linked=false
+cross_repo_read_token="${PRDKIT_CROSS_REPO_READ_TOKEN:-}"
+unset PRDKIT_CROSS_REPO_READ_TOKEN
+usage='Usage: doctor.sh [--json] [--strict] [--inventory]'
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --json) json=true ;;
         --strict) strict=true ;;
         --inventory) inventory=true ;;
-        *) echo 'Usage: doctor.sh [--json] [--strict] [--inventory]' >&2; exit 2 ;;
+        --resolve-linked)
+            install_manifest_spec_root "$(get_repo_root)/.prdkit/.manifest" "" probe ||
+                { echo "$usage" >&2; exit 2; }
+            resolve_linked=true ;;
+        *)
+            if install_manifest_spec_root "$(get_repo_root)/.prdkit/.manifest" "" probe; then
+                usage="$usage [--resolve-linked]"
+            fi
+            echo "$usage" >&2; exit 2 ;;
     esac
     shift
 done
 root="$(get_repo_root)"; findings=(); advisories=(); checkpoint_note=""
 host="$(install_manifest_host "$root/.prdkit/.manifest" 2>&1)" || host=invalid
+topology_json=""; topology_text=""; topology_status=""; topology_parts=""
+topology_repository=""; topology_allocated_ids=""; topology_local_parts=""
+if ! topology="$(install_manifest_spec_root "$root/.prdkit/.manifest" "$host" 2>&1)"; then
+    findings+=("$topology"); topology=""
+elif [ -n "$topology" ] && ! diagnostic_topology "$root" "$topology" "$resolve_linked" "$cross_repo_read_token"; then
+    topology_text='Cannot read spec topology diagnostics: upgrade Product-Kit and use Python 3.11 or newer.'
+    topology_json="$(printf '{"configured_root":"%s","status":"unavailable","message":"%s"}' "$topology" "$topology_text")"
+    topology_status=unavailable
+fi
+if [ "$topology_status" = unavailable ]; then findings+=("$topology_text"); fi
 close_scope='this PR'; close_details='keep details in the PR'
 if [ "$host" = none ]; then
     close_scope='this change'; close_details='keep details in the change evidence'
@@ -44,10 +65,13 @@ report() {
         [ -z "$checkpoint_note" ] || printf ',"information":%s' "$(json_array "$checkpoint_note")"
         if [ "${#authority_records[@]}" -gt 0 ]; then printf ',"authority_records":%s' "$(json_array "${authority_records[@]}")"; fi
         if $inventory; then printf ',"configuration":%s' "$(diagnostic_configuration "$root")"; fi
+        [ -z "$topology_json" ] || printf ',"multi_repo":%s' "$topology_json"
         printf '}\n'
     else
         printf 'Product-Kit doctor: %s\n' "$result"
         diagnostic_adoption "$root" --text
+        if [ -n "$topology_text" ]; then printf '%s\n' "$topology_text"; fi
+        if [ -n "$topology_parts" ]; then printf '%s\n' "$topology_parts"; fi
         printf 'Reading lines over budget (total): %s\n' "$budget_excess_reading_lines"
         for reason in ${findings[@]+"${findings[@]}"}; do printf '  %s\n' "$reason"; done
         for reason in ${advisories[@]+"${advisories[@]}"}; do printf '  advisory: %s\n' "$reason"; done
@@ -274,8 +298,8 @@ items="$(verify_lines spec_items "$root" --skip-invalid-journey-ids)"
 rows="$(printf '%s\n' "$items" | awk -F "$SEP" 'NF { if ($1 in at) print "Duplicate ID " $1 ": defined at " at[$1] " and " $7; else at[$1] = $7 }')"
 while IFS= read -r problem; do [ -z "$problem" ] || findings+=("$problem"); done <<< "$rows"
 parts="$(verify_lines spec_part_headings "$root")"
-part_graph="$(verify_lines spec_part_graph "$items" "$parts")"
-known_parts=" "; part_parents=" "
+part_graph="$(verify_lines spec_part_graph "$items" "$parts" "${topology:+partial}")"
+known_parts=" $topology_allocated_ids "; part_parents=" "
 while IFS="$SEP" read -r kind name target; do
     case "$kind" in
         part) known_parts="$known_parts$name " ;;
@@ -384,6 +408,12 @@ if [ -f "$root/$design" ]; then
     summaries="$summaries, design.md"
 fi
 links=""; [ "${#spec_list[@]}" -eq 0 ] || links="$(spec_links "$root" "${spec_list[@]}")"
+if [ "$topology" = self ]; then
+    while IFS= read -r owned_path; do
+        [ -n "$owned_path" ] || continue
+        links="${links:+$links$'\n'}specs/architecture.md${SEP}Parts${SEP}$owned_path"
+    done <<< "$topology_local_parts"
+fi
 observed_links=""; [ "${#observed[@]}" -eq 0 ] || observed_links="$(spec_links "$root" "${observed[@]}")"
 archive_links=""; [ ! -f "$root/.prdkit/history/archive.md" ] || archive_links="$(spec_links "$root" .prdkit/history/archive.md)"
 while IFS="$SEP" read -r file line target; do
@@ -549,7 +579,7 @@ pick() { printf '%s\n' "$1" | awk -F "$SEP" -v k="$2" '$1 == k { print $2 }'; } 
 # Placeholders, globs, commands, URLs, absolute paths and org/repo:path are not judged; a
 # #anchor or :line suffix is dropped.
 code_paths_missing() {
-    local kind path where prev="" bases="" base found code_rows
+    local kind path where prev="" bases="" base found code_rows owner local_repo
     local line_re='^(.*):[0-9]+(-[0-9]+)?$' ext_re='\.[A-Za-z][A-Za-z0-9]*$' odd_re="[][:space:]<>*?{}\$|=:'\"[]"
     code_rows="$(verify_lines spec_code_paths "$root")" || return 1
     while IFS="$SEP" read -r kind path where; do
@@ -557,6 +587,15 @@ code_paths_missing() {
         path="${path#./}"; path="${path%%#*}"
         while :; do case "$path" in *[.,:\;!?/]) path="${path%?}" ;; *) break ;; esac; done
         if [[ "$path" =~ $line_re ]]; then path="${BASH_REMATCH[1]}"; fi
+        if [ -n "$topology" ] && [[ "$path" == *:* ]]; then
+            owner="${path%%:*}"
+            if [ "$owner" != self ] && install_spec_root_validate "$owner"; then
+                owner="$(printf '%s' "$owner" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+                local_repo="$(printf '%s' "$topology_repository" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+                [ "$owner" = "$local_repo" ] || continue
+                path="${path#*:}"
+            fi
+        fi
         case "$path" in ''|/*|~*|-*) continue ;; esac
         if [[ "$path" =~ $odd_re ]]; then continue; fi
         case "$kind" in
@@ -798,7 +837,13 @@ if [ "${#change_files[@]}" -gt 0 ]; then
                         malformed) findings+=("$file:$b: Malformed task part $name; use a part ID of up to $SPEC_PART_MAX_DEPTH levels in parentheses"); continue ;;
                     esac
                     [ -n "$name" ] || continue
-                    case "$known_parts" in *" $name "*) ;; *) findings+=("$file:$b: Unknown task part $name"); continue ;; esac
+                    case "$known_parts" in
+                        *" $name "*) ;;
+                        *)
+                            if [ -z "$topology" ] || [ "$topology" = self ] || [ "$topology_status" = verified ]; then
+                                findings+=("$file:$b: Unknown task part $name"); continue
+                            fi ;;
+                    esac
                     [ "$problem" != outside ] || findings+=("$file:$b: Task part $name is not in the change header Parts")
                     ;;
             esac
@@ -820,8 +865,11 @@ if [ "${#change_files[@]}" -gt 0 ]; then
 fi
 trace change-restates "Change record restates a spec item" "cite its ID and edit the spec instead" \
     "$(pick "$change_ids" R)"
-trace change-undefined "Change record cites an ID defined nowhere" "list it under Spec edits, define it in the spec, or fix the reference" \
-    "$(pick "$change_ids" U)"
+# A local inventory cannot prove that a composite spec never defined the ID.
+if [ -z "$topology" ]; then
+    trace change-undefined "Change record cites an ID defined nowhere" "list it under Spec edits, define it in the spec, or fix the reference" \
+        "$(pick "$change_ids" U)"
+fi
 
 # --- Seeded project text: fill-ins and policy defaults that are not owner decisions ------------
 if ! rows="$(verify_lines template_residue_rows "$root" ${spec_list[@]+"${spec_list[@]}"} \

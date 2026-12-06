@@ -253,15 +253,18 @@ upgrade_render_expected() { # caller-owned work directory -> head/, rendered/, p
 }
 
 upgrade_marker_valid() { # rendered work; only metadata the installer actually emits
-    local marker="$PRDKIT_DIR/.install-state" phase path version entry host
+    local marker="$PRDKIT_DIR/.install-state" phase path version entry host spec_root
     [ -f "$marker" ] && [ ! -L "$marker" ] && [ ! -x "$marker" ] && verify_lf_file "$marker" || return 1
     if git -C "$TARGET" ls-files --error-unmatch -- .prdkit/.install-state >/dev/null 2>&1; then return 1; fi
-    awk '/^(phase|path|source-version|host): / { next } { bad=1 } END { exit bad }' "$marker" || return 1
+    awk '/^(phase|path|source-version|host|spec-root): / { next } { bad=1 } END { exit bad }' "$marker" || return 1
     phase="$(install_manifest_value "$marker" phase)" && path="$(install_manifest_value "$marker" path)" &&
         version="$(install_manifest_value "$marker" source-version)" &&
         host="$(install_manifest_value "$marker" host optional)" || return 1
     # shellcheck disable=SC2153 # HOST is the selected installation host from init.sh.
     [ -z "$host" ] || [ "$host" = "$HOST" ] || return 1
+    spec_root="$(install_manifest_spec_root "$marker" "$HOST" state)" || return 1
+    # shellcheck disable=SC2153 # Installer's selected SPEC_ROOT.
+    [ -z "$spec_root" ] || [ "$spec_root" = "$SPEC_ROOT" ] || return 1
     [ "$version" = "$PK_VERSION" ] || return 1
     case "$phase:$path" in
         prepare:.prdkit|managed-section:AGENTS.md|ignore:.gitignore|manifest:.prdkit/.manifest) return 0 ;;

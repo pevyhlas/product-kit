@@ -3,25 +3,43 @@
 # worktree), the owner inbox, records and local git. The configured host supplies the merged PR
 # count when available. Git itself never fetches objects. Readiness always needs evidence review.
 #
-# Usage: status.sh [--json]
+# Usage: status.sh [--json] [--resolve-linked]
 set -euo pipefail
 SCRIPT_DIR="$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/common.sh"
 source "$SCRIPT_DIR/spec-lib.sh"
 source "$SCRIPT_DIR/install-lib.sh"
 source "$SCRIPT_DIR/diagnostics-lib.sh"
-json=false
+json=false; resolve_linked=false
+cross_repo_read_token="${PRDKIT_CROSS_REPO_READ_TOKEN:-}"
+unset PRDKIT_CROSS_REPO_READ_TOKEN
+usage='Usage: status.sh [--json]'
+unknown_option() { echo "Unknown option: $1" >&2; exit 2; }
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --json) json=true ;;
-        --help|-h) echo 'Usage: status.sh [--json]'; exit 0 ;;
-        *) echo "Unknown option: $1" >&2; exit 2 ;;
+        --resolve-linked)
+            install_manifest_spec_root "$(get_repo_root)/.prdkit/.manifest" "" probe || unknown_option "$1"
+            resolve_linked=true ;;
+        --help|-h)
+            if install_manifest_spec_root "$(get_repo_root)/.prdkit/.manifest" "" probe; then
+                usage="$usage [--resolve-linked]"
+            fi
+            echo "$usage"; exit 0 ;;
+        *) unknown_option "$1" ;;
     esac
     shift
 done
 root="$(get_repo_root)"
 require_consumer_root "$root" status.sh
 host="$(install_manifest_host "$root/.prdkit/.manifest")" || exit 2
+topology="$(install_manifest_spec_root "$root/.prdkit/.manifest" "$host")" || exit 2
+topology_json=""; topology_text=""; topology_parts=""
+topology_status=""; topology_allocated_ids=""
+if [ -n "$topology" ] && ! diagnostic_topology "$root" "$topology" "$resolve_linked" "$cross_repo_read_token"; then
+    topology_text='Cannot read spec topology diagnostics: upgrade Product-Kit and use Python 3.11 or newer.'
+    topology_json="$(printf '{"configured_root":"%s","status":"unavailable","message":"%s"}' "$topology" "$topology_text")"
+fi
 if [ "$host" = none ]; then export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""; fi
 spec_require_history_layout "$root" || exit 1
 spec_require_layout "$root" || exit 1
@@ -42,7 +60,7 @@ ji() { if [[ "$1" =~ ^(0|-?[1-9][0-9]*)$ ]]; then printf '%s' "$1"; else printf 
 
 items="$(verify_lines spec_items "$root")"
 part_headers="$(verify_lines spec_part_headings "$root")"
-part_graph="$(verify_lines spec_part_graph "$items" "$part_headers")"
+part_graph="$(verify_lines spec_part_graph "$items" "$part_headers" "${topology:+partial}")"
 spec_lifecycle_require "$root"
 stage_now="$SPEC_STAGE_NOW"; stage_next="$SPEC_STAGE_NEXT"
 # Live items marked for a stage after the current one: needed later, not now.
@@ -67,7 +85,16 @@ change_root_at() { case "$1" in /*) printf '%s\n' "$1" ;; *) printf '%s/%s\n' "$
 known_task_parts() { awk -F "$SEP" '$1 == "part" { printf " %s", $2 } END { print " " }' <<< "$1"; }
 change_metadata() { # open rows -> same rows with PR/marker counts and task metadata appended
     local row id loc change_root metadata tallies graph known other_items other_headers root_parts merged planned owner_tasks key
-    root_parts="$(known_task_parts "$part_graph")" || return 1
+    local missing=unknown
+    if [ "$topology_status" = verified ]; then
+        root_parts=" $topology_allocated_ids "
+    elif [ -n "$topology" ]; then
+        missing=unresolved
+        graph="$(verify_lines spec_part_graph "" "$part_headers" partial)" || return 1
+        root_parts="$(known_task_parts "$graph")" || return 1
+    else
+        root_parts="$(known_task_parts "$part_graph")" || return 1
+    fi
     while IFS= read -r row; do
         [ -n "$row" ] || continue
         id="${row%%"$SEP"*}"; loc="${row##*"$SEP"}"
@@ -75,18 +102,20 @@ change_metadata() { # open rows -> same rows with PR/marker counts and task meta
         metadata="$(verify_lines spec_change_metadata "$change_root/specs/changes/$id.md" status)" || return 1
         known="$root_parts"
         # Only read other checkouts' part inventories when they have an ID to resolve.
-        if [ "$loc" != . ] && [[ "$metadata" == "task$SEP"P* || "$metadata" == *$'\n'"task$SEP"P* ]]; then
-            other_items="$(verify_lines spec_items "$change_root")" || return 1
+        if [ "$loc" != . ] && [ "$topology_status" != verified ] &&
+            [[ "$metadata" == "task$SEP"P* || "$metadata" == *$'\n'"task$SEP"P* ]]; then
+            other_items=""
+            if [ -z "$topology" ]; then other_items="$(verify_lines spec_items "$change_root")" || return 1; fi
             other_headers="$(verify_lines spec_part_headings "$change_root")" || return 1
-            graph="$(verify_lines spec_part_graph "$other_items" "$other_headers")" || return 1
+            graph="$(verify_lines spec_part_graph "$other_items" "$other_headers" "${topology:+partial}")" || return 1
             known="$(known_task_parts "$graph")" || return 1
         fi
-        tallies="$(printf '%s\n' "$metadata" | awk -F "$SEP" -v known="$known" '
+        tallies="$(printf '%s\n' "$metadata" | awk -F "$SEP" -v known="$known" -v missing="$missing" '
             $1 == "tags" { tag_rows++; tags = $2; next }
             $1 == "specified" { open = $2; next }
             $1 == "task" {
                 issue = $5
-                if (issue != "malformed" && $2 != "" && !index(known, " " $2 " ")) issue = "unknown"
+                if (issue != "malformed" && $2 != "" && !index(known, " " $2 " ")) issue = missing
                 if (issue != "") {
                     invalid = invalid (invalid != "" ? "\t" : "") $4 ":" issue ":" $2
                     next
@@ -401,15 +430,19 @@ if $json; then
             "$(js "$critical")" "$(js "$allocation")" "$(js "$advance")" "$(js "$selection")" "$(ju "$count")" "$(ju "$limit")" "$(js "$signal")"
         sep=,
     done <<< "$progress"
-    printf '],"longest_pole":{"item":%s,"waits_on":%s},"readiness":"requires-evidence-review","adoption":%s}\n' \
+    printf '],"longest_pole":{"item":%s,"waits_on":%s},"readiness":"requires-evidence-review","adoption":%s' \
         "$(js "$pole")" "$(js "$pole_waits")" "$(diagnostic_adoption "$root")"
+    [ -z "$topology_json" ] || printf ',"multi_repo":%s' "$topology_json"
+    printf '}\n'
     exit 0
 fi
 
 printf 'Product-Kit status — %s (read-only)\n' "$today"
 diagnostic_adoption "$root" --text
+if [ -n "$topology_text" ]; then printf '%s\n' "$topology_text"; fi
+if [ -n "$topology_parts" ]; then printf '%s\n' "$topology_parts"; fi
 case "$layout" in
-    none) printf '\nNo spec yet — start specs/product.md or specs/SPEC.md (.prdkit/workflows/init.md).\n' ;;
+    none) [ -n "$topology" ] || printf '\nNo spec yet — start specs/product.md or specs/SPEC.md (.prdkit/workflows/init.md).\n' ;;
 esac
 [ -z "$mixed" ] || printf '\nTwo spec forms: specs/SPEC.md beside %s — keep one; the views below combine both.\n' "$mixed"
 if [ "$closed_since" -ge 10 ]; then
