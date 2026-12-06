@@ -17,8 +17,14 @@ change by change.
   `--spec-root owner/repo`. The linked gate verifies pinned root canon and local ownership while
   retaining local records and reviews; missing or changed evidence refuses an opted-in pass.
   Opted-in gates and diagnostics add `multi_repo` JSON; local-only package bounds can be
-  unavailable. Standalone gate behavior is unchanged. Refresh pinned `adoption-manifest-sha256`
-  on upgrade (#285; patch-level addition).
+  unavailable. Gate and bounds output includes affected local parts when reporting applicable
+  constraints. Malformed explicit scope now exits 1, and linked `bounds.sh CHANGE` needs a
+  unique merge base with `origin/HEAD` to include part edits. A root change can name a new
+  remote allocation before its part file lands. `doctor.sh` and `status.sh` accept `--resolve-linked`;
+  status counts tasks on verified allocations and reports unverified foreign task IDs as
+  `unresolved` by default. Offline writers exit 2 if the manifest also sets `spec-root`.
+  Standalone gate behavior is unchanged. Refresh pinned `adoption-manifest-sha256` on upgrade
+  (#285; patch-level addition).
 
 ## [3.6.0] — 2026-12-06 — record hygiene signals and review onboarding
 

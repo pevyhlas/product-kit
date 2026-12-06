@@ -66,7 +66,7 @@ case "$text" in
 esac
 [[ "$text" =~ [^[:space:]] ]] || refuse "the log text must contain a description"
 root="$(git rev-parse --show-toplevel 2>/dev/null)" || refuse "not inside a Git checkout"
-host="$(install_manifest_host "$root/.prdkit/.manifest")" || exit 2
+host="$(install_manifest_writer_host "$root/.prdkit/.manifest")" || exit 2
 if [ "$host" = github ] && [ -z "$pr" ]; then echo "$github_usage" >&2; exit 2; fi
 spec_require_history_layout "$root" || exit 1
 spec_objects_local "$root" || refuse "local Git cannot guarantee reads without fetching missing objects"
@@ -214,7 +214,7 @@ check_reviewed_inputs() {
         [ "$(git -C "$root" hash-object --no-filters -- "$root/$path")" = "$record_oid" ] ||
         refuse "the record or staged inputs changed during review; rerun close from committed inputs"
     if [ "$host" = none ]; then
-        [ "$(install_manifest_host "$root/.prdkit/.manifest")" = "$host" ] &&
+        [ "$(install_manifest_writer_host "$root/.prdkit/.manifest")" = "$host" ] &&
             [ "$(spec_local_integration "$root" "$base")" = "$binding" ] ||
             refuse "the local integration policy or installation mode changed during review; rerun close"
     fi

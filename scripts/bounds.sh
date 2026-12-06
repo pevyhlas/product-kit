@@ -15,56 +15,10 @@
 SCRIPT_DIR="$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/common.sh"
 source "$SCRIPT_DIR/spec-lib.sh"
-bounds_for_root() { # root, scope, [allow empty], [state output], [scope file], [checked part projection], [resolved scope]
-local root="$1" allow_empty="${3:-false}" state_file="${4:-}" scope_file="${5:-}" part_projection="${6:-}" resolved="${7:-}"; shift
-usage='Usage: bounds.sh <change-id> | bounds.sh --all'
-case "${1:-}" in
-    -h|--help) echo "$usage"; exit 0 ;;
-    '') echo "$usage" >&2; exit 2 ;;
-esac
-scope=""
-if [ "$1" != "--all" ]; then
-    record="${scope_file:-$root/specs/changes/$1.md}"
-    [ -f "$record" ] || { echo "No change record at specs/changes/$1.md" >&2; exit 2; }
-    # The header's Parts and Journeys fields, before the first section; their IDs are read below.
-    spec_change_metadata "$record" tags >/dev/null || return 1
-    scope="$(set -o pipefail; awk "$SPEC_CHANGE_TAG_AWK"'
-        { $0 = change_without_tags($0) }
-        /^## /{exit} {
-        s = $0; while (match(s, /\*\*(Parts|Journeys)\*\*:[^*]*/)) { print substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH) }
-    }' "$record" | tr '\n' ' ')" || return 1
-fi
-spec_lifecycle_require "$root" || return
-now="$SPEC_STAGE_NOW"
-
-files=()
-listed="$(verify_lines spec_files "$root")" || return 1
-while IFS= read -r file; do [ -z "$file" ] || files+=("$file"); done <<< "$listed"
-if [ "${#files[@]}" -eq 0 ]; then
-    if [ "$allow_empty" = true ]; then
-        if [ -n "$state_file" ]; then printf 'absent\n' > "$state_file" || return 1; fi
-        printf 'No spec bounds apply at this revision.\n'
-        return
-    fi
-    echo "No spec files under specs/" >&2
-    exit 2
-fi
-
-(cd "$root" && SPEC_BOUNDS_PARTS="$part_projection" SPEC_BOUNDS_RESOLVED="$resolved" \
-    awk -v header="$scope" -v now="$now" -v what="${1/--all/every change}" \
-    -v stage_order="$SPEC_STAGE_ORDER" -v stage_custom="$SPEC_STAGE_CUSTOM" "$SPEC_SKIP_AWK $SPEC_STAGE_AWK $SPEC_PART_AWK"'
+# shellcheck disable=SC2016 # awk source; only the shared journey regex is expanded.
+SPEC_BOUNDS_REFERENCES_AWK="$SPEC_PART_AWK"'
     BEGIN {
-        scope_id_re = "(" part_candidate_re "|J-[0-9][0-9]+)"
-        projection = ENVIRON["SPEC_BOUNDS_PARTS"]
-        if (projection != "") {
-            while ((read_status = (getline line < projection)) > 0) {
-                sep = index(line, "\037"); id = substr(line, 1, sep - 1)
-                if (!sep || !spec_part_id(id) || id in part) { bad_projection = 1; exit 1 }
-                part[id] = 1; row[id] = substr(line, sep + 1)
-            }
-            if (read_status < 0) { bad_projection = 1; exit 1 }
-            close(projection)
-        }
+        scope_id_re = "(" part_candidate_re "|'"$SPEC_JOURNEY_RE"')"
     }
     # IDs in text, with word boundaries: a part counts only when the parts table defines it (so
     # P95 or HTTP2 never does), and a part behavior (P2.B-07) cites its part. A range
@@ -96,6 +50,68 @@ fi
             out = out tok " " rng
         }
         return out
+    }'
+
+bounds_journey_refs() { # checked part rows -> part ID and its referenced journeys
+    awk -F '\037' "$SPEC_BOUNDS_REFERENCES_AWK"'
+        {
+            n = split(ids($2), tokens, " ")
+            for (i = 1; i <= n; i++) if (tokens[i] ~ /^J-/) print $1 FS tokens[i]
+        }' "$1"
+}
+
+bounds_for_root() { # root, scope, [allow empty], [state output], [scope file], [checked part rows], [checked scope IDs]
+local root="$1" allow_empty="${3:-false}" state_file="${4:-}" scope_file="${5:-}" part_projection="${6:-}" checked_scope="${7:-}"; shift
+usage='Usage: bounds.sh <change-id> | bounds.sh --all'
+case "${1:-}" in
+    -h|--help) echo "$usage"; exit 0 ;;
+    '') echo "$usage" >&2; exit 2 ;;
+esac
+scope=""
+if [ "$1" != "--all" ] && [ -z "$part_projection" ]; then
+    record="${scope_file:-$root/specs/changes/$1.md}"
+    [ -f "$record" ] || { echo "No change record at specs/changes/$1.md" >&2; exit 2; }
+    # Keep the standalone reader's permissive header syntax.
+    spec_change_metadata "$record" tags >/dev/null || return 1
+    scope="$(set -o pipefail; awk "$SPEC_CHANGE_TAG_AWK"'
+        { $0 = change_without_tags($0) }
+        /^## /{exit} {
+        s = $0; while (match(s, /\*\*(Parts|Journeys)\*\*:[^*]*/)) { print substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH) }
+    }' "$record" | tr '\n' ' ')" || return 1
+fi
+spec_lifecycle_require "$root" || return
+now="$SPEC_STAGE_NOW"
+
+files=()
+listed="$(verify_lines spec_files "$root")" || return 1
+while IFS= read -r file; do [ -z "$file" ] || files+=("$file"); done <<< "$listed"
+if [ "${#files[@]}" -eq 0 ]; then
+    if [ "$allow_empty" = true ]; then
+        if [ -n "$state_file" ]; then printf 'absent\n' > "$state_file" || return 1; fi
+        printf 'No spec bounds apply at this revision.\n'
+        return
+    fi
+    echo "No spec files under specs/" >&2
+    exit 2
+fi
+
+(cd "$root" && SPEC_BOUNDS_PARTS="$part_projection" SPEC_BOUNDS_SCOPE="$checked_scope" \
+    awk -v header="$scope" -v now="$now" -v what="${1/--all/every change}" \
+    -v stage_order="$SPEC_STAGE_ORDER" -v stage_custom="$SPEC_STAGE_CUSTOM" "$SPEC_SKIP_AWK $SPEC_STAGE_AWK $SPEC_BOUNDS_REFERENCES_AWK"'
+    BEGIN {
+        projection = ENVIRON["SPEC_BOUNDS_PARTS"]
+        if (projection != "") {
+            while ((read_status = (getline line < projection)) > 0) {
+                sep = index(line, "\037"); id = substr(line, 1, sep - 1)
+                if (!sep || !spec_part_id(id) || id in part) { bad_projection = 1; exit 1 }
+                part[id] = 1
+            }
+            if (read_status < 0) { bad_projection = 1; exit 1 }
+            close(projection)
+            # A checked ID can come from the other side of a root allocation edit.
+            n = split(ENVIRON["SPEC_BOUNDS_SCOPE"], checked, " ")
+            for (i = 1; i <= n; i++) if (spec_part_id(checked[i])) part[checked[i]] = 1
+        }
     }
     # The Scope field runs to the next `Label:` field, inline or as a sub-bullet.
     function scope_field(body,   s) {
@@ -148,10 +164,7 @@ fi
         next
     }
     cur { ibody[cur] = ibody[cur] " " $0 }
-    END {
-        if (bad_projection) exit 1
-        # The IDs the header names, widened through the parts table one step each way. A part
-        # missing from the parts table is reported, not silently dropped.
+    function standalone_scope(    n, t, named, h, tok, pre, post, p, i) {
         n = split(ids(header), t, " "); named = " "
         for (i = 1; i <= n; i++) if (!index(named, " " t[i] " ")) named = named t[i] " "
         h = header; unknown = ""
@@ -171,6 +184,11 @@ fi
             }
         }
         if (named == " ") wide = " "
+    }
+    END {
+        if (bad_projection) exit 1
+        if (projection == "") standalone_scope()
+        else wide = ENVIRON["SPEC_BOUNDS_SCOPE"] == "" ? " " : " " ENVIRON["SPEC_BOUNDS_SCOPE"] " "
         nowrank = stage_rank(now)
         for (c = 1; c <= n_items; c++) {
             if (iretired[c]) continue
@@ -180,13 +198,6 @@ fi
             else out[k] = out[k] "- " iid[c] " " ititle[c] " (" ifile[c] ")\n"
         }
         label = wide; gsub(/^ +| +$/, "", label); gsub(/ +/, " ", label)
-        if (projection != "" && ENVIRON["SPEC_BOUNDS_RESOLVED"] != "") {
-            resolved = ENVIRON["SPEC_BOUNDS_RESOLVED"]
-            print label > resolved
-            print unknown > resolved
-            print named > resolved
-            close(resolved)
-        }
         printf "Bounds for %s (in scope: %s)\n", what, (label == "" ? "everything" : label)
         if (unknown != "") printf "Not in the parts table, so not in scope:%s\n", unknown
         if (now != "") printf "Stage now: %s\n", now
@@ -230,26 +241,26 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     fi
     topology_work="$(mktemp -d)"
     trap 'rm -rf "$topology_work"' EXIT
-    if [ "$topology" = self ]; then
-        python3 -I -B -X utf8 "$SCRIPT_DIR/spec_topology.py" projection "$topology_work" "$root" &&
-            [ -f "$topology_work/projection/checked-parts" ] ||
-            { echo 'Cannot read the local root parts table.' >&2; exit 1; }
-        bounds_for_root "$root" "$1" false "" "" "$topology_work/projection/checked-parts"
-    elif [ -z "$cross_repo_read_token" ]; then
+    if [ "$topology" != self ] && [ -z "$cross_repo_read_token" ]; then
         echo 'Linked bounds unavailable: set PRDKIT_CROSS_REPO_READ_TOKEN to read the spec root.' >&2
         exit 1
-    else
-        record=""
-        if [ "$1" != --all ]; then
-            is_change_id "$1" || { echo 'Expected a change ID or --all.' >&2; exit 2; }
-            record="$root/specs/changes/$1.md"
-        fi
-        PRDKIT_CROSS_REPO_READ_TOKEN="$cross_repo_read_token" \
-            python3 -I -B -X utf8 "$SCRIPT_DIR/spec_topology.py" diagnostic "$topology_work" "$root" "$topology" true "$1" "$record"
-        if ! grep -Fxq verified "$topology_work/topology-status"; then
-            printf 'Linked bounds unavailable: %s\n' "$(cat "$topology_work/topology-summary")" >&2
-            exit 1
-        fi
-        cat "$topology_work/topology-summary" "$topology_work/topology-bounds"
     fi
+    record=""
+    if [ "$1" != --all ]; then
+        is_change_id "$1" || { echo 'Expected a change ID or --all.' >&2; exit 2; }
+        record="$root/specs/changes/$1.md"
+        if [ "$topology" = self ] && [ ! -f "$record" ]; then
+            echo "No change record at specs/changes/$1.md" >&2
+            exit 2
+        fi
+    fi
+    PRDKIT_CROSS_REPO_READ_TOKEN="$cross_repo_read_token" \
+        python3 -I -B -X utf8 "$SCRIPT_DIR/spec_topology.py" bounds "$topology_work" "$root" "$topology" "$1" "$record"
+    if ! grep -Fxq verified "$topology_work/topology-status"; then
+        label=Linked; [ "$topology" != self ] || label=Root
+        printf '%s bounds unavailable: %s\n' "$label" "$(cat "$topology_work/topology-summary")" >&2
+        exit 1
+    fi
+    if [ "$topology" != self ]; then cat "$topology_work/topology-summary"; fi
+    cat "$topology_work/topology-bounds"
 fi

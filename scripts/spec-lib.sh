@@ -20,6 +20,7 @@ SPEC_PART_MAX_DEPTH=3
 SPEC_PART_ROOT_RE='P[0-9]+'
 SPEC_PART_STEP_RE='([.][0-9]+)'
 SPEC_PART_RE='P[0-9]+([.][0-9]+)?([.][0-9]+)?'
+SPEC_JOURNEY_RE='J-[0-9][0-9]+'
 
 SPEC_PART_AWK='
     BEGIN {
@@ -2147,8 +2148,8 @@ spec_changes() { # root
 # Header-only mode emits no task rows (for bounds and close). Create checks only Tags.
 # task, part (empty for unassigned), checked (0/1), source line, issue (malformed/outside);
 # tags, normalized value, source line, issue. Status also emits the open task count
-# for specified records. No semantic dependency on tags.
-spec_change_metadata() { # file [tags|status|create]
+# for specified records. Scope emits the explicit field values for topology validation.
+spec_change_metadata() { # file [tags|status|create|scope]
     local file="$1" expected rows mode="${2:-}" kind label line
     verify_lf_file "$file" || return 1
     expected="$(wc -l < "$file")" || return 1
@@ -2202,12 +2203,14 @@ spec_change_metadata() { # file [tags|status|create]
             for (i = 1; i <= n; i++) {
                 label = labels[i]
                 if (fields[label] > 1) print "duplicate\037" label "\037" field_line[label]
+                else if (mode == "scope" && label != "Tags" && fields[label] == 1)
+                    print "scope\037" label "\037" header[label]
             }
             value = header["Tags"]; tags = tag_list(value)
             issue = value != "" && tags == "" ? "Malformed Tags (use comma-separated lowercase letters, digits, spaces, hyphens, underscores or periods)" : ""
             print "tags\037" (issue == "" ? tags : "") "\037" field_line["Tags"] "\037" issue
         }' "$file")" || return 1
-    if [ -n "$mode" ]; then
+    if [ -n "$mode" ] && [ "$mode" != scope ]; then
         while IFS="$SPEC_SEP" read -r kind label line; do
             if [ "$kind" = duplicate ]; then
                 printf '%s:%s: Duplicate %s field\n' "$file" "$line" "$label" >&2; return 1

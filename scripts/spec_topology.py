@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 # Isolated Python deliberately excludes the script directory from sys.path.
@@ -139,8 +140,8 @@ def root_manifest(work, data):
         raise Unavailable("The configured root must commit spec-root: self and select GitHub.")
 
 
-def table(material, receiving, root):
-    raw = portable('source "$1/spec-lib.sh"; spec_parts_projection "$2"', material / SUMMARIES[1])
+def table(material, receiving, root, architecture=None):
+    raw = portable('source "$1/spec-lib.sh"; spec_parts_projection "$2"', architecture or material / SUMMARIES[1])
     header = None
     have_divider = False
     sections = 0
@@ -194,27 +195,107 @@ def table(material, receiving, root):
     return parts
 
 
-def bounds(material, record, change):
-    resolved = material / "resolved"
+@dataclass(frozen=True)
+class Scope:
+    ids: frozenset[str]
+    all_bounds: bool
+
+
+def scope_list(field, value, pattern, known):
+    """Interpret a field from the shared record reader as IDs and ranges."""
+    if value == "none":
+        return set()
+    token = rf"(?:`{pattern}`|{pattern})"
+    term = re.compile(rf"(?P<first>{token})(?:[ \t]*(?:to\b|through\b|–|—|-|\.\.)[ \t]*(?P<last>{token}))?")
+    separator = re.compile(r"[ \t]*,[ \t]*|[ \t]+")
+    ids = set()
+    while True:
+        match = term.match(value)
+        if not match:
+            break
+        first = match["first"].strip("`")
+        last = (match["last"] or "").strip("`")
+        ids.add(first)
+        if last:
+            ids.add(last)
+            # Only top-level parts and journeys have numeric interiors.
+            if "." not in first and "." not in last:
+                prefix = "P" if field == "Parts" else "J-"
+                ids.update(scope_between(first, last, prefix, known))
+        value = value[match.end():]
+        if not value:
+            return ids
+        gap = separator.match(value)
+        if not gap:
+            break
+        value = value[gap.end():]
+    raise Unavailable(f"Malformed {field} scope: expected IDs, ranges, or none.")
+
+
+def scope_between(first, last, prefix, known):
+    def number(digits):
+        digits = digits.lstrip("0")
+        return len(digits), digits
+
+    width = len(first.removeprefix(prefix)) if prefix == "J-" else 0
+    low, high = sorted(number(item.removeprefix(prefix)) for item in (first, last))
+    for item in known:
+        digits = item.removeprefix(prefix)
+        if item.startswith(prefix) and digits.isascii() and digits.isdigit():
+            if digits == (digits.lstrip("0") or "0").zfill(width) and low < number(digits) < high:
+                yield item
+
+
+def checked_scope(record, affected, *inventories):
+    named_parts, named_journeys = set(), set()
     if record:
         with open(record, "rb") as source:
             data = source.read(transport.SPEC_BYTES + 1)
         if len(data) > transport.SPEC_BYTES:
             raise Unavailable("Change record byte budget exceeded.")
         text(data)
-    output = portable(
-        'source "$1/bounds.sh"; bounds_for_root "$2" "$3" false "" "$4" "$2/checked-parts" "$2/resolved"',
-        material, change, record,
+        raw = portable(
+            'source "$1/spec-lib.sh"; printf "%s\\037%s\\n" "$SPEC_PART_RE" "$SPEC_JOURNEY_RE"; '
+            'spec_change_metadata "$2" scope', record,
+        )
+        grammar, *fields = text(raw).split("\n")[:-1]
+        part_re, journey_re = grammar.split(SEP)
+        parts = set().union(*(allocation.keys() for _, allocation, _ in inventories))
+        journeys = set()
+        if any(row.startswith("scope" + SEP + "Journeys" + SEP) for row in fields):
+            for material, _, _ in inventories:
+                raw = portable('source "$1/spec-lib.sh"; spec_items "$2"', material)
+                journeys.update(row.split(SEP, 1)[0] for row in raw.decode("utf-8").split("\n")[:-1] if row.startswith("J-"))
+        for row in fields:
+            kind, field, value = row.split(SEP, 2)
+            if kind == "duplicate":
+                raise Unavailable(f"Duplicate {field} field in change scope.")
+            if kind == "scope" and field == "Parts":
+                named_parts = scope_list(field, value, part_re, parts)
+            elif kind == "scope" and field == "Journeys":
+                named_journeys = scope_list(field, value, journey_re, journeys)
+        if unknown := (named_parts - parts) | (named_journeys - journeys):
+            raise Unavailable("Unknown spec scope: " + ", ".join(sorted(unknown)) + ".")
+
+    scoped_parts = named_parts | affected
+    scope = scoped_parts | named_journeys
+    if scope:
+        for projection in dict.fromkeys(projection for _, _, projection in inventories):
+            raw = portable('source "$1/bounds.sh"; bounds_journey_refs "$2"', projection)
+            for row in raw.decode("utf-8").split("\n")[:-1]:
+                part, journey = row.split(SEP)
+                if part in scoped_parts:
+                    scope.add(journey)
+                if journey in named_journeys:
+                    scope.add(part)
+    return Scope(frozenset(scope), not (named_parts or named_journeys))
+
+
+def bounds(material, projection, change, scope):
+    return portable(
+        'source "$1/bounds.sh"; bounds_for_root "$2" "$3" false "" "" "$4" "$5"',
+        material, change, projection, "" if scope.all_bounds else " ".join(sorted(scope.ids)),
     )
-    lines = text(resolved.read_bytes()).split("\n")
-    if len(lines) != 4:
-        raise Unavailable("Incomplete checked scope from bounds reader.")
-    unknown = set(lines[1].split())
-    journeys = {item for item in lines[2].split() if item.startswith("J-")}
-    if journeys:
-        rows = portable('source "$1/spec-lib.sh"; spec_items "$2"', material).decode("utf-8").splitlines()
-        unknown.update(journeys - {row.split(SEP)[0] for row in rows})
-    return lines[0].split(), unknown, output
 
 
 def headers(directory, path, data):
@@ -238,7 +319,11 @@ def local_part_paths(tree):
     ]
 
 
-def graph(work, parts, needed, receiving, local, revision, api):
+def main_part_path(path):
+    return path.rsplit("/", 1)[0] + ".md" if COMPONENT.fullmatch(path) else path
+
+
+def graph(work, parts, needed, receiving, local, revision, api, new_remote=()):
     seen = set()
     read_headers = []
     pending = sorted(needed, reverse=True)
@@ -255,6 +340,8 @@ def graph(work, parts, needed, receiving, local, revision, api):
         else:
             binding = api.bind(owner)
             owner = binding["repository"]
+            if part in new_remote and path not in api.tree(binding):
+                continue
             data = api.blob(binding, path)
         directory = work / f"part-{len(seen)}"
         actual, parent, row = headers(directory, path, data)
@@ -301,13 +388,10 @@ def stage_owned(work, material, local, rev, parts, receiving, touched):
     for path in sorted(candidates):
         if path not in main and not COMPONENT.fullmatch(path):
             raise Unavailable(f"{receiving}:{path}: main part file is not allocated to this repository.")
-        if COMPONENT.fullmatch(path):
-            main_path = path.rsplit("/", 1)[0] + ".md"
-            if main_path not in main or main_path not in paths:
-                raise Unavailable(f"{receiving}:{path}: component does not belong to an owned part file.")
-            expected = main[main_path]
-        else:
-            expected = main[path]
+        main_path = main_part_path(path)
+        if main_path not in main or main_path not in paths:
+            raise Unavailable(f"{receiving}:{path}: component does not belong to an owned part file.")
+        expected = main[main_path]
         data = local.blob(rev, path)
         write_file(material, path, data)
         if path in touched:
@@ -337,8 +421,8 @@ def snapshots(work, repo, selector, receiving, policy_ref, policy, start, head, 
     new_material = work / "candidate-canon"
     changed = set(local.changed(start, head))
     head_tree = local.tree(head)
-    old_tree = local.tree(policy)
     if selector == "self":
+        old_tree = local.tree(policy)
         root_snapshot = {"repository": receiving, "ref": policy_ref, "sha": policy}
         canon_material(old_material, {path: entry[1] for path, entry in old_tree.items()},
                        lambda path: local.blob(policy, path))
@@ -364,44 +448,90 @@ def snapshots(work, repo, selector, receiving, policy_ref, policy, start, head, 
                        lambda path: api.blob(root_snapshot, path))
         shutil.copytree(old_material, new_material)
     old_parts = table(old_material, receiving, root)
+    old_rows = old_material / "checked-parts"
     if selector == "self":
         new_parts = table(new_material, receiving, root)
+        new_rows = new_material / "checked-parts"
     else:
-        new_parts = old_parts
-        shutil.copyfile(old_material / "checked-parts", new_material / "checked-parts")
+        new_parts, new_rows = old_parts, old_rows
     prior = stage_owned(work / "prior", old_material, local, start, old_parts, receiving, changed)
     current = stage_owned(work / "current", new_material, local, head, new_parts, receiving, changed)
-    old_scope, old_unknown, old_bounds = bounds(old_material, record, change)
-    new_scope, new_unknown, new_bounds = bounds(new_material, record, change)
-    if unknown := old_unknown & new_unknown:
-        raise Unavailable("Unknown spec scope: " + ", ".join(sorted(unknown)) + ".")
+    scope = checked_scope(record, prior | current, (old_material, old_parts, old_rows), (new_material, new_parts, new_rows))
     # Use the S side of deletions, and the H side of additions and edits.
-    for label, parts, wanted, scope, revision in (
-        ("prior", old_parts, prior, old_scope, start),
-        ("current", new_parts, current, new_scope, head),
-    ):
-        scoped = set(scope) & parts.keys()
-        if label == "prior":
-            scoped = {part for part in scoped if part in prior or part not in new_parts}
-        if label == "current":
-            scoped -= {part for part in prior - current if part in parts and parts[part][1] not in head_tree}
-        graph(work / label, parts, wanted | scoped, receiving, local, revision, api)
+    graph(work / "prior", old_parts, prior | (scope.ids & (old_parts.keys() - new_parts.keys())),
+          receiving, local, start, api)
+    removed = {part for part in prior - current if part in new_parts
+               and new_parts[part][0].lower() == receiving.lower() and new_parts[part][1] not in head_tree}
+    new_remote = {part for part in new_parts.keys() - old_parts.keys() if new_parts[part][0].lower() != receiving.lower()}
+    graph(work / "current", new_parts, current | ((scope.ids & new_parts.keys()) - removed),
+          receiving, local, head, api, new_remote)
     evidence = {
         "status": "verified",
         "mode": "root" if selector == "self" else "linked",
         "root": root_snapshot,
         "local": {"repository": receiving, "start": start, "head": head},
-        "bounds": {"baseline": text(old_bounds), "candidate": text(new_bounds)},
-        "scope": sorted(set(old_scope) | set(new_scope) | prior | current),
+        "bounds": {
+            "baseline": text(bounds(old_material, old_rows, change, scope)),
+            "candidate": text(bounds(new_material, new_rows, change, scope)),
+        },
+        "scope": sorted(scope.ids),
         "owned_scope": sorted(
-            part for part in set(old_scope) | set(new_scope) | prior | current
+            part for part in scope.ids
             if any(part in parts and parts[part][0].lower() == receiving.lower() for parts in (new_parts, old_parts))
         ),
     }
     return evidence, api
 
 
-def diagnostic(work, repo, selector, live, change="", change_record=""):
+def read_bounds(work, repo, selector, change, record):
+    local = Local(repo, transport.SpecBudget())
+    head = local.git("rev-parse", "--verify", "HEAD^{commit}").decode("ascii").strip()
+    start = head
+    if change != "--all":
+        try:
+            tip = local.git("rev-parse", "--verify", "refs/remotes/origin/HEAD^{commit}").decode("ascii").strip()
+        except Unavailable:
+            if selector != "self":
+                raise Unavailable("Cannot establish the linked bounds range from origin/HEAD.")
+        else:
+            bases = local.git("merge-base", "--all", tip, head).decode("ascii").splitlines()
+            if len(bases) != 1:
+                raise Unavailable("Cannot establish a unique bounds merge base with origin/HEAD.")
+            start = bases[0]
+    if selector != "self":
+        evidence, api = snapshots(work, repo, selector, "", "", "", start, head, record, change)
+        api.rebind(api.snapshots.values())
+        write_file(work, "topology-bounds", evidence["bounds"]["candidate"].encode("utf-8"))
+        return {"status": "verified", "mode": "linked", "configured_root": selector, "root": evidence["root"]}
+
+    root = Path(repo)
+    architecture = root / SUMMARIES[1]
+    if architecture.is_symlink() or architecture.parent.is_symlink() or not architecture.is_file():
+        raise Unavailable("The root architecture summary must be a regular file.")
+    with architecture.open("rb") as source:
+        data = source.read(transport.SPEC_BYTES + 1)
+    local.budget.charge(len(data))
+    text(data)
+    checked = write_file(work, "local-architecture", data)
+    parts = table(work, "", "", checked)
+    affected = set()
+    if change != "--all":
+        # Local root bounds retain the working spec view, including unstaged and new files.
+        changed = local.git("diff", "--name-only", "--no-renames", "--no-ext-diff",
+                            "--no-textconv", "-z", start, "--", PARTS)
+        untracked = local.git("ls-files", "--others", "--exclude-standard", "-z", "--", PARTS)
+        paths = {main_part_path(path) for path in nul_records(changed) + nul_records(untracked)}
+        receiving = local.repository()
+        if not receiving and any(path in paths for _, path in parts.values()):
+            raise Unavailable("Cannot establish ownership of changed root part files without a GitHub origin.")
+        affected = {part for part, (owner, path) in parts.items() if owner.lower() == receiving.lower() and path in paths}
+    projection = work / "checked-parts"
+    scope = checked_scope(record, affected, (root, parts, projection))
+    write_file(work, "topology-bounds", bounds(root, projection, change, scope))
+    return {"status": "verified", "mode": "root", "configured_root": selector}
+
+
+def diagnostic(work, repo, selector, live):
     api = Github(work)
     local = Local(repo, api.budget)
     receiving = local.repository()
@@ -459,7 +589,7 @@ def diagnostic(work, repo, selector, live, change="", change_record=""):
                 raise Unavailable(f"{path}: heading {observed[path]} does not match part {part}.")
             state = "local"
             verified.add(part)
-        if live and not change and owner.lower() != receiving.lower():
+        if live and owner.lower() != receiving.lower():
             snap = api.bind(owner)
             owner = snap["repository"]
             # A newly allocated remote path without a file is still a declaration.
@@ -475,16 +605,8 @@ def diagnostic(work, repo, selector, live, change="", change_record=""):
             if live:
                 raise Unavailable(f"{receiving}:{path}: main part file is not allocated to this repository.")
             result["parts"].append({"id": part, "repository": receiving or None, "path": path, "state": "locally observed"})
-    if change:
-        local_needed = stage_owned(work, material, local, head, parts, receiving, set())
-        scope, unknown, output = bounds(material, change_record, change)
-        if unknown:
-            raise Unavailable("Unknown spec scope: " + ", ".join(sorted(unknown)) + ".")
-        graph(work / "bound-parts", parts, local_needed | (set(scope) & parts.keys()), receiving, local, head, api)
-        write_file(work, "topology-bounds", output)
-    if live and not change:
-        graph(work / "verified-parts", parts, verified, receiving, local, head, api)
     if live:
+        graph(work / "verified-parts", parts, verified, receiving, local, head, api)
         api.rebind(api.snapshots.values())
     write_file(work, "topology-repository", (receiving + "\n").encode("ascii"))
     write_file(work, "topology-allocated-ids", (" ".join(parts) + "\n").encode("ascii"))
@@ -531,21 +653,10 @@ def main(argv):
             Github(work, prepared["requests"]).rebind(prepared["bindings"])
             publish(work, {"evidence": prepared["evidence"]})
         elif op == "diagnostic":
-            repo, selector, live, *record = args
-            publish(work, {"evidence": diagnostic(work, repo, selector, live == "true", *record)})
-        elif op == "projection":
-            material = work / "projection"
-            original = Path(args[0]) / SUMMARIES[1]
-            if original.is_symlink() or original.parent.is_symlink():
-                raise Unavailable("The root architecture summary must be a regular file.")
-            with original.open("rb") as source:
-                data = source.read(transport.SPEC_BYTES + 1)
-            if len(data) > transport.SPEC_BYTES:
-                raise Unavailable("Aggregate spec byte budget exceeded.")
-            text(data)
-            write_file(material, SUMMARIES[1], data)
-            table(material, "", "")
-            return 0
+            repo, selector, live = args
+            publish(work, {"evidence": diagnostic(work, repo, selector, live == "true")})
+        elif op == "bounds":
+            publish(work, {"evidence": read_bounds(work, *args)})
         else:
             return 2
     except (Unavailable, OSError, ValueError, UnicodeError) as exc:

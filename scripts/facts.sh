@@ -5,7 +5,7 @@ source "$dir/common.sh"
 source "$dir/manifest-host-lib.sh"
 source "$dir/pr-facts-runtime.sh"
 root="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null || true)"
-PRDKIT_FACTS_HOST="$(install_manifest_host "${root:-$dir}/.prdkit/.manifest")" || exit 2
+PRDKIT_FACTS_HOST="$(install_manifest_writer_host "${root:-$dir}/.prdkit/.manifest")" || exit 2
 PRDKIT_FACTS_LOCAL_TIP=""
 if [ "$PRDKIT_FACTS_HOST" = none ]; then
     source "$dir/spec-lib.sh"

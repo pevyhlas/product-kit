@@ -27,6 +27,7 @@ require_consumer_root "$root" status.sh
 host="$(install_manifest_host "$root/.prdkit/.manifest")" || exit 2
 topology="$(install_manifest_spec_root "$root/.prdkit/.manifest" "$host")" || exit 2
 topology_json=""; topology_text=""; topology_parts=""
+topology_status=""; topology_allocated_ids=""
 if [ -n "$topology" ] && ! diagnostic_topology "$root" "$topology" "$resolve_linked" "$cross_repo_read_token"; then
     topology_text='Cannot read spec topology diagnostics: upgrade Product-Kit and use Python 3.11 or newer.'
     topology_json="$(printf '{"configured_root":"%s","status":"unavailable","message":"%s"}' "$topology" "$topology_text")"
@@ -74,7 +75,16 @@ change_root_at() { case "$1" in /*) printf '%s\n' "$1" ;; *) printf '%s/%s\n' "$
 known_task_parts() { awk -F "$SEP" '$1 == "part" { printf " %s", $2 } END { print " " }' <<< "$1"; }
 change_metadata() { # open rows -> same rows with PR/marker counts and task metadata appended
     local row id loc change_root metadata tallies graph known other_items other_headers root_parts merged planned
-    root_parts="$(known_task_parts "$part_graph")" || return 1
+    local missing=unknown
+    if [ "$topology_status" = verified ]; then
+        root_parts=" $topology_allocated_ids "
+    elif [ -n "$topology" ]; then
+        missing=unresolved
+        graph="$(verify_lines spec_part_graph "" "$part_headers" partial)" || return 1
+        root_parts="$(known_task_parts "$graph")" || return 1
+    else
+        root_parts="$(known_task_parts "$part_graph")" || return 1
+    fi
     while IFS= read -r row; do
         [ -n "$row" ] || continue
         id="${row%%"$SEP"*}"; loc="${row##*"$SEP"}"
@@ -82,18 +92,20 @@ change_metadata() { # open rows -> same rows with PR/marker counts and task meta
         metadata="$(verify_lines spec_change_metadata "$change_root/specs/changes/$id.md" status)" || return 1
         known="$root_parts"
         # Only read other checkouts' part inventories when they have an ID to resolve.
-        if [ "$loc" != . ] && [[ "$metadata" == "task$SEP"P* || "$metadata" == *$'\n'"task$SEP"P* ]]; then
-            other_items="$(verify_lines spec_items "$change_root")" || return 1
+        if [ "$loc" != . ] && [ "$topology_status" != verified ] &&
+            [[ "$metadata" == "task$SEP"P* || "$metadata" == *$'\n'"task$SEP"P* ]]; then
+            other_items=""
+            if [ -z "$topology" ]; then other_items="$(verify_lines spec_items "$change_root")" || return 1; fi
             other_headers="$(verify_lines spec_part_headings "$change_root")" || return 1
-            graph="$(verify_lines spec_part_graph "$other_items" "$other_headers")" || return 1
+            graph="$(verify_lines spec_part_graph "$other_items" "$other_headers" "${topology:+partial}")" || return 1
             known="$(known_task_parts "$graph")" || return 1
         fi
-        tallies="$(printf '%s\n' "$metadata" | awk -F "$SEP" -v known="$known" '
+        tallies="$(printf '%s\n' "$metadata" | awk -F "$SEP" -v known="$known" -v missing="$missing" '
             $1 == "tags" { tag_rows++; tags = $2; next }
             $1 == "specified" { open = $2; next }
             $1 == "task" {
                 issue = $5
-                if (issue != "malformed" && $2 != "" && !index(known, " " $2 " ")) issue = "unknown"
+                if (issue != "malformed" && $2 != "" && !index(known, " " $2 " ")) issue = missing
                 if (issue != "") {
                     invalid = invalid (invalid != "" ? "\t" : "") $4 ":" issue ":" $2
                     next

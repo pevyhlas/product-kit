@@ -222,6 +222,42 @@ for selector in self owner/root; do
     assert_eq '' "$(ls -A "$empty")" 'incompatible options write nothing'
 done
 
+it 'offline writers reject a topology selector before changing the checkout'
+offline="$(make_inited_project --host none)" || exit 1
+track_tmp "$offline"
+git -C "$offline" branch -M main && fill_seeded_policy "$offline" && snapshot_upgrade_fixture "$offline" || exit 1
+# shellcheck disable=SC2016 # Literal diagnostic.
+offline_error='Multi-repository spec mode requires `host: github`; remove `spec-root` to use the offline single-repository lifecycle.'
+for selector in self owner/root; do
+    printf 'spec-root: %s\n' "$selector" >> "$offline/.prdkit/.manifest"
+    git -C "$offline" commit -qam 'incompatible installed selector' || exit 1
+    before="$(git -C "$offline" rev-parse HEAD)"
+    run in_checkout "$offline" bash .prdkit/scripts/bash/new-change.sh --json --no-branch --short-name offline-probe 'Check offline topology'
+    assert_eq 2 "$STATUS" "$selector refuses before generating a record"
+    assert_eq "$offline_error" "$OUTPUT"
+    assert_eq '' "$(git -C "$offline" status --porcelain)" 'no record is written'
+    assert_eq "$before" "$(git -C "$offline" rev-parse HEAD)"
+    for writer in close-change cleanup-change build-review-package facts; do
+        case "$writer" in
+            close-change) args=(001-example 'Example close') ;;
+            cleanup-change) args=(--prune) ;;
+            build-review-package) args=(001-example HEAD HEAD) ;;
+            facts) args=(001-example --base HEAD --head HEAD) ;;
+        esac
+        run in_checkout "$offline" bash ".prdkit/scripts/bash/$writer.sh" "${args[@]}"
+        assert_eq 2 "$STATUS" "$selector: $writer refuses the installed selector"
+        assert_eq "$offline_error" "$OUTPUT"
+    done
+    sed '/^spec-root:/d' "$offline/.prdkit/.manifest" > "$offline/manifest.new"
+    mv "$offline/manifest.new" "$offline/.prdkit/.manifest"
+    git -C "$offline" commit -qam 'remove the incompatible selector' || exit 1
+    # On a failing regression run, remove only the record written by this fixture.
+    find "$offline/specs/changes" -name '*-offline-probe.md' -exec rm {} \; 2>/dev/null || :
+done
+run in_checkout "$offline" bash .prdkit/scripts/bash/new-change.sh --json --no-branch --short-name offline-probe 'Check offline topology'
+assert_eq 0 "$STATUS" "$OUTPUT"
+
+it 'topology can still be changed by an explicit upgrade'
 install_target="$(make_project)" || exit 1
 track_tmp "$install_target"
 installer="$install_target/.product-kit/scripts/init.sh"
@@ -464,6 +500,11 @@ run diagnostic doctor.sh --json --resolve-linked
 assert_eq verified "$(jq -r '.multi_repo.status' <<< "$OUTPUT")"
 assert_contains "$OUTPUT" 'Unknown task part P9'
 assert_not_contains "$OUTPUT" 'Unknown task part P1'
+run diagnostic status.sh --json
+assert_eq unresolved "$(jq -r '.changes[] | .invalid_task_parts[] | select(.part=="P1") | .reason' <<< "$OUTPUT")"
+run diagnostic status.sh --json --resolve-linked
+assert_eq P1 "$(jq -r '.changes[] | .tasks_by_part[]? | .part' <<< "$OUTPUT")"
+assert_eq 'P9:unknown' "$(jq -r '.changes[] | .invalid_task_parts[] | .part + ":" + .reason' <<< "$OUTPUT")"
 git -C "$worker" show "$worker_head:$record" > "$worker/$record"
 run diagnostic status.sh --json --resolve-linked
 assert_eq verified "$(jq -r '.multi_repo.status' <<< "$OUTPUT")" "$OUTPUT"
@@ -492,6 +533,130 @@ assert_contains "$(jq -r '.multi_repo.bounds.baseline' <<< "$OUTPUT")" N-01
 assert_contains "$(jq -r '.multi_repo.bounds.candidate' <<< "$OUTPUT")" N-02
 git -C "$canon" checkout -q product/canon || exit 1
 
+it 'the gate and bounds reader apply the same checked scope across explicit and inferred parts'
+scope_arch="$canon/specs/architecture.md"
+sed 's/| J-01 | kit\/canon/| J-02 | kit\/canon/' "$scope_arch" > "$canon/scope-arch"
+mv "$canon/scope-arch" "$scope_arch"
+# shellcheck disable=SC2016 # Literal locator cell.
+printf '%s\n' '| P4 New | `specs/parts/part-4.md` | no journeys | kit/linked |' >> "$scope_arch"
+printf '\n- **J-02 Remote journey**\n- **J-04 Independent journey**\n\n' >> "$canon/specs/product.md"
+for number in 1 2 3 4; do
+    printf -- '- **C-0%s Part constraint** Scope: P%s\n' "$number" "$number" >> "$canon/specs/product.md"
+done
+git -C "$canon" commit -qam 'allocate a new part and scope the bounds' &&
+    git --git-dir="$root_git" fetch -q "$canon" +HEAD:refs/heads/product/canon || exit 1
+git -C "$worker" config remote.origin.url https://github.com/kit/linked.git
+for naming in explicit implicit; do
+    for location in local remote new; do
+        case "$location" in
+            local) part=2; inferred=J-01 ;;
+            remote) part=1; inferred=J-02 ;;
+            new) part=4; inferred='' ;;
+        esac
+        for syntax in valid malformed-journey malformed-part; do
+            label="$naming/$location/$syntax"
+            git -C "$worker" checkout -q --detach "$worker_base" || exit 1
+            mkdir -p "$worker/${record%/*}" || exit 1
+            header='**Tier**: T1 · **Journeys**: J-04'
+            if [ "$naming" = explicit ]; then
+                header="$header · **Parts**: P$part"
+            elif [ "$location" = remote ]; then
+                header='**Tier**: T1 · **Journeys**: J-04, J-02'
+            fi
+            case "$syntax" in
+                malformed-journey) header="${header/J-04/J-04, J-1}"; expected_problem='Malformed Journeys scope' ;;
+                malformed-part)
+                    if [[ "$header" == *'**Parts**:'* ]]; then header="$header, P2.1.1.1"
+                    else header="$header · **Parts**: P2.1.1.1"; fi
+                    expected_problem='Malformed Parts scope' ;;
+            esac
+            printf '# Scoped change\n\n%s\n\n## State\n\n**Step**: review\n' "$header" > "$worker/$record"
+            printf '%s\n' "$label" > "$worker/implementation.txt"
+            if [ "$location" != remote ]; then
+                printf '# P%s Part\n\nChanged part.\n' "$part" > "$worker/specs/parts/part-$part.md"
+            fi
+            git -C "$worker" add -A && git -C "$worker" commit -qm "$label" || exit 1
+            run env PRDKIT_CROSS_REPO_READ_TOKEN=fixture-token bash "$worker/.prdkit/scripts/bash/check-review.sh" \
+                --repo "$worker" --json "$change"
+            if [ "$syntax" = valid ]; then
+                # All valid cases name the independent journey and cover exactly the
+                # selected part, regardless of how it enters scope.
+                expected_scope="$(printf '%s\n' J-04 "P$part" "$inferred" | awk 'NF' | LC_ALL=C sort | paste -sd ' ' -)"
+                assert_eq 3 "$STATUS" "$label: would pass"
+                assert_eq "$expected_scope" "$(jq -r '.multi_repo.scope | join(" ")' <<< "$OUTPUT")" "$label: accepted scope"
+                for side in baseline candidate; do
+                    assert_eq "C-0$part" "$(jq -r --arg side "$side" '.multi_repo.bounds[$side]' <<< "$OUTPUT" | awk '/^- C-/ {print $2}')" "$label: $side constraints"
+                done
+            else
+                assert_eq 1 "$STATUS" "$label: refuses malformed explicit scope"
+                assert_contains "$OUTPUT" "$expected_problem" "$label: gate diagnostic"
+            fi
+            run diagnostic bounds.sh "$change"
+            if [ "$syntax" = valid ]; then
+                assert_eq 0 "$STATUS" "$label: bounds available"
+                assert_eq "C-0$part" "$(awk '/^- C-/ {print $2}' <<< "$OUTPUT")" "$label: reader constraints"
+            else
+                assert_eq 1 "$STATUS" "$label: bounds refuse malformed scope"
+                assert_contains "$OUTPUT" "$expected_problem" "$label: reader diagnostic"
+            fi
+        done
+    done
+done
+git -C "$worker" checkout -q --detach "$worker_base" || exit 1
+mkdir -p "$worker/${record%/*}" || exit 1
+printf '# Open scope\n\n**Tier**: T1\n\n## State\n\n**Step**: review\n' > "$worker/$record"
+printf '\nA changed part under an open scope.\n' >> "$worker/specs/parts/part-2.md"
+git -C "$worker" add -A && git -C "$worker" commit -qm 'change a part with no explicit scope' || exit 1
+run diagnostic bounds.sh "$change"
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq 'C-01 C-02 C-03 C-04' "$(awk '/^- C-/ {print $2}' <<< "$OUTPUT" | paste -sd ' ' -)"
+git -C "$worker" checkout -q "$change" &&
+    git -C "$worker" config remote.origin.url "$(git -C "$worker" config local.fixture-origin)" &&
+    git -C "$canon" checkout -q --detach "$canon_sha" &&
+    git --git-dir="$root_git" update-ref refs/heads/product/canon "$canon_sha" || exit 1
+
+it 'a root PR may name its new remote allocation before the remote file lands'
+printf '\n- **C-03 Shared constraint** Scope: P3, P5\n' >> "$canon/specs/product.md"
+git -C "$canon" commit -qam 'add a root bound referring to the planned allocation' &&
+    git -C "$canon" update-ref refs/remotes/origin/product/canon HEAD || exit 1
+git -C "$canon" checkout -qb 003-allocation || exit 1
+mkdir -p "$canon/specs/changes" || exit 1
+printf '# New allocation\n\n**Tier**: T1 · **Parts**: P5\n\n## State\n\n**Step**: review\n' > "$canon/specs/changes/003-allocation.md"
+# shellcheck disable=SC2016 # Literal locator cell.
+printf '%s\n' '| P5 New | `specs/parts/part-5.md` | no journeys | kit/decoy |' >> "$scope_arch"
+git -C "$canon" add -A && git -C "$canon" commit -qm 'declare a new remote allocation' || exit 1
+allocation_gate() {
+    env PRDKIT_CROSS_REPO_READ_TOKEN=fixture-token bash "$canon/.prdkit/scripts/bash/check-review.sh" \
+        --repo "$canon" --json 003-allocation
+}
+run allocation_gate
+assert_eq 3 "$STATUS" "$OUTPUT"
+assert_eq '["P5"]' "$(jq -c '.multi_repo.scope' <<< "$OUTPUT")"
+assert_contains "$(jq -r '.multi_repo.bounds.baseline' <<< "$OUTPUT")" 'C-03 Shared constraint'
+printf '\n- **C-01 Local constraint** Scope: P1\n- **C-02 Unrelated constraint** Scope: P3\n' >> "$canon/specs/product.md"
+printf '\nUnstaged root part edit.\n' >> "$canon/specs/parts/part-1.md"
+run in_checkout "$canon" bash .prdkit/scripts/bash/bounds.sh 003-allocation
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq $'C-03\nC-01' "$(awk '/^- C-/ {print $2}' <<< "$OUTPUT")" 'root bounds include the edited part from the local diff'
+git -C "$canon" restore -- specs/product.md specs/parts/part-1.md || exit 1
+decoy="$GH_STUB_DIR/clones/kit/decoy"
+decoy_git="$fixtures/kit/decoy/repo.git"
+decoy_base="$(git -C "$decoy" rev-parse HEAD)"
+printf '# P5 Part\n' > "$decoy/specs/parts/part-5.md"
+git -C "$decoy" add -A && git -C "$decoy" commit -qm 'publish the allocated part' &&
+    git --git-dir="$decoy_git" fetch -q "$decoy" +HEAD:refs/heads/main || exit 1
+run allocation_gate
+assert_eq 3 "$STATUS" "$OUTPUT"
+printf 'contents/specs/parts/part-5.md\n' > "$GH_STUB_DIR/failing-route"
+run allocation_gate
+assert_eq 1 "$STATUS" 'an existing remote file must still be readable'
+assert_eq unavailable "$(jq -r '.multi_repo.status' <<< "$OUTPUT")"
+rm "$GH_STUB_DIR/failing-route"
+git -C "$decoy" checkout -q --detach "$decoy_base" &&
+    git --git-dir="$decoy_git" update-ref refs/heads/main "$decoy_base" &&
+    git -C "$canon" checkout -q --detach "$canon_sha" &&
+    git -C "$canon" update-ref refs/remotes/origin/product/canon "$canon_sha" || exit 1
+
 it 'explicit three-level tooling ancestry is resolved through each owning repository'
 open_head="$worker_head"
 decoy="$GH_STUB_DIR/clones/kit/decoy"
@@ -515,7 +680,7 @@ worker_head="$ancestry_head"
 seed_review kit/linked '{"state":"APPROVED"}' SUCCESS || exit 1
 run gate --json
 assert_eq 0 "$STATUS" "$OUTPUT"
-assert_eq '["P1.1.1","P2"]' "$(jq -c '.multi_repo.scope' <<< "$OUTPUT")" 'file locator does not widen scope'
+assert_eq '["J-01","P1.1.1","P2"]' "$(jq -c '.multi_repo.scope' <<< "$OUTPUT")" 'only the owned edit, not the file locator, adds a journey'
 assert_eq 1 "$(awk -F '\t' '$1=="kit/decoy" && $3=="specs/parts/J-99.md" {n++} END {print n+0}' "$GH_STUB_DIR/file-reads")"
 for invalid in wrong-parent bad-kind depth-four shadow wrong-owner; do
     git -C "$worker" checkout -q --detach "$ancestry_head" || exit 1

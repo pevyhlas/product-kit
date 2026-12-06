@@ -67,6 +67,15 @@ install_spec_root_host_error() {
     printf '%s\n' 'Multi-repository spec mode requires `host: github`; remove `spec-root` to use the offline single-repository lifecycle.' >&2
 }
 
+install_manifest_writer_host() {
+    local host
+    host="$(install_manifest_host "$1")" || return 1
+    if [ "$host" = none ]; then
+        install_manifest_spec_root "$1" "$host" >/dev/null || return 1
+    fi
+    printf '%s\n' "$host"
+}
+
 install_spec_root_at() ( # checkout, trusted commit; requires spec-lib.sh
     local blob manifest committed_host value
     export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""
