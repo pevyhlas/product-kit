@@ -125,6 +125,7 @@ forms = {
     "list-backtick": (["- Example list item", "    ```md"], "    ", ["    ```"]),
     "list-tilde": (["- Example list item", "    ~~~"], "    ", ["    ~~~"]),
     "nested-fence": (["- Example list item", "  - Nested item", "      ````"], "      ", ["      ````"]),
+    "fence-after-blank": (["- Example list item", "", "    ```md"], "  ", ["  ```"]),
 }
 signals = {
     "checked": ("Tasks", ["- [x] This task is finished"]),
@@ -152,9 +153,10 @@ for number, (form, signal) in enumerate(product(forms, signals), 100):
     block = opener + [indent + line.format(id=ident) for line in content] + closer
     source = f"specs/changes/{ident}.md"
     if signal == "planned":
-        # A marker after every example checks recovery at the closing boundary.
-        spec += block + ["", f"planned: {ident}", ""]
-        expected[signal].append([ident, 1 + int(visible)])
+        # Two markers after every example check recovery at the closing boundary, so an
+        # example read in place of a hidden live marker cannot balance the count.
+        spec += block + ["", f"planned: {ident}", "", f"planned: {ident}", ""]
+        expected[signal].append([ident, 2 + int(visible)])
     else:
         if signal == "checkpoint":
             if not visible:

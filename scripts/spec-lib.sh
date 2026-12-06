@@ -1527,6 +1527,9 @@ _spec_paragraphs() { # root [planned]
         }
         {
             gsub(/[\036\037]/, " ")
+            # Fences open at any indentation here, so check them before indented code.
+            if (planned && !metadata_comment && !inline_comment &&
+                (metadata_code != "" || /^[[:space:]]*(```|~~~)/)) { metadata_skip($0); flush(); next }
             if (planned && !metadata_code && !metadata_comment && !inline_comment &&
                 (item == "" || item ~ /^#/) && /^(    |(   |  | )?\t)/) { flush(); next }
             if (!inline_comment && (planned ? metadata_skip($0) : spec_skip($0))) { flush(); next }
