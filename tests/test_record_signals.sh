@@ -92,7 +92,7 @@ assert_eq '[]' "$(jq -c .advisories <<< "$OUTPUT")"
 assert_eq "$(cat "$GH_STUB_DIR/expected-records")" "$(jq -r ".findings | $locations" <<< "$OUTPUT")"
 rm specs/changes/*-{shapes,state}.md
 
-it 'only visible Markdown contributes to doctor and status record signals'
+it 'only visible Markdown contributes to doctor record signals'
 matrix_project="$(make_inited_project)"; track_tmp "$matrix_project"
 fill_seeded_policy "$matrix_project" || exit 1
 cd "$matrix_project" || exit 1
@@ -133,7 +133,6 @@ signals = {
     "review": ("State", ["Review round 2: Example only.", "**Review verdict**: PASS"]),
     "budget": ("State", ["Reading line. " * 11] * 25),
     "checkpoint": ("State", ["### Outcome checkpoint", "**Outcome**: Observable result"]),
-    "planned": ("State", ["planned: {id}"]),
 }
 expected = {signal: [] for signal in signals}
 for number, (form, signal) in enumerate(product(forms, signals), 100):
@@ -152,19 +151,13 @@ for number, (form, signal) in enumerate(product(forms, signals), 100):
         base += [f"## {section}", ""]
     block = opener + [indent + line.format(id=ident) for line in content] + closer
     source = f"specs/changes/{ident}.md"
-    if signal == "planned":
-        # Two markers after every example check recovery at the closing boundary, so an
-        # example read in place of a hidden live marker cannot balance the count.
-        spec += block + ["", f"planned: {ident}", "", f"planned: {ident}", ""]
-        expected[signal].append([ident, 2 + int(visible)])
-    else:
-        if signal == "checkpoint":
-            if not visible:
-                expected[signal].append(f"{source}:1")
-        elif visible:
-            lines = [state_line] if signal == "budget" else range(len(base) + 1, len(base) + 1 + len(content))
-            expected[signal].extend(f"{source}:{line}" for line in lines)
-        base += block
+    if signal == "checkpoint":
+        if not visible:
+            expected[signal].append(f"{source}:1")
+    elif visible:
+        lines = [state_line] if signal == "budget" else range(len(base) + 1, len(base) + 1 + len(content))
+        expected[signal].extend(f"{source}:{line}" for line in lines)
+    base += block
     (records / f"{ident}.md").write_text("\n".join(base) + "\n")
 
 control = (records / "100-visible-checked.md").read_text().split("## Tasks")[0]
@@ -186,14 +179,6 @@ for pair in 'checked:Checked task' 'part-task:Delivered task' 'review:Review ver
         "$(jq -c --arg message ": $message" '[.advisories[] | select(contains($message)) | split(": ")[0]] | sort' <<< "$OUTPUT")" \
         "Markdown protection: $signal"
 done
-run bash "$bin/status.sh" --json
-assert_eq 0 "$STATUS" "$OUTPUT"
-assert_eq "$(jq -c '.planned | sort' "$expected")" \
-    "$(jq -c '[.changes[] | select(.id | endswith("-planned")) | [.id,.planned_markers]] | sort' <<< "$OUTPUT")" \
-    'Markdown protection: planned markers'
-run bash -c 'source "$1/spec-lib.sh" && spec_change_progress "$2"' _ "$bin" specs/changes/*-tilde-checkpoint.md
-assert_eq 0 "$STATUS" "$OUTPUT"
-assert_eq '' "$OUTPUT" 'shared progress reader ignores a tilde example'
 cd "$project" || exit 1
 
 it 'merged PRs require the complete host inventory and exact head branches; planned markers are local'

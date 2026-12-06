@@ -41,8 +41,9 @@ change by change.
   trace adds `record` and `record-state`. These advisories can make `doctor.sh --strict` exit 1
   where it passed before; ordinary doctor exit behavior is unchanged. Status adds per-change
   `merged_prs` and `planned_markers` to text and JSON, and can read merged PR evidence through
-  the GitHub adapter (#172, #174, #177). Protected Markdown examples do not contribute to
-  record advisories, outcome checkpoint exemptions, or planned-marker counts.
+  the GitHub adapter (#172, #174, #177). Fenced or indented code and HTML comments in a record do
+  not contribute to record advisories or outcome checkpoint exemptions; planned-marker counts
+  use the same reader as doctor's planned-marker checks.
   Adoption: run `doctor.sh --strict` and trim the reported State sections or task and review
   residue before relying on it in CI.
 
