@@ -19,6 +19,10 @@ change by change.
   Changing the disposition alone does not clear an escalation with a blank or stale Answer (#319).
 - Set `inbox-item-budget-lines` in `.prdkit/memory/config.md` to budget each open inbox item.
   The default is 30 reading lines (also for an empty value); 0 disables the check (#322).
+- Opt in to the `spec-fit` review lens to map a PR diff to approved tasks and
+  acceptance. Its report header adds five machine-readable fit fields, and
+  `spec-fit` reports require all five. Gate decisions and output are
+  unchanged (#320).
 
 ### Changed (breaking)
 
@@ -30,6 +34,8 @@ change by change.
   that links to each affected open task, or reword the `Waiting on` note if it does not mark a
   task as waiting for the owner. An invalid `inbox-item-budget-lines` value is a finding in
   ordinary doctor as well (#319, #322).
+- `review-report.sh lint --strict` now rejects a malformed or misplaced opening
+  `Lens:` header and invalid fit fields; such reports previously passed (#320).
 
 ## [3.6.1] — 2026-12-06 — configurable inbox budget
 
