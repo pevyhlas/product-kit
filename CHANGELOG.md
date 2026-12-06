@@ -25,6 +25,12 @@ change by change.
   `unresolved` by default. Offline writers exit 2 if the manifest also sets `spec-root`.
   Standalone commands keep their existing behavior when no `spec-root` is set. Refresh pinned
   `adoption-manifest-sha256` on upgrade (#285; patch-level addition).
+- Inbox escalations (`Kind: escalation`, `Blocks: <record> T###`) link owner questions to open
+  numbered tasks. Status names linked tasks and adds `blocks` to escalation entries and
+  `owner_blocked_tasks` to affected changes in JSON. Those changes show `waiting_on: "the owner"`.
+  Changing the disposition alone does not clear an escalation with a blank or stale Answer (#319).
+- Set `inbox-item-budget-lines` in `.prdkit/memory/config.md` to budget each open inbox item.
+  The default is 30 reading lines (also for an empty value); 0 disables the check (#322).
 - Opt in to the `spec-fit` review lens to map a PR diff to approved tasks and
   acceptance. Its report header adds five machine-readable fit fields, and
   `spec-fit` reports require all five. Gate decisions and output are
@@ -32,6 +38,14 @@ change by change.
 
 ### Changed (breaking)
 
+- Doctor advises on dangling escalation links and open inbox items over their reading budget.
+  It also advises when an open task lacks an open escalation and is named by a `**Waiting on**:`
+  field in `## State` of the form `owner: T001` or `owner: T001, T002`: `owner:` followed by
+  one or more comma-separated task IDs (`T` or `T-` followed by digits). These advisories can
+  make `doctor.sh --strict` exit 1 where it previously passed. To adopt, add an escalation item
+  that links to each affected open task, or reword the `Waiting on` note if it does not mark a
+  task as waiting for the owner. An invalid `inbox-item-budget-lines` value is a finding in
+  ordinary doctor as well (#319, #322).
 - `review-report.sh lint --strict` now rejects a malformed or misplaced opening
   `Lens:` header and invalid fit fields; such reports previously passed (#320).
 
