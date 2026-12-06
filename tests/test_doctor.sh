@@ -1405,6 +1405,43 @@ assert_contains "$OUTPUT" "advisory: Budget: specs/inbox.md has 156 lines, over 
 assert_contains "$OUTPUT" "advisory: Budget: specs/records.md has 1 line that reads as 161 at 100 characters a line, over its 150-line reading budget; remove lifted holds, expired waivers" "superseded records leave"
 rm specs/inbox.md specs/records.md
 
+it "the inbox reading budget defaults to 150 and can be raised, lowered or disabled"
+cp .prdkit/memory/config.md config.saved
+for limit in 150 20 160; do
+    if [ "$limit" != 150 ]; then
+        awk -v limit="$limit" '{print} /^## Configuration$/ {print "- inbox-budget-lines: " limit}' \
+            config.saved > .prdkit/memory/config.md
+    fi
+    for delta in -1 0 1; do
+        reading=$((limit + delta))
+        # Three short lines and one long line of exactly (reading - 3) reading lines.
+        printf '# Owner inbox\n\n## Waiting for you\n%0*d\n' "$(((reading - 3) * 100))" 0 > specs/inbox.md
+        run bash "$DOCTOR" --json
+        excess=$((reading > limit ? reading - limit : 0))
+        assert_eq 0 "$STATUS" "$reading reading lines at limit $limit: budget stays advisory"
+        assert_eq "$excess" "$(jq '.budget_excess_reading_lines' <<< "$OUTPUT")" "$reading reading lines at limit $limit: excess"
+        assert_eq "$excess" "$(jq '[.advisories[] | select(startswith("Budget: specs/inbox.md "))] | length' <<< "$OUTPUT")" \
+            "$reading reading lines at limit $limit: inbox advisory count"
+    done
+done
+for limit in 0 999999999; do
+    awk -v limit="$limit" '{print} /^## Configuration$/ {print "- inbox-budget-lines: " limit}' \
+        config.saved > .prdkit/memory/config.md
+    run bash "$DOCTOR" --json
+    assert_eq 0 "$STATUS" "161 reading lines at limit $limit: doctor passes"
+    assert_eq 0 "$(jq '.budget_excess_reading_lines' <<< "$OUTPUT")" "161 reading lines at limit $limit: no excess"
+    assert_not_contains "$OUTPUT" "Budget: specs/inbox.md" "161 reading lines at limit $limit: no advisory"
+done
+for limit in -1 007 1e3 1000000000 100000000000000000000; do
+    awk -v limit="$limit" '{print} /^## Configuration$/ {print "- inbox-budget-lines: " limit}' \
+        config.saved > .prdkit/memory/config.md
+    run bash "$DOCTOR" --json
+    assert_eq 1 "$STATUS" "invalid inbox-budget-lines $limit fails ordinary doctor"
+    assert_contains "$(jq -r '.findings[]' <<< "$OUTPUT")" "inbox-budget-lines: expected 0 or a positive integer" "$limit"
+done
+mv config.saved .prdkit/memory/config.md
+rm specs/inbox.md
+
 it "one-digit journey IDs are rejected"
 printf -- '\n## Users and journeys\n\n- **J-1 Greet**: a visitor is greeted.\n' >> specs/product.md
 run bash "$DOCTOR"
