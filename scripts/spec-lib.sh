@@ -1061,8 +1061,8 @@ spec_compaction() { # root, normalized archive index
 # Reading length: a line counts once per 100 characters, rounded up, and at least once, so a
 # long table row or paragraph cannot dodge a line budget. Only a validated generated-navigation
 # footer is exempt, through the same recognizer as read-spec.sh. Physical lines remain raw.
-spec_reading_lines() { # file -> "<reading lines> <lines>"
-    spec_navigation "$1" budget
+spec_reading_lines() { # file [line-budgets]
+    spec_navigation "$1" "${2:-budget}"
 }
 
 # Ordered filesystem globs for spec files that define IDs.
@@ -1842,7 +1842,8 @@ spec_test_files() { # root
         }'
 }
 
-# Owner inbox items: line, date, who, state, words, id, kind, tags, revision, answer, problems.
+# Owner inbox items: line, date, who, state, words, id, kind, tags, revision, answer, problems,
+# Blocks target (if valid), last line.
 # State: open|processing|folded|declined|deferred|unknown|unparsed. Processing is inferred from
 # owner direction or an answer field, never completion.
 # An item is a `### <title>` heading followed by its meta line `*<date> · <owner|agent> ·
@@ -1859,22 +1860,29 @@ spec_inbox() { # root
     awk -v headed="$headed" -v expected="$expected" "$SPEC_SKIP_AWK"'
         function trim(s) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); return s }
         function problem(s) { problems = problems (problems == "" ? "" : "; ") s }
-        function flush(   state) {
+        function flush(last,   state) {
             if (!item) return
             state = meta_state
             if (want) state = "unparsed"
-            if (state == "open" && (who == "owner" || answer != "")) state = "processing"
+            if (kind == "escalation" && answer == "" && state ~ /^(open|processing|folded|declined|deferred)$/) state = "open"
+            else if (state == "open" && (who == "owner" || answer != "")) state = "processing"
             # A known stale answer needs a fresh owner clarification, rather than another pass
             # at incorporating the old selection. Preserve the original answer as evidence.
             if ((state == "open" || state == "processing") && kind != "direction" &&
-                (who == "agent" || kind ~ /^(decision|clarification|feedback)$/) && answer != "" &&
+                (who == "agent" || kind ~ /^(decision|clarification|feedback|escalation)$/) && answer != "" &&
                 revision ~ /^[1-9][0-9]*$/ && answer_revision ~ /^[1-9][0-9]*$/ && revision != answer_revision) state = "open"
             if (id != "" && seen[id]++) problem("duplicate ID " id)
             if (state == "open" || state == "processing" || state == "unknown") {
                 if (id == "") problem("missing ID")
                 else if (id !~ /^[A-Za-z][A-Za-z0-9._-]*$/) problem("invalid ID; use a stable single token")
                 if (revision !~ /^[1-9][0-9]*$/) problem("missing or invalid Revision")
-                if (kind !~ /^(decision|clarification|feedback|direction)$/) problem("missing or invalid Kind")
+                if (kind !~ /^(decision|clarification|feedback|direction|escalation)$/) problem("missing or invalid Kind")
+                if (kind == "escalation") {
+                    if (fields["Blocks"] > 1) { problem("ambiguous Blocks; name one change and task"); blocks = "" }
+                    else if (blocks !~ /^[0-9][0-9][0-9][0-9]*-[a-z0-9]+(-[a-z0-9]+)* T-?[0-9]+$/) {
+                        problem("missing or invalid Blocks; name a change and task as <record> T###"); blocks = ""
+                    }
+                }
                 if (tags == "") problem("missing Tags")
                 else if (tags !~ /^[a-z][a-z0-9-]*(, [a-z][a-z0-9-]*)*$/) problem("invalid Tags; use comma-separated lowercase topics")
                 if (kind == "decision" && (options < 2 || keyed != options)) problem("decision needs at least two options with stable keys")
@@ -1885,22 +1893,22 @@ spec_inbox() { # root
                     else if (revision != "" && answer_revision != revision) problem("answer revision mismatch; clarify before incorporation")
                 }
             }
-            print head "\037" date "\037" who "\037" state "\037" title "\037" id "\037" kind "\037" tags "\037" revision "\037" answer "\037" problems
+            print head "\037" date "\037" who "\037" state "\037" title "\037" id "\037" kind "\037" tags "\037" revision "\037" answer "\037" problems "\037" (kind == "escalation" ? blocks : "") "\037" last
             item = 0; want = 0
         }
         function start() {
             date = ""; who = ""; meta_state = "unparsed"; id = ""; kind = ""; tags = ""; revision = ""
-            answer = ""; answer_date = ""; answer_source = ""; answer_revision = ""; problems = ""
+            answer = ""; answer_date = ""; answer_source = ""; answer_revision = ""; problems = ""; blocks = ""
             options = 0; keyed = 0; answering = 0; split("", keys); split("", fields)
         }
         function add_answer(s) { s = trim(s); sub(/^>[[:space:]]?/, "", s); if (s != "") answer = answer (answer == "" ? "" : " ") s }
         function isdate(s) { return s ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9](T[0-9][0-9]:[0-9][0-9](:[0-9][0-9])?Z?)?$/ }
         { gsub(/[\037\t\r]/, " "); if (spec_skip($0)) next }
         /^###[[:space:]]/ {
-            flush(); start(); head = NR; title = $0; sub(/^###[[:space:]]+/, "", title); sub(/[[:space:]]+$/, "", title)
+            flush(NR - 1); start(); head = NR; title = $0; sub(/^###[[:space:]]+/, "", title); sub(/[[:space:]]+$/, "", title)
             gsub(/\t/, " ", title); want = 1; item = 1; next
         }
-        /^#[[:space:]]/ || /^##[[:space:]]/ { flush(); next }
+        /^#[[:space:]]/ || /^##[[:space:]]/ { flush(NR - 1); next }
         /^[[:space:]]*$/ { next }
         {
             line = $0; sub(/^[[:space:]]*[-*][[:space:]]+/, "", line)
@@ -1933,6 +1941,7 @@ spec_inbox() { # root
                     if (label == "ID") id = value
                     else if (label == "Revision") revision = value
                     else if (label == "Kind") kind = value
+                    else if (label == "Blocks") { blocks = value; gsub(/[[:space:]]+/, " ", blocks); fields[label]++ }
                     else if (label == "Tags") { tags = value; gsub(/[[:space:]]*,[[:space:]]*/, ", ", tags) }
                     else if (label == "Answer") { add_answer(value); answering = 1 }
                     else if (label == "Answer date") answer_date = value
@@ -1948,14 +1957,13 @@ spec_inbox() { # root
                 }
                 next
             }
-            flush()
             if (headed && line !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/) next
-            gsub(/\t/, " ", line); print NR "\037\037\037unparsed\037" line "\037\037\037\037\037\037"
+            print NR "\037\037\037unparsed\037" line "\037\037\037\037\037\037\037" NR
         }
         END {
             if (unsupported) print "Unsupported inbox entry at specs/inbox.md:" unsupported > "/dev/stderr"
             if (NR != expected || unsupported) exit 1
-            flush()
+            flush(NR)
         }' "$file" || {
             echo 'Invalid specs/inbox.md: expected headed items with *<date> · <owner|agent> · <disposition>* and structured **Answer** fields (inbox-template.md).' >&2
             return 1

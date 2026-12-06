@@ -34,7 +34,13 @@ inbox template for a complete example):
 - **Revision**: a positive integer, initially 1. Increment when the question, option meaning,
   option order, relevant context or action scope changes. Option order matters for numeric
   answers. Moving the whole item, tags and cosmetic edits do not change its revision or ID.
-- **Kind**: `decision`, `clarification`, `feedback`, or `direction` (incoming owner direction).
+- **Kind**: `decision`, `clarification`, `feedback`, `direction` (incoming owner direction),
+  or `escalation` (an owner question blocking a numbered task).
+- **Blocks**: for an escalation, give the change ID and open task ID, e.g. `004-export T003`.
+  In a change's `## State`, use `**Waiting on**: owner: T003, T004` to mark tasks blocked pending
+  an owner answer (one ID is enough for one task). Update that field when the answer clears the
+  blocker. Use the same Answer fields and incorporation loop as for other questions; changing
+  the disposition without recording an answer does not unblock the task.
 - **Tags**: comma-separated lowercase kebab-case topics, such as `product, ux`. Reuse project
   vocabulary; add a topic when useful. Status, authority and repository identity are not tags.
 - **Related**: links to affected requirements, decisions, changes or records when known.
@@ -85,7 +91,7 @@ for imported answers. Preserve known provenance and name any uncertainty.
    a product choice was answered; use the existing action policy and any explicit request.
 
 `status.sh --json` exposes recorded queue state and metadata; `doctor.sh` flags structural
-problems and pending processing. A known answer/question revision mismatch remains an owner
-clarification in status, with its old answer preserved; it is not ready for incorporation.
-These helpers cannot verify the meaning of a decision, its
-truth, or complete incorporation. Review the actual spec diff and linked obligations.
+problems, pending processing and open items over their reading budget. A known answer/question
+revision mismatch remains an owner clarification in status, with its old answer preserved; it is
+not ready for incorporation. These helpers cannot verify the meaning of a decision, its truth,
+or complete incorporation. Review the actual spec diff and linked obligations.

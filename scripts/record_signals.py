@@ -1,9 +1,10 @@
-"""Evaluate open change record hygiene and count explicit merged PR attribution."""
+"""Evaluate open change record hygiene, task escalations and merged PR attribution."""
 
 from collections import Counter
 from datetime import date
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -21,6 +22,8 @@ CODE_INDENT = re.compile(r"^(?: {4}| {0,3}\t)")
 INLINE_TOKEN = re.compile(r"\\[\\`<]|(?<!`)`+(?!`)|<!--")
 BACKTICKS = re.compile(r"`+")
 TASK_ID = r"T-?[0-9]+"
+NUMBERED_TASK = re.compile(rf"^({TASK_ID})\b")
+OWNER_WAIT = re.compile(rf"owner: +({TASK_ID}(?:, *{TASK_ID})*)")
 DELIVERED = re.compile(
     r"^(?:delivered:|\[delivered\]|\(delivered\))"
     rf"|(?:^{TASK_ID}:?[ \t]+|[ \t]+[—–-][ \t]+|\s+[\[(])"
@@ -110,18 +113,32 @@ def visible_lines(lines):
     yield from blanks
 
 
-def hygiene(lines):
+def record_lines(lines):
     section = ""
-    state_line = reading = 0
     for number, raw in visible_lines(lines):
-        line = raw.rstrip()
-        heading = HEADING.fullmatch(line)
-        if heading:
-            title = re.sub(r"[ \t]+#+$", "", heading[2]).strip(" \t")
-        if heading and len(heading[1]) <= 2:
+        heading = HEADING.fullmatch(raw.rstrip())
+        level = len(heading[1]) if heading else 0
+        title = re.sub(r"[ \t]+#+$", "", heading[2]).strip(" \t") if heading else ""
+        if level in (1, 2):
+            section = title if level == 2 else ""
+        yield number, raw, section, level, title
+
+
+def task_line(line):
+    bullet = BULLET.match(line)
+    body = line[bullet.end():] if bullet else line
+    task = CHECKBOX.fullmatch(body) if bullet else None
+    text = body.replace("**", "")
+    task_text = PART.sub("", task[2]).replace("**", "") if task else text
+    return bullet, text, task, task_text
+
+
+def hygiene(lines):
+    state_line = reading = 0
+    for number, raw, section, level, title in record_lines(lines):
+        if level in (1, 2):
             if state_line and reading > 50:
                 yield "record-state", state_line, state_message(reading)
-            section = title if len(heading[1]) == 2 else ""
             state_line = number if section == "State" else 0
             reading = 0
         if state_line:
@@ -129,11 +146,11 @@ def hygiene(lines):
         if not section:
             continue
 
-        if heading:
-            if section == "State" and len(heading[1]) == 3 and title == "Outcome checkpoint":
+        if level:
+            if section == "State" and level == 3 and title == "Outcome checkpoint":
                 yield "checkpoint", number, ""
             elif TASK_HEADING.search(title) or (
-                section == "Tasks" and len(heading[1]) > 2 and
+                section == "Tasks" and level > 2 and
                 title.lower() in {"plan", "execution", "execution plan"}
             ):
                 yield ("record", number, "Task-level plan, execution or round heading; "
@@ -142,11 +159,7 @@ def hygiene(lines):
                 yield "record", number, REVIEW_ADVISORY
             continue
 
-        bullet = BULLET.match(line)
-        body = line[bullet.end():] if bullet else line
-        text = body.replace("**", "")
-        task = CHECKBOX.fullmatch(body) if bullet else None
-        task_text = PART.sub("", task[2]).replace("**", "") if task else text
+        bullet, text, task, task_text = task_line(raw.rstrip())
         if section == "Tasks" and task and task[1] != " ":
             yield "record", number, "Checked task; remove the delivered task line"
         elif section == "Tasks" and bullet and (
@@ -162,6 +175,56 @@ def hygiene(lines):
 def state_message(reading):
     return (f"State has {reading} reading lines (limit 50); shorten superseded narrative, preserve "
             "attempts, authority and outcome checkpoints, and keep live obligations in an active home")
+
+
+def open_numbered_tasks(path):
+    with path.open(encoding="utf-8", newline="\n") as record:
+        for _, raw, section, level, _ in record_lines(record):
+            if section != "Tasks" or level:
+                continue
+            _, _, task, text = task_line(raw.rstrip())
+            match = NUMBERED_TASK.match(text)
+            if task and task[1] == " " and match and not DELIVERED.search(text):
+                yield match[1]
+
+
+def inbox_escalations(raw, root, doctor):
+    inbox, changes = raw.split("\n\n", 1)
+    targets = {}
+    for row in inbox.split("\n"):
+        if not row:
+            continue
+        fields = row.split(SEP)
+        if fields[3] == "open" and fields[11]:
+            change, task = fields[11].split()
+            targets.setdefault(change, {}).setdefault(task, []).append((fields[0], fields[4]))
+    for row in changes.split("\n"):
+        if not row:
+            continue
+        fields = row.split(SEP)
+        change, waiting, location = fields[0], fields[4], fields[-1]
+        linked = targets.pop(change, {})
+        marked = OWNER_WAIT.fullmatch(waiting) if doctor else None
+        if not linked and not marked:
+            continue
+        path = Path(location) / "specs" / "changes" / f"{change}.md"
+        tasks = set(open_numbered_tasks(Path(root) / path))
+        if not doctor:
+            blocked = " ".join(task for task in linked if task in tasks)
+            if blocked:
+                yield f"{change}{SEP}{blocked}"
+            continue
+        for task in dict.fromkeys(marked[1].replace(",", " ").split() if marked else []):
+            if task in tasks and task not in linked:
+                yield (f"{path}: {task} is waiting on the owner with no open escalation; "
+                       "add the owner question or update Waiting on")
+        targets[change] = {task: items for task, items in linked.items() if task not in tasks}
+    if doctor:
+        for change, linked in targets.items():
+            for task, items in linked.items():
+                for line, title in items:
+                    yield (f"Owner inbox specs/inbox.md:{line}: {title} blocks {change} {task}, "
+                           "which is not an open task; update Blocks or reconcile the escalation")
 
 
 def threshold(value):
@@ -232,6 +295,11 @@ def merged_counts(raw, open_ids):
 
 def main():
     mode, *args = sys.argv[1:]
+    if mode == "escalations":
+        root, report = args
+        for row in inbox_escalations(sys.stdin.read(), root, report == "doctor"):
+            print(row)
+        return 0
     if mode in {"doctor", "thresholds"}:
         path, *values = args
         advisories = hygiene(sys.stdin) if mode == "doctor" else threshold_advisories(*values)

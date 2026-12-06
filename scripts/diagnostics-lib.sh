@@ -32,6 +32,14 @@ diagnostic_change_pr_count() { # change ID, merged PR inventory
     esac
 }
 
+diagnostic_inbox_escalations() { # root inbox open-change rows status|doctor
+    local open_escalation="open${SPEC_SEP}[^${SPEC_SEP}]*${SPEC_SEP}[^${SPEC_SEP}]*${SPEC_SEP}escalation${SPEC_SEP}"
+    if [[ "$2" =~ $open_escalation ]] || { [ "$4" = doctor ] && [[ "$3" = *"${SPEC_SEP}owner: T"* ]]; }; then
+        printf '%s\n\n%s\n' "$2" "$3" |
+            python3 -I -B -X utf8 "$SCRIPT_DIR/record_signals.py" escalations "$1" "$4"
+    fi
+}
+
 diagnostic_adoption() { # root [--text] -> local observations
     local root="$1" version='' layout mixed=false host binding='' ref=''
     host="$(install_manifest_host "$root/.prdkit/.manifest" 2>/dev/null)" || host=invalid

@@ -236,4 +236,166 @@ for hold in '- 2026-10-30 owner "Do not release." → open' '- 2026-10-30 owner 
     done
 done
 
+it "only open escalations to open numbered tasks make status wait on the owner"
+mkdir -p specs/changes
+export LC_ALL=C
+cat > specs/changes/001-delivery.md <<'MD'
+# Change: Delivery
+
+## Tasks
+- [ ] T001 Plain
+* [ ] (P1) **T002** Assigned
+- [x] T003 Checked
+- [ ] T004 — delivered in PR #1
+<!--
+- [ ] T005 Comment
+-->
+~~~md
+- [ ] T006 Example
+~~~
+- [ ] T009 Needs owner with no question
+- [ ] T010 Already answered
+- [ ] T011 Needs owner with a stale answer
+- [ ] T012 Has an unrelated question
+- [ ] T015 Still open despite the disposition
+
+## Notes
+- [ ] T007 Outside Tasks
+
+## State
+**Step**: building
+**Waiting on**: owner: T001, T009, T010, T011, T012
+**Next**: deliver
+MD
+other_checkout="$(mktemp -d)" || exit 1
+track_tmp "$other_checkout"
+git worktree add -qb 002-other "$other_checkout" || exit 1
+mkdir -p "$other_checkout/specs/changes"
+printf '# Change: Other\n\n## Tasks\n- [ ] T008 Worktree task\n' > "$other_checkout/specs/changes/002-other.md"
+
+expected_missing=""
+{
+    printf '# Owner inbox\n'
+    for spec in \
+        '1 001-delivery T001 live' '2 001-delivery T002 live' '3 001-delivery T003 missing' \
+        '4 001-delivery T004 missing' '5 001-delivery T005 missing' '6 001-delivery T006 missing' \
+        '7 001-delivery T007 missing' '8 002-other T008 live' '10 001-delivery T010 answered' \
+        '11 001-delivery T011 stale' '12 001-delivery T012 unrelated' '13 003-gone T013 missing' \
+        '14 001-delivery T001 live' '15 001-delivery T015 blank'; do
+        read -r n record task outcome <<< "$spec"
+        kind=escalation; [ "$outcome" != unrelated ] || kind=feedback
+        disposition='agent · open'; [ "$outcome" != blank ] || disposition='owner · processing'
+        printf '### Question %s\n*2026-10-29 · %s*\n' "$n" "$disposition"
+        printf '**ID**: IN-%012x\n**Revision**: 2\n**Kind**: %s\n**Tags**: copy\n**Blocks**: %s %s\n' "$n" "$kind" "$record" "$task"
+        case "$outcome" in
+            answered|stale)
+                answer_revision=2; [ "$outcome" != stale ] || answer_revision=1
+                printf '**Answer**: Proceed\n**Answer date**: 2026-10-30\n**Answer source**: owner-message\n**Answer revision**: %s\n' "$answer_revision" ;;
+            *) printf '**Answer**:\n**Answer date**:\n**Answer source**:\n**Answer revision**:\n' ;;
+        esac
+        [ "$outcome" != missing ] || expected_missing="${expected_missing:+$expected_missing }$task"
+    done
+} > specs/inbox.md
+run bash "$STATUS_SH" --json
+assert_eq 0 "$STATUS"
+assert_eq '[["001-delivery","the owner",["T001","T002","T011","T015"]],["002-other","the owner",["T008"]]]' \
+    "$(jq -c '[.changes[] | [.id, .waiting_on, .owner_blocked_tasks]] | sort' <<< "$OUTPUT")" "only live links, once per task, including across worktrees"
+assert_eq '[["open","001-delivery T001"],["processing","001-delivery T010"],["open","001-delivery T011"],["open",null],["open","001-delivery T015"]]' \
+    "$(jq -c '[.inbox[0,8,9,10,13] | [.state,.blocks]]' <<< "$OUTPUT")" "recorded answers drive escalation state, including stale and blank answers"
+run bash "$STATUS_SH"
+assert_contains "$OUTPUT" 'waiting on: the owner (tasks: T001 T002 T011 T015)'
+assert_contains "$OUTPUT" 'Question 2 (blocks 001-delivery T002)'
+run bash "$DOCTOR" --json
+assert_eq 1 "$STATUS" "the stale answer revision is still a finding"
+assert_eq "$expected_missing" "$(jq -r '.advisories[] | select(endswith("or reconcile the escalation")) | capture("blocks [^ ]+ (?<task>T[0-9]+),").task' <<< "$OUTPUT" | sort | paste -sd ' ' -)" \
+    "doctor names exactly the absent or inactive targets"
+assert_eq 'T009 T010 T012' "$(jq -r '.advisories[] | select(contains("with no open escalation")) | split(" ")[1]' <<< "$OUTPUT" | paste -sd ' ' -)" \
+    "only explicitly marked open tasks without open questions are advised"
+git worktree remove --force "$other_checkout" || exit 1
+rm specs/changes/001-delivery.md
+
+it "strict doctor rejects an open task explicitly waiting on an owner without an escalation"
+fill_seeded_policy "$PROJ" || exit 1
+rm specs/inbox.md
+cat > specs/changes/001-delivery.md <<'MD'
+# Change: Delivery
+
+## Tasks
+- [ ] T001 Plain
+
+## State
+**Step**: building
+**Waiting on**: owner: T001
+**Next**: deliver
+MD
+run bash "$DOCTOR" --strict --json
+assert_eq 1 "$STATUS" "strict used to pass this otherwise clean project"
+assert_eq '1' "$(jq '.findings | length' <<< "$OUTPUT")" "only the missing escalation fails strict doctor"
+assert_contains "$OUTPUT" 'T001 is waiting on the owner with no open escalation'
+rm specs/changes/001-delivery.md
+
+it "the inbox item budget validates like the total budget and counts reading lines for open items only"
+config=.prdkit/memory/config.md
+cp "$config" "$config.bak" || exit 1
+sed '/^- inbox-item-budget-lines:/d' "$config.bak" > "$config.base"
+# Use the total-budget suite's value sets, plus both forms of the item default.
+# Each case gives the configured value, fixture boundary, effective limit and doctor exit.
+for spec in \
+    'absent 30 30 0' 'empty 30 30 0' '150 150 150 0' '20 20 20 0' '160 160 160 0' \
+    '0 30 0 0' '999999999 160 999999999 0' \
+    '-1 30 30 1' '007 30 30 1' '1e3 30 30 1' '1000000000 30 30 1' '100000000000000000000 30 30 1'; do
+    read -r configured boundary limit expected_status <<< "$spec"
+    if [ "$configured" = absent ]; then
+        cp "$config.base" "$config" || exit 1
+    else
+        value="$configured"
+        [ "$configured" != empty ] || value=""
+        awk -v value="$value" '{print} /^## Configuration$/ {print "- inbox-item-budget-lines: " value}' \
+            "$config.base" > "$config"
+    fi
+    printf '\n## Example elsewhere\n- inbox-item-budget-lines: 1\n' >> "$config"
+
+    above=$((boundary + 1))
+    {
+        printf '# Owner inbox\n'
+        id=0
+        for item in "processing $above" "folded $above" "open $((boundary - 1))" "open $boundary" "open $above"; do
+            read -r state size <<< "$item"
+            id=$((id + 1))
+            printf '### %s item reading %s\n*2026-10-29 · agent · %s*\n' "$state" "$size" "$state"
+            printf '**ID**: IN-%012x\n**Revision**: 1\n**Kind**: feedback\n**Tags**: copy\n' "$id"
+            # Six ordinary lines and, in the last item, one Tracking link but no footer weight.
+            weight=$((size - 6))
+            if [ "$id" -eq 5 ]; then weight=$((weight - 1)); fi
+            printf '%0*d\n' "$((weight * 100))" 0
+        done
+        printf 'Tracking: [details.md][nav-inbox]\n<!-- prdkit:navigation:v1 begin -->\n[nav-inbox]: https://example.invalid/details\n<!-- prdkit:navigation:v1 end -->\n'
+    } > specs/inbox.md
+    run bash "$DOCTOR" --json
+    assert_eq "$expected_status" "$STATUS" "item budget $configured: doctor exit"
+    findings="$(jq -r '.findings[] | select(contains("inbox-item-budget-lines:"))' <<< "$OUTPUT")"
+    expected_finding=""
+    if [ "$expected_status" -eq 1 ]; then
+        expected_finding=".prdkit/memory/config.md: inbox-item-budget-lines: expected 0 or a positive integer of at most nine digits without leading zeros"
+    fi
+    assert_eq "$expected_finding" "$findings" "item budget $configured: value finding"
+    expected_advisory=""
+    if [ "$limit" -ne 0 ] && [ "$above" -gt "$limit" ]; then
+        expected_advisory="Budget: specs/inbox.md:30: open item reading $above has $above reading lines, over its $limit-line item budget; link background instead of inlining it"
+    fi
+    assert_eq "$expected_advisory" "$(jq -r '.advisories[] | select(contains("item budget"))' <<< "$OUTPUT")" \
+        "item budget $configured: only an oversized open item is advised"
+    if [ "$configured" = empty ]; then
+        run bash "$DOCTOR" --strict --json
+        assert_eq 1 "$STATUS" "strict doctor promotes the item budget advisory"
+        assert_contains "$(jq -r '.findings[]' <<< "$OUTPUT")" 'open item reading 31 has 31 reading lines'
+    fi
+done
+rm specs/inbox.md
+run bash "$DOCTOR" --json
+assert_eq 1 "$STATUS" "an invalid item budget is a finding even without an inbox"
+assert_contains "$(jq -r '.findings[]' <<< "$OUTPUT")" 'inbox-item-budget-lines: expected 0 or a positive integer'
+mv "$config.bak" "$config"
+rm "$config.base"
+
 finish
