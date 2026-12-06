@@ -229,6 +229,118 @@ for line in 1 2 9; do
     assert_contains "$OUTPUT" "line $line: preserve the original scaffold title and blank lines"
 done
 
+it "spec-fit adds a lens header without changing the saved scaffold stamps"
+fit_labels=('Mapped share' 'Acceptance evidence' 'Deviations' 'Unmapped change' 'Unsupported claim')
+fit_values=('75%' '2/3' '1' 'diff.patch:42' 'specs/changes/001-example.md:34')
+fit_report() { # index to replace, or -1; optional replacement line(s)
+    printf 'Lens: spec-fit\n'
+    for i in "${!fit_labels[@]}"; do
+        if [ "$i" = "$1" ]; then
+            [ -z "${2:-}" ] || printf '%s\n' "$2"
+        else
+            printf '%s: %s\n' "${fit_labels[$i]}" "${fit_values[$i]}"
+        fi
+    done
+}
+{
+    head -n 9 "$ORIGINAL"
+    fit_report -1
+    printf 'Unmapped change: diff.patch:92\n\n## Findings\n'
+    trailer FAIL 0 0 0 0
+} > "$INPUT"
+run lint --strict --scaffold "$ORIGINAL"
+assert_eq 0 "$STATUS"
+assert_eq '' "$OUTPUT"
+
+it "each fit field is required and diagnostics retain advisory and strict behavior"
+for field in "${!fit_labels[@]}"; do
+    { fit_report "$field"; printf '\n## Findings\n'; trailer PASS 0 0 0 0; } > "$INPUT"
+    run lint --strict
+    assert_eq 1 "$STATUS" "missing ${fit_labels[$field]}"
+    assert_contains "$OUTPUT" "${fit_labels[$field]}:"
+done
+run lint
+assert_eq 0 "$STATUS"
+assert_contains "$OUTPUT" 'Unsupported claim:'
+
+it "fit metrics accept only a percentage in range and plausible acceptance totals"
+fit_value() {
+    { fit_report "$1" "${fit_labels[$1]}: $2"; printf '\n## Findings\n'; trailer PASS 0 0 0 0; } > "$INPUT"
+    run lint --strict
+    assert_eq "$3" "$STATUS" "${fit_labels[$1]}: $2"
+}
+for percent in -1 0 1 9 10 99 100 101 1000; do
+    expected=1
+    if [ "$percent" -ge 0 ] && [ "$percent" -le 100 ]; then expected=0; fi
+    fit_value 0 "$percent%" "$expected"
+done
+for covered in 0 1 9 10; do
+    for total in 0 1 9 10; do
+        expected=1
+        if [ "$covered" -le "$total" ]; then expected=0; fi
+        fit_value 1 "$covered/$total" "$expected"
+    done
+done
+fit_value 1 '9007199254740993/9007199254740992' 1
+fit_value 1 '9007199254740992/9007199254740993' 0
+for value in 01% 3.5% 1 ' 1%'; do fit_value 0 "$value" 1; done
+for value in 01/1 1/ -1/2 '1 / 2'; do fit_value 1 "$value" 1; done
+for value in 0 1 13; do fit_value 2 "$value" 0; done
+for value in -1 01 1.5 none; do fit_value 2 "$value" 1; done
+
+it "fit lists use repeatable references or a single none, and scalars cannot repeat"
+for field in 3 4; do
+    for value in none 'path with spaces.md:92'; do fit_value "$field" "$value" 0; done
+    for value in '' 'path.md' 'path.md:0' ' none'; do fit_value "$field" "$value" 1; done
+    fit_value "$field" "none"$'\n'"${fit_labels[$field]}: path.md:92" 1
+    fit_value "$field" "path.md:92"$'\n'"${fit_labels[$field]}: none" 1
+done
+for field in 0 1 2; do
+    fit_value "$field" "${fit_values[$field]}"$'\n'"${fit_labels[$field]}: ${fit_values[$field]}" 1
+done
+
+it "only the opening lens block supplies fit metadata; other lenses need no fit fields"
+for marker in '' '~~~' '<!--'; do
+    {
+        head -n 9 "$ORIGINAL"
+        printf 'Lens: spec-fit\n%s\n' "$marker"
+        fit_report -1 | tail -n +2
+        case "$marker" in '~~~') printf '~~~\n';; '<!--') printf '%s\n' '-->';; esac
+        printf '\n## Findings\n'
+        trailer PASS 0 0 0 0
+    } > "$INPUT"
+    run lint --strict --scaffold "$ORIGINAL"
+    assert_eq 1 "$STATUS" "fields outside the header ($marker)"
+    assert_contains "$OUTPUT" 'Mapped share:'
+done
+for lens in '' 'Lens: code'; do
+    { printf '%s\n\nDiscussion:\nLens: spec-fit\n\n## Findings\n' "$lens"; trailer PASS 0 0 0 0; } > "$INPUT"
+    run lint --strict
+    assert_eq 0 "$STATUS"
+    assert_eq '' "$OUTPUT"
+done
+{ printf 'Lens: code\nDeviations: 0\n\n## Findings\n'; trailer PASS 0 0 0 0; } > "$INPUT"
+run lint --strict
+assert_eq 0 "$STATUS"
+{ printf 'Lens: spec-fit \n\n## Findings\n'; trailer PASS 0 0 0 0; } > "$INPUT"
+run lint --strict
+assert_eq 1 "$STATUS" "a malformed opening lens marker is not a standalone pass"
+
+it "install places the opt-in prompt alongside the standard review prompt"
+lens_prompt="$PROJ/.prdkit/templates/spec-fit-prompt-template.md"
+assert_file "$lens_prompt"
+assert_contains "$(cat "$PROJ/.prdkit/.manifest")" '.prdkit/templates/spec-fit-prompt-template.md'
+if [ -f "$lens_prompt" ]; then
+    {
+        sed -n '/^Lens: spec-fit$/,/^```$/{ /^```$/d; p; }' "$lens_prompt"
+        printf '\n## Findings\n'
+        trailer PASS 0 0 0 0
+    } > "$INPUT"
+    run lint --strict
+    assert_eq 0 "$STATUS" "the prompt's example header lints"
+    assert_eq '' "$OUTPUT"
+fi
+
 it "reports take stamps only from the opening block"
 {
     head -n 9 "$ORIGINAL"

@@ -11,6 +11,14 @@ change by change.
 
 ## [Unreleased]
 
+### Added
+
+- Opt in to the `spec-fit` review lens to map a PR diff to approved tasks and
+  acceptance. Its report header adds five machine-readable fit fields. Strict
+  report lint now rejects malformed opening lens headers and invalid fit fields,
+  and requires all five fields for `spec-fit`. Gate decisions and output are
+  unchanged (#320).
+
 ## [3.6.0] — 2026-12-06 — record hygiene signals and review onboarding
 
 ### Added

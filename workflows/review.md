@@ -34,6 +34,10 @@ If the index requires full context, the reviewer must read the indicated artifac
 verdict; otherwise open supporting files only to investigate a finding or resolve an obligation.
 Make `specs/` readable at the head for targeted searches when possible. Never send only the
 implementer's summary.
+For a `spec-fit` review, add `.prdkit/templates/spec-fit-prompt-template.md` to the standard
+prompt. Supply the approved record and any named parent's tasks and acceptance, including
+earlier versions needed to review deleted work. Check that the returned header names
+`Lens: spec-fit` before linting it.
 Before dispatch, confirm the reviewer's allowed read paths, shell/network access and report channel;
 without shell access, supply the captured `bounds.sh` output with its input revision/hashes.
 
