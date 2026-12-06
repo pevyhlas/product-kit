@@ -369,12 +369,8 @@ it "a target-sync resolution counts even if a later commit restores the target e
 git merge -q --no-commit origin/HEAD >/dev/null 2>&1 || exit 1
 printf '\nMerge-only edit.\n' >> "$SYNC"
 git add "$SYNC"; git commit -qm "resolve the target sync with a record edit"
-RESOLUTION="$(git rev-parse HEAD)"
-git reset -q --hard "$CARRIER_HEAD"
-git merge -qm "sync the target without editing its record" origin/HEAD || exit 1
-SYNC_TREE="$(git rev-parse 'HEAD^{tree}')"
-git merge -qs ours "$RESOLUTION" || exit 1
-assert_eq "$SYNC_TREE" "$(git rev-parse 'HEAD^{tree}')" "no resolution survives in the head tree"
+git checkout origin/HEAD -- "$SYNC" && git commit -qm "restore the target entry" || exit 1
+assert_eq '' "$(git diff --name-only origin/HEAD HEAD -- "$SYNC")" "no resolution survives in the head tree"
 run bash "$CHECK" --json 001-greet
 assert_eq 1 "$STATUS"
 assert_contains "$OUTPUT" '"tier":"T3"'
@@ -384,7 +380,7 @@ git update-ref "refs/remotes/origin/$DEFAULT" "$MULTI_BASE"
 
 it "supporting Markdown under a change directory is not a change record"
 SUPPORT=specs/changes/001-greet/notes.md
-printf '# Supporting notes\n\n## State\n**Review**: notes, not a record field\n' |
+printf '# Supporting notes\n\n**Tier**: T3\n\n## State\n**Review**: notes, not a record field\n' |
     trusted_edit "refs/remotes/origin/$DEFAULT" "$SUPPORT" || exit 1
 git merge -qm "sync supporting notes" origin/HEAD || exit 1
 printf '\nMore notes.\n' >> "$SUPPORT"
@@ -432,18 +428,26 @@ assert_contains "$OUTPUT" "its floor is T3, from the trusted base (origin/$DEFAU
 git reset -q --hard "$CARRIER_HEAD"
 git branch -q -D side-record-edit
 
-it "an imported history's root can be the only touch of a trusted record"
+it "a candidate merge without a common base refuses, but a target-boundary import still scans its root"
 # The imported root has no parent; its child and the merge both keep the same tree.
 IMPORT_TREE="$(git rev-parse 'HEAD^{tree}')" || exit 1
 IMPORT_ROOT="$(git commit-tree "$IMPORT_TREE" -m "initial imported snapshot")" || exit 1
 IMPORT_TIP="$(git commit-tree "$IMPORT_TREE" -p "$IMPORT_ROOT" -m "unchanged imported snapshot")" || exit 1
 git merge -qs ours --allow-unrelated-histories "$IMPORT_TIP" || exit 1
+run bash "$CHECK" --json 001-greet
+assert_eq 1 "$STATUS"
+assert_contains "$OUTPUT" "fetch the complete local history, trees and record blobs"
+git reset -q --hard "$CARRIER_HEAD" || exit 1
+IMPORT_TARGET="$(git commit-tree "$MULTI_BASE^{tree}" -p "$MULTI_BASE" -m 'advance target')" || exit 1
+git update-ref "refs/remotes/origin/$DEFAULT" "$IMPORT_TARGET" &&
+    git merge -qs ours --allow-unrelated-histories "$IMPORT_TIP" "$IMPORT_TARGET" || exit 1
 assert_eq '' "$(git diff --name-only "$MULTI_BASE" HEAD -- "$OTHER")" "the record is absent from the net diff"
 run bash "$CHECK" --json 001-greet
 assert_eq 1 "$STATUS"
 assert_contains "$OUTPUT" '"tier":"T3"'
 assert_contains "$OUTPUT" "its floor is T3, from the trusted base (origin/$DEFAULT) ($OTHER)"
-git reset -q --hard "$CARRIER_HEAD"
+git reset -q --hard "$CARRIER_HEAD" &&
+    git update-ref "refs/remotes/origin/$DEFAULT" "$MULTI_BASE" || exit 1
 
 it "both sides of a non-carrier rename count"
 git mv "$OTHER" "$RENAMED"; git commit -qm "rename the other record"
@@ -461,13 +465,246 @@ assert_contains "$OUTPUT" "its floor is T3, from the trusted base (origin/$DEFAU
 git reset -q --hard "$CARRIER_HEAD"
 git update-ref "refs/remotes/origin/$DEFAULT" "$MULTI_BASE"
 
-it "non-carriers do not supply floors from candidate-only tiers"
+it "a non-carrier supplies a floor from a candidate-only tier"
 printf '# Change: New\n\n**Tier**: T3\n' > "$RENAMED"
 git add "$RENAMED"; git commit -qm "add a non-carrier record"
+RAISED="$(git rev-parse --short=12 HEAD)"
 run bash "$CHECK" --json 001-greet
-assert_eq 3 "$STATUS"
-assert_contains "$OUTPUT" '"tier":"T1"'
+assert_eq 1 "$STATUS"
+assert_contains "$OUTPUT" '"tier":"T3"'
+assert_contains "$OUTPUT" "its floor is T3, from commit $RAISED ($RENAMED)"
 git reset -q --hard "$CARRIER_HEAD"
+
+it "the highest branch sibling tier survives lowering and deletion"
+SIBLING=specs/changes/005-transient.md
+use_gh_stub || exit 1
+highest=T1
+for tier in T1 T2 T3 T1 deleted; do
+    if [ "$tier" = deleted ]; then
+        git rm -q -- "$SIBLING" || exit 1
+    else
+        printf '# Change: Transient sibling\n\n**Tier**: %s\n' "$tier" > "$SIBLING"
+        git add -- "$SIBLING" || exit 1
+    fi
+    git commit -qm "sibling: $tier" && approve_head || exit 1
+    if [[ "$tier" = T[0-3] && "$tier" > "$highest" ]]; then
+        highest="$tier"
+        raised="$(git rev-parse --short=12 HEAD)"
+        blob="$(git rev-parse "HEAD:$SIBLING")"
+    fi
+    run bash "$CHECK" --json --pr https://github.com/owner/repo/pull/7 001-greet
+    assert_contains "$OUTPUT" '"authority":"host"'
+    assert_contains "$OUTPUT" "\"tier\":\"$highest\"" "effective tier after $tier"
+    if [ "$highest" = T1 ]; then
+        assert_eq 0 "$STATUS" "publisher approval suffices at T1"
+    else
+        assert_eq 1 "$STATUS" "T1 under-declares after $tier"
+        assert_contains "$OUTPUT" "its floor is $highest, from commit $raised ($SIBLING)"
+    fi
+    if [ "$highest" = T3 ]; then
+        assert_contains "$OUTPUT" "T3 also requires a review-owner APPROVED review"
+    fi
+done
+
+it "an unreadable historical sibling blob fails even after deletion"
+object="$(git rev-parse --git-path "objects/${blob:0:2}/${blob:2}")"
+mv -- "$object" "$_SCRATCH_CWD/missing-sibling-blob" || exit 1
+run bash "$CHECK" 001-greet
+mv -- "$_SCRATCH_CWD/missing-sibling-blob" "$object" || exit 1
+assert_eq 1 "$STATUS"
+assert_contains "$OUTPUT" "Cannot validate the change record format: fetch the complete local history, trees and record blobs"
+assert_not_contains "$OUTPUT" "Invalid change record text in history"
+git reset -q --hard "$CARRIER_HEAD"
+
+it "renaming and lowering a high-tier sibling keeps the old revision's tier"
+printf '# Change: Sibling before the move\n\n**Tier**: T3\n' > "$SIBLING"
+git add -- "$SIBLING"; git commit -qm "add a high-tier sibling"
+raised="$(git rev-parse --short=12 HEAD)"
+git mv "$SIBLING" "$RENAMED"
+printf '# Change: Sibling before the move\n\n**Tier**: T1\n' > "$RENAMED"
+git commit -qam "rename and lower the sibling"
+run bash "$CHECK" 001-greet
+assert_eq 1 "$STATUS"
+assert_contains "$OUTPUT" "its floor is T3, from commit $raised ($SIBLING)"
+git reset -q --hard "$CARRIER_HEAD"
+
+it "a branch-only merge resolution raises the floor even after it is discarded"
+git checkout -qb sibling-resolution
+git commit --allow-empty -qm "advance the resolution branch"
+git checkout -q multiple-records
+git commit --allow-empty -qm "advance the carrier branch"
+git merge -q --no-ff --no-commit sibling-resolution >/dev/null 2>&1 || exit 1
+printf '# Change: Merge resolution\n\n**Tier**: T3\n' > "$SIBLING"
+git add -- "$SIBLING"; git commit -qm "merge with a high-tier sibling"
+raised="$(git rev-parse --short=12 HEAD)"
+git rm -q -- "$SIBLING"; git commit -qm "remove the merge edit"
+run bash "$CHECK" 001-greet
+assert_eq 1 "$STATUS"
+assert_contains "$OUTPUT" "its floor is T3, from commit $raised ($SIBLING)"
+git reset -q --hard "$CARRIER_HEAD"
+git branch -q -D sibling-resolution
+
+it "an older target revision contributes only if the branch touched the sibling there"
+printf '# Change: Target record before removal\n\n**Tier**: T3\n' |
+    trusted_edit "refs/remotes/origin/$DEFAULT" "$SIBLING" || exit 1
+old_target="$(git rev-parse origin/HEAD)"
+target_tree="$(git rev-parse "$MULTI_BASE^{tree}")"
+new_target="$(git commit-tree "$target_tree" -p "$old_target" -m 'target removes sibling')" || exit 1
+git update-ref "refs/remotes/origin/$DEFAULT" "$new_target" || exit 1
+for touch in unchanged deleted; do
+    tree="$old_target^{tree}"
+    [ "$touch" != deleted ] || tree="$target_tree"
+    side="$(git commit-tree "$tree" -p "$old_target" -m "sibling $touch on branch")" || exit 1
+    merged="$(git commit-tree "$CARRIER_HEAD^{tree}" -p "$side" -p "$new_target" -m 'sync target and keep carrier')" || exit 1
+    run bash "$CHECK" --json --head "$merged" 001-greet
+    if [ "$touch" = unchanged ]; then
+        assert_eq 3 "$STATUS" "a clean sync does not count the older target's tier"
+        assert_contains "$OUTPUT" '"tier":"T1"'
+    else
+        assert_eq 1 "$STATUS" "the pre-deletion blob counts even though no trusted snapshot contains it"
+        assert_contains "$OUTPUT" "its floor is T3, from commit ${old_target:0:12} ($SIBLING)"
+    fi
+done
+git update-ref "refs/remotes/origin/$DEFAULT" "$MULTI_BASE"
+
+automatic_record_state() { # base left right
+    if [ "$2" = "$3" ] || [ "$3" = "$1" ]; then printf '%s\n' "$2"
+    elif [ "$2" = "$1" ]; then printf '%s\n' "$3"
+    else printf '%s\n' conflict; fi
+}
+
+merge_record_floor() { # base left right result
+    if [ "$(automatic_record_state "$1" "$2" "$3")" != "$4" ] && [[ "$2 $3 $4" = *T3* ]]; then
+        printf '%s\n' T3
+    else
+        printf '%s\n' T1
+    fi
+}
+
+set_sibling_state() {
+    if [ "$1" = absent ]; then
+        git rm -q -f --ignore-unmatch -- "$SIBLING"
+    else
+        printf '# Change: Merge sibling\n\n**Tier**: %s\n' "$1" > "$SIBLING" &&
+            git add -- "$SIBLING"
+    fi
+}
+
+assert_merge_record_floor() { # expected tier, case label; read gate output/status
+    local expected_status=3
+    [ "$1" != T3 ] || expected_status=1
+    assert_eq "$expected_status" "$STATUS" "$2: gate status"
+    assert_contains "$OUTPUT" "\"tier\":\"$1\"" "$2: tier floor"
+}
+
+it "a sibling pre-image counts when only a candidate merge deletes it"
+printf '# Change: Sibling inherited from the older target\n\n**Tier**: T3\n' |
+    trusted_edit "refs/remotes/origin/$DEFAULT" "$SIBLING" || exit 1
+old_target="$(git rev-parse origin/HEAD)"
+target_tree="$(git rev-parse "$MULTI_BASE^{tree}")"
+new_target="$(git commit-tree "$target_tree" -p "$old_target" -m 'target independently removes sibling')" || exit 1
+side="$(git commit-tree "$old_target^{tree}" -p "$old_target" -m 'advance candidate on older target')" || exit 1
+git update-ref "refs/remotes/origin/$DEFAULT" "$new_target" || exit 1
+use_gh_stub || exit 1
+for touch in unchanged deleted; do
+    git checkout -q --detach "$side" &&
+        git merge -q --no-ff --no-commit "$CARRIER_HEAD" >/dev/null 2>&1 || exit 1
+    assert_file "$SIBLING" "the automatic merge keeps the inherited sibling"
+    result=T3
+    if [ "$touch" = deleted ]; then git rm -q -- "$SIBLING" || exit 1; result=absent; fi
+    git commit -qm "merge candidates with sibling $touch" &&
+        git merge -qm "sync the current target" "$new_target" &&
+        approve_head || exit 1
+    assert_eq '' "$(git diff --name-only "$new_target" HEAD -- "$SIBLING")" "no sibling change in the net diff"
+    run bash "$CHECK" --json --pr https://github.com/owner/repo/pull/7 001-greet
+    expected_tier="$(merge_record_floor absent T3 absent "$result")"
+    assert_contains "$OUTPUT" "\"tier\":\"$expected_tier\"" "round 1 ($touch): tier floor"
+    if [ "$expected_tier" = T1 ]; then
+        assert_eq 0 "$STATUS" "a clean merge and target sync exclude the inherited tier"
+    else
+        assert_eq 1 "$STATUS" "merge-only deletion preserves the sibling's tier"
+        assert_contains "$OUTPUT" "its floor is T3, from commit ${side:0:12} ($SIBLING)"
+    fi
+done
+
+it "a clean candidate merge can apply a sibling deletion from the target"
+git checkout -q --detach "$old_target" &&
+    git checkout "$CARRIER_HEAD" -- specs/changes/001-greet.md &&
+    git commit -qm 'carry the T1 record on the older target' || exit 1
+older_candidate="$(git rev-parse HEAD)" || exit 1
+git checkout -q --detach "$new_target" &&
+    printf 'unrelated\n' > side.md && git add side.md && git commit -qm 'advance on the current target' || exit 1
+newer_candidate="$(git rev-parse HEAD)" || exit 1
+git checkout -q --detach "$older_candidate" &&
+    git merge -qm 'merge the candidate based on the current target' "$newer_candidate" || exit 1
+assert_eq '' "$(git diff --name-only "$new_target" HEAD -- "$SIBLING")" "the automatic deletion has no net diff"
+run bash "$CHECK" --json 001-greet
+assert_merge_record_floor "$(merge_record_floor T3 T3 absent absent)" "round 2 (automatic target deletion)"
+
+it "the automatic merge comparison refuses unreadable record objects"
+blob="$(git rev-parse "$old_target:$SIBLING")" || exit 1
+object="$(git rev-parse --git-path "objects/${blob:0:2}/${blob:2}")" || exit 1
+mv -- "$object" "$_SCRATCH_CWD/missing-merge-blob" || exit 1
+run bash "$CHECK" --json 001-greet
+mv -- "$_SCRATCH_CWD/missing-merge-blob" "$object" || exit 1
+assert_eq 1 "$STATUS"
+assert_contains "$OUTPUT" "fetch the complete local history, trees and record blobs"
+
+it "candidate merge record floors agree with the three-way oracle"
+# Each candidate inherits its own target snapshot; neither edits the sibling.
+# The final target sync has no sibling diff against the target, so only the
+# candidate merge can contribute a sibling floor.
+for base_state in absent T1 T3; do
+    git checkout -q --detach "$MULTI_BASE" &&
+        set_sibling_state "$base_state" &&
+        git commit -qm "common snapshot: $base_state" --allow-empty || exit 1
+    merge_base="$(git rev-parse HEAD)" || exit 1
+    for left_state in absent T1 T3; do
+        git checkout -q --detach "$merge_base" &&
+            set_sibling_state "$left_state" &&
+            git commit -qm "left snapshot: $left_state" --allow-empty || exit 1
+        left_target="$(git rev-parse HEAD)" || exit 1
+        git checkout "$CARRIER_HEAD" -- specs/changes/001-greet.md &&
+            git commit -qm 'carry the T1 record on the left' || exit 1
+        left="$(git rev-parse HEAD)" || exit 1
+        for right_state in absent T1 T3; do
+            git checkout -q --detach "$merge_base" &&
+                set_sibling_state "$right_state" &&
+                git commit -qm "right snapshot: $right_state" --allow-empty || exit 1
+            right_target="$(git rev-parse HEAD)" || exit 1
+            git commit -qm 'advance the right candidate' --allow-empty || exit 1
+            right="$(git rev-parse HEAD)" || exit 1
+            git checkout -q --detach "$left_target" &&
+                git merge -qs ours --no-ff --no-commit "$right_target" >/dev/null 2>&1 &&
+                set_sibling_state absent && git commit -qm 'integrate the target snapshots' &&
+                git update-ref "refs/remotes/origin/$DEFAULT" HEAD || exit 1
+            automatic="$(automatic_record_state "$base_state" "$left_state" "$right_state")"
+            for result in absent T1 T3; do
+                label="base=$base_state left=$left_state right=$right_state result=$result"
+                git checkout -q --detach "$left" || exit 1
+                run git merge -q --no-ff --no-commit "$right"
+                git rev-parse -q --verify MERGE_HEAD >/dev/null || { printf '%s\n' "$OUTPUT"; exit 1; }
+                if [ "$automatic" = conflict ]; then
+                    assert_eq 1 "$STATUS" "$label: Git reports a conflict"
+                    assert_contains "$(git ls-files -u -- "$SIBLING")" "$SIBLING" "$label: the sibling is unmerged"
+                else
+                    assert_eq 0 "$STATUS" "$label: Git merges cleanly"
+                    merged_snapshot="$right_target"
+                    [ "$automatic" != "$left_state" ] || merged_snapshot="$left_target"
+                    run git diff --cached --quiet "$merged_snapshot" -- "$SIBLING"
+                    assert_eq 0 "$STATUS" "$label: Git produces the automatic record state"
+                fi
+                set_sibling_state "$result" && git commit -qm "merge candidates: $result" &&
+                    git merge -qs ours --no-ff --no-commit origin/HEAD >/dev/null 2>&1 &&
+                    set_sibling_state absent && git commit -qm 'sync the current target' || exit 1
+                run bash "$CHECK" --json 001-greet
+                assert_merge_record_floor "$(merge_record_floor "$base_state" "$left_state" "$right_state" "$result")" "$label"
+            done
+        done
+    done
+done
+git checkout -q multiple-records &&
+    git update-ref "refs/remotes/origin/$DEFAULT" "$MULTI_BASE" || exit 1
 
 it "editing another record without changing its tier still raises the floor"
 printf '\n## Notes\n\nA clarification.\n' >> "$OTHER"

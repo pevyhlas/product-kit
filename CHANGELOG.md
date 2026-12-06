@@ -30,6 +30,14 @@ change by change.
 - Review prompts check change-record hygiene, and closeout guidance covers decision disposition,
   live obligations during compaction, and tasks in non-final PRs (#176, #142, #172, #177; patch-level).
 
+### Changed (breaking)
+
+- Branch revisions of touched sibling change records now contribute to the review tier floor,
+  even if a record was lowered, renamed or deleted before the head. A carrier that used to pass
+  can now fail for under-declaring its tier (#306).
+  Adoption: check earlier sibling record tiers before declaring the carrier, and obtain the
+  resulting tier's reviews.
+
 ## [3.5.0] — 2026-12-05 — optional code host and path-based review policy
 
 ### Added

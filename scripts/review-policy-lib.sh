@@ -266,10 +266,10 @@ review_is_record_path() {
 
 # Keep the net diff and every branch-side commit. With a single merge base,
 # boundary parents are exactly the parents also reachable from the target.
-# Compare syncs to those parents only. For other merges, a combined diff
-# selects resolutions differing from every parent, including octopus merges.
-review_record_diff() { # root start head work, then diff format options -> NUL-delimited diff
-    local root="$1" start="$2" head="$3" work="$4"; shift 4
+# Compare syncs to those parents only. For candidate-only merges, enumerate
+# the differences from each parent so an edit matching one parent is visible.
+review_record_diff() { # root start head work -> NUL-delimited raw diffs with revision markers
+    local root="$1" start="$2" head="$3" work="$4"
     git -C "$root" rev-list --boundary --parents "$start..$head" > "$work/record-commits" &&
         verify_lf_file "$work/record-commits" allow-empty || return 1
     awk '
@@ -279,13 +279,52 @@ review_record_diff() { # root start head work, then diff format options -> NUL-d
             if (NF > 2)
                 for (i = 2; i <= NF; i++)
                     if ($i in boundary) parents = parents " " $i
-            if (parents != "") print $1 parents; else print
+            if (parents != "") print "all", $1 parents
+            else if (NF <= 2) print "all", $0
+            else {
+                parents = substr($0, length($1) + 2)
+                for (i = 2; i <= NF; i++) print "merge", $1, $i, parents
+            }
         }
     ' "$work/record-commits" "$work/record-commits" > "$work/record-parent-diffs" || return 1
-    git -C "$root" diff-tree --no-commit-id --no-renames --ignore-submodules=none -r -z "$@" \
-        "$start" "$head" -- specs/changes/ &&
-        git -C "$root" diff-tree --stdin --root --no-commit-id --no-renames --ignore-submodules=none -c -r -z "$@" \
-            -- specs/changes/ < "$work/record-parent-diffs"
+    awk '$1 == "merge" { print $2, $3; next } { sub(/^[^ ]+ /, ""); print }' "$work/record-parent-diffs" |
+        git -C "$root" diff-tree --stdin --root --always --raw --no-abbrev --no-renames \
+            --ignore-submodules=none -c -r -z -- specs/changes/ &&
+        printf 'net\0' &&
+        git -C "$root" diff-tree --no-commit-id --raw --no-abbrev --no-renames --ignore-submodules=none \
+            -r -z "$start" "$head" -- specs/changes/
+}
+
+review_record_tree_entry() { # root revision path -> mode/type/object, empty when absent
+    local root="$1" rev="$2" row meta
+    row="$(git -C "$root" ls-tree --full-tree "$rev" -- ":(literal)$3")" || return 1
+    [ -n "$row" ] || return 0
+    meta="${row%%$'\t'*}"
+    [[ "$row" = *$'\t'* && "$row" != *$'\n'* &&
+        "$meta" =~ ^[0-7]{6}\ (blob|tree|commit)\ ([0-9a-f]+)$ &&
+        "${#BASH_REMATCH[2]}" -eq "${#rev}" ]] || return 1
+    # Gitlinks refer to commits in other repositories.
+    case "${BASH_REMATCH[1]}" in
+        blob|tree) git -C "$root" cat-file "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" >/dev/null || return 1 ;;
+    esac
+    printf '%s\n' "$meta"
+}
+
+# Return 0 for an edit or conflict, 1 for unreadable history, 2 for an automatic result.
+review_record_merge_edit() { # root path base result parents...
+    local root="$1" path="$2" base result parent version automatic conflict=false
+    base="$(review_record_tree_entry "$root" "$3" "$path")" &&
+        result="$(review_record_tree_entry "$root" "$4" "$path")" || return 1
+    shift 4
+    automatic="$base"
+    for parent; do
+        version="$(review_record_tree_entry "$root" "$parent" "$path")" || return 1
+        if [ "$version" = "$base" ]; then continue; fi
+        if [ "$automatic" = "$base" ]; then automatic="$version"
+        elif [ "$version" != "$automatic" ]; then conflict=true; fi
+    done
+    if $conflict || [ "$result" != "$automatic" ]; then return 0; fi
+    return 2
 }
 
 # Review text in State is not an authority in the current record format.
@@ -302,29 +341,50 @@ review_record_format() { # record file -> 0 current, 1 unreadable, 2 unsupported
 
 # Check the inherited carrier and all sides of records in the branch-side and
 # net diffs. Deleting, moving or merging away a branch edit cannot hide it.
-# Return 0 for clean history, 1 for unreadable history, or 2 with the first
-# format diagnostic on stdout. No verdict parsing or clearance.
+# Save touched paths and branch-side tiers for the caller. Return 0 for clean
+# history, 1 for unreadable history, or 2 with the first format diagnostic.
 review_record_history() ( # root id base head work
     local root="$1" id="$2" base="$3" head="$4" work="$5" start entry meta blob expected checked=0
-    local parents statuses modes blobs i
+    local parents statuses modes blobs revisions revision shown net=false scope tiers tier problem="" format i
+    local merge="" merge_base merge_parents
     # Object-read settings are intentionally local to this scan.
     # shellcheck disable=SC2030
     export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1
     set -o pipefail
     spec_objects_local "$root" &&
         [ "$(git -C "$root" rev-parse --is-shallow-repository)" = false ] &&
+        head="$(git -C "$root" rev-parse --verify "$head^{commit}")" &&
         start="$(git -C "$root" merge-base --all "$base" "$head")" &&
         [[ -n "$start" && "$start" != *$'\n'* ]] || return 1
-    entry="$(git -C "$root" ls-tree "$start" -- "specs/changes/$id.md")" || return 1
-    : > "$work/record-blobs" || return 1
-    case "$entry" in
-        '100644 blob '*|'100755 blob '*)
-            meta="${entry%%$'\t'*}"
-            printf '%s\n' "${meta##* }" >> "$work/record-blobs" || return 1 ;;
-    esac
-    review_record_diff "$root" "$start" "$head" "$work" --raw --no-abbrev > "$work/record-diff" || return 1
+    review_record_diff "$root" "$start" "$head" "$work" > "$work/record-diff" || return 1
     expected="$(verify_nul_count "$work/record-diff")" || return 1
+    : > "$work/record-blobs" && : > "$work/record-paths" && : > "$work/record-floors" || return 1
+    revisions=("")
     while IFS= read -r -d '' meta; do
+        checked=$((checked + 1))
+        # --always emits an ID even for empty diffs. Match the input order so
+        # a skipped commit cannot look like an empty diff.
+        case "$meta" in
+            net)
+                $net && return 1
+                if IFS= read -r entry <&3; then return 1; fi
+                revisions=("$start" "$head"); net=true; scope=all; continue ;;
+            :*) ;;
+            *)
+                ! $net && IFS=' ' read -r -a revisions <&3 && [ "${revisions[1]}" = "$meta" ] || return 1
+                scope="${revisions[0]}"
+                if [ "$scope" = merge ]; then
+                    if [ "$meta" != "$merge" ]; then
+                        merge="$meta"
+                        merge_parents=("${revisions[@]:3}")
+                        merge_base="$(git -C "$root" merge-base --octopus --all "${merge_parents[@]}")" &&
+                            [[ -n "$merge_base" && "$merge_base" != *$'\n'* ]] || return 1
+                    fi
+                    revisions=("${revisions[2]}" "$meta")
+                elif [ "${#revisions[@]}" -eq 2 ]; then revisions=("" "$meta")
+                else revisions=("${revisions[@]:2}" "$meta"); fi
+                continue ;;
+        esac
         # Combined raw output has one colon and status per parent, followed by
         # one mode and one object ID per parent and one more for the result.
         [[ "$meta" =~ ^(:+)(([0-7]{6}\ )+)(([0-9a-f]+\ )+)([AMDT]+)$ ]] || return 1
@@ -332,29 +392,59 @@ review_record_history() ( # root id base head work
         [ "${#parents}" -eq "${#statuses}" ] || return 1
         IFS=' ' read -r -a modes <<< "${BASH_REMATCH[2]}"
         IFS=' ' read -r -a blobs <<< "${BASH_REMATCH[4]}"
-        [ "${#modes[@]}" -eq "$((${#parents} + 1))" ] && [ "${#blobs[@]}" -eq "${#modes[@]}" ] || return 1
+        [ "${#modes[@]}" -eq "$((${#parents} + 1))" ] &&
+            [ "${#blobs[@]}" -eq "${#modes[@]}" ] &&
+            [ "${#revisions[@]}" -eq "${#modes[@]}" ] || return 1
         IFS= read -r -d '' entry || return 1
         [ -n "$entry" ] || return 1
-        checked=$((checked + 2))
+        checked=$((checked + 1))
         review_is_record_path "$entry" || continue
+        if [ "$scope" = merge ]; then
+            review_record_merge_edit "$root" "$entry" "$merge_base" "$merge" "${merge_parents[@]}" || {
+                [ "$?" -eq 2 ] && continue
+                return 1
+            }
+        fi
+        printf '%s\0' "$entry" >> "$work/record-paths" || return 1
+        shown="$(LC_ALL=C printf '%q' "$entry")" || return 1
         for ((i = 0; i < ${#modes[@]}; i++)); do
             case "${modes[i]}" in
-                100644|100755) printf '%s\n' "${blobs[i]}" >> "$work/record-blobs" || return 1 ;;
+                100644|100755)
+                    [ -n "${revisions[i]}" ] && [ "${#blobs[i]}" -eq "${#head}" ] &&
+                        printf '%s %s %s\n' "${blobs[i]}" "${revisions[i]}" "$shown" >> "$work/record-blobs" || return 1 ;;
             esac
         done
-    done < "$work/record-diff"
-    [ "$checked" -eq "$expected" ] || return 1
-    LC_ALL=C sort -u "$work/record-blobs" > "$work/record-unique" || return 1
-    while IFS= read -r blob; do
+    done < "$work/record-diff" 3< "$work/record-parent-diffs"
+    $net && [ "$checked" -eq "$expected" ] || return 1
+    review_encode_record_paths "$work/record-paths" | LC_ALL=C awk '!seen[$0]++' > "$work/tier-paths" || return 1
+
+    # The inherited carrier needs a format check even if it did not change.
+    entry="$(git -C "$root" ls-tree "$start" -- "specs/changes/$id.md")" || return 1
+    case "$entry" in
+        '100644 blob '*|'100755 blob '*)
+            meta="${entry%%$'\t'*}"
+            printf '%s\n' "${meta##* }" >> "$work/record-blobs" || return 1 ;;
+    esac
+    LC_ALL=C awk '!seen[$1]++' "$work/record-blobs" > "$work/record-unique" || return 1
+    while IFS=' ' read -r blob revision shown; do
         git -C "$root" cat-file blob "$blob" > "$work/record-text" || return 1
-        if review_record_format "$work/record-text"; then continue
-        elif [ "$?" -eq 2 ]; then
-            printf 'Unsupported **Review** field in change record history (blob %s): current reviews are native GitHub reviews, not State text.\n' "$blob" || return 1
-        else
-            printf 'Invalid change record text in history (blob %s): expected LF-terminated Markdown.\n' "$blob" || return 1
-        fi
-        return 2
+        format=0
+        review_record_format "$work/record-text" || format=$?
+        case "$format" in
+            1) problem="${problem:-Invalid change record text in history (blob $blob): expected LF-terminated Markdown.}"; continue ;;
+            2) problem="${problem:-Unsupported **Review** field in change record history (blob $blob): current reviews are native GitHub reviews, not State text.}" ;;
+        esac
+        [ -n "$revision" ] || continue
+        tiers="$(record_tiers --floor < "$work/record-text")" || return 1
+        [ -n "$tiers" ] || continue
+        while IFS= read -r tier; do
+            printf '%s %s %s\n' "$tier" "$revision" "$shown" >> "$work/record-floors" || return 1
+        done <<< "$tiers"
     done < "$work/record-unique"
+    if [ -n "$problem" ]; then
+        printf '%s\n' "$problem" || return 1
+        return 2
+    fi
 )
 
 # Convert NUL-delimited Git paths to an injective line format for portable awk.
@@ -371,13 +461,3 @@ review_encode_record_paths() { # file -> paths with %, LF and CR escaped
     done < "$1" || return 1
     [ -z "$file" ]
 }
-
-review_touched_paths() ( # root start head work -> escaped paths, one per line
-    local root="$1" start="$2" head="$3" work="$4"
-    # Set object-read settings independently of the format scan.
-    # shellcheck disable=SC2031
-    export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 LC_ALL=C
-    set -o pipefail
-    review_record_diff "$root" "$start" "$head" "$work" --name-only > "$work/tier-diff" || return 1
-    review_encode_record_paths "$work/tier-diff" | awk '!seen[$0]++'
-)

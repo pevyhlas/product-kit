@@ -11,6 +11,10 @@ the change; the tier is in [protocol.md](protocol.md).
 
 ## Review
 
+Check the gate's effective tier before dispatch. If the floor comes from an earlier revision
+of another change record, inspect the named revision, raise the carrier's declaration if
+needed and obtain the resulting tier's reviews.
+
 Check task deletions against the delivery. A deleted task is delivered unless the PR description
 or durable local change evidence lists it on a `Drops: <change-id> T004, T005` line. Do not check off, annotate
 or log delivered tasks.

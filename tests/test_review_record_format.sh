@@ -32,6 +32,19 @@ scan "$BASE"
 assert_eq 0 "$STATUS"
 assert_eq '' "$OUTPUT"
 
+it 'an incomplete diff inventory refuses even when Git reports success'
+scan_without_history() (
+    git() {
+        # Drain the request so the writer is not cut off by a closed pipe.
+        if [ "${3:-}" = diff-tree ] && [ "${4:-}" = --stdin ]; then cat > /dev/null; return 0; fi
+        command git "$@"
+    }
+    review_record_history "$PROJECT" "$ID" "$BASE" HEAD "$WORK"
+)
+run scan_without_history
+assert_eq 1 "$STATUS"
+assert_eq '' "$OUTPUT"
+
 it 'a record already at the fork still requires current format'
 old_field "$RECORD"
 git commit -qam inherited
@@ -110,6 +123,11 @@ right="$(git commit-tree "$tree" -p "$BASE" -m right)"
 cross1="$(git commit-tree "$tree" -p "$left" -p "$right" -m cross1)"
 cross2="$(git commit-tree "$tree" -p "$right" -p "$left" -m cross2)"
 run review_record_history "$PROJECT" "$ID" "$cross1" "$cross2" "$WORK"
+assert_eq 1 "$STATUS"
+
+it 'a candidate-only merge with multiple bases refuses even with no record diff'
+merged="$(git commit-tree "$tree" -p "$cross1" -p "$cross2" -m merge)" || exit 1
+run review_record_history "$PROJECT" "$ID" "$BASE" "$merged" "$WORK"
 assert_eq 1 "$STATUS"
 
 finish
