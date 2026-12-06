@@ -563,6 +563,37 @@ for touch in unchanged deleted; do
 done
 git update-ref "refs/remotes/origin/$DEFAULT" "$MULTI_BASE"
 
+it "a sibling pre-image counts when only a candidate merge deletes it"
+printf '# Change: Sibling inherited from the older target\n\n**Tier**: T3\n' |
+    trusted_edit "refs/remotes/origin/$DEFAULT" "$SIBLING" || exit 1
+old_target="$(git rev-parse origin/HEAD)"
+target_tree="$(git rev-parse "$MULTI_BASE^{tree}")"
+new_target="$(git commit-tree "$target_tree" -p "$old_target" -m 'target independently removes sibling')" || exit 1
+side="$(git commit-tree "$old_target^{tree}" -p "$old_target" -m 'advance candidate on older target')" || exit 1
+git update-ref "refs/remotes/origin/$DEFAULT" "$new_target" || exit 1
+use_gh_stub || exit 1
+for touch in unchanged deleted; do
+    git checkout -q --detach "$side" &&
+        git merge -q --no-ff --no-commit "$CARRIER_HEAD" >/dev/null 2>&1 || exit 1
+    assert_file "$SIBLING" "the automatic merge keeps the inherited sibling"
+    if [ "$touch" = deleted ]; then git rm -q -- "$SIBLING" || exit 1; fi
+    git commit -qm "merge candidates with sibling $touch" &&
+        git merge -qm "sync the current target" "$new_target" &&
+        approve_head || exit 1
+    assert_eq '' "$(git diff --name-only "$new_target" HEAD -- "$SIBLING")" "no sibling change in the net diff"
+    run bash "$CHECK" --json --pr https://github.com/owner/repo/pull/7 001-greet
+    if [ "$touch" = unchanged ]; then
+        assert_eq 0 "$STATUS" "a clean merge and target sync exclude the inherited tier"
+        assert_contains "$OUTPUT" '"tier":"T1"'
+    else
+        assert_eq 1 "$STATUS" "merge-only deletion preserves the sibling's tier"
+        assert_contains "$OUTPUT" '"tier":"T3"'
+        assert_contains "$OUTPUT" "its floor is T3, from commit ${side:0:12} ($SIBLING)"
+    fi
+done
+git checkout -q multiple-records &&
+    git update-ref "refs/remotes/origin/$DEFAULT" "$MULTI_BASE" || exit 1
+
 it "editing another record without changing its tier still raises the floor"
 printf '\n## Notes\n\nA clarification.\n' >> "$OTHER"
 git commit -qam "clarify the other record"

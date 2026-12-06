@@ -266,8 +266,8 @@ review_is_record_path() {
 
 # Keep the net diff and every branch-side commit. With a single merge base,
 # boundary parents are exactly the parents also reachable from the target.
-# Compare syncs to those parents only. For other merges, a combined diff
-# selects resolutions differing from every parent, including octopus merges.
+# Compare syncs to those parents only. For other merges, keep new resolutions
+# from the combined diff and changed pre-images from each candidate parent.
 review_record_diff() { # root start head work -> NUL-delimited raw diffs with revision markers
     local root="$1" start="$2" head="$3" work="$4"
     git -C "$root" rev-list --boundary --parents "$start..$head" > "$work/record-commits" &&
@@ -279,11 +279,17 @@ review_record_diff() { # root start head work -> NUL-delimited raw diffs with re
             if (NF > 2)
                 for (i = 2; i <= NF; i++)
                     if ($i in boundary) parents = parents " " $i
-            if (parents != "") print $1 parents; else print
+            if (parents != "") print "all", $1 parents
+            else {
+                print "all", $0
+                if (NF > 2)
+                    for (i = 2; i <= NF; i++) print "preimage", $1, $i
+            }
         }
     ' "$work/record-commits" "$work/record-commits" > "$work/record-parent-diffs" || return 1
-    git -C "$root" diff-tree --stdin --root --always --raw --no-abbrev --no-renames \
-        --ignore-submodules=none -c -r -z -- specs/changes/ < "$work/record-parent-diffs" &&
+    cut -d ' ' -f 2- "$work/record-parent-diffs" |
+        git -C "$root" diff-tree --stdin --root --always --raw --no-abbrev --no-renames \
+            --ignore-submodules=none -c -r -z -- specs/changes/ &&
         printf 'net\0' &&
         git -C "$root" diff-tree --no-commit-id --raw --no-abbrev --no-renames --ignore-submodules=none \
             -r -z "$start" "$head" -- specs/changes/
@@ -307,7 +313,7 @@ review_record_format() { # record file -> 0 current, 1 unreadable, 2 unsupported
 # history, 1 for unreadable history, or 2 with the first format diagnostic.
 review_record_history() ( # root id base head work
     local root="$1" id="$2" base="$3" head="$4" work="$5" start entry meta blob expected checked=0
-    local parents statuses modes blobs revisions revision shown net=false tiers tier problem="" format i
+    local parents statuses modes blobs revisions revision shown net=false scope sides tiers tier problem="" format i
     # Object-read settings are intentionally local to this scan.
     # shellcheck disable=SC2030
     export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1
@@ -329,12 +335,13 @@ review_record_history() ( # root id base head work
             net)
                 $net && return 1
                 if IFS= read -r entry <&3; then return 1; fi
-                revisions=("$start" "$head"); net=true; continue ;;
+                revisions=("$start" "$head"); net=true; scope=all; continue ;;
             :*) ;;
             *)
-                ! $net && IFS=' ' read -r -a revisions <&3 && [ "${revisions[0]}" = "$meta" ] || return 1
-                if [ "${#revisions[@]}" -eq 1 ]; then revisions=("" "$meta")
-                else revisions=("${revisions[@]:1}" "$meta"); fi
+                ! $net && IFS=' ' read -r -a revisions <&3 && [ "${revisions[1]}" = "$meta" ] || return 1
+                scope="${revisions[0]}"
+                if [ "${#revisions[@]}" -eq 2 ]; then revisions=("" "$meta")
+                else revisions=("${revisions[@]:2}" "$meta"); fi
                 continue ;;
         esac
         # Combined raw output has one colon and status per parent, followed by
@@ -351,9 +358,17 @@ review_record_history() ( # root id base head work
         [ -n "$entry" ] || return 1
         checked=$((checked + 1))
         review_is_record_path "$entry" || continue
+        sides="${#modes[@]}"
+        if [ "$scope" = preimage ]; then
+            # A result inherited unchanged from another parent is not a new record revision.
+            case "${modes[0]}" in
+                100644|100755) sides=1 ;;
+                *) continue ;;
+            esac
+        fi
         printf '%s\0' "$entry" >> "$work/record-paths" || return 1
         shown="$(LC_ALL=C printf '%q' "$entry")" || return 1
-        for ((i = 0; i < ${#modes[@]}; i++)); do
+        for ((i = 0; i < sides; i++)); do
             case "${modes[i]}" in
                 100644|100755)
                     [ -n "${revisions[i]}" ] && [ "${#blobs[i]}" -eq "${#head}" ] &&
