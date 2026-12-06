@@ -227,8 +227,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
         fi
     fi
     source "$SCRIPT_DIR/manifest-host-lib.sh"
-    topology_host="$(install_manifest_host "$root/.prdkit/.manifest")" || exit 2
-    topology="$(install_manifest_spec_root "$root/.prdkit/.manifest" "$topology_host")" || exit 2
+    topology="$(install_manifest_spec_root "$root/.prdkit/.manifest")" || exit 2
     if [ -z "$topology" ] || [ "$#" -eq 0 ] || [[ "$1" == -* && "$1" != --all ]]; then
         bounds_for_root "$root" "${1:-}"
         exit $?

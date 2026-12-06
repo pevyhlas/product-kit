@@ -19,13 +19,21 @@ source "$SCRIPT_DIR/template-residue-lib.sh"
 json=false; strict=false; inventory=false; resolve_linked=false
 cross_repo_read_token="${PRDKIT_CROSS_REPO_READ_TOKEN:-}"
 unset PRDKIT_CROSS_REPO_READ_TOKEN
+usage='Usage: doctor.sh [--json] [--strict] [--inventory]'
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --json) json=true ;;
         --strict) strict=true ;;
         --inventory) inventory=true ;;
-        --resolve-linked) resolve_linked=true ;;
-        *) echo 'Usage: doctor.sh [--json] [--strict] [--inventory] [--resolve-linked]' >&2; exit 2 ;;
+        --resolve-linked)
+            install_manifest_spec_root "$(get_repo_root)/.prdkit/.manifest" "" probe ||
+                { echo "$usage" >&2; exit 2; }
+            resolve_linked=true ;;
+        *)
+            if install_manifest_spec_root "$(get_repo_root)/.prdkit/.manifest" "" probe; then
+                usage="$usage [--resolve-linked]"
+            fi
+            echo "$usage" >&2; exit 2 ;;
     esac
     shift
 done

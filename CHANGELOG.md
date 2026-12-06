@@ -23,8 +23,8 @@ change by change.
   remote allocation before its part file lands. `doctor.sh` and `status.sh` accept `--resolve-linked`;
   status counts tasks on verified allocations and reports unverified foreign task IDs as
   `unresolved` by default. Offline writers exit 2 if the manifest also sets `spec-root`.
-  Standalone gate behavior is unchanged. Refresh pinned `adoption-manifest-sha256` on upgrade
-  (#285; patch-level addition).
+  Standalone commands keep their existing behavior when no `spec-root` is set. Refresh pinned
+  `adoption-manifest-sha256` on upgrade (#285; patch-level addition).
 
 ## [3.6.1] — 2026-12-06 — configurable inbox budget
 

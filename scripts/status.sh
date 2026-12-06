@@ -13,12 +13,20 @@ source "$SCRIPT_DIR/diagnostics-lib.sh"
 json=false; resolve_linked=false
 cross_repo_read_token="${PRDKIT_CROSS_REPO_READ_TOKEN:-}"
 unset PRDKIT_CROSS_REPO_READ_TOKEN
+usage='Usage: status.sh [--json]'
+unknown_option() { echo "Unknown option: $1" >&2; exit 2; }
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --json) json=true ;;
-        --resolve-linked) resolve_linked=true ;;
-        --help|-h) echo 'Usage: status.sh [--json] [--resolve-linked]'; exit 0 ;;
-        *) echo "Unknown option: $1" >&2; exit 2 ;;
+        --resolve-linked)
+            install_manifest_spec_root "$(get_repo_root)/.prdkit/.manifest" "" probe || unknown_option "$1"
+            resolve_linked=true ;;
+        --help|-h)
+            if install_manifest_spec_root "$(get_repo_root)/.prdkit/.manifest" "" probe; then
+                usage="$usage [--resolve-linked]"
+            fi
+            echo "$usage"; exit 0 ;;
+        *) unknown_option "$1" ;;
     esac
     shift
 done

@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Shared installation selector. Source common.sh first.
 
-install_manifest_value() { # file key [optional]
+install_manifest_value() { # file key [optional or present (exit 3 when absent)]
     LC_ALL=C awk -v key="$2" -v optional="${3:-}" '
         BEGIN { prefix = key ": "; spelling = "^[[:space:]]*" key "([[:space:]]|:|=|$)" }
         index($0, prefix) == 1 { count++; value = substr($0, length(prefix)+1); next }
         optional && $0 ~ spelling { bad = 1 }
         key == "spec-root" && tolower($0) ~ spelling { bad = 1 }
         END {
+            if (optional == "present") exit ((bad || count) ? 0 : 3)
             if (optional && !bad && !count) exit 0
             if (bad || count != 1 || value == "") exit 1
             print value
@@ -46,18 +47,32 @@ install_spec_root_validate() {
     case "$repo" in .|..|*.[gG][iI][tT]) return 1 ;; esac
 }
 
-install_manifest_spec_root() { # manifest path (or install-state with third argument: state), host
-    local value
-    if [ ! -e "$1" ] && [ ! -L "$1" ]; then return 0; fi
-    if [ -f "$1" ] && value="$(install_manifest_value "$1" spec-root optional)"; then
-        [ -n "$value" ] || return 0
+install_manifest_spec_root() { # manifest path, [known host], [state or probe]
+    local value host="${2:-}" mode="${3:-}"
+    # Only topology reads add validation here. Callers with a legacy host or
+    # installation check still run that check in its original place.
+    if ! [ -f "$1" ] || ! [ -r "$1" ]; then
+        [ "$mode" != probe ]
+        return
+    fi
+    if install_manifest_value "$1" spec-root present 2>/dev/null; then
+        # Help and option parsing only need to know whether a selector was attempted.
+        [ "$mode" != probe ] || return 0
         if verify_lf_file "$1" && LC_ALL=C iconv -f UTF-8 -t UTF-8 "$1" >/dev/null 2>&1 &&
-            { install_spec_root_validate "$value" || { [ "${3:-}" = state ] && [ "$value" = none ]; }; }; then
-            [ "$value" = none ] || [ "$2" = github ] || { install_spec_root_host_error; return 1; }
+            value="$(install_manifest_value "$1" spec-root optional)" &&
+            { install_spec_root_validate "$value" || { [ "$mode" = state ] && [ "$value" = none ]; }; }; then
+            if [ "$value" != none ]; then
+                [ -n "$host" ] || host="$(install_manifest_host "$1")" || return 1
+                [ "$host" = github ] || { install_spec_root_host_error; return 1; }
+            fi
             printf '%s\n' "$value"
             return
         fi
+    elif [ "$?" -eq 3 ]; then
+        [ "$mode" != probe ]
+        return
     fi
+    [ "$mode" != probe ] || return 1
     printf 'Invalid spec-root header: expected a unique spec-root: self or spec-root: owner/repo.\n' >&2
     return 1
 }
@@ -77,17 +92,36 @@ install_manifest_writer_host() {
 }
 
 install_spec_root_at() ( # checkout, trusted commit; requires spec-lib.sh
-    local blob manifest committed_host value
+    set -o pipefail
+    local path=.prdkit/.manifest entry mode kind blob resolved manifest value
     export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""
-    blob="$(_spec_regular_blob_at "$1" "$2" .prdkit/.manifest)" || return 1
-    [ -n "$blob" ] || return 0
+    entry="$(verify_lines _spec_history_git "$1" ls-tree "$2" -- ":(literal)$path")" || return 1
+    [ -n "$entry" ] || return 0
+    read -r mode kind blob _ <<< "$entry"
+    case "$mode:$kind" in
+        100644:blob|100755:blob) ;;
+        120000:blob)
+            # Inspect only the target in this commit. A symlink can be a
+            # standalone manifest, but cannot supply an opted-in selector.
+            resolved="$(printf '%s:%s\n' "$2" "$path" |
+                _spec_history_git "$1" cat-file --batch-check='%(objecttype) %(objectname)' --follow-symlinks |
+                sed -n '1p')" || return 1
+            case "$resolved" in
+                'blob '*) blob="${resolved#blob }" ;;
+                'tree '*|'commit '*|'symlink '*|'dangling '*|'loop '*|'notdir '*) return 0 ;;
+                *) return 1 ;;
+            esac ;;
+        040000:tree|160000:commit) return 0 ;;
+        *) return 1 ;;
+    esac
     manifest="$(mktemp)" || return 1
     trap 'rm -f "$manifest"' EXIT
     _spec_history_git "$1" cat-file blob "$blob" > "$manifest" || return 1
-    review_file_without_nul "$manifest" || return 1
-    value="$(install_manifest_spec_root "$manifest" github)" || return 1
+    value="$(install_manifest_spec_root "$manifest")" || return 1
     [ -n "$value" ] || return 0
-    committed_host="$(install_manifest_host "$manifest")" || return 1
-    [ "$committed_host" = github ] || { install_spec_root_host_error; return 1; }
+    if [ "$mode" = 120000 ]; then
+        printf '%s at %s: expected a regular file\n' "$path" "$2" >&2
+        return 1
+    fi
     printf '%s\n' "$value"
 )
