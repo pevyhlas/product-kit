@@ -1424,7 +1424,7 @@ for limit in 150 20 160; do
             "$reading reading lines at limit $limit: inbox advisory count"
     done
 done
-for limit in 0 100000000000000000000; do
+for limit in 0 999999999; do
     awk -v limit="$limit" '{print} /^## Configuration$/ {print "- inbox-budget-lines: " limit}' \
         config.saved > .prdkit/memory/config.md
     run bash "$DOCTOR" --json
@@ -1432,11 +1432,13 @@ for limit in 0 100000000000000000000; do
     assert_eq 0 "$(jq '.budget_excess_reading_lines' <<< "$OUTPUT")" "161 reading lines at limit $limit: no excess"
     assert_not_contains "$OUTPUT" "Budget: specs/inbox.md" "161 reading lines at limit $limit: no advisory"
 done
-awk '{print} /^## Configuration$/ {print "- inbox-budget-lines: -1"}' \
-    config.saved > .prdkit/memory/config.md
-run bash "$DOCTOR" --json
-assert_eq 1 "$STATUS" "an invalid inbox-budget-lines fails ordinary doctor"
-assert_contains "$(jq -r '.findings[]' <<< "$OUTPUT")" "inbox-budget-lines: expected a non-negative integer"
+for limit in -1 007 1e3 1000000000 100000000000000000000; do
+    awk -v limit="$limit" '{print} /^## Configuration$/ {print "- inbox-budget-lines: " limit}' \
+        config.saved > .prdkit/memory/config.md
+    run bash "$DOCTOR" --json
+    assert_eq 1 "$STATUS" "invalid inbox-budget-lines $limit fails ordinary doctor"
+    assert_contains "$(jq -r '.findings[]' <<< "$OUTPUT")" "inbox-budget-lines: expected 0 or a positive integer" "$limit"
+done
 mv config.saved .prdkit/memory/config.md
 rm specs/inbox.md
 
