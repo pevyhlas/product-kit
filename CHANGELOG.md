@@ -14,10 +14,14 @@ change by change.
 ### Added
 
 - Opt in to the `spec-fit` review lens to map a PR diff to approved tasks and
-  acceptance. Its report header adds five machine-readable fit fields. Strict
-  report lint now rejects malformed opening lens headers and invalid fit fields,
-  and requires all five fields for `spec-fit`. Gate decisions and output are
+  acceptance. Its report header adds five machine-readable fit fields, and
+  `spec-fit` reports require all five. Gate decisions and output are
   unchanged (#320).
+
+### Changed (breaking)
+
+- `review-report.sh lint --strict` now rejects a malformed or misplaced opening
+  `Lens:` header and invalid fit fields; such reports previously passed (#320).
 
 ## [3.6.0] — 2026-12-06 — record hygiene signals and review onboarding
 

@@ -326,6 +326,31 @@ assert_eq 0 "$STATUS"
 run lint --strict
 assert_eq 1 "$STATUS" "a malformed opening lens marker is not a standalone pass"
 
+it "an opening lens header after extra blank lines is misplaced, never skipped"
+for scaffolded in 0 1; do
+    for blanks in 0 1 2; do
+        for fields in none all; do
+            {
+                if [ "$scaffolded" = 1 ]; then head -n 9 "$ORIGINAL"; fi
+                for ((i = 0; i < blanks; i++)); do printf '\n'; done
+                if [ "$fields" = all ]; then fit_report -1; else printf 'Lens: spec-fit\n'; fi
+                printf '\n## Findings\n'
+                trailer PASS 0 0 0 0
+            } > "$INPUT"
+            if [ "$scaffolded" = 1 ]; then run lint --strict --scaffold "$ORIGINAL"; else run lint --strict; fi
+            case="scaffold=$scaffolded blanks=$blanks fields=$fields"
+            # Oracle: only an opening lens on its own line with every field passes.
+            if [ "$blanks" = 0 ] && [ "$fields" = all ]; then
+                assert_eq 0 "$STATUS" "$case"
+            else
+                assert_eq 1 "$STATUS" "$case"
+                if [ "$blanks" = 0 ]; then assert_contains "$OUTPUT" 'spec-fit requires Mapped share:' "$case"
+                else assert_contains "$OUTPUT" 'put the opening Lens: header on line' "$case"; fi
+            fi
+        done
+    done
+done
+
 it "install places the opt-in prompt alongside the standard review prompt"
 lens_prompt="$PROJ/.prdkit/templates/spec-fit-prompt-template.md"
 assert_file "$lens_prompt"

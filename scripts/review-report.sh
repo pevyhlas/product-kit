@@ -278,6 +278,8 @@ REPORT_SCAFFOLD="$original" REPORT_COPY="$local_copy" awk -v mode="$mode" -v rig
     }
     function lens_header(line, n, skip,   colon, label, value, field, previous) {
         if (n == (has_header ? 10 : 1)) {
+            # Blank lines here still open the report; a Lens: line after them is misplaced.
+            opening = (line == "")
             if (!skip && line ~ /^Lens:/) {
                 if (line !~ /^Lens: [a-z0-9][a-z0-9_.-]*$/) problem(n, "expected Lens: NAME")
                 else {
@@ -287,6 +289,10 @@ REPORT_SCAFFOLD="$original" REPORT_COPY="$local_copy" awk -v mode="$mode" -v rig
                 }
             }
             return
+        }
+        if (opening) {
+            if (!skip && line ~ /^Lens:/) problem(n, "put the opening Lens: header on line " (has_header ? 10 : 1))
+            if (line != "") opening = 0
         }
         if (!fit_header) return
         colon = index(line, ":")
