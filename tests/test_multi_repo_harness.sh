@@ -441,7 +441,8 @@ diagnostic() (
     cd "$worker" || exit 1
     PRDKIT_CROSS_REPO_READ_TOKEN=fixture-token bash ".prdkit/scripts/bash/$script" "$@"
 )
-request_count="$(wc -l < "$GH_STUB_DIR/requests")"
+# Status may count the checkout's own merged PRs; only canon reads are out of bounds here.
+canon_requests="$(grep -cE 'kit/canon|name=canon' "$GH_STUB_DIR/requests")"
 run diagnostic status.sh --json
 assert_eq unresolved "$(jq -r '.multi_repo.status' <<< "$OUTPUT")"
 assert_eq "kit/linked" "$(jq -r '.multi_repo.parts[] | select(.id=="P2") | .repository' <<< "$OUTPUT")"
@@ -458,7 +459,7 @@ assert_eq unavailable "$(cat "$package/bounds-status.txt")"
 run diagnostic facts.sh "$change" --base "$worker_base" --head "$worker_head"
 assert_eq 0 "$STATUS" "$OUTPUT"
 assert_eq unavailable "$(jq -r .facts.bounds.state "$worker/.prdkit/cache/evidence/$change/facts/index.json")"
-assert_eq "$request_count" "$(wc -l < "$GH_STUB_DIR/requests")"
+assert_eq "$canon_requests" "$(grep -cE 'kit/canon|name=canon' "$GH_STUB_DIR/requests")" 'unresolved readers make no canon reads'
 run diagnostic doctor.sh --json --resolve-linked
 assert_eq verified "$(jq -r '.multi_repo.status' <<< "$OUTPUT")"
 assert_contains "$OUTPUT" 'Unknown task part P9'
