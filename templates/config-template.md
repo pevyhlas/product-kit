@@ -17,8 +17,9 @@ reports a larger file, and 0 disables the check. Optional adoption-gate keys for
 `adoption-manifest-sha256` and `adoption-source` (when the kit is not at `.product-kit`); update
 them together on every kit bump.
 
-Set `inbox-budget-lines` in `## Configuration` to an integer of at most nine digits.
-Doctor budgets `specs/inbox.md` at 150 reading lines by default; 0 disables the budget check.
+Set `inbox-budget-lines` in `## Configuration` to `0` or a positive integer of at most nine digits,
+without leading zeros. Doctor budgets `specs/inbox.md` at 150 reading lines by default, as it does
+when the value is empty; 0 disables the budget check.
 
 Set `record-max-age-days` or `record-max-merged-prs` in `## Configuration` to opt into
 doctor's age or merged-PR advisories for open change records. Set either to a non-negative
