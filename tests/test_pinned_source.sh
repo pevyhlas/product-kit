@@ -49,11 +49,13 @@ git -C .product-kit commit -qm 'synthetic prepared upgrade' || exit 1
 PIN="$(git -C .product-kit rev-parse HEAD)"
 git add .product-kit
 git commit -qm 'prepared committed source pointer' || exit 1
-run bash .product-kit/scripts/init.sh --upgrade --without agent-tiers
+use_gh_stub || exit 1
+run bash .product-kit/scripts/init.sh --upgrade --without agent-tiers --spec-root owner/root
 assert_eq 0 "$STATUS" "one-command prepared upgrade: $OUTPUT"
 check_source
 assert_eq 0 "$STATUS" "strict source proof: $OUTPUT"
 assert_contains "$OUTPUT" '"source_verification":"verified"' 'source proof is explicit'
+assert_contains "$(cat .prdkit/.manifest)" 'spec-root: owner/root' 'source proof accepts the topology header'
 assert_contains "$OUTPUT" "\"source_revision\":\"$PIN\"" 'revision derives from committed gitlink'
 assert_eq "$policy" "$(install_hash_stream < .prdkit/memory/constitution.md)" 'custom policy preserved'
 assert_eq "$template" "$(install_hash_stream < .prdkit/templates/spec-template.md)" 'custom template preserved'
@@ -65,6 +67,7 @@ git commit -qm 'installed prepared upgrade' || exit 1
 HEAD_SHA="$(git rev-parse HEAD)"
 check_source --head "$HEAD_SHA"
 assert_eq 0 "$STATUS" "committed proof: $OUTPUT"
+assert_eq false "$(test -s "$GH_STUB_DIR/requests" && echo true || echo false)" 'installer and source proof made no host calls'
 
 it 'a recomputed malicious manifest never substitutes for source bytes'
 save_manifest

@@ -50,6 +50,20 @@ The spec is current canon only; never cite `.prdkit/history/`. Read its archive 
 demand for past directions, lessons or outcomes ([compact.md](compact.md)). Links in the archive
 must resolve too; a Git locator (`git show <sha>:<path>`) is code, not a link.
 
+## Ownership across repositories
+
+Only the root owns product and architecture canon. In its `specs/architecture.md`, use one
+parts table under `## Parts`. Each active row has a `Repository` with a bare GitHub `owner/repo`
+and a `Spec` with a backtick-delimited repository-relative `specs/parts/<filename>.md` locator.
+Use explicit ownership even for the root's own rows. The locator names the main part file;
+components keep the subdirectory layout above. An explicit Parent can live in another
+repository and is resolved through its own allocation.
+
+Allocate a linked repository's parts in the root before it delivers a change. The receiving
+repository can edit its owned parts and keeps its own record and closing history. Land needed
+product or architecture edits in the root before the linked change relies on them. Interpret
+references to a part or its `Code:` paths in the owning repository.
+
 ## Generated tracking navigation
 
 Keep a short record ID near its source item, on a separate `Tracking:` line (below a heading,

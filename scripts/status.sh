@@ -3,18 +3,21 @@
 # worktree), the owner inbox, records and local git. The configured host supplies the merged PR
 # count when available. Git itself never fetches objects. Readiness always needs evidence review.
 #
-# Usage: status.sh [--json]
+# Usage: status.sh [--json] [--resolve-linked]
 set -euo pipefail
 SCRIPT_DIR="$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/common.sh"
 source "$SCRIPT_DIR/spec-lib.sh"
 source "$SCRIPT_DIR/install-lib.sh"
 source "$SCRIPT_DIR/diagnostics-lib.sh"
-json=false
+json=false; resolve_linked=false
+cross_repo_read_token="${PRDKIT_CROSS_REPO_READ_TOKEN:-}"
+unset PRDKIT_CROSS_REPO_READ_TOKEN
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --json) json=true ;;
-        --help|-h) echo 'Usage: status.sh [--json]'; exit 0 ;;
+        --resolve-linked) resolve_linked=true ;;
+        --help|-h) echo 'Usage: status.sh [--json] [--resolve-linked]'; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 2 ;;
     esac
     shift
@@ -22,6 +25,12 @@ done
 root="$(get_repo_root)"
 require_consumer_root "$root" status.sh
 host="$(install_manifest_host "$root/.prdkit/.manifest")" || exit 2
+topology="$(install_manifest_spec_root "$root/.prdkit/.manifest" "$host")" || exit 2
+topology_json=""; topology_text=""; topology_parts=""
+if [ -n "$topology" ] && ! diagnostic_topology "$root" "$topology" "$resolve_linked" "$cross_repo_read_token"; then
+    topology_text='Cannot read spec topology diagnostics: upgrade Product-Kit and use Python 3.11 or newer.'
+    topology_json="$(printf '{"configured_root":"%s","status":"unavailable","message":"%s"}' "$topology" "$topology_text")"
+fi
 if [ "$host" = none ]; then export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""; fi
 spec_require_history_layout "$root" || exit 1
 spec_require_layout "$root" || exit 1
@@ -42,7 +51,7 @@ ji() { if [[ "$1" =~ ^(0|-?[1-9][0-9]*)$ ]]; then printf '%s' "$1"; else printf 
 
 items="$(verify_lines spec_items "$root")"
 part_headers="$(verify_lines spec_part_headings "$root")"
-part_graph="$(verify_lines spec_part_graph "$items" "$part_headers")"
+part_graph="$(verify_lines spec_part_graph "$items" "$part_headers" "${topology:+partial}")"
 spec_lifecycle_require "$root"
 stage_now="$SPEC_STAGE_NOW"; stage_next="$SPEC_STAGE_NEXT"
 # Live items marked for a stage after the current one: needed later, not now.
@@ -388,15 +397,19 @@ if $json; then
             "$(js "$critical")" "$(js "$allocation")" "$(js "$advance")" "$(js "$selection")" "$(ju "$count")" "$(ju "$limit")" "$(js "$signal")"
         sep=,
     done <<< "$progress"
-    printf '],"longest_pole":{"item":%s,"waits_on":%s},"readiness":"requires-evidence-review","adoption":%s}\n' \
+    printf '],"longest_pole":{"item":%s,"waits_on":%s},"readiness":"requires-evidence-review","adoption":%s' \
         "$(js "$pole")" "$(js "$pole_waits")" "$(diagnostic_adoption "$root")"
+    [ -z "$topology_json" ] || printf ',"multi_repo":%s' "$topology_json"
+    printf '}\n'
     exit 0
 fi
 
 printf 'Product-Kit status — %s (read-only)\n' "$today"
 diagnostic_adoption "$root" --text
+if [ -n "$topology_text" ]; then printf '%s\n' "$topology_text"; fi
+if [ -n "$topology_parts" ]; then printf '%s\n' "$topology_parts"; fi
 case "$layout" in
-    none) printf '\nNo spec yet — start specs/product.md or specs/SPEC.md (.prdkit/workflows/init.md).\n' ;;
+    none) [ -n "$topology" ] || printf '\nNo spec yet — start specs/product.md or specs/SPEC.md (.prdkit/workflows/init.md).\n' ;;
 esac
 [ -z "$mixed" ] || printf '\nTwo spec forms: specs/SPEC.md beside %s — keep one; the views below combine both.\n' "$mixed"
 if [ "$closed_since" -ge 10 ]; then

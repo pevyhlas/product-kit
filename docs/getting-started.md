@@ -26,6 +26,19 @@ project's policy to integrate and clean up the closed worktree. See the
 
 ## GitHub setup
 
+### One spec across repositories
+
+For a split product, choose one GitHub repository as the root. Install it with
+`init.sh --spec-root self`, and install each linked repository with
+`init.sh --spec-root owner/root`. Both get the full GitHub kit. Existing installs use
+`--upgrade`; preview the selector change with `--check`. To remove the selection, use
+`--upgrade --spec-root none`. An upgrade with no flag preserves the current selection.
+Refresh any pinned `adoption-manifest-sha256` in the same reviewed upgrade.
+
+Upgrade and pilot the registered launcher before activating a selector. See
+[Linked spec gates](ci-gates.md#linked-spec-gates) for workflow credentials and rollout,
+and [Spec ownership](../workflows/spec.md#ownership-across-repositories) for allocation.
+
 1. Install from the consuming repository with Git and Bash:
 
    ```bash

@@ -46,7 +46,7 @@ assert_file "$PROJ/.prdkit/scripts/bash/role-digest.sh"
 assert_contains "$(cat "$PROJ/.prdkit/.manifest")" '.prdkit/scripts/bash/role-digest.sh' 'role digest participates in installation integrity'
 for file in pr-state.sh ci-wait.sh pr-facts-runtime.sh pr-facts.py facts.sh facts.py \
     review_checks.py review_check_map.py review_path_policy.py \
-    review-onboarding.sh review_onboarding.py review_onboarding_github.py; do
+    review-onboarding.sh review_onboarding.py review_onboarding_github.py spec_topology.py multi_repo_github.py; do
     assert_file "$PROJ/.prdkit/scripts/bash/$file"
     assert_contains "$(cat "$PROJ/.prdkit/.manifest")" ".prdkit/scripts/bash/$file" 'review helper participates in installation integrity'
 done
@@ -148,7 +148,7 @@ assert_contains "$(cat "$PROJ/.prdkit/.manifest")" "version: $(cat "$PK_ROOT/VER
 expected=0
 for file in "$PROJ"/.product-kit/commands/*.md "$PROJ"/.product-kit/workflows/*.md "$PROJ"/.product-kit/templates/*.md \
     "$PROJ"/.product-kit/scripts/*.sh \
-    "$PROJ"/.product-kit/scripts/{pr-facts,facts,record_signals,review_checks,review_check_map,review_path_policy,review_onboarding,review_onboarding_github}.py \
+    "$PROJ"/.product-kit/scripts/{pr-facts,facts,record_signals,review_checks,review_check_map,review_path_policy,review_onboarding,review_onboarding_github,spec_topology,multi_repo_github}.py \
     "$PROJ"/.product-kit/scripts/{agents-section,outcome-checkpoint}.md \
     "$PROJ"/.product-kit/scripts/template-residue.tsv; do
     case "$(basename "$file")" in

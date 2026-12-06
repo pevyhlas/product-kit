@@ -6,6 +6,7 @@ install_manifest_value() { # file key [optional]
         BEGIN { prefix = key ": "; spelling = "^[[:space:]]*" key "([[:space:]]|:|=|$)" }
         index($0, prefix) == 1 { count++; value = substr($0, length(prefix)+1); next }
         optional && $0 ~ spelling { bad = 1 }
+        key == "spec-root" && tolower($0) ~ spelling { bad = 1 }
         END {
             if (optional && !bad && !count) exit 0
             if (bad || count != 1 || value == "") exit 1
@@ -36,3 +37,48 @@ install_manifest_host() { # manifest path; missing is the legacy GitHub install
     fi
     install_host_validate "${host:-github}" && printf '%s\n' "${host:-github}"
 }
+
+install_spec_root_validate() {
+    local LC_ALL=C owner="${1%/*}" repo="${1#*/}"
+    case "$1" in self) return 0 ;; esac
+    [[ "$1" == */* && "$owner" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$ &&
+        "$repo" =~ ^[A-Za-z0-9_.-]+$ && "${#owner}" -le 39 && "${#repo}" -le 100 ]] || return 1
+    case "$repo" in .|..|*.[gG][iI][tT]) return 1 ;; esac
+}
+
+install_manifest_spec_root() { # manifest path (or install-state with third argument: state), host
+    local value
+    if [ ! -e "$1" ] && [ ! -L "$1" ]; then return 0; fi
+    if [ -f "$1" ] && value="$(install_manifest_value "$1" spec-root optional)"; then
+        [ -n "$value" ] || return 0
+        if verify_lf_file "$1" && LC_ALL=C iconv -f UTF-8 -t UTF-8 "$1" >/dev/null 2>&1 &&
+            { install_spec_root_validate "$value" || { [ "${3:-}" = state ] && [ "$value" = none ]; }; }; then
+            [ "$value" = none ] || [ "$2" = github ] || { install_spec_root_host_error; return 1; }
+            printf '%s\n' "$value"
+            return
+        fi
+    fi
+    printf 'Invalid spec-root header: expected a unique spec-root: self or spec-root: owner/repo.\n' >&2
+    return 1
+}
+
+install_spec_root_host_error() {
+    # shellcheck disable=SC2016 # Literal Markdown code spans.
+    printf '%s\n' 'Multi-repository spec mode requires `host: github`; remove `spec-root` to use the offline single-repository lifecycle.' >&2
+}
+
+install_spec_root_at() ( # checkout, trusted commit; requires spec-lib.sh
+    local blob manifest committed_host value
+    export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""
+    blob="$(_spec_regular_blob_at "$1" "$2" .prdkit/.manifest)" || return 1
+    [ -n "$blob" ] || return 0
+    manifest="$(mktemp)" || return 1
+    trap 'rm -f "$manifest"' EXIT
+    _spec_history_git "$1" cat-file blob "$blob" > "$manifest" || return 1
+    review_file_without_nul "$manifest" || return 1
+    value="$(install_manifest_spec_root "$manifest" github)" || return 1
+    [ -n "$value" ] || return 0
+    committed_host="$(install_manifest_host "$manifest")" || return 1
+    [ "$committed_host" = github ] || { install_spec_root_host_error; return 1; }
+    printf '%s\n' "$value"
+)

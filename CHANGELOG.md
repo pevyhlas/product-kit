@@ -11,6 +11,15 @@ change by change.
 
 ## [Unreleased]
 
+### Added
+
+- GitHub repositories can opt in to a shared spec with `init.sh --spec-root self` or
+  `--spec-root owner/repo`. The linked gate verifies pinned root canon and local ownership while
+  retaining local records and reviews; missing or changed evidence refuses an opted-in pass.
+  Opted-in gates and diagnostics add `multi_repo` JSON; local-only package bounds can be
+  unavailable. Standalone gate behavior is unchanged. Refresh pinned `adoption-manifest-sha256`
+  on upgrade (#285; patch-level addition).
+
 ## [3.6.0] — 2026-12-06 — record hygiene signals and review onboarding
 
 ### Added

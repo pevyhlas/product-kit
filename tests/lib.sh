@@ -138,9 +138,10 @@ use_gh_stub() { # [fixture directory]
 
 # The first repository is the root; the rest are linked test repositories.
 # Each uses the same record ID, a bare origin under repos/ and a checkout under clones/.
-fx_repo_set() { # owner/root=state [owner/linked=state ...]; call use_gh_stub first
-    local entry repo state seed fixture checkout step
+fx_repo_set() { # [--topology] owner/root=state [owner/linked=state ...]; call use_gh_stub first
+    local entry repo state seed fixture checkout step topology=false root="" selector id=40 part default=main allocation
     local record=specs/changes/001-example.md history=.prdkit/history/log/001-example.md
+    if [ "${1:-}" = --topology ]; then topology=true; shift; fi
     [ "$#" -gt 0 ] && [ -n "${GH_STUB_DIR:-}" ] || return 1
     for entry in "$@"; do
         repo="${entry%%=*}"; state="${entry#*=}"
@@ -157,10 +158,42 @@ fx_repo_set() { # owner/root=state [owner/linked=state ...]; call use_gh_stub fi
         esac
         fixture="$GH_STUB_DIR/repos/$repo"
         checkout="$GH_STUB_DIR/clones/$repo"
+        id=$((id + 1))
+        if $topology; then
+            if [ -z "$root" ]; then root="$repo"; selector=self; default=product/canon
+            else selector="$root"; default=main; fi
+        fi
         seed="$(make_inited_project --host github)" || return 1
         track_tmp "$seed"
         [ -f "$seed/.prdkit/.manifest" ] || return 1
-        git -C "$seed" branch -M main &&
+        if $topology; then
+            # Seed the policy independently of flag parsing so the gate assertions can
+            # run against a baseline installer as well.
+            printf 'spec-root: %s\n' "$selector" >> "$seed/.prdkit/.manifest" || return 1
+            mkdir -p "$seed/specs/parts" || return 1
+            part="P$((id - 40))"
+            printf '# %s Part\n\n## Behaviors\n\n- **%s.B-01 Example**\n' "$part" "$part" \
+                > "$seed/specs/parts/part-$((id - 40)).md" &&
+            fill_seeded_policy "$seed" &&
+            printf '## Configuration\n\n- review-host: github\n- review-publishers: bot:1001\n- review-owner: user:1003\n- review-path-policy: {"paths":[{"glob":"**","min_tier":"T1"}]}\n' \
+                > "$seed/.prdkit/memory/config.md" || return 1
+            printf '%s\n' '{"version":2,"checks":{"Review fixture":"app:321"},"paths":{"implementation.txt":["Review fixture"]}}' \
+                > "$seed/.prdkit/memory/review-checks.json" || return 1
+            if [ "$selector" = self ]; then
+                printf '# Product\n\n- **N-01 Product non-goal** No substitute root.\n' > "$seed/specs/product.md"
+                {
+                    printf '# Architecture\n\n## Parts\n\n| Part | Spec | Why it exists | Repository |\n'
+                    printf '|---|---|---|---|\n'
+                    part=0
+                    for allocation in "$@"; do
+                        part=$((part + 1))
+                        # shellcheck disable=SC2016 # Literal Markdown code span.
+                        printf '| P%s Part | `specs/parts/part-%s.md` | J-01 | %s |\n' "$part" "$part" "${allocation%%=*}"
+                    done
+                } > "$seed/specs/architecture.md" || return 1
+            fi
+        fi
+        git -C "$seed" branch -M "$default" &&
             git -C "$seed" add -A &&
             git -C "$seed" commit -qm installed || return 1
         if [ -n "$step" ]; then
@@ -178,6 +211,7 @@ fx_repo_set() { # owner/root=state [owner/linked=state ...]; call use_gh_stub fi
                 git -C "$seed" commit -qm 'close record' || return 1
         fi
         mkdir -p "$fixture" "${checkout%/*}" &&
+            { ! $topology || printf '%s\n' "$id" > "$fixture/id"; } &&
             git clone -q --bare "$seed" "$fixture/repo.git" &&
             git clone -q "$fixture/repo.git" "$checkout" &&
             git -C "$checkout" config user.email t@example.com &&

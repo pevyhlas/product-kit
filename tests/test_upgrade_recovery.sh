@@ -84,8 +84,14 @@ for fault in copy interrupt kill agents manifest storage; do
     sed 's/## Product-Kit workflow/## Product-Kit workflow updated/' "$PROJ/.product-kit/scripts/agents-section.md" > "$PROJ/new-section"
     mv "$PROJ/new-section" "$PROJ/.product-kit/scripts/agents-section.md"
     snapshot_upgrade_fixture "$PROJ" || exit 1
+    topology_args=()
+    if [ "$fault" = interrupt ]; then topology_args=(--spec-root owner/root); fi
     # shellcheck disable=SC2016 # The child expands its own PID, not the test runner's.
-    run env PATH="$SHIMS:$PATH" FAULT="$fault" FAULT_ROOT="$PROJ" bash -c 'export INSTALL_PID=$$; exec bash "$1/.product-kit/scripts/init.sh" --target "$1" --upgrade' _ "$PROJ"
+    run env PATH="$SHIMS:$PATH" FAULT="$fault" FAULT_ROOT="$PROJ" bash -c '
+        export INSTALL_PID=$$
+        project=$1; shift
+        exec bash "$project/.product-kit/scripts/init.sh" --target "$project" --upgrade "$@"
+    ' _ "$PROJ" ${topology_args[@]+"${topology_args[@]}"}
     if [ "$STATUS" -ne 0 ]; then _ok 'failed operation exits nonzero'; else _no "masked $fault failure"; fi
     if [ "$fault" != kill ]; then assert_contains "$OUTPUT" 'Incomplete install' 'partial state is explicit, not an upgrade-complete claim'; fi
     assert_not_contains "$OUTPUT" 'Upgrade complete' 'no success message after failure'
@@ -95,6 +101,12 @@ for fault in copy interrupt kill agents manifest storage; do
         agents) assert_eq "$old_agents" "$(install_hash_stream < "$PROJ/AGENTS.md")" 'failed managed-block replacement preserves the entire old document' ;;
     esac
     assert_file "$PROJ/.prdkit/.install-state" 'persistent incomplete marker survives failure'
+    if [ "$fault" = interrupt ]; then
+        assert_contains "$(cat "$PROJ/.prdkit/.install-state")" 'spec-root: owner/root'
+        run bash "$PROJ/.product-kit/scripts/init.sh" --target "$PROJ" --upgrade --spec-root self
+        assert_eq 1 "$STATUS" 'retry with a different selector refuses'
+        assert_contains "$OUTPUT" 'Interrupted installation selected spec-root owner/root'
+    fi
     run bash "$PROJ/.product-kit/scripts/init.sh" --target "$PROJ" --check
     assert_eq 1 "$STATUS" 'check reports incomplete installation'
     assert_contains "$OUTPUT" 'Incomplete install' 'check exposes interrupted state'
@@ -108,6 +120,9 @@ for fault in copy interrupt kill agents manifest storage; do
     fi
     run bash "$PROJ/.product-kit/scripts/init.sh" --target "$PROJ" --upgrade
     assert_eq 0 "$STATUS" "same-source retry succeeds: $OUTPUT"
+    if [ "$fault" = interrupt ]; then
+        assert_contains "$(cat "$PROJ/.prdkit/.manifest")" 'spec-root: owner/root'
+    fi
     assert_eq "$(install_hash_stream < "$PROJ/.product-kit/templates/change-template.md")" "$(install_hash_stream < "$PROJ/.prdkit/templates/change-template.md")" 'retry reaches the new pristine template'
     assert_eq "$PROJ/.prdkit/templates/change-template.md" "$(find "$PROJ/.prdkit/templates/change-template.md" -prune -type f -perm 0640 -print)" 'template refresh preserves consumer permissions'
     assert_eq "$PROJ/AGENTS.md" "$(find "$PROJ/AGENTS.md" -prune -type f -perm 0640 -print)" 'managed-section refresh preserves consumer permissions'

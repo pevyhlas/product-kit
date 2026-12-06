@@ -15,8 +15,8 @@
 SCRIPT_DIR="$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/common.sh"
 source "$SCRIPT_DIR/spec-lib.sh"
-bounds_for_root() { # root, scope, [complete capture allows empty bounds], [state output path], [checked scope file]
-local root="$1" allow_empty="${3:-false}" state_file="${4:-}" scope_file="${5:-}"; shift
+bounds_for_root() { # root, scope, [allow empty], [state output], [scope file], [checked part projection], [resolved scope]
+local root="$1" allow_empty="${3:-false}" state_file="${4:-}" scope_file="${5:-}" part_projection="${6:-}" resolved="${7:-}"; shift
 usage='Usage: bounds.sh <change-id> | bounds.sh --all'
 case "${1:-}" in
     -h|--help) echo "$usage"; exit 0 ;;
@@ -50,9 +50,22 @@ if [ "${#files[@]}" -eq 0 ]; then
     exit 2
 fi
 
-(cd "$root" && awk -v header="$scope" -v now="$now" -v what="${1/--all/every change}" \
+(cd "$root" && SPEC_BOUNDS_PARTS="$part_projection" SPEC_BOUNDS_RESOLVED="$resolved" \
+    awk -v header="$scope" -v now="$now" -v what="${1/--all/every change}" \
     -v stage_order="$SPEC_STAGE_ORDER" -v stage_custom="$SPEC_STAGE_CUSTOM" "$SPEC_SKIP_AWK $SPEC_STAGE_AWK $SPEC_PART_AWK"'
-    BEGIN { scope_id_re = "(" part_candidate_re "|J-[0-9][0-9]+)" }
+    BEGIN {
+        scope_id_re = "(" part_candidate_re "|J-[0-9][0-9]+)"
+        projection = ENVIRON["SPEC_BOUNDS_PARTS"]
+        if (projection != "") {
+            while ((read_status = (getline line < projection)) > 0) {
+                sep = index(line, "\037"); id = substr(line, 1, sep - 1)
+                if (!sep || !spec_part_id(id) || id in part) { bad_projection = 1; exit 1 }
+                part[id] = 1; row[id] = substr(line, sep + 1)
+            }
+            if (read_status < 0) { bad_projection = 1; exit 1 }
+            close(projection)
+        }
+    }
     # IDs in text, with word boundaries: a part counts only when the parts table defines it (so
     # P95 or HTTP2 never does), and a part behavior (P2.B-07) cites its part. A range
     # (`J-01 to J-05`, `P1–P3`) cites every ID in it.
@@ -116,7 +129,7 @@ fi
     }
     FNR == 1 { fence = 0; comment = 0; cur = 0; gap = 0 }
     { if (spec_skip($0)) next }
-    (id = spec_part_row($0)) != "" { part[id] = 1; row[id] = $0 }
+    projection == "" && (id = spec_part_row($0)) != "" { part[id] = 1; row[id] = $0 }
     # An item runs from its bullet to the next heading, table row, or bullet no deeper than its
     # own; after a blank line, a paragraph no deeper than its bullet ends it too.
     /^[[:space:]]*$/ { gap = 1; next }
@@ -136,6 +149,7 @@ fi
     }
     cur { ibody[cur] = ibody[cur] " " $0 }
     END {
+        if (bad_projection) exit 1
         # The IDs the header names, widened through the parts table one step each way. A part
         # missing from the parts table is reported, not silently dropped.
         n = split(ids(header), t, " "); named = " "
@@ -166,6 +180,13 @@ fi
             else out[k] = out[k] "- " iid[c] " " ititle[c] " (" ifile[c] ")\n"
         }
         label = wide; gsub(/^ +| +$/, "", label); gsub(/ +/, " ", label)
+        if (projection != "" && ENVIRON["SPEC_BOUNDS_RESOLVED"] != "") {
+            resolved = ENVIRON["SPEC_BOUNDS_RESOLVED"]
+            print label > resolved
+            print unknown > resolved
+            print named > resolved
+            close(resolved)
+        }
         printf "Bounds for %s (in scope: %s)\n", what, (label == "" ? "everything" : label)
         if (unknown != "") printf "Not in the parts table, so not in scope:%s\n", unknown
         if (now != "") printf "Stage now: %s\n", now
@@ -183,6 +204,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     set -euo pipefail
     root="$(get_repo_root)"
     require_consumer_root "$root" bounds.sh
+    cross_repo_read_token="${PRDKIT_CROSS_REPO_READ_TOKEN:-}"
+    unset PRDKIT_CROSS_REPO_READ_TOKEN
     # The CLI scopes live changes. Review packaging calls bounds_for_root directly and
     # can intentionally use a historical record to reconstruct its bounds.
     if is_change_id "${1:-}"; then
@@ -192,5 +215,41 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
             exit 2
         fi
     fi
-    bounds_for_root "$root" "${1:-}"
+    source "$SCRIPT_DIR/manifest-host-lib.sh"
+    topology_host="$(install_manifest_host "$root/.prdkit/.manifest")" || exit 2
+    topology="$(install_manifest_spec_root "$root/.prdkit/.manifest" "$topology_host")" || exit 2
+    if [ -z "$topology" ] || [ "$#" -eq 0 ] || [[ "$1" == -* && "$1" != --all ]]; then
+        bounds_for_root "$root" "${1:-}"
+        exit $?
+    fi
+    if ! { command -v python3 >/dev/null && [ -f "$SCRIPT_DIR/spec_topology.py" ] &&
+        [ -f "$SCRIPT_DIR/multi_repo_github.py" ] &&
+        python3 -I -B -X utf8 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; }; then
+        echo 'Spec topology requires an upgraded Product-Kit and Python 3.11 or newer.' >&2
+        exit 1
+    fi
+    topology_work="$(mktemp -d)"
+    trap 'rm -rf "$topology_work"' EXIT
+    if [ "$topology" = self ]; then
+        python3 -I -B -X utf8 "$SCRIPT_DIR/spec_topology.py" projection "$topology_work" "$root" &&
+            [ -f "$topology_work/projection/checked-parts" ] ||
+            { echo 'Cannot read the local root parts table.' >&2; exit 1; }
+        bounds_for_root "$root" "$1" false "" "" "$topology_work/projection/checked-parts"
+    elif [ -z "$cross_repo_read_token" ]; then
+        echo 'Linked bounds unavailable: set PRDKIT_CROSS_REPO_READ_TOKEN to read the spec root.' >&2
+        exit 1
+    else
+        record=""
+        if [ "$1" != --all ]; then
+            is_change_id "$1" || { echo 'Expected a change ID or --all.' >&2; exit 2; }
+            record="$root/specs/changes/$1.md"
+        fi
+        PRDKIT_CROSS_REPO_READ_TOKEN="$cross_repo_read_token" \
+            python3 -I -B -X utf8 "$SCRIPT_DIR/spec_topology.py" diagnostic "$topology_work" "$root" "$topology" true "$1" "$record"
+        if ! grep -Fxq verified "$topology_work/topology-status"; then
+            printf 'Linked bounds unavailable: %s\n' "$(cat "$topology_work/topology-summary")" >&2
+            exit 1
+        fi
+        cat "$topology_work/topology-summary" "$topology_work/topology-bounds"
+    fi
 fi

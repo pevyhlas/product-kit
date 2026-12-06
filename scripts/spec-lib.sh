@@ -32,6 +32,7 @@ SPEC_PART_AWK='
     function spec_part_candidate(s) { return s ~ ("^" part_candidate_re "$") }
     function spec_part_depth_error(id) { return "Part nesting exceeds " part_depth_limit " levels for " id }
     function spec_part_header(s) { return s ~ /^\|[[:space:]]*[Pp]art[[:space:]]*\|/ }
+    function spec_part_cells(s, cells) { return split(s, cells, "|") }
     function spec_part_row_candidate(s) {
         if (!sub(/^\|[[:space:]]*/, "", s) || !match(s, /^[^[:space:]|]+[[:space:]]/)) return ""
         s = substr(s, 1, RLENGTH - 1)
@@ -1403,6 +1404,32 @@ spec_links() { # root [--with-destinations] [file...]
 # as a section of architecture/decisions.md). An `Enforced by:` label anywhere in an item's block,
 # sub-bullets included, decides by its own value, which runs to the end of its bullet; without
 # one, a live Q or I is unenforced, and any item that says `unenforced` is.
+spec_parts_projection() { # architecture file -> kind, source line, candidate, validated ID, cells
+    local file="$1" expected
+    verify_lf_file "$file" || return 1
+    expected="$(wc -l < "$file")" || return 1
+    LC_ALL=C awk -v expected="$expected" "$SPEC_SKIP_AWK $SPEC_PART_AWK"'
+        function emit(kind, candidate,   n, i, cell) {
+            n = spec_part_cells($0, cell)
+            printf "%s\037%d\037%s\037%s", kind, NR, candidate, spec_part_id(candidate) ? candidate : ""
+            for (i = 1; i <= n; i++) {
+                sub(/^[ \t]*/, "", cell[i]); sub(/[ \t]*$/, "", cell[i])
+                printf "\037%s", cell[i]
+            }
+            printf "\n"
+        }
+        index($0, "\037") { exit 1 }
+        { if (spec_skip($0)) next }
+        /^(#|##)[[:space:]]/ { parts = ($0 ~ /^##[ \t]+Parts[ \t]*$/); table = 0 }
+        /^##[ \t]+Parts[ \t]*$/ { printf "section\037%d\n", NR; next }
+        spec_part_header($0) { emit(parts ? "header" : "outside", ""); table = parts; next }
+        table && /^[ \t]*\|/ { emit("row", spec_part_row_candidate($0)); next }
+        { table = 0 }
+        (candidate = spec_part_row_candidate($0)) != "" && parts { emit("detached", candidate) }
+        END { if (NR != expected) exit 1 }
+    ' "$file"
+}
+
 spec_items() { # root [--skip-invalid-journey-ids] [file...]: the spec files when none are given
     local root="$1" files=() file listed expected strict_journeys=1; shift
     # Doctor reports malformed IDs in a separate pass. Never emit them as items.
@@ -1440,12 +1467,12 @@ spec_items() { # root [--skip-invalid-journey-ids] [file...]: the spec files whe
             { flush() }
             /^#/ { retired_list = ($0 ~ /^#+[[:space:]]+Retired[[:space:]]*$/) }
             spec_part_header($0) {
-                matcol = 4; n = split($0, cell, "|")
+                matcol = 4; n = spec_part_cells($0, cell)
                 for (i = 2; i <= n; i++) { h = cell[i]; gsub(/^[[:space:]]+|[[:space:]]+$/, "", h); if (tolower(h) == "maturity") matcol = i }
                 next
             }
             (id = spec_part_row($0)) != "" {
-                n = split($0, cell, "|"); title = cell[2]
+                n = spec_part_cells($0, cell); title = cell[2]
                 gsub(/^[[:space:]]+|[[:space:]]+$/, "", title); sub(/^[^[:space:]]+[[:space:]]+/, "", title)
                 # Maturity and planned come from the Maturity cell (`hypothesis, planned: 012-x`), so
                 # "planned:" elsewhere in the row does not mark the part.
@@ -1765,14 +1792,14 @@ spec_part_headings() { # root
 # Part inventory and validated edges from complete item and header rows already read by the caller.
 # Emits part, ID; edge, child, parent; or error, diagnostic. IDs are explicit: dots do not infer
 # ancestry. A second edge from the same child is ambiguous, even if it repeats the first one.
-spec_part_graph() { # items part-headings
+spec_part_graph() { # items part-headings [partial]
     { printf '%s\n' "$1" | awk 'NF { print "item\037" $0 }' || return 1
       printf '%s\n' "$2" | awk 'NF { print "header\037" $0 }'; } |
-    awk -F "$SPEC_SEP" "$SPEC_PART_AWK"'
+    awk -F "$SPEC_SEP" -v partial="${3:-}" "$SPEC_PART_AWK"'
         function add(id) { if (!(id in known)) { known[id] = 1; order[++n] = id } }
         $1 == "item" && spec_part_id($2) {
             add($2)
-            if ($6 != "yes") at[$2] = $8
+            if ($6 != "yes" && partial == "") at[$2] = $8
             next
         }
         $1 == "header" {
@@ -1796,7 +1823,7 @@ spec_part_graph() { # items part-headings
                 return ""
             }
             p = parent[child]
-            if (!(p in known)) return "Unknown parent " p " for " child
+            if (!(p in known) && partial == "") return "Unknown parent " p " for " child
             prefix = child
             if (sub(/[.][^.]+$/, "", prefix) && prefix == p) return ""
             # Only a malformed edge can close a loop, because matching prefixes shorten.
@@ -1813,10 +1840,10 @@ spec_part_graph() { # items part-headings
             }
             for (i = 1; i <= n; i++) {
                 child = order[i]; print "part\037" child
-                if (!(child in parent) || bad[child]) continue
+                if (!(child in parent) || bad[child] || (partial != "" && !(parent[child] in known))) continue
                 for (a = child; a in parent && !bad[a]; a = parent[a]) {}
                 if (!bad[a] && !index(a, ".")) print "edge\037" child "\037" parent[child]
-                else if (!bad[a]) print "error\037" at[child] ": Parent chain for " child " does not reach a top-level part"
+                else if (!bad[a] && partial == "") print "error\037" at[child] ": Parent chain for " child " does not reach a top-level part"
             }
         }'
 }

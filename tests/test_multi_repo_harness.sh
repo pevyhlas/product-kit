@@ -210,4 +210,419 @@ assert_eq 'readable unreadable' "$(printf '%s\n' "$OUTPUT" | cut -f1 | LC_ALL=C 
 assert_eq 'branch-only closed missing open specified' "$(printf '%s\n' "$OUTPUT" | cut -f2 | LC_ALL=C sort -u | paste -sd ' ' -)"
 assert_eq 'external malformed self unknown' "$(printf '%s\n' "$OUTPUT" | cut -f3 | LC_ALL=C sort -u | paste -sd ' ' -)"
 assert_eq "$(printf 'readable\tspecified\texternal\tpass')" "$(printf '%s\n' "$OUTPUT" | awk -F '\t' '$4 != "refuse"')"
+
+it 'topology is an explicit install setting, independent of host access'
+empty="$GH_STUB_DIR/topology-incompatible"
+mkdir "$empty" || exit 1
+install_requests="$(wc -l < "$GH_STUB_DIR/requests")"
+for selector in self owner/root; do
+    run bash "$PK_ROOT/scripts/init.sh" --target "$empty" --host none --spec-root "$selector"
+    # shellcheck disable=SC2016 # Literal diagnostic.
+    assert_contains "$OUTPUT" 'Multi-repository spec mode requires `host: github`'
+    assert_eq '' "$(ls -A "$empty")" 'incompatible options write nothing'
+done
+
+install_target="$(make_project)" || exit 1
+track_tmp "$install_target"
+installer="$install_target/.product-kit/scripts/init.sh"
+run bash "$installer" --target "$install_target" --spec-root owner/root
+assert_eq 0 "$STATUS" "$OUTPUT"
+manifest="$install_target/.prdkit/.manifest"
+assert_eq 'spec-root: owner/root' "$(grep '^spec-root:' "$manifest")"
+assert_file "$install_target/.prdkit/scripts/bash/spec_topology.py"
+assert_file "$install_target/.prdkit/scripts/bash/multi_repo_github.py"
+before="$(cksum < "$manifest")"
+snapshot_upgrade_fixture "$install_target" || exit 1
+run bash "$installer" --target "$install_target" --check --spec-root self
+assert_contains "$OUTPUT" '--upgrade --spec-root self'
+assert_eq "$before" "$(cksum < "$manifest")" 'preview preserves the installed selector'
+run bash "$installer" --target "$install_target" --upgrade
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq 'spec-root: owner/root' "$(grep '^spec-root:' "$manifest")"
+snapshot_upgrade_fixture "$install_target" || exit 1
+run bash "$installer" --target "$install_target" --upgrade --spec-root none --host none
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq '' "$(grep '^spec-root:' "$manifest")"
+assert_eq false "$(test -e "$install_target/.prdkit/scripts/bash/multi_repo_github.py" && echo true || echo false)"
+assert_eq "$install_requests" "$(wc -l < "$GH_STUB_DIR/requests")" 'installation and previews make no host reads'
+
+it 'the installed gate verifies root canon and the linked PR independently'
+if ! python3 -I -B -X utf8 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+    _no 'Python 3.11+ is required for the positive topology fixtures'
+    finish
+fi
+fx_repo_set --topology kit/canon=missing kit/linked=missing kit/decoy=missing || exit 1
+canon="$GH_STUB_DIR/clones/kit/canon"
+worker="$GH_STUB_DIR/clones/kit/linked"
+canon_sha="$(git -C "$canon" rev-parse HEAD)" || exit 1
+worker_base="$(git -C "$worker" rev-parse HEAD)" || exit 1
+pr=17
+change=002-linked
+record="specs/changes/$change.md"
+mkdir -p "$worker/${record%/*}" || exit 1
+git -C "$worker" checkout -qb "$change" || exit 1
+printf '# Linked delivery\n\n**Tier**: T1 · **Parts**: P2\n\n## State\n\n**Step**: review\n' > "$worker/$record"
+printf 'linked code\n' > "$worker/implementation.txt"
+printf '\nMore part details.\n' >> "$worker/specs/parts/part-2.md"
+git -C "$worker" add -A && git -C "$worker" commit -qm 'linked code and part' || exit 1
+worker_head="$(git -C "$worker" rev-parse HEAD)" || exit 1
+seed_review() {
+    local publisher="$GH_STUB_DIR/publisher.json"
+    local GH_STUB_DIR="$fixtures/$1"
+    mkdir -p "$GH_STUB_DIR/pulls" "$GH_STUB_DIR/reviews" "$GH_STUB_DIR/check-suites"
+    cp "$publisher" "$GH_STUB_DIR/publisher.json"
+    fx_pr "$pr" "$worker_head" "$(jq -cn --arg repo "$1" --arg branch "$change" --arg base "$worker_base" \
+        '{head:{ref:$branch,repo:{id:42,full_name:$repo}},base:{ref:"main",sha:$base,repo:{id:42,full_name:$repo}}}')"
+    printf '[]\n' > "$GH_STUB_DIR/reviews/$pr.json"
+    printf '{}\n' > "$GH_STUB_DIR/check-suites/$worker_head.json"
+    fx_review "$pr" 'review fixture' "$2" &&
+        fx_check_run "$worker_head" "${1##*/}-$worker_head" 321 100 'Review fixture' COMPLETED "$3"
+}
+seed_review kit/canon '{"state":"CHANGES_REQUESTED"}' FAILURE || exit 1
+seed_review kit/decoy '{"state":"CHANGES_REQUESTED"}' FAILURE || exit 1
+seed_review kit/linked '{"state":"APPROVED"}' SUCCESS || exit 1
+mkdir "$GH_STUB_DIR/trusted-bin" || exit 1
+{
+    printf '#!/bin/bash\nexport GH_STUB_DIR=%q\n' "$GH_STUB_DIR"
+    printf 'if [ -f %q ]; then read -r GH_STUB_FAIL < %q; export GH_STUB_FAIL; fi\n' \
+        "$GH_STUB_DIR/failing-route" "$GH_STUB_DIR/failing-route"
+    # shellcheck disable=SC2016 # Literal variables in the fixture transport script.
+    printf '%s\n' 'if [ -n "${PRDKIT_CROSS_REPO_READ_TOKEN:-}" ]; then exit 71; fi'
+    # shellcheck disable=SC2016
+    printf '%s\n' 'if [[ "$*" == *" repos/kit/canon"* || "$*" == *" repos/kit/decoy"* ]]; then
+    [[ "$*" == *"--hostname github.com"* ]] || exit 72
+    [ "${GH_TOKEN:-}" = fixture-token ] || exit 72
+elif [ "${GH_TOKEN:-}" = fixture-token ]; then
+    exit 73
+fi'
+    printf 'if [ -e %q ] && [[ "$*" == *"repos/kit/canon/git/ref/heads/"* ]]; then\n' "$GH_STUB_DIR/move-default"
+    printf '  if [ -e %q ]; then cat %q; exit; fi\n' "$GH_STUB_DIR/first-bind" "$GH_STUB_DIR/move-default"
+    printf '  : > %q\nfi\n' "$GH_STUB_DIR/first-bind"
+    printf 'exec %q "$@"\n' "$GH_STUB_DIR/bin/gh"
+} > "$GH_STUB_DIR/trusted-bin/gh"
+chmod +x "$GH_STUB_DIR/trusted-bin/gh"
+export PATH="$GH_STUB_DIR/trusted-bin:$PATH"
+printf 'uncommitted and deliberately invalid\n' > "$canon/specs/architecture.md"
+gate() {
+    env PRDKIT_CROSS_REPO_READ_TOKEN="${read_token-fixture-token}" bash "$worker/.prdkit/scripts/bash/check-review.sh" \
+        --repo "$worker" --pr "https://github.com/kit/linked/pull/$pr" "$@" "$change"
+}
+: > "$GH_STUB_DIR/file-reads"
+run gate --json
+assert_eq 0 "$STATUS" "$OUTPUT $(grep '^api.*repos/kit/canon' "$GH_STUB_DIR/requests")"
+assert_eq "kit/canon refs/heads/product/canon $canon_sha" \
+    "$(jq -r '.multi_repo.root | [.repository,.ref,.sha] | join(" ")' <<< "$OUTPUT")"
+assert_eq P2 "$(jq -r '.multi_repo.owned_scope[]' <<< "$OUTPUT")"
+assert_eq success "$(jq -r '.path_checks[0].state' <<< "$OUTPUT")"
+assert_eq '' "$(awk -F '\t' -v sha="$canon_sha" '$1 != "kit/canon" || $2 != sha' "$GH_STUB_DIR/file-reads")"
+assert_eq $'specs/architecture.md\nspecs/product.md' \
+    "$(awk -F '\t' '$3 ~ /^specs\// {print $3}' "$GH_STUB_DIR/file-reads" | LC_ALL=C sort)"
+seed_review kit/linked '{"state":"APPROVED"}' FAILURE || exit 1
+run gate --json
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_eq failed "$(jq -r '.path_checks[0].state' <<< "$OUTPUT")"
+seed_review kit/linked '{"state":"CHANGES_REQUESTED"}' SUCCESS || exit 1
+run gate --json
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_eq 1001 "$(jq -r '.blocking[0].reviewer' <<< "$OUTPUT")"
+seed_review kit/linked '{"state":"APPROVED"}' SUCCESS || exit 1
+
+it 'unavailable remote inputs fail closed even with a qualifying linked review'
+for route in 'repos/kit/canon' git/ref/heads/product%2Fcanon 'contents/specs/product.md' 'contents/specs/architecture.md'; do
+    printf '%s\n' "$route" > "$GH_STUB_DIR/failing-route"
+    run gate --json
+    assert_eq 1 "$STATUS" "$route: $OUTPUT"
+    assert_eq unavailable "$(jq -r '.multi_repo.status' <<< "$OUTPUT")"
+done
+rm "$GH_STUB_DIR/failing-route"
+
+it 'metadata contradictions and incomplete content cannot substitute for the pinned root'
+root_fixture="$fixtures/kit/canon"
+root_git="$root_fixture/repo.git"
+root_routes="$root_fixture/routes"
+mkdir -p "$root_routes" || exit 1
+root_tree="$(git --git-dir="$root_git" rev-parse "$canon_sha^{tree}")"
+for case_name in wrong-repo wrong-default wrong-ref wrong-commit truncated short-read; do
+    case "$case_name" in
+        wrong-repo|wrong-default)
+            route="$root_routes/repos_kit_canon.json"
+            name=kit/canon; default=product/canon
+            if [ "$case_name" = wrong-repo ]; then name=kit/decoy; else default=HEAD; fi
+            jq -cn --arg repo "$name" --arg branch "$default"  \
+                '{id:41,full_name:$repo,default_branch:$branch}' > "$route" ;;
+        wrong-ref)
+            route="$root_routes/git_ref_heads_product%2Fcanon.json"
+            jq -cn --arg sha "$canon_sha" '{ref:"refs/heads/main",object:{type:"commit",sha:$sha}}' > "$route" ;;
+        wrong-commit)
+            route="$root_routes/git_commits_$canon_sha.json"
+            jq -cn --arg sha "$worker_base" --arg tree "$root_tree" '{sha:$sha,tree:{sha:$tree}}' > "$route" ;;
+        truncated)
+            route="$root_routes/git_trees_${root_tree}_recursive_1.json"
+            jq -cn --arg sha "$root_tree" '{sha:$sha,truncated:true,tree:[]}' > "$route" ;;
+        short-read)
+            route="$root_routes/contents_specs_product.md_ref_$canon_sha.json"
+            printf '# Product\n' > "$route" ;;
+    esac
+    run gate --json
+    assert_eq 1 "$STATUS" "$case_name: $OUTPUT"
+    assert_eq unavailable "$(jq -r '.multi_repo.status' <<< "$OUTPUT")" "$case_name"
+    rm "$route"
+done
+run env -u PRDKIT_CROSS_REPO_READ_TOKEN bash "$worker/.prdkit/scripts/bash/check-review.sh" \
+    --repo "$worker" --pr "https://github.com/kit/linked/pull/$pr" --json "$change"
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" "Set PRDKIT_CROSS_REPO_READ_TOKEN"
+jq -cn --arg sha "$worker_base" '{ref:"refs/heads/product/canon",object:{type:"commit",sha:$sha}}' \
+    > "$GH_STUB_DIR/move-default"
+run gate --json
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" "default branch or commit moved"
+rm "$GH_STUB_DIR/move-default" "$GH_STUB_DIR/first-bind"
+
+it 'topology refuses unsafe canon and malformed ownership without falling back'
+git -C "$canon" show "$canon_sha:specs/architecture.md" > "$canon/specs/architecture.md"
+for invalid in not-member chained self-linked duplicate-column duplicate-locator mode utf8 nul cr no-lf; do
+    git -C "$canon" checkout -q --detach "$canon_sha" || exit 1
+    case "$invalid" in
+        not-member)
+            sed 's@kit/linked@kit/other@g' "$canon/specs/architecture.md" > "$canon/replacement"
+            mv "$canon/replacement" "$canon/specs/architecture.md" ;;
+        chained|self-linked)
+            replacement=kit/decoy; [ "$invalid" != self-linked ] || replacement=kit/canon
+            sed "s@^spec-root: self\$@spec-root: $replacement@" "$canon/.prdkit/.manifest" > "$canon/replacement"
+            mv "$canon/replacement" "$canon/.prdkit/.manifest" ;;
+        duplicate-column)
+            sed 's/| Why it exists |/| Repository |/' "$canon/specs/architecture.md" > "$canon/replacement"
+            mv "$canon/replacement" "$canon/specs/architecture.md" ;;
+        duplicate-locator)
+            # shellcheck disable=SC2016 # Literal locator case alias.
+            printf '%s\n' '| P4 Duplicate | `specs/parts/Part-2.md` | no journeys | KIT/linked |' >> "$canon/specs/architecture.md" ;;
+        mode)
+            rm "$canon/specs/product.md"
+            ln -s architecture.md "$canon/specs/product.md" ;;
+        utf8) printf '\377\n' >> "$canon/specs/product.md" ;;
+        nul) printf '\000\n' >> "$canon/specs/product.md" ;;
+        cr) printf 'invalid\r\n' >> "$canon/specs/product.md" ;;
+        no-lf) printf 'unterminated' >> "$canon/specs/product.md" ;;
+    esac
+    git -C "$canon" add -A && git -C "$canon" commit -qm "$invalid" &&
+        git --git-dir="$root_git" fetch -q "$canon" +HEAD:refs/heads/product/canon || exit 1
+    run gate --json
+    assert_eq 1 "$STATUS" "$invalid: $OUTPUT"
+    assert_eq unavailable "$(jq -r '.multi_repo.status' <<< "$OUTPUT")" "$invalid"
+    assert_eq false "$(jq '.multi_repo | has("bounds")' <<< "$OUTPUT")" "$invalid cannot publish partial bounds"
+    case "$invalid" in
+        not-member) expected='not registered in the root parts table' ;;
+        chained|self-linked) expected='must commit spec-root: self' ;;
+        duplicate-column) expected='expected one Repository and one Spec column' ;;
+        duplicate-locator) expected='duplicate part ownership locator' ;;
+        mode) expected='missing or unsafe required file' ;;
+        utf8) expected='Expected UTF-8' ;;
+        nul|cr|no-lf) expected='LF-terminated verification text' ;;
+    esac
+    assert_contains "$OUTPUT" "$expected"
+done
+git --git-dir="$root_git" update-ref refs/heads/product/canon "$canon_sha" &&
+    git -C "$canon" checkout -q product/canon || exit 1
+(
+    cd "$worker" || exit 1
+    sed 's@^spec-root:.*@spec-root: kit/linked@' .prdkit/.manifest | trusted_edit refs/remotes/origin/main .prdkit/.manifest
+) || exit 1
+run gate --json
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'cannot name itself'
+git -C "$worker" update-ref refs/remotes/origin/main "$worker_base" || exit 1
+
+it 'linked readers distinguish local observations, a composite snapshot and unavailable bounds'
+git -C "$worker" config local.fixture-origin "$(git -C "$worker" remote get-url origin)"
+git -C "$worker" config remote.origin.url https://github.com/kit/linked.git
+diagnostic() (
+    script="$1"; shift
+    cd "$worker" || exit 1
+    PRDKIT_CROSS_REPO_READ_TOKEN=fixture-token bash ".prdkit/scripts/bash/$script" "$@"
+)
+request_count="$(wc -l < "$GH_STUB_DIR/requests")"
+run diagnostic status.sh --json
+assert_eq unresolved "$(jq -r '.multi_repo.status' <<< "$OUTPUT")"
+assert_eq "kit/linked" "$(jq -r '.multi_repo.parts[] | select(.id=="P2") | .repository' <<< "$OUTPUT")"
+git -C "$worker" show "$worker_head:$record" | sed 's/P2$/P2, P1, P9/' > "$worker/$record"
+printf '\n## Tasks\n\n- [ ] (P1) Check N-01\n- [ ] (P9) Check another task\n' >> "$worker/$record"
+run diagnostic doctor.sh --json
+assert_eq unresolved "$(jq -r '.multi_repo.status' <<< "$OUTPUT")"
+assert_not_contains "$OUTPUT" 'Unknown task part'
+assert_not_contains "$OUTPUT" 'change-undefined'
+run diagnostic build-review-package.sh "$change" "$worker_base" "$worker_head"
+assert_eq 0 "$STATUS" "$OUTPUT"
+package="$(jq -er .PACKAGE_DIR <<< "$OUTPUT")"
+assert_eq unavailable "$(cat "$package/bounds-status.txt")"
+run diagnostic facts.sh "$change" --base "$worker_base" --head "$worker_head"
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq unavailable "$(jq -r .facts.bounds.state "$worker/.prdkit/cache/evidence/$change/facts/index.json")"
+assert_eq "$request_count" "$(wc -l < "$GH_STUB_DIR/requests")"
+run diagnostic doctor.sh --json --resolve-linked
+assert_eq verified "$(jq -r '.multi_repo.status' <<< "$OUTPUT")"
+assert_contains "$OUTPUT" 'Unknown task part P9'
+assert_not_contains "$OUTPUT" 'Unknown task part P1'
+git -C "$worker" show "$worker_head:$record" > "$worker/$record"
+run diagnostic status.sh --json --resolve-linked
+assert_eq verified "$(jq -r '.multi_repo.status' <<< "$OUTPUT")" "$OUTPUT"
+run diagnostic bounds.sh "$change"
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" N-01
+run env PRDKIT_CROSS_REPO_READ_TOKEN=fixture-token bash "$worker/.prdkit/scripts/bash/check-review.sh" \
+    --repo "$worker" --json "$change"
+assert_eq 3 "$STATUS" "$OUTPUT"
+assert_eq verified "$(jq -r '.multi_repo.status' <<< "$OUTPUT")"
+git -C "$worker" config remote.origin.url "$(git -C "$worker" config local.fixture-origin)"
+
+it 'root mode keeps removed bounds visible beside proposed replacement bounds'
+git -C "$canon" config remote.origin.url https://github.com/kit/canon.git
+git -C "$canon" show "$canon_sha:specs/architecture.md" > "$canon/specs/architecture.md"
+git -C "$canon" checkout -qb 003-root-change
+mkdir -p "$canon/specs/changes"
+printf '# Update product\n\n**Tier**: T3\n\n## State\n\n**Step**: review\n' > "$canon/specs/changes/003-root-change.md"
+printf '# Product\n\n- **N-02 New non-goal** Stay local.\n' > "$canon/specs/product.md"
+git -C "$canon" add -A && git -C "$canon" commit -qm 'edit root canon' || exit 1
+run bash "$canon/.prdkit/scripts/bash/check-review.sh" --repo "$canon" --json 003-root-change
+assert_eq 3 "$STATUS" "$OUTPUT"
+assert_eq root "$(jq -r '.multi_repo.mode' <<< "$OUTPUT")"
+assert_eq "$canon_sha" "$(jq -r '.multi_repo.root.sha' <<< "$OUTPUT")"
+assert_contains "$(jq -r '.multi_repo.bounds.baseline' <<< "$OUTPUT")" N-01
+assert_contains "$(jq -r '.multi_repo.bounds.candidate' <<< "$OUTPUT")" N-02
+git -C "$canon" checkout -q product/canon || exit 1
+
+it 'explicit three-level tooling ancestry is resolved through each owning repository'
+open_head="$worker_head"
+decoy="$GH_STUB_DIR/clones/kit/decoy"
+decoy_git="$fixtures/kit/decoy/repo.git"
+decoy_base="$(git -C "$decoy" rev-parse HEAD)"
+git -C "$canon" show "$canon_sha:specs/architecture.md" > "$canon/specs/architecture.md"
+# shellcheck disable=SC2016 # Literal locator cells.
+printf '%s\n' '| P1.1 Area | `specs/parts/J-99.md` | no journeys | kit/decoy |' \
+    '| P1.1.1 Runner | `specs/parts/J-98.md` | no journeys | kit/linked |' >> "$canon/specs/architecture.md"
+git -C "$canon" commit -qam 'allocate a cross-repository hierarchy' &&
+    git --git-dir="$root_git" fetch -q "$canon" +HEAD:refs/heads/product/canon || exit 1
+printf '# P1.1 Area\n\n**Parent**: P1\n' > "$decoy/specs/parts/J-99.md"
+git -C "$decoy" add -A && git -C "$decoy" commit -qm 'publish the intermediate part' &&
+    git --git-dir="$decoy_git" fetch -q "$decoy" +HEAD:refs/heads/main || exit 1
+git -C "$worker" checkout -qb topology-ancestry || exit 1
+printf '# Linked delivery\n\n**Tier**: T1 · **Parts**: P1.1.1\n\n## State\n\n**Step**: review\n' > "$worker/$record"
+printf '# P1.1.1 Runner\n\n**Parent**: P1.1\n\n**Kind**: tooling\n\n- **P1.1.1.B-07 Runs**\n' > "$worker/specs/parts/J-98.md"
+git -C "$worker" add -A && git -C "$worker" commit -qm 'implement the tooling part' || exit 1
+ancestry_head="$(git -C "$worker" rev-parse HEAD)"
+worker_head="$ancestry_head"
+seed_review kit/linked '{"state":"APPROVED"}' SUCCESS || exit 1
+run gate --json
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq '["P1.1.1","P2"]' "$(jq -c '.multi_repo.scope' <<< "$OUTPUT")" 'file locator does not widen scope'
+assert_eq 1 "$(awk -F '\t' '$1=="kit/decoy" && $3=="specs/parts/J-99.md" {n++} END {print n+0}' "$GH_STUB_DIR/file-reads")"
+for invalid in wrong-parent bad-kind depth-four shadow wrong-owner; do
+    git -C "$worker" checkout -q --detach "$ancestry_head" || exit 1
+    case "$invalid" in
+        wrong-parent) printf '# P1.1.1 Runner\n\n**Parent**: P9\n' > "$worker/specs/parts/J-98.md" ;;
+        bad-kind) printf '# P1.1.1 Runner\n\n**Parent**: P1.1\n\n**Kind**: application\n' > "$worker/specs/parts/J-98.md" ;;
+        depth-four) printf '# P1.1.1.1 Runner\n\n**Parent**: P1.1.1\n' > "$worker/specs/parts/J-98.md" ;;
+        shadow) printf '# Substitute product\n' > "$worker/specs/SPEC.md" ;;
+        wrong-owner) printf '# P1 Root part\n' > "$worker/specs/parts/part-1.md" ;;
+    esac
+    git -C "$worker" add -A && git -C "$worker" commit -qm "$invalid" || exit 1
+    worker_head="$(git -C "$worker" rev-parse HEAD)"
+    seed_review kit/linked '{"state":"APPROVED"}' SUCCESS || exit 1
+    run gate --json
+    assert_eq 1 "$STATUS" "$invalid: $OUTPUT"
+    assert_eq unavailable "$(jq -r '.multi_repo.status' <<< "$OUTPUT")" "$invalid"
+done
+git -C "$worker" checkout -q "$change" &&
+    git --git-dir="$root_git" update-ref refs/heads/product/canon "$canon_sha" &&
+    git --git-dir="$decoy_git" update-ref refs/heads/main "$decoy_base" || exit 1
+worker_head="$open_head"
+
+it 'the all-PR launcher uses the trusted selector and validates composite evidence'
+launcher="$GH_STUB_DIR/launcher"
+event="$GH_STUB_DIR/event.json"
+real_git="$(command -v git)"
+ln -s "$(command -v python3)" "$GH_STUB_DIR/trusted-bin/python3"
+# shellcheck disable=SC2016 # Write fixture script with literal positional arguments.
+{
+    printf '#!/bin/bash\n'
+    printf '%s\n' 'args=(); for arg in "$@"; do case "$arg" in'
+    printf 'https://github.com/kit/linked.git) arg=%q ;;\n' "$worker"
+    printf '%s\n' 'esac; args+=("$arg"); done'
+    printf 'exec %q -c protocol.file.allow=always "${args[@]}"\n' "$real_git"
+} > "$GH_STUB_DIR/trusted-bin/git"
+chmod +x "$GH_STUB_DIR/trusted-bin/git"
+sed "s|^PATH=.*|PATH=$GH_STUB_DIR/trusted-bin:/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin|" \
+    "$PK_ROOT/scripts/check-pr-review.sh" > "$launcher"
+launch() {
+    git -C "$worker" update-ref "refs/pull/$pr/head" "$worker_head" &&
+        seed_review kit/linked '{"state":"APPROVED"}' SUCCESS &&
+        jq -n --argjson pr "$pr" --slurpfile record "$fixtures/kit/linked/pulls/$pr.json" \
+            '{action:"synchronize",number:$pr,repository:{id:42,full_name:"kit/linked"},pull_request:$record[0]}' > "$event" || return 2
+    env -i GH_TOKEN=receiving-token PRDKIT_CROSS_REPO_READ_TOKEN=fixture-token GITHUB_EVENT_NAME=pull_request \
+        GITHUB_REPOSITORY=kit/linked GITHUB_REPOSITORY_ID=42 /bin/bash "$launcher" \
+        --repository kit/linked --event "$event" --policy-ref main
+}
+run launch
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq verified "$(jq -r '.native.multi_repo.status' <<< "$OUTPUT")"
+
+it 'candidate topology changes do not become policy'
+open_head="$worker_head"
+git -C "$worker" checkout -qb topology-proposal
+sed 's/^spec-root:.*/spec-root: self/' "$worker/.prdkit/.manifest" > "$worker/manifest.new"
+mv "$worker/manifest.new" "$worker/.prdkit/.manifest"
+git -C "$worker" add .prdkit/.manifest && git -C "$worker" commit -qm 'propose a different selector' || exit 1
+worker_head="$(git -C "$worker" rev-parse HEAD)"
+run launch
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq linked "$(jq -r '.native.multi_repo.mode' <<< "$OUTPUT")"
+git -C "$worker" checkout -q "$change" || exit 1
+worker_head="$open_head"
+
+it 'an enabled selector refuses a missing or outdated Python runtime'
+mv "$GH_STUB_DIR/trusted-bin/python3" "$GH_STUB_DIR/trusted-bin/real-python3"
+printf '#!/bin/sh\nexit 127\n' > "$GH_STUB_DIR/trusted-bin/python3"
+chmod +x "$GH_STUB_DIR/trusted-bin/python3"
+run launch
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'Python 3.11 or newer'
+rm "$GH_STUB_DIR/trusted-bin/python3"
+mv "$GH_STUB_DIR/trusted-bin/real-python3" "$GH_STUB_DIR/trusted-bin/python3"
+
+it 'an inline close uses the receiving repository pre-close scope and local history'
+mkdir -p "$worker/.prdkit/history/log"
+git -C "$worker" rm -q "$record"
+printf -- '- 2026-01-01 %s: linked delivery\n' "$change" > "$worker/.prdkit/history/log/$change.md"
+git -C "$worker" add -A && git -C "$worker" commit -qm close || exit 1
+worker_head="$(git -C "$worker" rev-parse HEAD)"
+run launch
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq P2 "$(jq -r '.native.multi_repo.owned_scope[]?' <<< "$OUTPUT")"
+assert_eq "$worker_head^" "$(jq -r '.native.record_at' <<< "$OUTPUT")"
+assert_eq "$canon_sha" "$(git --git-dir="$root_git" rev-parse HEAD)"
+assert_eq '' "$(git --git-dir="$root_git" ls-tree -r --name-only HEAD -- specs/changes .prdkit/history/log)"
+
+it 'a selector at H cannot activate topology when the trusted manifest has no marker'
+full_base="$worker_base"
+git -C "$worker" checkout -q main || exit 1
+sed '/^spec-root:/d' "$worker/.prdkit/.manifest" > "$worker/manifest.new"
+mv "$worker/manifest.new" "$worker/.prdkit/.manifest"
+git -C "$worker" add .prdkit/.manifest && git -C "$worker" commit -qm 'no trusted selector' &&
+    git -C "$fixtures/kit/linked/repo.git" fetch -q "$worker" +refs/heads/main:refs/heads/main || exit 1
+worker_base="$(git -C "$worker" rev-parse HEAD)"
+root_requests="$(grep -c 'repos/kit/canon' "$GH_STUB_DIR/requests")"
+run launch
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq false "$(jq '.native | has("multi_repo")' <<< "$OUTPUT")"
+assert_eq "$root_requests" "$(grep -c 'repos/kit/canon' "$GH_STUB_DIR/requests")"
+git -C "$worker" show "$full_base:.prdkit/.manifest" > "$worker/.prdkit/.manifest"
+
+it 'HEAD cannot supply a missing trusted topology helper'
+git -C "$worker" add .prdkit/.manifest && git -C "$worker" rm -q --ignore-unmatch .prdkit/scripts/bash/spec_topology.py &&
+    git -C "$worker" commit -qm 'incomplete policy closure' &&
+    git -C "$fixtures/kit/linked/repo.git" fetch -q "$worker" +refs/heads/main:refs/heads/main || exit 1
+worker_base="$(git -C "$worker" rev-parse HEAD)"
+run launch
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_eq closure "$(tail -n 1 <<< "$OUTPUT" | jq -r '.error.code')"
 finish

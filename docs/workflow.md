@@ -25,3 +25,10 @@ The playbooks are internal agent operations, not human checkpoints. Consequentia
 come before a change opens; ordinary building continues within authorized scope. Every
 acceptance item still needs actual evidence. See [spec.md](../workflows/spec.md),
 [change.md](../workflows/change.md) and [review.md](../workflows/review.md).
+
+## Spec shared across repositories
+
+Each linked repository delivers changes with its own local record, numbering, review and
+close. The root keeps product and architecture canon; each repository owns the parts
+allocated to it. See [installation](getting-started.md#one-spec-across-repositories) and
+[spec ownership](../workflows/spec.md#ownership-across-repositories).

@@ -31,6 +31,7 @@
 #                   Refused while the project still uses it
 #   --check         Read-only drift report against the install manifest (no changes)
 #   --host <mode>   github (default) or none. Change an install with --upgrade; preview with --check.
+#   --spec-root <self|owner/repo|none> Configure a GitHub spec topology; none removes it on upgrade.
 #   --force         Overwrite project-owned templates/memory from Product-Kit (use with care)
 #   --target DIR    Target project root (default: current git root, else cwd)
 #   -h, --help      Show this help
@@ -79,6 +80,7 @@ HARNESS_RAW=""
 WITH_RAW=""
 WITHOUT_RAW=""
 REQUESTED_HOST=""
+REQUESTED_SPEC_ROOT=""
 REMOVE_OPTIONS_FILES=""
 IGNORE_ENTRIES=".prdkit/cache/ .worktrees/ .prdkit/.install-lock .prdkit/.install-state"
 
@@ -93,6 +95,14 @@ while [ $# -gt 0 ]; do
             shift
             install_host_validate "${1:-}" || exit 2
             REQUESTED_HOST="$1"
+            ;;
+        --spec-root)
+            shift
+            if [ "${1:-}" != none ] && ! install_spec_root_validate "${1:-}"; then
+                echo 'Error: --spec-root requires self, owner/repo, or none.' >&2
+                exit 2
+            fi
+            REQUESTED_SPEC_ROOT="$1"
             ;;
         --harness)
             shift
@@ -142,6 +152,8 @@ MEM_DIR="$PRDKIT_DIR/memory"
 SCRIPT_OUT="$PRDKIT_DIR/scripts/bash"
 MANIFEST="$PRDKIT_DIR/.manifest"
 RECORDED_HOST="$(install_manifest_host "$MANIFEST")" || exit 1
+RECORDED_SPEC_ROOT="$(install_manifest_spec_root "$MANIFEST" "$RECORDED_HOST")" || exit 1
+RECORDED_SPEC_ROOT="${RECORDED_SPEC_ROOT:-none}"
 INITIAL_MANIFEST=absent
 [ ! -f "$MANIFEST" ] || INITIAL_MANIFEST="$(install_hash_stream < "$MANIFEST")"
 if [ "$INITIAL_MANIFEST" != absent ] && ! install_manifest_format "$MANIFEST"; then
@@ -149,6 +161,7 @@ if [ "$INITIAL_MANIFEST" != absent ] && ! install_manifest_format "$MANIFEST"; t
     exit 1
 fi
 HOST="${REQUESTED_HOST:-$RECORDED_HOST}"
+SPEC_ROOT="${REQUESTED_SPEC_ROOT:-$RECORDED_SPEC_ROOT}"
 INITIAL_MARKER=absent
 if [ -f "$PRDKIT_DIR/.install-state" ] && [ ! -L "$PRDKIT_DIR/.install-state" ]; then
     INITIAL_MARKER="$(install_hash_stream < "$PRDKIT_DIR/.install-state")"
@@ -162,6 +175,23 @@ if [ -f "$PRDKIT_DIR/.install-state" ] && [ ! -L "$PRDKIT_DIR/.install-state" ];
         fi
         HOST="$resume_host"
     fi
+    resume_spec_root="$(install_manifest_spec_root "$PRDKIT_DIR/.install-state" "$HOST" state)" || exit 1
+    if [ -n "$resume_spec_root" ]; then
+        if [ -n "$REQUESTED_SPEC_ROOT" ] && [ "$REQUESTED_SPEC_ROOT" != "$resume_spec_root" ]; then
+            echo "Interrupted installation selected spec-root $resume_spec_root; retry that selector with --upgrade." >&2
+            exit 1
+        fi
+        SPEC_ROOT="$resume_spec_root"
+    fi
+fi
+if [ "$HOST" = none ] && [ "$SPEC_ROOT" != none ]; then install_spec_root_host_error; exit 1; fi
+if [ "$INITIAL_MANIFEST" = absent ] && [ "$REQUESTED_SPEC_ROOT" = none ]; then
+    echo 'Removing spec-root requires an existing installation and --upgrade; preview with --check.' >&2
+    exit 1
+fi
+if [ "$INITIAL_MANIFEST" != absent ] && [ "$SPEC_ROOT" != "$RECORDED_SPEC_ROOT" ] && ! $UPGRADE && ! $CHECK; then
+    echo 'Changing the installed spec-root requires --upgrade; preview with --check --spec-root.' >&2
+    exit 1
 fi
 if [ "$INITIAL_MANIFEST" != absent ] && [ "$HOST" != "$RECORDED_HOST" ] && ! $UPGRADE && ! $CHECK; then
     echo 'Changing the installed host requires --upgrade; preview with --check --host.' >&2
@@ -337,6 +367,7 @@ fi
 render_manifest_header() {
     printf 'version: %s\nharnesses: %s\nmode: %s\noptions: %s\nhost: %s\n' \
         "$PK_VERSION" "$HARNESSES" "$($MODE_COPY && echo copy || echo symlink)" "${OPTIONS:-none}" "$HOST"
+    if [ "$SPEC_ROOT" != none ]; then printf 'spec-root: %s\n' "$SPEC_ROOT"; fi
     if has_harness agents; then printf 'agents-section: %s\n' "$(render_agents_section | install_hash_stream)"; fi
 }
 
@@ -357,7 +388,7 @@ list_kit_files() {
     local src
     for src in "$PK_ROOT"/commands/prdkit*.md "$PK_ROOT"/workflows/*.md \
         "$PK_ROOT"/scripts/*.sh \
-        "$PK_ROOT"/scripts/{pr-facts,facts,record_signals,review_checks,review_check_map,review_path_policy,review_onboarding,review_onboarding_github}.py \
+        "$PK_ROOT"/scripts/{pr-facts,facts,record_signals,review_checks,review_check_map,review_path_policy,review_onboarding,review_onboarding_github,spec_topology,multi_repo_github}.py \
         "$PK_ROOT"/scripts/{agents-section,outcome-checkpoint}.md "$PK_ROOT"/scripts/template-residue.tsv \
         "$PK_ROOT"/templates/*.md; do
         [ -e "$src" ] || continue
@@ -394,7 +425,7 @@ if [ "$INITIAL_MANIFEST" != absent ]; then
         BEGIN { n=split(optional, paths, " "); for (i=1; i<=n; i++) current[paths[i]]=1 }
         !manifest && !NF { manifest=1; next }
         !manifest { current[$2]=1; next }
-        /^(version|harnesses|mode|options|host|agents-section): / || $0 ~ /^[[:space:]]*$/ { next }
+        /^(version|harnesses|mode|options|host|spec-root|agents-section): / || $0 ~ /^[[:space:]]*$/ { next }
         { path=substr($0, 67); if (!(path in current)) { if (seen[path]++) bad=1; print } }
         END { exit bad }
     ' <<< "$KIT_FILES"$'\n\n'"$PREVIOUS_MANIFEST")" || {
@@ -661,6 +692,12 @@ if $CHECK; then
 
     drift=0
     $incomplete && drift=1
+    spec_root_arg=""
+    if [ "$SPEC_ROOT" != "$RECORDED_SPEC_ROOT" ]; then
+        drift=1
+        printf 'SPEC ROOT — %s → %s\n\n' "$RECORDED_SPEC_ROOT" "$SPEC_ROOT"
+        spec_root_arg=" --spec-root $SPEC_ROOT"
+    fi
     if [ ${#OUTDATED[@]} -gt 0 ]; then
         drift=1
         echo "OUTDATED — unmodified since install, kit ships a newer version (--upgrade refreshes these):"
@@ -728,7 +765,7 @@ if $CHECK; then
     fi
     host_arg=""
     if [ "$HOST" != "$RECORDED_HOST" ]; then host_arg=" --host $HOST"; fi
-    echo "Run 'bash .product-kit/scripts/init.sh --upgrade$host_arg' to apply the safe changes."
+    echo "Run 'bash .product-kit/scripts/init.sh --upgrade$host_arg$spec_root_arg' to apply the safe changes."
     exit 1
 fi
 
@@ -856,7 +893,8 @@ if [ "$INITIAL_MARKER" != "$current_marker" ]; then
 fi
 record_progress() {
     INSTALL_PHASE="$1"; INSTALL_PATH="$2"
-    printf 'phase: %s\npath: %s\nsource-version: %s\nhost: %s\n' "$1" "$2" "$PK_VERSION" "$HOST" > "$PRDKIT_DIR/.install-state"
+    printf 'phase: %s\npath: %s\nsource-version: %s\nhost: %s\nspec-root: %s\n' \
+        "$1" "$2" "$PK_VERSION" "$HOST" "$SPEC_ROOT" > "$PRDKIT_DIR/.install-state"
 }
 record_progress prepare .prdkit
 
