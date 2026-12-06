@@ -31,6 +31,7 @@ test_local_objects.sh
 test_multi_repo_harness.sh
 test_multi_repo_parity.sh
 test_check_review.sh
+test_decision_delivery.sh
 test_review_gate.sh
 test_review_lenses.sh
 test_review_onboarding.sh

@@ -1,0 +1,374 @@
+"""Model policy with symbolic fixture facts, then drive the installed gate on real Git trees."""
+
+from dataclasses import dataclass, replace
+from itertools import product
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+
+ROOT, SCRATCH = map(Path, sys.argv[1:])
+KIT = ROOT / ".prdkit/scripts/bash"
+CONFIG = ".prdkit/memory/config.md"
+PARENT = "specs/changes/001-decision.md"
+CHILD = "specs/changes/002-delivery.md"
+LOG = ".prdkit/history/log/002-delivery.md"
+LINK = f"**Implements**: {PARENT}#Tasks T001"
+SEED = "decision-delivery-v1"
+
+
+@dataclass(frozen=True)
+class Case:
+    setting: str = "unset"
+    layer: str = "L2"
+    link: str = "valid"
+    declared: int = 1
+    open_keys: tuple = (1, 2)
+    state: str = "pending"
+    parent_fault: str = ""
+    edit: str = "exact"
+    history: str = ""
+    pattern: str = "src/**"
+    path: str = "src/item.txt"
+    sibling: bool = False
+    closed: bool = False
+    runtime: bool = True
+    path_floor: int = 0
+
+
+def git(*args):
+    return subprocess.check_output(["git", "-C", ROOT, *args], stderr=subprocess.PIPE).decode().strip()
+
+
+def write(path, text):
+    file = ROOT / path
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_bytes(text.encode() if isinstance(text, str) else text)
+
+
+def commit(message):
+    git("add", "-A")
+    git("commit", "-qm", message, "--allow-empty")
+    return git("rev-parse", "HEAD")
+
+
+def pattern_covers(pattern, path):
+    """Tiny independent recursive matcher for the fixture alphabet."""
+    def component(pattern, name):
+        if not pattern:
+            return not name
+        if pattern[0] == "*":
+            return component(pattern[1:], name) or bool(name and component(pattern, name[1:]))
+        return bool(name and (pattern[0] in {"?", name[0]}) and component(pattern[1:], name[1:]))
+
+    def parts(pattern, name):
+        if not pattern:
+            return not name
+        if pattern[0] == "**":
+            return parts(pattern[1:], name) or bool(name and parts(pattern, name[1:]))
+        return bool(name and component(pattern[0], name[0]) and parts(pattern[1:], name[1:]))
+
+    return parts(pattern.split("/"), path.split("/"))
+
+
+PATHS = {
+    "L0": "specs/product/requirements.md",
+    "L1": "specs/architecture/design.md",
+    "L2": "specs/parts/p1-name.md",
+    "mixed": "specs/SPEC.md",
+    "policy": ".github/workflows/local.yml",
+}
+
+
+def expected(case):
+    floor = 3 if case.layer == "L0" or case.sibling else 0
+    if case.setting == "on" and case.layer == "L1":
+        floor = 3
+    needs_proof = case.declared < 3 and (
+        case.link not in {"absent", "hidden"} or case.setting == "on" and case.layer in {"L2", "mixed"})
+    reason = None
+    proof = False
+    if needs_proof:
+        if case.link in {"absent", "hidden"}:
+            reason = "link-required"
+        elif case.link != "valid":
+            reason = "invalid-link"
+        elif case.declared == 0:
+            reason = "unsupported-tier"
+        elif case.history == "shallow":
+            reason = "unbound-range"
+        elif not case.runtime or case.history == "diff-failed":
+            reason = "proof-unavailable"
+        elif case.parent_fault:
+            reason = case.parent_fault.split(":")[0]
+        elif 1 not in case.open_keys:
+            reason = "task-not-open"
+        elif case.edit != "exact" or case.history in {"third", "mode", "absent", "merge-resolution"}:
+            reason = "parent-edit"
+        elif case.layer in {"L0", "L1", "mixed", "policy"} or case.closed and case.history in {"log-change", "log-early"}:
+            reason = "protected-path"
+        elif case.layer == "none":
+            reason = "no-delivery-path"
+        elif case.history == "rename-out" or case.layer == "code" and not pattern_covers(case.pattern, case.path):
+            reason = "outside-bounds"
+        proof = not reason
+        if not proof:
+            floor = 3
+    if case.edit != "no-parent" and not proof:
+        floor = 3
+    refused = case.declared < floor or case.setting == "invalid"
+    return int(refused), max(case.declared, floor, case.path_floor), needs_proof, reason
+
+
+def parent_text(case):
+    bounds = json.dumps([case.pattern, "specs/**", ".github/workflows/**", ".prdkit/**"])
+    tasks = [f"- [ ] T{key:03} Deliver outcome {key}.\n" for key in case.open_keys]
+    lines = [
+        "# Change: Decision\n", "\n**Tier**: T3\n\n",
+        "## Bounds\n", f"- Delivery paths: {bounds}\n", "- Keep existing behavior.\n\n",
+        "## Stays owner\n", "- Owner retains approval of changes to the promise.\n\n",
+        "## Escalate if\n", "- The promise needs to change.\n\n",
+        "## Tasks\n", *tasks, "\n",
+        "## State\n", "**Step**: specified\n", f"**Feature status**: {case.state}\n",
+        "**Waiting on**: nothing\n", "**Next**: deliver the approved tasks\n",
+    ]
+    return "".join(lines)
+
+
+def malformed(case, original):
+    change = case.parent_fault.partition(":")[2]
+    substitutions = {
+        "tier": ("**Tier**: T3", "**Tier**: T2"),
+        "step": ("**Step**: specified\n", "**Step**: specified\n**Step**: specified\n"),
+        "owner": ("- Owner retains approval of changes to the promise.\n", "<!-- - Owner retains approval. -->\n"),
+        "section": ("## State", "## State\n\n## State"),
+        "subsection": ("**Feature status**: pending", "### Notes\n**Feature status**: pending"),
+        "terminal": ("**Feature status**: pending", "**Feature status**: dropped"),
+        "link": ("\n**Tier**: T3\n", "\n**Tier**: T3\n" + LINK + "\n"),
+        "duplicate": ("## Tasks\n", "## Tasks\n- [ ] T001 Duplicate.\n"),
+        "checked": ("- [ ] T001", "- [x] T001"),
+        "hidden": ("- [ ] T001 Deliver outcome 1.", "<!--\n- [ ] T001 Deliver outcome 1.\n-->"),
+        "outside": ("## Tasks\n", "- [ ] T006 Outside Tasks.\n## Tasks\n"),
+        "nested": ("- [ ] T001", "  - [ ] T001"),
+        "continuation": ("Deliver outcome 1.", "Deliver outcome 1.\n  more detail"),
+        "delivered": ("Deliver outcome 1.", "Delivered in PR #7."),
+        "invalid-glob": ('"src/**"', '"src/***/x"'),
+        "repeated-glob": ('"src/**"', '"src/**", "src/**"'),
+        "json": ('"src/**"', "1"),
+        "missing-bounds": ("- Delivery paths:", "- Legacy paths:"),
+        "repeated-bounds": ("- Keep existing behavior.", '- Delivery paths: ["src/**"]'),
+        "nested-bounds": ("- Delivery paths:", "### Notes\n- Delivery paths:"),
+    }
+    if change in substitutions:
+        before, after = substitutions[change]
+        return original.replace(before, after)
+    if change == "encoding":
+        return original.encode() + b"\xff\n"
+    if change == "framing":
+        return original.replace("\n", "\r\n").encode()
+    return original
+
+
+def branch(case, base):
+    git("checkout", "-q", "--detach", base)
+    config = "## Configuration\n"
+    if case.setting != "unset":
+        config += f"- review-layer-floors: {case.setting}\n"
+    if case.path_floor:
+        policy = json.dumps({"paths": [{"glob": "**", "min_tier": f"T{case.path_floor}"}]})
+        config += f"- review-path-policy: {policy}\n"
+    write(CONFIG, config)
+    original = parent_text(case)
+    fault = case.parent_fault.partition(":")[2]
+    if fault != "missing":
+        if fault == "symlink":
+            (ROOT / PARENT).parent.mkdir(parents=True, exist_ok=True)
+            (ROOT / PARENT).symlink_to("another.md")
+        else:
+            write(PARENT, malformed(case, original))
+        if fault == "mode":
+            (ROOT / PARENT).chmod(0o755)
+    if case.history == "rename-out":
+        write("old.txt", "a file moved into bounds\n")
+    target = commit("trusted target")
+    git("update-ref", "refs/heads/main", target)
+    if case.history == "stale":
+        write(PARENT, original + "\nTarget amended the decision.\n")
+        git("update-ref", "refs/heads/main", commit("amend on target"))
+        git("checkout", "-q", "--detach", target)
+    carrier = f"# Change: Delivery\n\n**Tier**: T{case.declared}\n"
+    links = {
+        "valid": LINK, "absent": "", "hidden": f"Text <!--\n{LINK}\n-->\n~~~note\n{LINK}\n~~~",
+        "duplicate": f"{LINK}\n{LINK}", "unknown": LINK.replace("#Tasks", "#tasks"),
+        "self": LINK.replace(PARENT, CHILD), "malformed": LINK.replace(": ", ":  "),
+        "misplaced": f"## Notes\n{LINK}",
+    }
+    write(CHILD, f"{carrier}{links[case.link]}\n## State\n**Step**: review\n")
+    if case.history == "rename-out":
+        (ROOT / case.path).parent.mkdir(parents=True, exist_ok=True)
+        git("mv", "old.txt", case.path)
+    elif case.layer != "none":
+        write(PATHS.get(case.layer, case.path), "delivery\n")
+    if case.history == "third":
+        write(PARENT, original + "An intermediate decision change.\n")
+    elif case.history == "mode":
+        (ROOT / PARENT).chmod(0o755)
+    elif case.history == "absent":
+        (ROOT / PARENT).unlink()
+    if case.history in {"third", "mode", "absent", "two-state", "sync"}:
+        commit("intermediate history")
+    if case.history == "sync":
+        branch_tip = git("rev-parse", "HEAD")
+        git("checkout", "-q", "--detach", target)
+        write("notes/sync.txt", "target import\n")
+        git("update-ref", "refs/heads/main", commit("advance target"))
+        git("checkout", "-q", "--detach", branch_tip)
+        git("merge", "-q", "--no-edit", "main")
+    remaining = [key for key in case.open_keys if key != 1]
+    final = original.replace("- [ ] T001 Deliver outcome 1.\n", "")
+    final = final.replace(f"**Feature status**: {case.state}", "**Feature status**: " +
+                          ("in-progress" if remaining else "complete"))
+    if case.history == "two-state":
+        write(PARENT, final)
+        commit("expected state")
+        write(PARENT, original)
+        commit("restore original state")
+    if case.history == "merge-resolution":
+        write(PARENT, final)
+        branch_tip = commit("expected state on one side")
+        git("checkout", "-q", "--detach", target)
+        write("notes/side.txt", "a candidate-side change\n")
+        side = commit("candidate-only side")
+        git("checkout", "-q", "--detach", branch_tip)
+        git("merge", "-q", "--no-ff", "--no-commit", side)
+        write(PARENT, final + "A third version in the merge resolution.\n")
+        commit("record merge resolution")
+    if case.sibling:
+        write("specs/changes/003-sibling.md", original)
+        commit("introduce sibling with identical bytes")
+        (ROOT / "specs/changes/003-sibling.md").unlink()
+    if case.edit != "no-parent":
+        if (ROOT / PARENT).is_symlink():
+            (ROOT / PARENT).unlink()
+        write(PARENT, final + ("Additional edit.\n" if case.edit == "extra" else ""))
+        (ROOT / PARENT).chmod(0o644)
+    if case.closed:
+        if case.history == "log-early":
+            write(LOG, "- 2026-01-02 002-delivery: Claimed before closing\n")
+        commit("deliver")
+        (ROOT / CHILD).unlink()
+        write(LOG, "- 2026-01-02 002-delivery: Deliver outcome\n")
+        commit("close carrier")
+        if case.history == "log-change":
+            write(LOG, "- 2026-01-02 002-delivery: Edit closing evidence later\n")
+    if case.setting in {"unset", "off"}:
+        # Candidate attempts to turn floors on cannot change routing. Leave the
+        # policy file alone for linked cases, where any such change is protected.
+        if case.edit == "no-parent" and case.link in {"absent", "hidden"}:
+            write(CONFIG, config.replace("- review-layer-floors: off\n", "") + "- review-layer-floors: on\n")
+    return git("rev-parse", "main"), commit("delivery head")
+
+
+def gate(head, runtime=True, history=""):
+    env = dict(os.environ)
+    if not runtime:
+        env["PATH"] = str(SCRATCH / "unavailable") + os.pathsep + env["PATH"]
+    if history == "diff-failed":
+        env["PATH"] = str(SCRATCH / "failed-diff") + os.pathsep + env["PATH"]
+    result = subprocess.run(["bash", KIT / "check-review.sh", "--json", "--head", head, "002-delivery"],
+                            cwd=ROOT, capture_output=True, env=env, text=True)
+    return result.returncode, json.loads(result.stdout)
+
+
+def compare(case, base):
+    target, head = branch(case, base)
+    start = git("merge-base", target, head)
+    shallow = ROOT / ".git/shallow"
+    try:
+        if case.history == "shallow":
+            shallow.write_text(head + "\n")
+        code, result = gate(head, case.runtime, case.history)
+        required = expected(case)
+        proof = result.get("decision_delivery")
+        found = (code, int(result["tier"][1]), bool(proof), proof and proof["reason"])
+        assert found == required, (required, found, result)
+        assert result["authority"] == "structural", result
+        if proof and proof["status"] == "verified":
+            assert proof == dict(status="verified", reason=None, parent=PARENT, task="T001",
+                                 target=target, head=head, parent_blob=git("rev-parse", f"{target}:{PARENT}")), proof
+    except (AssertionError, KeyError, ValueError) as exc:
+        raise AssertionError(f"{SEED} {case!r}: P=T={target} S={start} H={head}\n{exc}") from exc
+    finally:
+        shallow.unlink(missing_ok=True)
+
+
+def cases():
+    yield Case()
+    for setting, layer in product(("unset", "off", "on"), PATHS):
+        if layer != "policy":
+            for link in ("absent", "valid"):
+                yield Case(setting=setting, layer=layer, link=link, edit="no-parent" if link == "absent" else "exact")
+    yield Case(setting="invalid", link="absent", edit="no-parent")
+    for link in ("duplicate", "unknown", "self", "malformed", "misplaced", "hidden"):
+        yield Case(link=link, edit="no-parent" if link == "hidden" else "exact")
+    yield Case(declared=0)
+    yield Case(declared=3, link="misplaced", edit="extra", runtime=False)
+    yield Case(runtime=False)
+    yield Case(runtime=False, link="absent", edit="no-parent")
+    yield Case(layer="policy")
+    yield Case(layer="none")
+    yield Case(layer="code", path_floor=2)
+    for fault in (
+        "parent-missing:missing", "parent-unreadable:mode", "parent-unreadable:encoding",
+        "parent-unreadable:symlink", "parent-unreadable:framing",
+        *("parent-ineligible:" + item for item in ("tier", "step", "owner", "section", "subsection", "terminal", "link")),
+        *("task-not-open:" + item for item in ("duplicate", "checked", "hidden", "outside", "nested", "continuation", "delivered")),
+        *("invalid-bounds:" + item for item in ("invalid-glob", "repeated-glob", "json", "missing-bounds", "repeated-bounds", "nested-bounds")),
+    ):
+        yield Case(parent_fault=fault)
+    for history in ("third", "mode", "absent", "two-state", "sync", "merge-resolution", "shallow", "diff-failed"):
+        yield Case(history=history, open_keys=(1,))
+    yield Case(parent_fault="parent-baseline:stale", history="stale")
+    yield Case(open_keys=(2,))
+    yield Case(state="in-progress", open_keys=(1, 5))
+    yield Case(sibling=True)
+    yield Case(closed=True)
+    yield Case(closed=True, history="log-change")
+    yield Case(closed=True, history="log-early")
+    yield Case(edit="extra")
+    for pattern, path in product(("src/*/a?.txt", "src/**/a?.txt"),
+                                 ("src/ax.txt", "src/x/ax.txt", "src/x/y/ax.txt", "src/x/abx.txt")):
+        yield Case(layer="code", pattern=pattern, path=path)
+    yield Case(layer="code", path="src/odd\npath/space %0A.txt")
+    yield Case(layer="code", history="rename-out")
+
+
+def main():
+    base = commit("installed")
+    unavailable = SCRATCH / "unavailable"
+    unavailable.mkdir()
+    for name in ("python3", "gh", "jq"):
+        stub = unavailable / name
+        stub.write_text("#!/bin/sh\nexit 127\n")
+        stub.chmod(0o755)
+    failed_diff = SCRATCH / "failed-diff"
+    failed_diff.mkdir()
+    stub = failed_diff / "git"
+    stub.write_text("""#!/bin/sh
+for arg do
+    if [ "$arg" = --name-status ]; then printf 'M\\000src/item.txt'; exit 0; fi
+done
+exec "$REAL_FIXTURE_GIT" "$@"
+""")
+    stub.chmod(0o755)
+    os.environ["REAL_FIXTURE_GIT"] = shutil.which("git")
+    for case in cases():
+        compare(case, base)
+    print(f"{sum(1 for _ in cases())} generated Git cases")
+
+
+if __name__ == "__main__":
+    main()

@@ -122,32 +122,88 @@ SPEC_RECORD_ROW_AWK='
 source "$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/spec-navigation-lib.sh"
 
 # Metadata readers ignore both kinds of Markdown fences, including shorter inner fences.
-SPEC_METADATA_SKIP_AWK='function metadata_skip(line,    marker, ending) {
+# shellcheck disable=SC2016 # awk expressions are literal
+SPEC_METADATA_SKIP_AWK='function metadata_skip(line, context,    marker, ending) {
     marker = line; sub(/^ ? ? ?/, "", marker)
-    if (metadata_code != "") {
+    if (context == "decision") sub(/^[ \t]*/, "", marker)
+    if (metadata_code[context] != "") {
         ending = marker; sub(/[[:space:]]+$/, "", ending)
-        if (length(ending) >= length(metadata_code) && (ending ~ /^`+$/ || ending ~ /^~+$/) &&
-            substr(ending, 1, 1) == substr(metadata_code, 1, 1)) metadata_code = ""
+        if (index(ending, metadata_code[context]) == 1 && (ending ~ /^`+$/ || ending ~ /^~+$/))
+            metadata_code[context] = ""
         return 1
     }
-    if (metadata_comment || line ~ /^[[:space:]]*<!--/) { metadata_comment = !index(line, "-->"); return 1 }
-    if (match(marker, /^```+|^~~~+/)) { metadata_code = substr(marker, 1, RLENGTH); return 1 }
+    if (metadata_comment[context] || line ~ /^[[:space:]]*<!--/) {
+        metadata_comment[context] = !index(line, "-->")
+        if (context == "decision") {
+            # A closing delimiter followed by another opener still hides the next line.
+            ending = line
+            while (match(ending, /<!--|-->/)) {
+                metadata_comment[context] = (substr(ending, RSTART, RLENGTH) == "<!--")
+                ending = substr(ending, RSTART + RLENGTH)
+            }
+        }
+        return 1
+    }
+    if (match(marker, /^```+|^~~~+/)) { metadata_code[context] = substr(marker, 1, RLENGTH); return 1 }
     return 0
+}
+function metadata_visible(line,    rest, pos, token, ending, size, visible) {
+    if (metadata_skip(line, "decision")) {
+        if (metadata_code["decision"] || line ~ /^[ \t]*(```|~~~|<!--)/) metadata_paragraph = 0
+        return ""
+    }
+    if (!metadata_paragraph && line ~ /^(    |(   |  | )?\t)/) return ""
+    rest = line
+    # Keep code spans and escaped openers literal while stripping inline comments.
+    while (match(rest, /\\[\\`<]|`+|<!--/)) {
+        pos = RSTART; size = RLENGTH; token = substr(rest, pos, size)
+        if (token == "<!--") {
+            visible = visible substr(rest, 1, pos - 1)
+            rest = substr(rest, pos + size); ending = index(rest, "-->")
+            if (!ending) { metadata_comment["decision"] = 1; return visible }
+            rest = substr(rest, ending + 3)
+            continue
+        }
+        ending = pos + size - 1
+        if (substr(token, 1, 1) == "`") {
+            line = substr(rest, ending + 1); pos = ending
+            while (match(line, /`+/)) {
+                pos += RSTART + RLENGTH - 1
+                if (RLENGTH == size) { ending = pos; break }
+                line = substr(line, RSTART + RLENGTH)
+            }
+        }
+        visible = visible substr(rest, 1, ending)
+        rest = substr(rest, ending + 1)
+    }
+    return visible rest
 }'
 
 # Read metadata only at the start of a field, never inside its prose. For readers of the
 # other fields, remove only Tags and leave their delimiters intact.
 SPEC_HEADER_AWK='function metadata_trim(s) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); return s }
-function metadata_header(s,   label, value, rest, field, kept, original, has_tags, indent, sep, nextsep, gap) {
+function metadata_header(s, project,   label, value, rest, field, kept, original, has_tags, indent, sep, nextsep, gap) {
     original = s
     match(s, /^ ? ? ?/); indent = substr(s, 1, RLENGTH); s = substr(s, RLENGTH + 1)
-    while (match(s, /^\*\*[^*]+\*\*:/)) {
+    while (match(s, /^\*\*[^*]+\*\*:/) ||
+           (project && match(s, /^\*\*(Implements|Feature status)\*\*/))) {
+        if (project && substr(s, RLENGTH, 1) != ":") {
+            projected[substr(s, 3, RLENGTH - 4)]++
+            break
+        }
         field = substr(s, 1, RLENGTH); label = substr(s, 3, RLENGTH - 5); s = substr(s, RLENGTH + 1)
         value = s; rest = ""; nextsep = ""
-        if (match(s, /[[:space:]]*·[[:space:]]*\*\*[^*]+\*\*:/)) {
+        if (match(s, /[[:space:]]*·[[:space:]]*\*\*[^*]+\*\*:/) ||
+            (project && match(s, /[[:space:]]*·[[:space:]]*\*\*(Implements|Feature status)\*\*/))) {
             value = substr(s, 1, RSTART - 1); rest = substr(s, RSTART)
             match(rest, /^[[:space:]]*·[[:space:]]*/)
             nextsep = substr(rest, 1, RLENGTH); rest = substr(rest, RLENGTH + 1)
+        }
+        if (project) {
+            if (label ~ /^(Parts|Implements|Step|Feature status)$/) projected[label]++
+            if (label == "Parts") projected_parts = metadata_trim(value)
+            s = rest
+            continue
         }
         header[label] = metadata_trim(value); fields[label]++; field_line[label] = NR
         if (label != "Tags") {
@@ -182,6 +238,105 @@ SPEC_SKIP_AWK='function spec_skip(line) {
 
 SPEC_CHANGE_TASK_AWK='function change_task(line) {
     return line ~ /^[[:space:]]*[-*+][[:blank:]]+\[[ xX]\][[:blank:]]+[^[:blank:]]/
+}
+function change_task_fields(line, scoped, result,    s, part, issue) {
+    s = line
+    sub(/^[[:space:]]*[-*+][[:blank:]]+\[/, "", s)
+    result["checked"] = (substr(s, 1, 1) != " ")
+    s = substr(s, 3); sub(/^[[:blank:]]+/, "", s)
+    # Only an ID-like prefix is reserved. A task starting "(optional)" is ordinary prose.
+    if (s ~ /^\(P([0-9]|[[:punct:][:space:]]|$)/ || s ~ /^\(p[0-9]/) {
+        if (match(s, ("^[(]" part_id_re "[)][[:blank:]]+"))) {
+            part = substr(s, 2); sub(/\).*/, "", part)
+            s = substr(s, RLENGTH + 1)
+            if (!(part in scoped)) issue = "outside"
+        } else {
+            part = substr(s, 2); sub(/[[:space:])].*/, "", part); gsub(/[[:cntrl:]]/, " ", part)
+            issue = "malformed"
+        }
+    }
+    result["part"] = part; result["issue"] = issue; result["body"] = s
+}
+function change_task_scope(parts, scoped,    n, i, ids) {
+    n = split(parts, ids, /[[:space:],]+/)
+    for (i = 1; i <= n; i++) scoped[ids[i]] = 1
+}'
+
+# shellcheck disable=SC2016 # the awk program uses $0
+SPEC_DECISION_AWK='
+function decision_field(label,    value, i) {
+    if (mode == "decision" || mode == "decision-visible" || (mode == "link" && label == "Implements"))
+        for (i = 0; i < projected[label]; i++) print "field\037" label "\037" NR "\037" decision_area
+    if (label == "Step" && projected[label] && decision_area == "State" && $0 == "**Step**: specified") state_step = NR
+    if (label != "Feature status" || !projected[label]) return
+    status_count += projected[label]
+    if (!status_line) status_line = NR
+    if (status_issue) return
+    value = $0; sub(/^\*\*Feature status\*\*: /, "", value)
+    if (status_count > 1) { status_line = NR; status_issue = "Duplicate Feature status" }
+    else if (value !~ /^(pending|in-progress|complete|dropped)$/) status_issue = "Malformed Feature status"
+    else if (decision_area != "State") status_issue = "Feature status must be directly in ## State"
+    else status_value = value
+}
+function decision_task(line, fields) {
+    if (line !~ /^[-+*]/ || !change_task(line)) return "expected an open top-level task"
+    change_task_fields(line, decision_scoped, fields)
+    if (fields["checked"]) return "checked task"
+    if (fields["issue"] != "") return fields["issue"] " task part"
+    if (fields["body"] !~ /^T[0-9][0-9][0-9][ \t]+[^ \t]/) return "expected T### and an outcome"
+    fields["key"] = substr(fields["body"], 1, 4)
+    return ""
+}
+function decision_scan(line,    s, depth, details, key, issue, task, raw_task) {
+    s = line; sub(/^(   |  | )/, "", s)
+    depth = spec_heading(s)
+    metadata_paragraph = !depth && line ~ /[^ \t]/
+    details = (mode == "decision" || mode == "decision-visible")
+    # The title is part of the header; the first section ends it.
+    if (depth && (depth >= 2 || decision_title || decision_heading)) {
+        if (!decision_heading && decision_parts == 1) change_task_scope(decision_parts_value, decision_scoped)
+        decision_heading = 1
+        if (depth <= 2) {
+            decision_area = decision_section = ""
+            if (depth == 2 && heading_title ~ /^(Bounds|Stays owner|Escalate if|Tasks|State)$/) {
+                decision_area = decision_section = heading_title
+                if (details) print "section\037" decision_area "\037" NR
+            }
+        } else decision_area = ""
+    } else if (depth) decision_title = 1
+    if (line ~ /^[ \t]*([-+*][ \t]+)?(\*\*)?Delivery paths(\*\*)?([ \t]*[:=]|[ \t]*$)/) {
+        if (!bounds_line) bounds_line = NR
+        if (details) print "bound\037Delivery paths\037" NR "\037" decision_area
+    }
+    if (details && decision_area ~ /^(Stays owner|Escalate if)$/ &&
+        line ~ /^[-+*][ \t]+[^ \t]/ && line !~ /^[-+*][ \t]+\[[ xX]\]/)
+        print "owner\037" decision_area "\037" NR
+    delete projected["Parts"]; delete projected["Implements"]; delete projected["Step"]; delete projected["Feature status"]
+    sub(/^[ \t]*([-+*][ \t]+|>[ \t]*)/, "", s)
+    metadata_header(s, 1)
+    if (!decision_heading && projected["Parts"]) {
+        decision_parts += projected["Parts"]; decision_parts_value = projected_parts
+    }
+    if (!decision_heading) decision_area = "header"
+    decision_field("Implements"); decision_field("Step"); decision_field("Feature status")
+    if (!details || decision_section != "Tasks" || line !~ /[^ \t]/ ||
+        (depth == 2 && heading_title == "Tasks")) return
+    issue = decision_task(line, task)
+    if (!issue) {
+        key = task["key"]
+        if ($0 != line && (decision_task($0, raw_task) || raw_task["key"] != key))
+            issue = "task syntax must be visible in the source line"
+    }
+    print "decision-task\037" key "\037" NR "\037" issue
+}
+function decision_status(open,    line) {
+    if (!status_count && !bounds_line) return
+    line = status_line ? status_line : bounds_line
+    if (!status_count) status_issue = "Missing Feature status for decision delivery"
+    else if (!status_issue && (open == "-" || !state_step)) status_issue = "Feature status requires **Step**: specified in ## State"
+    else if (!status_issue && ((status_value ~ /^(complete|dropped)$/) != (open == 0)))
+        status_issue = "Feature status is inconsistent with the open task count"
+    print "feature-status\037" (status_issue ? "unknown" : status_value) "\037" line "\037" status_issue
 }'
 
 # These literal rules see every raw line, including examples. They deliberately
@@ -2155,18 +2310,26 @@ spec_changes() { # root
     return 0
 }
 
-# Optional change metadata. Only doctor receives duplicate-field diagnostics as rows.
+# Optional change metadata. Only doctor receives legacy duplicate-field diagnostics as rows.
 # Header-only mode emits no task rows (for bounds and close). Create checks only Tags.
 # task, part (empty for unassigned), checked (0/1), source line, issue (malformed/outside);
 # tags, normalized value, source line, issue. Status also emits the open task count
-# for specified records. Scope emits the explicit field values for topology validation.
-spec_change_metadata() { # file [tags|status|create|scope]
-    local file="$1" expected rows mode="${2:-}" kind label line
+# for specified records and the optional feature-status row. Decision emits source
+# locations and task keys, never untrusted prose; decision-visible takes visibility
+# already projected by record_signals. Link and feature select only their own rows.
+# Scope emits the explicit field values for topology validation.
+spec_change_metadata() { # file [tags|status|create|scope|decision|decision-visible|link|feature]
+    local file="$1" expected rows mode="${2:-}" kind label line projection=false
     verify_lf_file "$file" || return 1
     expected="$(wc -l < "$file")" || return 1
+    case "$mode" in
+        decision|decision-visible|link|feature) projection=true ;;
+        status) if LC_ALL=C grep -Eq 'Feature status|Delivery paths' "$file"; then projection=true; fi ;;
+    esac
     # shellcheck disable=SC2016 # the single-quoted program uses awk fields
-    rows="$(verify_lines awk -v expected="$expected" -v mode="$mode" \
-        "$SPEC_METADATA_SKIP_AWK $SPEC_HEADER_AWK $SPEC_CHANGE_TASK_AWK $SPEC_SPECIFIED_LINES_AWK $SPEC_PART_AWK"'
+    rows="$(verify_lines awk -v expected="$expected" -v mode="$mode" -v projection="$projection" \
+        "$SPEC_METADATA_SKIP_AWK $SPEC_HEADER_AWK $SPEC_CHANGE_TASK_AWK $SPEC_SPECIFIED_LINES_AWK
+        $SPEC_PART_AWK $SPEC_HEADING_AWK $SPEC_DECISION_AWK"'
         function tag_list(value,   a, i, n, tag, out) {
             n = split(value, a, ",")
             for (i = 1; i <= n; i++) {
@@ -2176,39 +2339,29 @@ spec_change_metadata() { # file [tags|status|create|scope]
             }
             return out
         }
-        { if (mode == "status") specified_line($0); if (metadata_skip($0)) next }
+        {
+            if (mode == "status" || projection == "true") specified_line($0)
+            if (projection == "true")
+                decision_scan(mode == "decision-visible" ? $0 : metadata_visible($0))
+            if (mode ~ /^(decision|decision-visible|feature|link)$/ || metadata_skip($0)) next
+        }
         /^##+[[:space:]]/ {
             if (!section) {
                 section = 1
-                if (fields["Parts"] == 1) {
-                    n = split(header["Parts"], ids, /[[:space:],]+/)
-                    for (i = 1; i <= n; i++) scoped[ids[i]] = 1
-                }
+                if (fields["Parts"] == 1) change_task_scope(header["Parts"], scoped)
             }
             if ($0 ~ /^##[[:space:]]/) tasks = (metadata_trim(substr($0, 3)) == "Tasks")
             next
         }
         !section { metadata_header($0); next }
         (mode == "" || mode == "status") && tasks && change_task($0) {
-            s = $0
-            sub(/^[[:space:]]*[-*+][[:blank:]]+\[/, "", s)
-            checked = (substr(s, 1, 1) != " ")
-            s = substr(s, 3); sub(/^[[:blank:]]+/, "", s)
-            part = ""; issue = ""
-            # Only an ID-like prefix is reserved. A task starting "(optional)" is ordinary prose.
-            if (s ~ /^\(P([0-9]|[[:punct:][:space:]]|$)/ || s ~ /^\(p[0-9]/) {
-                if (match(s, ("^[(]" part_id_re "[)][[:blank:]]+"))) {
-                    part = substr(s, 2); sub(/\).*/, "", part)
-                    if (!(part in scoped)) issue = "outside"
-                } else {
-                    part = substr(s, 2); sub(/[[:space:])].*/, "", part); gsub(/[[:cntrl:]]/, " ", part)
-                    issue = "malformed"
-                }
-            }
-            print "task\037" part "\037" (checked ? 1 : 0) "\037" NR "\037" issue
+            change_task_fields($0, scoped, task)
+            print "task\037" task["part"] "\037" (task["checked"] ? 1 : 0) "\037" NR "\037" task["issue"]
         }
         END {
             if (NR != expected) exit 1
+            if (projection == "true" && mode != "link") decision_status(specified_tasks())
+            if (mode ~ /^(decision|decision-visible|feature|link)$/) exit
             if (mode == "status" && (open = specified_tasks()) != "-") print "specified\037" open
             n = split(mode == "create" ? "Tags" : "Parts Journeys Tags", labels, " ")
             for (i = 1; i <= n; i++) {
@@ -2221,6 +2374,11 @@ spec_change_metadata() { # file [tags|status|create|scope]
             issue = value != "" && tags == "" ? "Malformed Tags (use comma-separated lowercase letters, digits, spaces, hyphens, underscores or periods)" : ""
             print "tags\037" (issue == "" ? tags : "") "\037" field_line["Tags"] "\037" issue
         }' "$file")" || return 1
+    case "$mode" in
+        decision|decision-visible|feature|link)
+            [ -z "$rows" ] || printf '%s\n' "$rows"
+            return $? ;;
+    esac
     if [ -n "$mode" ] && [ "$mode" != scope ]; then
         while IFS="$SPEC_SEP" read -r kind label line; do
             if [ "$kind" = duplicate ]; then
@@ -2432,10 +2590,10 @@ SPEC_REVIEW_KEY_LABEL_AWK='function key_label(s) {
 
 # Validate the whole raw config before emitting policy. Blank prefix lines preserve
 # assignment line numbers. An absent level-two Configuration heading emits no policy.
-# The optional routing file identifies attempted path-policy labels even if the
+# The optional routing files identify attempted review labels even if the
 # section is invalid; it never supplies accepted policy.
 spec_review_config_section() {
-    LC_ALL=C awk -v diagnostic="${1:-/dev/stderr}" -v routing="${2:-}" \
+    LC_ALL=C awk -v diagnostic="${1:-/dev/stderr}" -v routing="${2:-}" -v layers="${3:-}" \
         "$SPEC_REVIEW_SPACES_AWK$SPEC_REVIEW_KEY_LABEL_AWK"'
         # Only the underline check exempts examples. Raw ATX duplicate and marker
         # checks below still see every line, including examples.
@@ -2497,7 +2655,7 @@ spec_review_config_section() {
                 if (s ~ /<!--|-->/ || s ~ /^[[:space:]]*(```|~~~)/) marker=n
             }
             if (start && !stop && n>start) body[n]=raw
-            if (routing != "") {
+            if (routing != "" || layers != "") {
                 if (is_config) candidate=1
                 else if (level && level<=2 && !in_example) candidate=0
                 if (!in_example && s ~ /^(=+|-+)[ \t]*$/ &&
@@ -2505,7 +2663,8 @@ spec_review_config_section() {
                 previous=spaces(raw)
                 if (candidate) {
                     label=key_label(raw)
-                    if (label ~ /^review-path-policy[ *_]*([:=]|$)/) print n > routing
+                    if (routing != "" && label ~ /^review-path-policy[ *_]*([:=]|$)/) print n > routing
+                    if (layers != "" && label ~ /^review-layer-floors[ *_]*([:=]|$)/) print n > layers
                 }
             }
         }

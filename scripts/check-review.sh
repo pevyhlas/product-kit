@@ -200,6 +200,21 @@ evaluate_topology() {
     fi
 }
 
+layer_floors=off; layer_floor_path=""; decision_status=""; decision_reason=""
+decision_text=""; decision_parent=""; decision_task=""; decision_blob=""; exempt_parent=""
+
+if [ -s "$work/layer-lines" ]; then
+    layer_line="$(cat "$work/layer-lines")"
+    if [[ "$layer_line" =~ ^[1-9][0-9]*$ ]] && [ ! -s "$work/path-section-error" ] &&
+        verify_lf_file "$work/path-config" &&
+        layer_assignment="$(sed -n "${layer_line}p" "$work/path-section")" &&
+        [[ "$layer_assignment" =~ ^-\ review-layer-floors:[[:blank:]]*(off|on)[[:blank:]]*$ ]]; then
+        layer_floors="${BASH_REMATCH[1]}"
+    else
+        problems+=("Trusted .prdkit/memory/config.md must assign review-layer-floors once in ## Configuration: off or on")
+    fi
+fi
+
 path_policy_refuse() { # status code entry message; route failure before Python can render
     local issuer=not-checked declared=null
     [ "$host" != none ] || issuer=not-applicable
@@ -253,11 +268,12 @@ elif $online; then
     fi
 fi
 record_history_available=false
+record_history_clean=false
 if $base_trusted; then
     history_status=0
     record_problem="$(review_record_history "$root" "$id" "$import_base" "$head" "$work")" || history_status=$?
     case "$history_status" in
-        0) record_history_available=true ;;
+        0) record_history_available=true; record_history_clean=true ;;
         2) record_history_available=true; problems+=("$record_problem") ;;
         *)
             if [ "$host" = none ]; then
@@ -332,6 +348,7 @@ trusted_floors() { # file
 touched_record_floors() {
     local file found revision shown
     if ! verify_lf_file "$work/tier-paths" allow-empty ||
+        ! review_record_floors "$work" "$exempt_parent" > "$work/record-floors" ||
         ! verify_lf_file "$work/record-floors" allow-empty; then
         problems+=("Cannot determine which records changed: fetch the complete local history and trees")
         return 0
@@ -340,11 +357,139 @@ touched_record_floors() {
         file="${file//%0D/$'\r'}"
         file="${file//%0A/$'\n'}"
         file="${file//%25/%}"
-        [ "$file" = "$path" ] || trusted_floors "$file"
+        [ "$file" = "$path" ] || [ "$file" = "$exempt_parent" ] || trusted_floors "$file"
     done < "$work/tier-paths"
     while IFS=' ' read -r found revision shown; do
         raise_floor "$found" "commit ${revision:0:12} ($shown)"
     done < "$work/record-floors"
+}
+
+review_path_python() {
+    python3 -I -B -X utf8 "$SCRIPT_DIR/review_path_policy.py" "$1" "$work" "${@:2}" 2> "$work/path-python-error"
+}
+
+layer_changes() {
+    local file="" count seen=0
+    GIT_ALLOW_PROTOCOL="" GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 git --literal-pathspecs -C "$root" \
+        diff --name-only -z --no-renames --no-ext-diff --no-textconv --no-relative --ignore-submodules=none \
+        "$start" "$head" -- specs/architecture.md specs/architecture specs/design.md specs/decisions specs/parts specs/SPEC.md \
+        > "$work/layer-paths" || return 1
+    [ -s "$work/layer-paths" ] || return 0
+    count="$(verify_nul_count "$work/layer-paths")" || return 1
+    while IFS= read -r -d '' file; do
+        [ -n "$file" ] || return 1
+        seen=$((seen + 1))
+        case "$(review_path_class "$file")" in
+            L1) [ -n "$layer_floor_path" ] || layer_floor_path="$file" ;;
+            L2|mixed) [ -n "$layer_link_path" ] || layer_link_path="$file" ;;
+        esac
+    done < "$work/layer-paths"
+    [ -z "$file" ] && [ "$seen" -eq "$count" ]
+}
+
+decision_refuse() {
+    decision_status=refused; decision_reason="$1"
+    decision_text="Decision delivery refused ($1): $2"
+    problems+=("$decision_text")
+}
+
+decision_json_value() {
+    if [ -n "$1" ]; then printf '"%s"' "$(json_escape "$1")"; else printf null; fi
+}
+
+decision_refs_bound() {
+    [ "$(_spec_history_git "$root" rev-parse --verify --quiet "$trusted_default^{commit}")" = "$policy_at" ] &&
+        [ "$(_spec_history_git "$root" rev-parse --verify --quiet "$base_canonical^{commit}")" = "$import_base" ] &&
+        [ "$(_spec_history_git "$root" rev-parse --verify --quiet "$head_ref^{commit}")" = "$head" ] &&
+        { [ "$host" = none ] ||
+            [ "$(git -C "$root" symbolic-ref --quiet refs/remotes/origin/HEAD)" = "$trusted_default" ]; }
+}
+
+check_decision_delivery() {
+    local link="" row kind field line area link_line="" claim parent_id="" code blob detail extra selected odd at
+    local layer_link_path="" layer_read=true link_read=true
+    local syntax='expected **Implements**: specs/changes/<change-id>.md#Tasks T### in the carrier header; claim **Tier**: T3 for a deviation'
+    local runtime="Cannot verify decision delivery for $path: install or upgrade Product-Kit (review_path_policy.py, review_check_map.py and record_signals.py) and use Python 3.11 or newer"
+    case "$tier" in T0|T1|T2) ;; *) return 0 ;; esac
+    if LC_ALL=C grep -q 'Implements' "$work/selected-record"; then
+        link="$(spec_change_metadata "$work/selected-record" link)" || link_read=false
+    elif [ "$?" -ne 1 ]; then
+        link_read=false
+    fi
+    if [ "$layer_floors" = on ] && [ -n "$start" ] && [ "$start" != "$head" ]; then
+        layer_changes || layer_read=false
+    fi
+    if [ -z "$link" ] && [ -z "$layer_link_path" ] && $layer_read && $link_read; then return 0; fi
+
+    # Even a misplaced link can name the task for diagnostics. Never infer one
+    # from ambiguous or nonlocal text.
+    if [[ -n "$link" && "$link" != *$'\n'* ]]; then
+        IFS="$SPEC_SEP" read -r kind field line area <<< "$link"
+        if [ "$kind:$field" = 'field:Implements' ] && [[ "$line" =~ ^[1-9][0-9]*$ ]]; then
+            claim="$(sed -n "${line}p" "$work/selected-record")"
+            if [[ "$claim" =~ ^\*\*Implements\*\*:\ specs/changes/([^[:space:]/]+)\.md#Tasks\ (T[0-9][0-9][0-9])$ ]]; then
+                parent_id="${BASH_REMATCH[1]}"; decision_task="${BASH_REMATCH[2]}"
+                if is_change_id "$parent_id"; then
+                    decision_parent="specs/changes/$parent_id.md"
+                    if [ "$area" = header ] && [ "$path" != "$decision_parent" ]; then link_line="$line"; fi
+                else decision_task=""; fi
+            fi
+        fi
+    fi
+    if ! $base_trusted || ! $record_history_available || [ -z "$start" ] || [ "$start" = "$head" ] ||
+        ! decision_refs_bound; then
+        decision_refuse unbound-range "Cannot bind $path to a single trusted target range at $head; fetch complete history and recheck"
+    elif ! $selected_checks_ok; then
+        # A normal format or close refusal already explains why the carrier cannot be used.
+        return 0
+    elif ! review_record_format "$work/selected-record"; then
+        if $record_history_clean; then problems+=("$path at $record_at must use the current change record format"); fi
+        return 0
+    elif ! selected="$(GIT_ALLOW_PROTOCOL="" GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 git -C "$root" \
+        ls-tree --full-tree "$record_at" -- ":(literal)$path")" || [[ "$selected" != '100644 blob '* ]]; then
+        problems+=("$path at $record_at must be a regular, non-executable change record")
+        return 0
+    fi
+    [ -z "$decision_status" ] || return 0
+    for at in "$start" "$head"; do
+        # The ordinary metadata check reports the precise mode/read failure.
+        if ! odd="$(metadata_mode_problems "$at")" || [ -n "$odd" ]; then return 0; fi
+    done
+    if $link_read && [ -z "$link" ] && [ -n "$layer_link_path" ]; then
+        decision_refuse link-required "$(LC_ALL=C printf '%q' "$layer_link_path"): ${path}: $syntax"
+    elif [ -n "$link" ] && [ -z "$link_line" ]; then
+        row="${link%%$'\n'*}"; IFS="$SPEC_SEP" read -r kind field line area <<< "$row"
+        decision_refuse invalid-link "$path:$line: $syntax"
+    elif [ -n "$link_line" ] && [ "$tier" = T0 ]; then
+        decision_refuse unsupported-tier "$path:$link_line: use T1 or T2 for decision delivery"
+    elif ! $layer_read || ! $link_read; then
+        decision_refuse proof-unavailable "Cannot read the layer diff or link for $path at $head"
+    elif ! { [ -f "$SCRIPT_DIR/review_path_policy.py" ] && [ -f "$SCRIPT_DIR/review_check_map.py" ] &&
+        [ -f "$SCRIPT_DIR/record_signals.py" ] && command -v python3 >/dev/null &&
+        review_path_python decision "$BASH" "$root" "$policy_at" "$import_base" "$start" "$head" \
+            "$path" "$decision_parent" "$decision_task" "$close_entry_path" "$last" "$link_line" &&
+        verify_lf_file "$work/decision-result" &&
+        { IFS="$SPEC_SEP" read -r code blob detail extra && [ -n "$detail" ] && [ -z "$extra" ] &&
+            ! IFS= read -r extra; } < "$work/decision-result" &&
+        { [ -z "$blob" ] || { [[ "$blob" =~ ^[0-9a-f]+$ ]] && [ "${#blob}" -eq "${#head}" ]; }; }; }; then
+        decision_refuse proof-unavailable "$runtime"
+    else
+        decision_blob="$blob"
+        case "$code" in
+            verified)
+                if [ -z "$blob" ]; then decision_refuse proof-unavailable "$runtime"
+                elif ! $record_history_clean; then
+                    decision_refuse proof-unavailable "Cannot exempt $decision_parent with invalid change record history"
+                else
+                    exempt_parent="$decision_parent"
+                    decision_status=verified; decision_text="$detail"
+                fi ;;
+            invalid-link|proof-unavailable|parent-missing|parent-unreadable|parent-baseline|parent-ineligible|\
+            task-not-open|invalid-bounds|parent-edit|protected-path|outside-bounds|no-delivery-path)
+                decision_refuse "$code" "$detail" ;;
+            *) decision_refuse proof-unavailable "$runtime" ;;
+        esac
+    fi
 }
 # T0 is docs only: every changed path outside the record and closing metadata must be a regular,
 # non-executable file under a path the trusted config lists in review-t0-paths (literal paths;
@@ -437,10 +582,11 @@ if [ "$host" = none ]; then
         problems+=("Cannot read the history log at $head; make the required objects available locally")
     fi
 fi
-if git -C "$root" cat-file -e "$head:$path" 2>/dev/null; then
+last=""; before_selected="${#problems[@]}"
+if GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 git -C "$root" cat-file -e "$head:$path" 2>/dev/null; then
     record_at="$head"
-elif last="$(git -C "$root" log -1 --format=%H "$head" -- "$path" 2>/dev/null)" && [ -n "$last" ] &&
-    git -C "$root" cat-file -e "$last^:$path" 2>/dev/null; then
+elif last="$(GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 git -C "$root" log -1 --format=%H "$head" -- "$path" 2>/dev/null)" &&
+    [ -n "$last" ] && GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 git -C "$root" cat-file -e "$last^:$path" 2>/dev/null; then
     record_at="$last^"
 fi
 if [ -z "$record_at" ]; then
@@ -488,6 +634,8 @@ else
         *) problems+=("The record names no review tier (**Tier**: T0–T3)") ;;
     esac
     declared_tier="$tier"
+    selected_checks_ok=false
+    if [ "${#problems[@]}" -eq "$before_selected" ]; then selected_checks_ok=true; fi
     # Use the same pinned import commit as the history scan for the effective tier and path checks.
     if [ "$path_route" = active ]; then
         bases=""
@@ -505,6 +653,9 @@ else
         fi
     fi
     if [ -n "$topology" ] && [ "${#problems[@]}" -eq 0 ]; then evaluate_topology; fi
+    if ! $topology_invalid && { [ -z "$topology" ] || [ "$topology_status" = verified ]; }; then
+        check_decision_delivery
+    fi
     # A branch may raise its tier, never lower it. Check touched records at the trusted default,
     # import base, change start and branch revisions. An L0 edit (specs/product.md, specs/product/) is T3.
     before_floors="${#problems[@]}"
@@ -533,6 +684,12 @@ else
                 problems+=("Cannot determine L0 changes; make the required objects available locally")
             elif [ -n "$changed_l0" ]; then raise_floor T3 "its L0 edit ($changed_l0)" l0; fi
         fi
+    fi
+    if [ -n "$layer_floor_path" ]; then
+        raise_floor T3 "its L1 edit ($(LC_ALL=C printf '%q' "$layer_floor_path"))" layer
+    fi
+    if [ "$decision_status" = refused ]; then
+        raise_floor T3 "decision delivery ($decision_reason)" decision
     fi
     if $record_history_available && [ "${#problems[@]}" -eq "$before_floors" ]; then legacy_known=true; fi
     if [ -n "$tier" ] && [ -n "$floor" ] && [[ "$tier" < "$floor" ]]; then
@@ -589,10 +746,6 @@ else
         problems+=("No change range from $base_ref to $head")
     fi
 fi
-
-review_path_python() {
-    python3 -I -B -X utf8 "$SCRIPT_DIR/review_path_policy.py" "$1" "$work" "${@:2}" 2> "$work/path-python-error"
-}
 
 evaluate_path_policy() {
     local line duplicate="" assignment mode=path mapping_state=valid issuer_state=read read_status=0
@@ -678,6 +831,14 @@ if $path_evaluated; then
 fi
 if [ "$topology_status" = verified ] && [ "${#problems[@]}" -eq 0 ] && ! run_topology finish; then
     problems+=("Cannot rebind the spec topology for $head.")
+    topology_status=unavailable
+fi
+if [ "$decision_status" = verified ] && [ -n "$topology" ] && [ "$topology_status" != verified ]; then
+    decision_status=""
+    tier=T3
+elif [ "$decision_status" = verified ] && ! decision_refs_bound; then
+    decision_refuse unbound-range "The bound target, policy or head moved while verifying $path; recheck"
+    tier=T3
 fi
 result=pass; [ "${#problems[@]}" -eq 0 ] || result=fail
 # Advisory: a reviewed PR-scoped record still at this head would merge open (review.md, Closing).
@@ -715,6 +876,12 @@ if $json; then
     fi
     if [ -n "$path_policy" ]; then printf ',"review_path_policy":%s' "$path_policy"; fi
     if [ -n "$topology_evidence" ]; then printf ',"multi_repo":%s' "$topology_evidence"; fi
+    if [ -n "$decision_status" ]; then
+        printf ',"decision_delivery":{"status":"%s","reason":%s,"parent":%s,"task":%s,"target":%s,"head":"%s","parent_blob":%s}' \
+            "$decision_status" "$(decision_json_value "$decision_reason")" "$(decision_json_value "$decision_parent")" \
+            "$(decision_json_value "$decision_task")" "$(decision_json_value "$import_base")" "$head" \
+            "$(decision_json_value "$decision_blob")"
+    fi
     if $diagnostics; then
         printf ',"diagnostics":{"base_ref":"%s","base_at":"%s","policy_ref":"%s","policy_at":"%s","head":"%s"}' \
             "$(json_escape "$base_canonical")" "$import_base" "$(json_escape "$trusted_default")" "$policy_at" "$head"
@@ -732,6 +899,7 @@ else
 fi
 if ! $json; then
     if [ "$topology_status" = verified ]; then printf '%s\n' "$topology_summary"; fi
+    if [ "$decision_status" = verified ]; then printf '%s\n' "$decision_text"; fi
     for warning in ${warnings[@]+"${warnings[@]}"}; do printf 'Warning: %s\n' "$warning"; done
     if $path_evaluated && [ -s "$work/path-policy.json" ]; then
         cat "$work/path-policy-text"
