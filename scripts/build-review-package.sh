@@ -121,7 +121,7 @@ if ! REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)"; then
     echo "ERROR: run inside the change's Git checkout" >&2
     exit 1
 fi
-host="$(install_manifest_host "$REPO_ROOT/.prdkit/.manifest")" || exit 2
+host="$(install_manifest_writer_host "$REPO_ROOT/.prdkit/.manifest")" || exit 2
 if [ "$host" = none ]; then
     spec_objects_local "$REPO_ROOT" || { echo 'ERROR: local Git cannot read missing objects offline' >&2; exit 1; }
     export GIT_ALLOW_PROTOCOL=""

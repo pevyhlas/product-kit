@@ -135,7 +135,7 @@ if ! git rev-parse --show-toplevel >/dev/null 2>&1; then
 fi
 
 ROOT="$(get_repo_root)"
-host="$(install_manifest_host "$ROOT/.prdkit/.manifest")" || exit 2
+host="$(install_manifest_writer_host "$ROOT/.prdkit/.manifest")" || exit 2
 if [ "$host" = none ]; then
     spec_objects_local "$ROOT" || { echo 'Local Git cannot read missing objects offline' >&2; exit 1; }
     export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""

@@ -84,7 +84,7 @@ else
     HAS_GIT=false
 fi
 cd "$REPO_ROOT"
-host="$(install_manifest_host "$REPO_ROOT/.prdkit/.manifest")" || exit 2
+host="$(install_manifest_writer_host "$REPO_ROOT/.prdkit/.manifest")" || exit 2
 if [ "$host" = none ] && $HAS_GIT; then
     spec_objects_local "$REPO_ROOT" || { echo 'Local Git cannot read missing objects offline' >&2; exit 1; }
     export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""

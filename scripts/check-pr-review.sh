@@ -131,6 +131,8 @@ case "${GITHUB_EVENT_NAME:-}" in pull_request|pull_request_review) ;; *) refuse 
 [ "${GITHUB_REPOSITORY:-}" = "$repository" ] &&
     [[ "${GITHUB_REPOSITORY_ID:-}" =~ ^[1-9][0-9]*$ ]] || refuse bootstrap context
 [ -n "${GH_TOKEN:-}" ] || refuse bootstrap credential
+cross_repo_read_token="${PRDKIT_CROSS_REPO_READ_TOKEN:-}"
+unset PRDKIT_CROSS_REPO_READ_TOKEN
 
 # Defense in depth AFTER the mandatory pre-shell constructor. Do not inherit Git configuration,
 # caller credential helpers, proxies or language/loader options into any child.
@@ -602,11 +604,13 @@ bounded 120 "$root/fsck.out" "$root/fsck.err" git -C "$objects" fsck --full --no
 
 extract() {
     local file entry mode kind blob path
-    for file in check-review.sh common.sh spec-lib.sh spec-navigation-lib.sh review-policy-lib.sh github-reviews-lib.sh review_checks.py review_check_map.py review_path_policy.py manifest-host-lib.sh; do
+    for file in "$@"; do
         path=".prdkit/scripts/bash/$file"
         entry="$(git -C "$objects" ls-tree "$policy" -- "$path")" || return 1
         # Older trusted checkers may not have these modules.
-        case "$file" in review_checks.py|review_check_map.py|review_path_policy.py|manifest-host-lib.sh) [ -n "$entry" ] || continue ;; esac
+        case "$file" in review_checks.py|review_check_map.py|review_path_policy.py|manifest-host-lib.sh)
+            [ -n "$entry" ] || continue ;;
+        esac
         read -r mode kind blob path <<< "$entry"
         case "$mode:$kind:$path" in
             "100644:blob:.prdkit/scripts/bash/$file"|"100755:blob:.prdkit/scripts/bash/$file") ;;
@@ -614,6 +618,9 @@ extract() {
         esac
         git -C "$objects" cat-file blob "$blob" > "$root/trusted/$file" || return 1
     done
+}
+extract_manifest() {
+    local entry mode kind blob path
     entry="$(git -C "$objects" ls-tree "$policy" -- .prdkit/.manifest)" || return 1
     if [ -n "$entry" ]; then
         read -r mode kind blob path <<< "$entry"
@@ -622,18 +629,33 @@ extract() {
             git -C "$objects" cat-file blob "$blob" > "$objects/.prdkit/.manifest" || return 1
     fi
 }
+extract_review_closure() {
+    extract check-review.sh common.sh spec-lib.sh spec-navigation-lib.sh review-policy-lib.sh \
+        github-reviews-lib.sh review_checks.py review_check_map.py review_path_policy.py manifest-host-lib.sh &&
+        extract_manifest
+}
+extract_closure() {
+    bounded 120 "$root/extract.out" "$root/extract.err" /bin/bash --noprofile --norc -euc \
+        "$(declare -f extract extract_manifest extract_review_closure)"$'\n''objects="$1"; policy="$2"; root="$3"; shift 3; "$@"' \
+        _ "$objects" "$policy" "$root" "$@"
+}
 phase=extract
-bounded 120 "$root/extract.out" "$root/extract.err" /bin/bash --noprofile --norc -euc \
-    "$(declare -f extract)"$'\n''objects="$1"; policy="$2"; root="$3"; extract' \
-    _ "$objects" "$policy" "$root" || refuse extract closure
+extract_closure extract_review_closure || refuse extract closure
 # Source only enumerated, policy-bound native parsers; never adjacent caller files.
 source "$root/trusted/common.sh"
 source "$root/trusted/spec-lib.sh"
+topology=""
 if [ -f "$root/trusted/manifest-host-lib.sh" ]; then
     source "$root/trusted/manifest-host-lib.sh"
     if ! selected_host="$(install_manifest_host "$objects/.prdkit/.manifest" 2>&1)"; then
         policy_error="$selected_host"
         refuse binding invalid-policy
+    fi
+    if declare -F install_manifest_spec_root >/dev/null; then
+        if ! topology="$(install_manifest_spec_root "$objects/.prdkit/.manifest" "$selected_host" 2>&1)"; then
+            policy_error="$topology"
+            refuse binding invalid-policy
+        fi
     fi
     if [ "$selected_host" != github ]; then
         policy_error='Trusted Product-Kit policy selects host: none; the GitHub launcher requires host: github.'
@@ -646,6 +668,16 @@ elif [ -f "$objects/.prdkit/.manifest" ]; then
         policy_error='Trusted Product-Kit policy has a host header but no trusted manifest reader.'
         refuse binding invalid-policy
     elif [ "$?" -ne 1 ]; then refuse binding invalid-policy; fi
+fi
+if [ -z "$topology" ] && [ -f "$objects/.prdkit/.manifest" ] &&
+    ! declare -F install_manifest_spec_root >/dev/null; then
+    if LC_ALL=C grep -E '^[[:space:]]*spec-root([[:space:]:=]|$)' "$objects/.prdkit/.manifest" >/dev/null; then
+        policy_error='Trusted Product-Kit policy has a spec-root header but no trusted topology reader.'
+        refuse extract closure
+    elif [ "$?" -ne 1 ]; then refuse extract closure; fi
+fi
+if [ -n "$topology" ]; then
+    extract_closure extract bounds.sh spec_topology.py multi_repo_github.py || refuse extract closure
 fi
 if ! spec_trusted_refs "$objects" --policy-errors "$root/policy-error" > "$root/approved"; then
     # Only the trusted reader's line-numbered message, never raw tool stderr.
@@ -698,6 +730,7 @@ select_carrier() {
     bases="$(git -C "$objects" merge-base --all "$target" "$head")" || return 1
     sha "$bases" || return 1 # exactly one complete merge base; embedded newline is invalid
     start="$bases"
+    if [ -n "$topology" ]; then printf '%s\n' "$start" > "$root/selected-start" || return 1; fi
     if is_change_id "$head_branch"; then printf '%s\n' "$head_branch"; return 0; fi
     # Capability failure is fatal. --full-history includes side branches; combined diffs include
     # merge-created additions, but not imports from a parent. NUL paths never enter line parsing.
@@ -755,17 +788,21 @@ select_carrier() {
 phase=select
 bounded 120 "$root/selected" "$root/select.err" /bin/bash --noprofile --norc -euc \
     "$(declare -f select_carrier capture_file sha is_change_id)"$'\n'\
-'objects="$1"; root="$2"; target="$3"; head="$4"; head_branch="$5"; set -o pipefail; select_carrier' \
-    _ "$objects" "$root" "$target" "$head" "$head_branch" || refuse select assignment
+'objects="$1"; root="$2"; target="$3"; head="$4"; head_branch="$5"; topology="$6"; set -o pipefail; select_carrier' \
+    _ "$objects" "$root" "$target" "$head" "$head_branch" "$topology" || refuse select assignment
 selected="$(cat "$root/selected")"
 is_change_id "$selected" || refuse select assignment
 
 phase=native
+if [ -n "$topology" ]; then
+    export PRDKIT_CROSS_REPO_READ_TOKEN="$cross_repo_read_token"
+fi
 if bounded 180 "$root/native.json" "$root/native.err" /bin/bash --noprofile --norc \
     "$root/trusted/check-review.sh" --json --diagnostics --repo "$objects" \
     --base "$canonical" --head "$head" --pr "https://github.com/$repository/pull/$pr" "$selected"; then
     : # Keep the observed command exit, distinct from timeout/capture classification.
 fi
+unset PRDKIT_CROSS_REPO_READ_TOKEN
 native_exit="$bounded_exit"
 check_signal
 if one_object "$root/native.json"; then native="$(cat "$root/native.json")"
@@ -837,6 +874,30 @@ if [ "$native_exit" -eq 0 ]; then
          ((.tier | IN("T1","T2","T3")) and any(.reviews[]; .role=="publisher") and
           (.tier != "T3" or any(.reviews[]; .role=="owner"))))
     ' "$root/native.json" >/dev/null || refuse native inconsistent-result
+    if [ -n "$topology" ]; then
+        start="$(cat "$root/selected-start")" || refuse native inconsistent-result
+        sha "$start" || refuse native inconsistent-result
+        jq -e --arg selector "$topology" --arg repo "$repository" --arg p "$policy" --arg ref "$policy_source" \
+            --argjson local_id "$GITHUB_REPOSITORY_ID" --arg h "$head" --arg s "$start" '
+            .multi_repo |
+            .status == "verified" and
+            .local == {repository:$repo, head:$h, start:$s} and
+            (.bounds | (.baseline | type == "string" and startswith("Bounds for ")) and
+                        (.candidate | type == "string" and startswith("Bounds for "))) and
+            (.scope | type == "array" and . == unique and
+                all(.[]; type == "string" and test("^(P[0-9]+(\\.[0-9]+){0,2}|J-[0-9]{2,})\\z"))) and
+            (.scope as $scope | .owned_scope | type == "array" and . == unique and
+                all(.[]; . as $id | ($scope|index($id)) != null)) and
+            (if $selector == "self" then
+                .mode == "root" and .root == {repository:$repo, ref:$ref, sha:$p}
+             else
+                .mode == "linked" and (.root.repository | ascii_downcase) == ($selector | ascii_downcase) and
+                (.root.id | type == "number" and . > 0 and . != $local_id and floor == .) and
+                (.root.ref | type == "string" and test("^refs/heads/[^\\x00-\\x20\\x7f]+\\z")) and
+                (.root.sha | type == "string" and test("^[0-9a-f]{40}\\z"))
+             end)
+        ' "$root/native.json" >/dev/null || refuse native inconsistent-result
+    fi
 else
     jq -e --argjson rc "$native_exit" '
         (.result == "fail" and .authority == "host" and (.problems|length) > 0 and $rc == 1) or
