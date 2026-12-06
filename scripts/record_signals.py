@@ -23,7 +23,6 @@ INLINE_TOKEN = re.compile(r"\\[\\`<]|(?<!`)`+(?!`)|<!--")
 BACKTICKS = re.compile(r"`+")
 TASK_ID = r"T-?[0-9]+"
 NUMBERED_TASK = re.compile(rf"^({TASK_ID})\b")
-OWNER_WAIT = re.compile(rf"owner: +({TASK_ID}(?:, *{TASK_ID})*)")
 DELIVERED = re.compile(
     r"^(?:delivered:|\[delivered\]|\(delivered\))"
     rf"|(?:^{TASK_ID}:?[ \t]+|[ \t]+[—–-][ \t]+|\s+[\[(])"
@@ -189,22 +188,23 @@ def open_numbered_tasks(path):
 
 
 def inbox_escalations(raw, root, doctor):
-    inbox, changes = raw.split("\n\n", 1)
+    active, marked, changes = raw.split("\n\n", 2)
+    waiting = dict(row.split(SEP, 1) for row in marked.split("\n") if row)
     targets = {}
-    for row in inbox.split("\n"):
+    for row in active.split("\n"):
         if not row:
             continue
-        fields = row.split(SEP)
-        if fields[3] == "open" and fields[11]:
-            change, task = fields[11].split()
-            targets.setdefault(change, {}).setdefault(task, []).append((fields[0], fields[4]))
+        line, title, blocks = row.split(SEP)
+        if blocks:
+            change, task = blocks.split()
+            targets.setdefault(change, {}).setdefault(task, []).append((line, title))
     for row in changes.split("\n"):
         if not row:
             continue
         fields = row.split(SEP)
-        change, waiting, location = fields[0], fields[4], fields[-1]
+        change, location = fields[0], fields[-1]
         linked = targets.pop(change, {})
-        marked = OWNER_WAIT.fullmatch(waiting) if doctor else None
+        marked = waiting.get(change, "")
         if not linked and not marked:
             continue
         path = Path(location) / "specs" / "changes" / f"{change}.md"
@@ -214,7 +214,7 @@ def inbox_escalations(raw, root, doctor):
             if blocked:
                 yield f"{change}{SEP}{blocked}"
             continue
-        for task in dict.fromkeys(marked[1].replace(",", " ").split() if marked else []):
+        for task in dict.fromkeys(marked.split()):
             if task in tasks and task not in linked:
                 yield (f"{path}: {task} is waiting on the owner with no open escalation; "
                        "add the owner question or update Waiting on")

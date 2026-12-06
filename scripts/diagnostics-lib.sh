@@ -33,11 +33,22 @@ diagnostic_change_pr_count() { # change ID, merged PR inventory
 }
 
 diagnostic_inbox_escalations() { # root inbox open-change rows status|doctor
-    local open_escalation="open${SPEC_SEP}[^${SPEC_SEP}]*${SPEC_SEP}[^${SPEC_SEP}]*${SPEC_SEP}escalation${SPEC_SEP}"
-    if [[ "$2" =~ $open_escalation ]] || { [ "$4" = doctor ] && [[ "$3" = *"${SPEC_SEP}owner: T"* ]]; }; then
-        printf '%s\n\n%s\n' "$2" "$3" |
-            python3 -I -B -X utf8 "$SCRIPT_DIR/record_signals.py" escalations "$1" "$4"
+    local active="" marked=""
+    if [ -n "$2" ]; then
+        # Use the inbox reader's effective state and kind; send line, title and Blocks.
+        active="$(awk -F "$SPEC_SEP" '$4 == "open" && $7 == "escalation" { print $1 FS $5 FS $12 }' <<< "$2")" || return 1
     fi
+    if [ "$4" = doctor ] && [ -n "$3" ]; then
+        # Match only the parsed Waiting on value; send the change ID and its marked tasks.
+        marked="$(awk -F "$SPEC_SEP" '$5 ~ /^owner: +T-?[0-9]+(, *T-?[0-9]+)*$/ {
+            sub(/^owner: +/, "", $5)
+            gsub(/, */, " ", $5)
+            print $1 FS $5
+        }' <<< "$3")" || return 1
+    fi
+    [ -n "$active$marked" ] || return 0
+    printf '%s\n\n%s\n\n%s\n' "$active" "$marked" "$3" |
+        python3 -I -B -X utf8 "$SCRIPT_DIR/record_signals.py" escalations "$1" "$4"
 }
 
 diagnostic_adoption() { # root [--text] -> local observations

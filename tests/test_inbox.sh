@@ -236,83 +236,230 @@ for hold in '- 2026-10-30 owner "Do not release." → open' '- 2026-10-30 owner 
     done
 done
 
-it "only open escalations to open numbered tasks make status wait on the owner"
+it "inbox disposition, answer revision and Blocks determine the active links and diagnostics"
 mkdir -p specs/changes
 export LC_ALL=C
-cat > specs/changes/001-delivery.md <<'MD'
-# Change: Delivery
-
-## Tasks
-- [ ] T001 Plain
-* [ ] (P1) **T002** Assigned
-- [x] T003 Checked
-- [ ] T004 — delivered in PR #1
-<!--
-- [ ] T005 Comment
--->
-~~~md
-- [ ] T006 Example
-~~~
-- [ ] T009 Needs owner with no question
-- [ ] T010 Already answered
-- [ ] T011 Needs owner with a stale answer
-- [ ] T012 Has an unrelated question
-- [ ] T015 Still open despite the disposition
-
-## Notes
-- [ ] T007 Outside Tasks
-
-## State
-**Step**: building
-**Waiting on**: owner: T001, T009, T010, T011, T012
-**Next**: deliver
-MD
+matrix="$(mktemp -d)" || exit 1
+track_tmp "$matrix"
 other_checkout="$(mktemp -d)" || exit 1
 track_tmp "$other_checkout"
 git worktree add -qb 002-other "$other_checkout" || exit 1
 mkdir -p "$other_checkout/specs/changes"
-printf '# Change: Other\n\n## Tasks\n- [ ] T008 Worktree task\n' > "$other_checkout/specs/changes/002-other.md"
+delivery=specs/changes/001-delivery.md
+other_record="$other_checkout/specs/changes/002-other.md"
+config=.prdkit/memory/config.md
+cp "$config" "$matrix/config" || exit 1
+# Keep a large generated inbox from introducing unrelated budget diagnostics.
+awk '!/^- inbox(-item)?-budget-lines:/ {print}
+    /^## Configuration$/ { print "- inbox-budget-lines: 0\n- inbox-item-budget-lines: 0" }' \
+    "$matrix/config" > "$config" || exit 1
 
-expected_missing=""
-{
-    printf '# Owner inbox\n'
-    for spec in \
-        '1 001-delivery T001 live' '2 001-delivery T002 live' '3 001-delivery T003 missing' \
-        '4 001-delivery T004 missing' '5 001-delivery T005 missing' '6 001-delivery T006 missing' \
-        '7 001-delivery T007 missing' '8 002-other T008 live' '10 001-delivery T010 answered' \
-        '11 001-delivery T011 stale' '12 001-delivery T012 unrelated' '13 003-gone T013 missing' \
-        '14 001-delivery T001 live' '15 001-delivery T015 blank'; do
-        read -r n record task outcome <<< "$spec"
-        kind=escalation; [ "$outcome" != unrelated ] || kind=feedback
-        disposition='agent · open'; [ "$outcome" != blank ] || disposition='owner · processing'
-        printf '### Question %s\n*2026-10-29 · %s*\n' "$n" "$disposition"
-        printf '**ID**: IN-%012x\n**Revision**: 2\n**Kind**: %s\n**Tags**: copy\n**Blocks**: %s %s\n' "$n" "$kind" "$record" "$task"
-        case "$outcome" in
-            answered|stale)
-                answer_revision=2; [ "$outcome" != stale ] || answer_revision=1
-                printf '**Answer**: Proceed\n**Answer date**: 2026-10-30\n**Answer source**: owner-message\n**Answer revision**: %s\n' "$answer_revision" ;;
-            *) printf '**Answer**:\n**Answer date**:\n**Answer source**:\n**Answer revision**:\n' ;;
-        esac
-        [ "$outcome" != missing ] || expected_missing="${expected_missing:+$expected_missing }$task"
+for kind in escalation feedback; do
+    for disposition in open processing folded declined deferred; do
+        for answer in blank current stale; do
+            for target in valid malformed missing-record closed-task; do
+                printf '%s %s %s %s\n' "$kind" "$disposition" "$answer" "$target"
+            done
+        done
     done
-} > specs/inbox.md
-run bash "$STATUS_SH" --json
-assert_eq 0 "$STATUS"
-assert_eq '[["001-delivery","the owner",["T001","T002","T011","T015"]],["002-other","the owner",["T008"]]]' \
-    "$(jq -c '[.changes[] | [.id, .waiting_on, .owner_blocked_tasks]] | sort' <<< "$OUTPUT")" "only live links, once per task, including across worktrees"
-assert_eq '[["open","001-delivery T001"],["processing","001-delivery T010"],["open","001-delivery T011"],["open",null],["open","001-delivery T015"]]' \
-    "$(jq -c '[.inbox[0,8,9,10,13] | [.state,.blocks]]' <<< "$OUTPUT")" "recorded answers drive escalation state, including stale and blank answers"
-run bash "$STATUS_SH"
-assert_contains "$OUTPUT" 'waiting on: the owner (tasks: T001 T002 T011 T015)'
-assert_contains "$OUTPUT" 'Question 2 (blocks 001-delivery T002)'
-run bash "$DOCTOR" --json
-assert_eq 1 "$STATUS" "the stale answer revision is still a finding"
-assert_eq "$expected_missing" "$(jq -r '.advisories[] | select(endswith("or reconcile the escalation")) | capture("blocks [^ ]+ (?<task>T[0-9]+),").task' <<< "$OUTPUT" | sort | paste -sd ' ' -)" \
-    "doctor names exactly the absent or inactive targets"
-assert_eq 'T009 T010 T012' "$(jq -r '.advisories[] | select(contains("with no open escalation")) | split(" ")[1]' <<< "$OUTPUT" | paste -sd ' ' -)" \
-    "only explicitly marked open tasks without open questions are advised"
-git worktree remove --force "$other_checkout" || exit 1
-rm specs/changes/001-delivery.md
+done > "$matrix/rows"
+
+no_python="$matrix/no-python"
+mkdir "$no_python" "$matrix/lookup-bin" || exit 1
+printf '#!/bin/sh\nprintf yes\n' > "$matrix/lookup-bin/python3" || exit 1
+chmod +x "$matrix/lookup-bin/python3" || exit 1
+IFS=: read -r -a path_dirs <<< "$PATH"
+for dir in "${path_dirs[@]}"; do
+    for tool in "$dir"/*; do
+        name="${tool##*/}"
+        [[ "$dir" = /* && "$name" != python3* && -x "$tool" && ! -d "$tool" && ! -e "$no_python/$name" ]] || continue
+        ln -s "$tool" "$no_python/$name" || exit 1
+    done
+done
+run env PATH="$no_python" bash -c 'command -v python3'
+assert_eq 1 "$STATUS" "the compatibility PATH has no python3"
+
+# Optional differential run: shallow CI checkouts need no locally fetched origin/main.
+if [ "${PRDKIT_INBOX_COMPARE_MAIN:-0}" = 1 ]; then
+    main_scripts="$PROJ/.prdkit/scripts/origin-main"
+    mkdir -p "$main_scripts" || exit 1
+    main_paths="$(git -C "$PK_ROOT" ls-tree --name-only origin/main:scripts)" || exit 1
+    while IFS= read -r path; do
+        case "$path" in
+            *.sh|*.py|*.tsv)
+                git -C "$PK_ROOT" show "origin/main:scripts/$path" > "$main_scripts/$path" || exit 1
+                chmod +x "$main_scripts/$path" || exit 1 ;;
+        esac
+    done <<< "$main_paths"
+    printf 'Comparing with origin/main %s\n' "$(git -C "$PK_ROOT" rev-parse origin/main)"
+fi
+
+lookup_calls() ( # parsed inbox lines; report one call marker (yes/no) per row and mode
+    source "${STATUS_SH%/*}/common.sh"
+    source "${STATUS_SH%/*}/spec-lib.sh"
+    source "${STATUS_SH%/*}/diagnostics-lib.sh"
+    local row mode called index=0
+    while IFS= read -r row; do
+        index=$((index + 1))
+        for mode in status doctor; do
+            called="$(PATH="$matrix/lookup-bin:$PATH" diagnostic_inbox_escalations "$PROJ" "$row" "" "$mode")" || exit 1
+            printf 'IN-%s\t%s\t%s\n' "$index" "$mode" "${called:-no}"
+        done
+    done <<< "$1"
+)
+
+compare_without_python() { # run both script sets against the same project and compare all streams
+    local reader here_rc base_rc
+    reader="$1"; shift
+    here_rc=0; base_rc=0
+    PATH="$no_python" bash "${STATUS_SH%/*}/$reader" "$@" > "$matrix/here.out" 2> "$matrix/here.err" || here_rc=$?
+    PATH="$no_python" bash "$main_scripts/$reader" "$@" > "$matrix/base.out" 2> "$matrix/base.err" || base_rc=$?
+    assert_eq "$base_rc" "$here_rc" "$reader $*: no-Python exit status matches origin/main"
+    run cmp "$matrix/base.out" "$matrix/here.out"
+    assert_eq 0 "$STATUS" "$reader $*: no-Python stdout matches origin/main ($OUTPUT)"
+    run diff -u "$matrix/base.err" "$matrix/here.err"
+    assert_eq 0 "$STATUS" "$reader $*: no-Python stderr matches origin/main ($OUTPUT)"
+}
+
+for fixture_kind in escalation feedback; do
+    printf '# Change: Delivery\n\n## Tasks\n' > "$delivery"
+    printf '# Change: Other\n\n## Tasks\n' > "$other_record"
+    printf '# Owner inbox\n' > specs/inbox.md
+    : > "$matrix/outside"
+    for expected in inbox tasks findings blocks dangling waiting calls; do : > "$matrix/$expected"; done
+    n=0; waiting=""; shared_task=""; runtime="$PATH"
+    [ "$fixture_kind" != feedback ] || runtime="$no_python"
+    while read -r kind disposition answer target; do
+        [ "$kind" = "$fixture_kind" ] || continue
+        n=$((n + 1))
+        id="IN-$n"; task="$(printf 'T%03d' "$n")"
+        record=001-delivery; actor=owner
+        [ "$disposition" != open ] || actor=agent
+        case "$target" in
+            valid)
+                case "$disposition:$answer" in
+                    processing:blank) task="$shared_task" ;; # a second link to the same task
+                    declined:*)
+                        record=002-other
+                        printf '* [ ] (P1) **%s** Worktree task\n' "$task" >> "$other_record" ;;
+                    *)
+                        [ "$disposition:$answer" != open:blank ] || shared_task="$task"
+                        printf -- '- [ ] %s Open task\n' "$task" >> "$delivery" ;;
+                esac ;;
+            missing-record) record=003-gone ;;
+            closed-task)
+                case "$disposition" in
+                    open) printf -- '- [x] %s Checked\n' "$task" >> "$delivery" ;;
+                    processing) printf -- '- [ ] %s — delivered in PR #1\n' "$task" >> "$delivery" ;;
+                    folded) printf '<!--\n- [ ] %s Comment\n-->\n' "$task" >> "$delivery" ;;
+                    declined) printf '~~~md\n- [ ] %s Example\n~~~\n' "$task" >> "$delivery" ;;
+                    deferred) printf -- '- [ ] %s Outside Tasks\n' "$task" >> "$matrix/outside" ;;
+                esac ;;
+        esac
+        link="$record $task"; blocks="$link"
+        [ "$target" != malformed ] || blocks="$record / $task"
+        # "Keep open ... Tags: escalation" used to match across unrelated columns.
+        title="$disposition $answer $target: Keep open"
+        line=$((2 + (n - 1) * 11))
+        {
+            printf '### %s\n*2026-10-29 · %s · %s*\n' "$title" "$actor" "$disposition"
+            printf '**ID**: %s\n**Revision**: 2\n**Kind**: %s\n**Tags**: escalation\n**Blocks**: %s\n' "$id" "$kind" "$blocks"
+            case "$answer" in
+                blank) printf '**Answer**:\n**Answer date**:\n**Answer source**:\n**Answer revision**:\n' ;;
+                current|stale)
+                    answer_revision=2; [ "$answer" != stale ] || answer_revision=1
+                    printf '**Answer**: Proceed\n**Answer date**: 2026-10-30\n**Answer source**: owner-message\n**Answer revision**: %s\n' "$answer_revision" ;;
+            esac
+        } >> specs/inbox.md
+
+        # Oracle: a blank or stale escalation is active regardless of disposition.
+        state="$disposition"; needs_python=no; problem=""
+        case "$disposition:$answer" in
+            open:current) state=processing ;;
+            processing:stale) state=open ;;
+        esac
+        if [ "$kind" = escalation ] && [ "$answer" != current ]; then
+            state=open; needs_python=yes
+        fi
+        if [ "$kind" = escalation ] && [ "$target" = malformed ]; then
+            link=""
+            problem="missing or invalid Blocks; name a change and task as <record> T###"
+        elif [ "$kind" != escalation ]; then
+            link=""
+        fi
+        case "$state" in
+            open|processing)
+                printf '%s\t%s\t%s\n' "$id" "$state" "$link" >> "$matrix/inbox"
+                if [ "$answer" = stale ]; then
+                    printf 'Owner inbox specs/inbox.md:%s: %sanswer revision mismatch; clarify before incorporation\n' \
+                        "$line" "${problem:+$problem; }" >> "$matrix/findings"
+                elif [ -n "$problem" ]; then
+                    printf 'Owner inbox specs/inbox.md:%s: %s; reconcile with /prdkit-inbox\n' \
+                        "$line" "$problem" >> "$matrix/blocks"
+                fi ;;
+        esac
+        for mode in status doctor; do printf '%s\t%s\t%s\n' "$id" "$mode" "$needs_python"; done >> "$matrix/calls"
+        if [ "$needs_python" = yes ]; then
+            case "$target" in
+                valid) printf '%s\t%s\n' "$record" "$task" >> "$matrix/tasks" ;;
+                missing-record|closed-task)
+                    printf 'Owner inbox specs/inbox.md:%s: %s blocks %s, which is not an open task; update Blocks or reconcile the escalation\n' \
+                        "$line" "$title" "$link" >> "$matrix/dangling" ;;
+            esac
+        fi
+        if [ "$kind:$target:$record" = escalation:valid:001-delivery ]; then
+            waiting="${waiting:+$waiting, }$task"
+            [ "$needs_python" = yes ] || printf '%s\n' "$task" >> "$matrix/waiting"
+        fi
+    done < "$matrix/rows"
+    waiting="${waiting:+owner: $waiting}"
+    {
+        printf '\n## Notes\n'
+        cat "$matrix/outside"
+        printf '\n## State\n**Step**: building\n**Waiting on**: %s\n**Next**: deliver\n' "${waiting:-scheduling}"
+    } >> "$delivery"
+
+    run bash -c 'source "$1/common.sh"; source "$1/spec-lib.sh"; spec_inbox "$2"' _ "${STATUS_SH%/*}" "$PROJ"
+    assert_eq 0 "$STATUS" "$fixture_kind: matrix input parses"
+    run lookup_calls "$OUTPUT"
+    assert_eq 0 "$STATUS" "$fixture_kind: row-by-row lookup probe succeeds"
+    assert_eq "$(cat "$matrix/calls")" "$OUTPUT" "$fixture_kind: only active escalations need Python"
+    run env PATH="$runtime" bash "$STATUS_SH" --json
+    assert_eq 0 "$STATUS" "$fixture_kind: status exit"
+    assert_eq "$(cat "$matrix/inbox")" "$(jq -r '.inbox[] | [.id, .state, (.blocks // "")] | @tsv' <<< "$OUTPUT")" \
+        "$fixture_kind: projected states and Blocks links"
+    assert_eq "$(sort -u "$matrix/tasks")" "$(jq -r '.changes[] | .id as $id | .owner_blocked_tasks[]? | [$id, .] | @tsv' <<< "$OUTPUT" | sort)" \
+        "$fixture_kind: owner_blocked_tasks once per task, across worktrees"
+    if [ "$fixture_kind" = escalation ]; then
+        assert_eq 'true' "$(jq 'all(.changes[]; .waiting_on == "the owner")' <<< "$OUTPUT")" \
+            "both changes wait on the owner"
+        run bash "$STATUS_SH"
+        assert_contains "$OUTPUT" 'waiting on: the owner (tasks: '
+        assert_contains "$OUTPUT" 'folded stale valid: Keep open (blocks 001-delivery '
+    fi
+    run env PATH="$runtime" bash "$DOCTOR" --json
+    assert_eq 1 "$STATUS" "$fixture_kind: doctor fails on known stale answers"
+    assert_eq "$(cat "$matrix/findings")" "$(jq -r '.findings[] | select(startswith("Owner inbox"))' <<< "$OUTPUT")" \
+        "$fixture_kind: exact inbox findings, including stale answers"
+    assert_eq "$(cat "$matrix/blocks")" "$(jq -r '.advisories[] | select(contains("invalid Blocks"))' <<< "$OUTPUT")" \
+        "$fixture_kind: malformed links advised when open or processing"
+    assert_eq "$(sort "$matrix/dangling")" "$(jq -r '.advisories[] | select(endswith("or reconcile the escalation"))' <<< "$OUTPUT" | sort)" \
+        "$fixture_kind: exact dangling-link advisories"
+    assert_eq "$(cat "$matrix/waiting")" "$(jq -r '.advisories[] | select(contains("with no open escalation")) | split(" ")[1]' <<< "$OUTPUT")" \
+        "$fixture_kind: open tasks marked waiting without an active link"
+
+    if [ "$fixture_kind" = feedback ] && [ -n "${main_scripts:-}" ]; then
+        for format in text json; do
+            args=(); [ "$format" != json ] || args=(--json)
+            compare_without_python status.sh ${args[@]+"${args[@]}"}
+            compare_without_python doctor.sh ${args[@]+"${args[@]}"}
+            compare_without_python doctor.sh --strict ${args[@]+"${args[@]}"}
+        done
+    fi
+done
+mv "$matrix/config" "$config"
+rm "$delivery" "$other_record"
+git worktree remove "$other_checkout" || exit 1
 
 it "strict doctor rejects an open task explicitly waiting on an owner without an escalation"
 fill_seeded_policy "$PROJ" || exit 1
@@ -332,6 +479,12 @@ run bash "$DOCTOR" --strict --json
 assert_eq 1 "$STATUS" "strict used to pass this otherwise clean project"
 assert_eq '1' "$(jq '.findings | length' <<< "$OUTPUT")" "only the missing escalation fails strict doctor"
 assert_contains "$OUTPUT" 'T001 is waiting on the owner with no open escalation'
+sed 's/owner: T001$/owner: T001 pending a reply/; s/Next\*\*: deliver$/Next**: owner: T001/' \
+    specs/changes/001-delivery.md > "$matrix/prose"
+cp "$matrix/prose" specs/changes/001-delivery.md || exit 1
+run env PATH="$no_python" bash "$DOCTOR" --strict --json
+assert_eq 0 "$STATUS" "prose in Waiting on and a marker in Next do not need Python"
+if [ -n "${main_scripts:-}" ]; then compare_without_python doctor.sh --strict --json; fi
 rm specs/changes/001-delivery.md
 
 it "the inbox item budget validates like the total budget and counts reading lines for open items only"

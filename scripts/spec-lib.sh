@@ -1860,17 +1860,20 @@ spec_inbox() { # root
     awk -v headed="$headed" -v expected="$expected" "$SPEC_SKIP_AWK"'
         function trim(s) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); return s }
         function problem(s) { problems = problems (problems == "" ? "" : "; ") s }
-        function flush(last,   state) {
+        function flush(last,   state, stale) {
             if (!item) return
-            state = meta_state
-            if (want) state = "unparsed"
-            if (kind == "escalation" && answer == "" && state ~ /^(open|processing|folded|declined|deferred)$/) state = "open"
-            else if (state == "open" && (who == "owner" || answer != "")) state = "processing"
+            state = want ? "unparsed" : meta_state
             # A known stale answer needs a fresh owner clarification, rather than another pass
             # at incorporating the old selection. Preserve the original answer as evidence.
-            if ((state == "open" || state == "processing") && kind != "direction" &&
-                (who == "agent" || kind ~ /^(decision|clarification|feedback|escalation)$/) && answer != "" &&
-                revision ~ /^[1-9][0-9]*$/ && answer_revision ~ /^[1-9][0-9]*$/ && revision != answer_revision) state = "open"
+            stale = answer != "" && revision ~ /^[1-9][0-9]*$/ && answer_revision ~ /^[1-9][0-9]*$/ &&
+                ("r" revision != "r" answer_revision)
+            if (kind == "escalation" && state ~ /^(open|processing|folded|declined|deferred)$/) {
+                if (stale || answer == "") state = "open"
+                else if (state == "open") state = "processing"
+            } else if (state == "open" || state == "processing") {
+                if (stale && kind != "direction" && (who == "agent" || kind ~ /^(decision|clarification|feedback)$/)) state = "open"
+                else if (state == "open" && (who == "owner" || answer != "")) state = "processing"
+            }
             if (id != "" && seen[id]++) problem("duplicate ID " id)
             if (state == "open" || state == "processing" || state == "unknown") {
                 if (id == "") problem("missing ID")
@@ -1890,7 +1893,7 @@ spec_inbox() { # root
                     if (!isdate(answer_date)) problem("missing or invalid Answer date")
                     if (answer_source == "") problem("missing Answer source")
                     if (answer_revision !~ /^[1-9][0-9]*$/) problem("missing or invalid Answer revision")
-                    else if (revision != "" && answer_revision != revision) problem("answer revision mismatch; clarify before incorporation")
+                    else if (revision != "" && ("r" answer_revision != "r" revision)) problem("answer revision mismatch; clarify before incorporation")
                 }
             }
             print head "\037" date "\037" who "\037" state "\037" title "\037" id "\037" kind "\037" tags "\037" revision "\037" answer "\037" problems "\037" (kind == "escalation" ? blocks : "") "\037" last
