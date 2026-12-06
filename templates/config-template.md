@@ -6,7 +6,6 @@ on the trusted default branch before the online gate can pass.
 ## Configuration
 
 - context-budget-bytes: 16384
-- inbox-item-budget-lines: 30
 - owner-approval: exact-head
 - publisher-approval: exact-head
 
@@ -20,12 +19,8 @@ them together on every kit bump.
 
 Set `inbox-budget-lines` in `## Configuration` to `0` or a positive integer of at most nine digits,
 without leading zeros. Doctor budgets `specs/inbox.md` at 150 reading lines by default, as it does
-when the value is empty; 0 disables the budget check.
-
-Set `inbox-item-budget-lines` in `## Configuration` to budget each open inbox item. It accepts
-the same values as the whole-inbox budget: `0` disables the check, and a positive integer may
-have at most nine digits without leading zeros. Unset or empty values default to 30 reading
-lines. Doctor advises on over-budget items and reports invalid values as findings.
+when the value is empty; 0 disables the budget check. `inbox-item-budget-lines` budgets each open
+item the same way, at 30 reading lines by default.
 
 Set `record-max-age-days` or `record-max-merged-prs` in `## Configuration` to opt into
 doctor's age or merged-PR advisories for open change records. Set either to a non-negative
