@@ -15,7 +15,7 @@ Example (replace the ID with a fresh IN- plus 12 lowercase hex characters):
 **Tags**: export, ux
 **Related**: <canonical spec/change links>
 
-<What needs the owner and why.>
+<What needs the owner and why; concise context with links.>
 
 1. **keep — Keep the header (Recommended)**: readers can identify each column.
 2. **omit — Omit the header**: readers use fixed column positions.
