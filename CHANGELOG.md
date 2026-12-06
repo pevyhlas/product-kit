@@ -11,6 +11,8 @@ change by change.
 
 ## [Unreleased]
 
+## [3.6.0] — 2026-12-06 — record hygiene signals and review onboarding
+
 ### Added
 
 - Opt in to `review-onboarding.sh` with a committed `review-onboarding.json` to render a pinned
@@ -18,17 +20,6 @@ change by change.
   exit 3 for malformed, contradictory, incomplete or changing GitHub evidence, including
   lost visibility and advertised empty pages. A valid `host: none` plan returns exit 4 even
   without `--readback`. No existing gate behavior or output changes (#254; patch-level addition).
-
-### Changed
-
-- Clarify what `publisher-approval: diff-carry` proves: a continuous push chain from submission
-  to the current head with a byte-identical net PR diff. It does not verify that the pushes were
-  base updates, who made them, or base changes reverted in between; the 3.4.0 entry's "after a
-  base update" names the intended use, not a checked condition. Where approvals must stay bound
-  to the reviewed commit, keep `exact-head`, which disables diff-carry (the closing-commit
-  exception still applies). Documentation only; no gate behavior changes (#307).
-- Review prompts check change-record hygiene, and closeout guidance covers decision disposition,
-  live obligations during compaction, and tasks in non-final PRs (#176, #142, #172, #177; patch-level).
 
 ### Changed (breaking)
 
@@ -46,6 +37,17 @@ change by change.
   use the same reader as doctor's planned-marker checks.
   Adoption: run `doctor.sh --strict` and trim the reported State sections or task and review
   residue before relying on it in CI.
+
+### Changed
+
+- Clarify what `publisher-approval: diff-carry` proves: a continuous push chain from submission
+  to the current head with a byte-identical net PR diff. It does not verify that the pushes were
+  base updates, who made them, or base changes reverted in between; the 3.4.0 entry's "after a
+  base update" names the intended use, not a checked condition. Where approvals must stay bound
+  to the reviewed commit, keep `exact-head`, which disables diff-carry (the closing-commit
+  exception still applies). Documentation only; no gate behavior changes (#307).
+- Review prompts check change-record hygiene, and closeout guidance covers decision disposition,
+  live obligations during compaction, and tasks in non-final PRs (#176, #142, #172, #177; patch-level).
 
 ## [3.5.0] — 2026-12-05 — optional code host and path-based review policy
 
