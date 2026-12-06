@@ -27,6 +27,8 @@ change by change.
   base update" names the intended use, not a checked condition. Where approvals must stay bound
   to the reviewed commit, keep `exact-head`, which disables diff-carry (the closing-commit
   exception still applies). Documentation only; no gate behavior changes (#307).
+- Review prompts check change-record hygiene, and closeout guidance covers decision disposition,
+  live obligations during compaction, and tasks in non-final PRs (#176, #142, #172, #177; patch-level).
 
 ## [3.5.0] — 2026-12-05 — optional code host and path-based review policy
 

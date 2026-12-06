@@ -91,8 +91,11 @@ or non-goals; wrong or owner-unauthorized one-way doors; unobservable acceptance
 bounds; and facts given a second home. Requests for step logic, field-level schemas or test
 procedures in L0–L2 or the change record are low (advisory); tag them `defer: implementing PR`.
 
-Critical and high findings block, medium blocks under `Rigor: full`, low is advisory. A failed
-tool run is not a product FAIL and an absent reviewer is not approval. Preserve each report
+Critical and high findings block, medium blocks under `Rigor: full`, low is advisory.
+Record hygiene is non-blocking by default; only a contradiction with the live spec is a finding
+against that spec obligation.
+
+A failed tool run is not a product FAIL and an absent reviewer is not approval. Preserve each report
 verbatim in the project's durable evidence location (on the PR in GitHub mode); the change record
 will be deleted on close and the local cache is not its
 durable public home. When the reviewer is configured in the tier map, prepare the header with
@@ -214,6 +217,9 @@ the change, except tasks marked as dropped in the PR description. Whatever delet
 an owner-disposed cancellation included, adds its change-level log entry in the same PR.
 Required live gates still block. Non-gating runtime observations need no cleanup PR.
 
+A non-final delivery PR must [delete its delivered tasks](change.md#while-building) from the
+open record or belong to a child change.
+
 For a [spec-first change](change.md#spec-first-delivery-later), the spec-only PR is reviewed
 at the level it edits and merges the `specified` record open, with no close commit or log
 entry. Later PRs review acceptance, tests and evidence for what each delivers. The last PR
@@ -224,7 +230,8 @@ current head still says `specified`, resolve all open task lines before closing.
 explicit owner disposition with remaining tasks, change Step in a reviewed edit and
 withdraw, defer or rebind unfinished intent before closing.
 
-Before final review: reconcile the approved spec delta with actual behavior. Remove only built
+Before final review: reconcile the approved spec delta with actual behavior and use the optional
+[decision disposition checklist](spec.md#decision-disposition) when relevant. Remove only built
 `planned` markers; preserve unbuilt intent and hypotheses. Known unmet required work needs an
 explicit disposition and durable follow-up reference; never erase it with the plan. Cancellation
 withdraws, defers or rebinds unfinished planned intent instead of making it look built. If the
