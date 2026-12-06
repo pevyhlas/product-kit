@@ -11,6 +11,18 @@ change by change.
 
 ## [Unreleased]
 
+### Added
+
+- Opt in to the `spec-fit` review lens to map a PR diff to approved tasks and
+  acceptance. Its report header adds five machine-readable fit fields, and
+  `spec-fit` reports require all five. Gate decisions and output are
+  unchanged (#320).
+
+### Changed (breaking)
+
+- `review-report.sh lint --strict` now rejects a malformed or misplaced opening
+  `Lens:` header and invalid fit fields; such reports previously passed (#320).
+
 ## [3.6.1] — 2026-12-06 — configurable inbox budget
 
 ### Added

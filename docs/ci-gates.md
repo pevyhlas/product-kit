@@ -381,6 +381,17 @@ The optional `review-path-policy` assignment is a single-line JSON object in tru
 `.prdkit/memory/config.md`. It requires Python 3.11+ (standard library only). With the
 key absent, the gate retains its existing requirements and output.
 
+For example, after registering `spec-fit` as a reviewer in trusted `agents.md`, require the
+kit's [spec-fit prompt](../templates/spec-fit-prompt-template.md) for changes to `src/`:
+
+```text
+- review-lenses: code=bot:1001, design=bot:1004, spec-fit=bot:1005
+- review-path-policy: {"paths":[{"glob":"**","min_tier":"T0"},{"glob":"src/**","require":["spec-fit"]}]}
+```
+
+Keep the project's other reviewer mappings. The gate checks the mapped account's review
+state; `review-report.sh lint` separately checks the fit fields for reporting.
+
 The key, `review-lenses` bindings and `agents.md` registry come from the committed
 policy tip (**P**): `origin/HEAD` in GitHub mode. The gate finds the single merge base
 (**S**) of the pinned, trusted integration target (**T**) and checked head (**H**).

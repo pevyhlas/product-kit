@@ -402,4 +402,28 @@ policy "$separate" '- review-t0-paths: docs/' \
 review APPROVED 1001; gate
 assert_eq 1 "$STATUS"; assert_contains "$OUTPUT" 'T0 is docs only'
 assert_eq T2 "$(jq -r .tier <<< "$OUTPUT")"
+
+it 'a required spec-fit lens depends on host review state, independent of report fields and verdict'
+{ git show "$base:$registry"; printf '| spec-fit | reviewer |\n'; } | trusted_edit "$ref" "$registry"
+policy '- review-lenses: spec-fit=bot:1001' '- review-t0-paths: docs/' \
+    '- review-path-policy: {"paths":[{"glob":"**","min_tier":"T0","require":["spec-fit"]}]}'
+tier T0
+fit_pass=$'Lens: spec-fit\nMapped share: 100%\nAcceptance evidence: 1/1\nDeviations: 0\nUnmapped change: none\nUnsupported claim: none\n\n## Findings\n\nVerdict: PASS\nCounts: 0 critical, 0 high, 0 medium, 0 low'
+fit_fail=$'Lens: spec-fit\nMapped share: 0%\nAcceptance evidence: 0/1\nDeviations: 2\nUnmapped change: diff.patch:8\nUnsupported claim: specs/changes/001-reviewed.md:4\n\n## Findings\n\nVerdict: FAIL\nCounts: 0 critical, 0 high, 0 medium, 0 low'
+for state in APPROVED COMMENTED CHANGES_REQUESTED; do
+    printf '[]\n' > "$GH_STUB_DIR/reviews/7.json"
+    review "$state" 1001; gate
+    expected=1
+    [ "$state" != APPROVED ] || expected=0
+    assert_eq "$expected" "$STATUS" "$state determines the result"
+    expected_output="$OUTPUT"
+    for body in "$fit_pass" "$fit_fail" 'Lens: spec-fit'; do
+        receipts="$GH_STUB_DIR/reviews/7.json"
+        jq --arg body "$body" '.[0].body = $body' "$receipts" > "$receipts.next" &&
+            mv "$receipts.next" "$receipts" || exit 1
+        gate
+        assert_eq "$expected" "$STATUS" "$state with body: $body"
+        assert_eq "$expected_output" "$OUTPUT" "$state JSON independent of review body"
+    done
+done
 finish
