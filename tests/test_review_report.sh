@@ -332,6 +332,7 @@ assert_file "$lens_prompt"
 assert_contains "$(cat "$PROJ/.prdkit/.manifest")" '.prdkit/templates/spec-fit-prompt-template.md'
 if [ -f "$lens_prompt" ]; then
     {
+        # shellcheck disable=SC2016 # Literal Markdown fence.
         sed -n '/^Lens: spec-fit$/,/^```$/{ /^```$/d; p; }' "$lens_prompt"
         printf '\n## Findings\n'
         trailer PASS 0 0 0 0
