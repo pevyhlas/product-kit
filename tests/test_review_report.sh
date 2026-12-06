@@ -327,24 +327,26 @@ run lint --strict
 assert_eq 1 "$STATUS" "a malformed opening lens marker is not a standalone pass"
 
 it "an opening lens header after extra blank lines is misplaced, never skipped"
+# Empty, space-only and tab-only lines are all blank, alone or mixed.
+prefixes=('' '\n' ' \n' '\t\n' '\n \n' ' \n\n' '\t\n \n')
 for scaffolded in 0 1; do
-    for blanks in 0 1 2; do
+    for prefix in "${prefixes[@]}"; do
         for fields in none all; do
             {
                 if [ "$scaffolded" = 1 ]; then head -n 9 "$ORIGINAL"; fi
-                for ((i = 0; i < blanks; i++)); do printf '\n'; done
+                printf '%b' "$prefix"
                 if [ "$fields" = all ]; then fit_report -1; else printf 'Lens: spec-fit\n'; fi
                 printf '\n## Findings\n'
                 trailer PASS 0 0 0 0
             } > "$INPUT"
             if [ "$scaffolded" = 1 ]; then run lint --strict --scaffold "$ORIGINAL"; else run lint --strict; fi
-            case="scaffold=$scaffolded blanks=$blanks fields=$fields"
+            case="scaffold=$scaffolded prefix=$prefix fields=$fields"
             # Oracle: only an opening lens on its own line with every field passes.
-            if [ "$blanks" = 0 ] && [ "$fields" = all ]; then
+            if [ -z "$prefix" ] && [ "$fields" = all ]; then
                 assert_eq 0 "$STATUS" "$case"
             else
                 assert_eq 1 "$STATUS" "$case"
-                if [ "$blanks" = 0 ]; then assert_contains "$OUTPUT" 'spec-fit requires Mapped share:' "$case"
+                if [ -z "$prefix" ]; then assert_contains "$OUTPUT" 'spec-fit requires Mapped share:' "$case"
                 else assert_contains "$OUTPUT" 'put the opening Lens: header on line' "$case"; fi
             fi
         done
