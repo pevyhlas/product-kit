@@ -591,9 +591,9 @@ set_sibling_state() {
 }
 
 assert_merge_record_floor() { # expected tier, case label; read gate output/status
-    local status=3
-    [ "$1" != T3 ] || status=1
-    assert_eq "$status" "$STATUS" "$2: gate status"
+    local expected_status=3
+    [ "$1" != T3 ] || expected_status=1
+    assert_eq "$expected_status" "$STATUS" "$2: gate status"
     assert_contains "$OUTPUT" "\"tier\":\"$1\"" "$2: tier floor"
 }
 
