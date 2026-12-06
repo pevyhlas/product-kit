@@ -13,7 +13,7 @@ install_file_selected() { # source-path options host
     case "$1" in
         scripts/github-reviews-lib.sh|scripts/review_checks.py|scripts/pr-facts.py|scripts/pr-state.sh|scripts/ci-wait.sh|scripts/check-pr-review.sh)
             [ "$3" = github ]; return ;;
-        scripts/review_onboarding_github.py|scripts/multi_repo_github.py)
+        scripts/review_onboarding_github.py|scripts/multi_repo_github.py|scripts/merge_queue.py)
             [ "$3" = github ]; return ;;
         scripts/render-agents.sh|templates/agent-definition-template.md)
             case " $2 " in *' agent-tiers '*) return 0 ;; *) return 1 ;; esac ;;
@@ -30,7 +30,7 @@ install_file_targets() { # source-path harnesses options host [literal output pr
             case "$harnesses" in *' opencode '*) printf '%s.opencode/commands/%s\n' "$prefix" "$base" || return 1 ;; esac ;;
         workflows/*.md) printf '%s.prdkit/workflows/%s\n' "$prefix" "$base" ;;
         scripts/init.sh) ;;
-        scripts/*.sh|scripts/pr-facts.py|scripts/facts.py|scripts/record_signals.py|scripts/review_checks.py|scripts/review_check_map.py|scripts/review_path_policy.py|scripts/review_onboarding.py|scripts/review_onboarding_github.py|scripts/spec_topology.py|scripts/multi_repo_github.py|scripts/agents-section.md|scripts/outcome-checkpoint.md|scripts/template-residue.tsv)
+        scripts/*.sh|scripts/pr-facts.py|scripts/facts.py|scripts/record_signals.py|scripts/review_checks.py|scripts/review_check_map.py|scripts/review_path_policy.py|scripts/review_onboarding.py|scripts/review_onboarding_github.py|scripts/spec_topology.py|scripts/multi_repo_github.py|scripts/merge_queue.py|scripts/agents-section.md|scripts/outcome-checkpoint.md|scripts/template-residue.tsv)
             printf '%s.prdkit/scripts/bash/%s\n' "$prefix" "$base" ;;
         templates/*.md)
             printf '%s.prdkit/templates/%s\n' "$prefix" "$base" || return 1

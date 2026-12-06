@@ -53,7 +53,7 @@ bin=.prdkit/scripts/bash
 run offline "$installer" --host none --copy
 assert_eq 0 "$STATUS" "$OUTPUT" || finish
 assert_contains "$(cat .prdkit/.manifest)" 'host: none'
-for file in github-reviews-lib.sh review_checks.py pr-facts.py pr-state.sh ci-wait.sh check-pr-review.sh; do
+for file in github-reviews-lib.sh review_checks.py pr-facts.py pr-state.sh ci-wait.sh check-pr-review.sh merge_queue.py; do
     if [ -e "$bin/$file" ]; then _no "unexpected local adapter file: $file"; else _ok "$file is absent"; fi
 done
 # shellcheck disable=SC2016 # check tool availability inside the controlled shell.

@@ -388,7 +388,7 @@ list_kit_files() {
     local src
     for src in "$PK_ROOT"/commands/prdkit*.md "$PK_ROOT"/workflows/*.md \
         "$PK_ROOT"/scripts/*.sh \
-        "$PK_ROOT"/scripts/{pr-facts,facts,record_signals,review_checks,review_check_map,review_path_policy,review_onboarding,review_onboarding_github,spec_topology,multi_repo_github}.py \
+        "$PK_ROOT"/scripts/{pr-facts,facts,record_signals,review_checks,review_check_map,review_path_policy,review_onboarding,review_onboarding_github,spec_topology,multi_repo_github,merge_queue}.py \
         "$PK_ROOT"/scripts/{agents-section,outcome-checkpoint}.md "$PK_ROOT"/scripts/template-residue.tsv \
         "$PK_ROOT"/templates/*.md; do
         [ -e "$src" ] || continue

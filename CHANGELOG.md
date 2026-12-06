@@ -13,6 +13,10 @@ change by change.
 
 ### Added
 
+- Opt-in GitHub `merge_group: checks_requested` review checks each proven queue member on
+  its own exact head with live policy. Group runs add `group` JSON and refuse unproven
+  membership or unsafe base drift; PR-event output and exits are unchanged. Includes
+  protected-pilot and per-ID close guidance (#264; patch-level addition).
 - GitHub repositories can opt in to a shared spec with `init.sh --spec-root self` or
   `--spec-root owner/repo`. The linked gate verifies pinned root canon and local ownership while
   retaining local records and reviews; missing or changed evidence refuses an opted-in pass.

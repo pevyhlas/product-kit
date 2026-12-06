@@ -14,7 +14,7 @@ case "${1:-}:${2:-}" in
 esac
 endpoint=""; query=""; filter=""; paginate=false; method=GET; include=false; slurp=false; escapes=false; hostname=""
 owner=owner; name=repo; number=1; after=""; head=""; suite=""
-fields=""; content_ref=""
+fields=""; content_ref=""; queue_branch=""; queue_size=""; operation_name=""
 multi_repo=false
 if [ -d "$GH_STUB_DIR/repos" ]; then
     multi_repo=true
@@ -41,6 +41,8 @@ while [ "$#" -gt 0 ]; do
                 number|pr) number="$value" ;; endCursor|after) after="$value" ;;
                 head) head="$value" ;; suite) suite="$value" ;;
                 ref) content_ref="$value" ;;
+                branch) queue_branch="$value" ;; cursor) after="$value" ;;
+                size) queue_size="$value" ;; operationName) operation_name="$value" ;;
                 *) echo "gh stub: unknown field $key" >&2; exit 2 ;;
             esac ;;
         --*) echo "gh stub: unknown option $1" >&2; exit 2 ;;
@@ -155,6 +157,26 @@ case "${GH_STUB_FAIL:-}" in
     "$route"|"$endpoint"|"$alias_route"|"$route:$after") echo "gh stub: injected failure: $route" >&2; exit 1 ;;
 esac
 override="$fixture/routes/$(printf '%s' "$route" | tr '/?&=:' '_____').json"
+if [ "$operation" = ProductKitMergeQueue ]; then
+    [ "$operation_name" = "$operation" ] && [ "$hostname" = github.com ] &&
+        [ "$queue_size" = 50 ] && git check-ref-format "refs/heads/$queue_branch" || exit 2
+    case "$after" in ""|cursor-50) ;; *) exit 2 ;; esac
+    branch_route="$(jq -nr --arg branch "$queue_branch" '$branch | @uri')"
+    snapshot=before
+    if [ -f "$fixture/read-merge-queue" ]; then snapshot=after; fi
+    override="$fixture/routes/queue-$branch_route-$snapshot-${after:-first}.json"
+    if [ ! -f "$override" ] && [ "$snapshot" = after ]; then
+        override="$fixture/routes/queue-$branch_route-before-${after:-first}.json"
+    fi
+    [ -f "$override" ] || exit 1
+    printf 'queue repo=%s branch=%s snapshot=%s cursor=%s\n' "$repo" "$queue_branch" "$snapshot" "${after:-first}" \
+        >> "$GH_STUB_DIR/requests"
+    if jq -e '.data.repository.mergeQueue.entries.pageInfo.hasNextPage == false' "$override" >/dev/null; then
+        : > "$fixture/read-merge-queue"
+    fi
+    emit < "$override"
+    exit
+fi
 if [ "$operation" = PrdkitReviews ] && [ -f "$fixture/routes/graphql_PrdkitReviews-$number.json" ]; then
     override="$fixture/routes/graphql_PrdkitReviews-$number.json"
 fi
@@ -281,7 +303,7 @@ case "$route" in
         ref="$(default_ref)"
         id=null; [ ! -f "$fixture/id" ] || id="$(cat "$fixture/id")"
         jq -cn --arg repo "$repo" --arg branch "${ref#refs/heads/}" --argjson id "$id" \
-            '{full_name:$repo,default_branch:$branch} + (if $id==null then {} else {id:$id} end)' | emit ;;
+            '{full_name:$repo,default_branch:$branch} + (if $id==null then {} else {id:$id,node_id:("repo-"+($id|tostring))} end)' | emit ;;
     git/ref/heads/*)
         ref="refs/heads/$(decode_uri "${route#git/ref/heads/}")"
         sha="$(fixture_git show-ref --verify --hash "$ref")"

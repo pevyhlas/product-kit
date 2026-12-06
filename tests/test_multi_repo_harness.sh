@@ -712,7 +712,7 @@ ln -s "$(command -v python3)" "$GH_STUB_DIR/trusted-bin/python3"
 {
     printf '#!/bin/bash\n'
     printf '%s\n' 'args=(); for arg in "$@"; do case "$arg" in'
-    printf 'https://github.com/kit/linked.git) arg=%q ;;\n' "$worker"
+    printf 'https://github.com/kit/linked.git) arg=%q ;;\n' "$fixtures/kit/linked/repo.git"
     printf '%s\n' 'esac; args+=("$arg"); done'
     printf 'exec %q -c protocol.file.allow=always "${args[@]}"\n' "$real_git"
 } > "$GH_STUB_DIR/trusted-bin/git"
@@ -721,6 +721,7 @@ sed "s|^PATH=.*|PATH=$GH_STUB_DIR/trusted-bin:/usr/bin:/bin:/usr/sbin:/sbin:/usr
     "$PK_ROOT/scripts/check-pr-review.sh" > "$launcher"
 launch() {
     git -C "$worker" update-ref "refs/pull/$pr/head" "$worker_head" &&
+        git --git-dir="$fixtures/kit/linked/repo.git" fetch -q "$worker" "+refs/pull/$pr/head:refs/pull/$pr/head" &&
         seed_review kit/linked '{"state":"APPROVED"}' SUCCESS &&
         jq -n --argjson pr "$pr" --slurpfile record "$fixtures/kit/linked/pulls/$pr.json" \
             '{action:"synchronize",number:$pr,repository:{id:42,full_name:"kit/linked"},pull_request:$record[0]}' > "$event" || return 2
@@ -767,6 +768,39 @@ assert_eq P2 "$(jq -r '.native.multi_repo.owned_scope[]?' <<< "$OUTPUT")"
 assert_eq "$worker_head^" "$(jq -r '.native.record_at' <<< "$OUTPUT")"
 assert_eq "$canon_sha" "$(git --git-dir="$root_git" rev-parse HEAD)"
 assert_eq '' "$(git --git-dir="$root_git" ls-tree -r --name-only HEAD -- specs/changes .prdkit/history/log)"
+
+it 'a queue member keeps the linked spec verdict and the local head-bound approval'
+cp "$PK_ROOT/scripts/merge_queue.py" "$GH_STUB_DIR/merge_queue.py" || exit 1
+queue_launcher="$launcher"
+if [ -n "${TEST_MERGE_QUEUE_BASELINE:-}" ]; then
+    queue_launcher="$GH_STUB_DIR/baseline-launcher"
+    sed "s|^PATH=.*|PATH=$GH_STUB_DIR/trusted-bin:/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin|" \
+        "$TEST_MERGE_QUEUE_BASELINE" > "$queue_launcher" || exit 1
+fi
+queue_ref="refs/heads/gh-readonly-queue/main/pr-$pr-abcd"
+group="$(git -C "$worker" commit-tree "$worker_head^{tree}" -p "$worker_base" -p "$worker_head" -m 'queue merge')" || exit 1
+git -C "$worker" update-ref "$queue_ref" "$group" &&
+    git --git-dir="$fixtures/kit/linked/repo.git" fetch -q "$worker" "$queue_ref:$queue_ref" || exit 1
+for repo in kit/linked kit/decoy; do
+    seed_review "$repo" '{"state":"APPROVED","fullDatabaseId":"1101"}' SUCCESS || exit 1
+    source_pr="$fixtures/$repo/pulls/$pr.json"
+    jq --arg node "pr-$repo-$pr" '. + {node_id:$node,merged:false,draft:false}' "$source_pr" > "$source_pr.next" &&
+        mv "$source_pr.next" "$source_pr" &&
+        fx_queue_snapshot "$repo" main before "$pr" || exit 1
+done
+jq -n --arg ref "$queue_ref" --arg g "$group" --arg base "$worker_base" '
+    {action:"checks_requested",repository:{id:42,full_name:"kit/linked"},
+     merge_group:{base_ref:"refs/heads/main",base_sha:$base,head_ref:$ref,head_sha:$g}}' > "$event"
+: > "$GH_STUB_DIR/requests"
+run env -i GH_TOKEN=receiving-token PRDKIT_CROSS_REPO_READ_TOKEN=fixture-token GITHUB_EVENT_NAME=merge_group \
+    GITHUB_REPOSITORY=kit/linked GITHUB_REPOSITORY_ID=42 GITHUB_SHA="$group" GITHUB_REF="$queue_ref" \
+    /bin/bash "$queue_launcher" --repository kit/linked --event "$event" --policy-ref main
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq "kit/canon $worker_head 1101" "$(printf '%s\n' "$OUTPUT" | jq -Rr 'fromjson? | .group.members[0] |
+    [.native.multi_repo.root.repository,.native.head,.native.reviews[0].review] | join(" ")')"
+assert_eq $'queue repo=kit/linked branch=main snapshot=before cursor=first\nqueue repo=kit/linked branch=main snapshot=after cursor=first' \
+    "$(grep '^queue repo=' "$GH_STUB_DIR/requests")"
+assert_not_contains "$(cat "$GH_STUB_DIR/requests")" 'kit/decoy' 'queue membership never queries the colliding repository'
 
 it 'a selector at H cannot activate topology when the trusted manifest has no marker'
 full_base="$worker_base"

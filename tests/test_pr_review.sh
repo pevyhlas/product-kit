@@ -969,4 +969,5 @@ if [ -n "$LEAKED" ]; then
 fi
 rmdir "$SENTINEL"
 source "$TESTS_DIR/pr-review-process-cases.sh"
+source "$TESTS_DIR/pr-review-queue-cases.sh"
 finish
