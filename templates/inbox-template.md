@@ -31,6 +31,7 @@ The owner may fill Answer (inline or > quotes) or answer through /prdkit-inbox. 
 records known date/source/revision and qualifications. Never reuse IDs or option keys; bump
 Revision on a change of meaning or option order. Blank fields and skipped questions are not answers.
 
+Use kind escalation and **Blocks**: 004-export T003 for a blocked task.
 For incoming direction, use kind direction and owner · processing, quoting the owner's words
 in Answer with their original source, including verbatim relays. Follow spec.md, Resolve owner
 answers: update governing spec/policy and provenance, transfer remaining work and holds, verify

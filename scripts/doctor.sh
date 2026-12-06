@@ -173,6 +173,15 @@ budget_fix() { # limit remedy path...
 budget() { # limit path...
     budget_fix "$1" "tighten the wording, move detail to code or tests, or split it (spec.md, Layout); never drop an item to fit" "${@:2}"
 }
+read_inbox_budget() { # key output_variable (preserve its default if unset or invalid)
+    local key="$1" value
+    value="$(prdkit_config_value "$root" "$key" 2>/dev/null || true)"
+    if [[ -n "$value" && ! "$value" =~ ^(0|[1-9][0-9]{0,8})$ ]]; then
+        findings+=(".prdkit/memory/config.md: $key: expected 0 or a positive integer of at most nine digits without leading zeros")
+    elif [ -n "$value" ]; then
+        printf -v "$2" '%s' "$value"
+    fi
+}
 # In the 1.1 layout (beside specs/product/) product.md and architecture.md are one-page summaries;
 # the 1.0 single-file forms keep 150 and 300.
 if [ -d "$root/specs/product" ]; then
@@ -210,12 +219,10 @@ budget 300 "$root"/specs/product/requirements.md "$root"/specs/product/qualities
     "$root"/specs/SPEC.md
 budget 200 "$root"/specs/parts/*.md "$root"/specs/parts/*/*.md
 budget_fix 150 "condense its older entries into .prdkit/history/archive.md at the next compaction (compact.md)" "$root"/.prdkit/history/log.md
-inbox_budget="$(prdkit_config_value "$root" inbox-budget-lines 2>/dev/null || true)"
-if [[ -n "$inbox_budget" && ! "$inbox_budget" =~ ^(0|[1-9][0-9]{0,8})$ ]]; then
-    findings+=(".prdkit/memory/config.md: inbox-budget-lines: expected 0 or a positive integer of at most nine digits without leading zeros")
-    inbox_budget=""
-fi
-budget_fix "${inbox_budget:-150}" "incorporate answered items (spec.md, Resolve owner answers), review the rest with the owner (/prdkit-inbox), and keep each item's context in the files it links" "$root"/specs/inbox.md
+inbox_limit=150; item_limit=30
+read_inbox_budget inbox-budget-lines inbox_limit
+read_inbox_budget inbox-item-budget-lines item_limit
+budget_fix "$inbox_limit" "incorporate answered items (spec.md, Resolve owner answers), review the rest with the owner (/prdkit-inbox), and keep each item's context in the files it links" "$root"/specs/inbox.md
 budget_fix 150 "remove lifted holds, expired waivers, and DEPLOY and ATTEST lines a newer one supersedes; git keeps them. Move long owner quotes to specs/authority.md with a checked ref=; keep the full scope and end condition in the row" "$root"/specs/records.md
 # specs/authority.md is read on demand by the records checker and has no reading budget.
 
@@ -846,16 +853,24 @@ while IFS="$SEP" read -r line type name who scope _ _ _ until check reason; do
     esac
 done <<< "$rows"
 open_count=0; oldest=""; undisposed=0; unparsed=""; resolved=0; processing=0
-if ! rows="$(verify_lines spec_inbox "$root" 2>&1)"; then
-    inbox_error="${rows%%$'\n'*}"
+if inbox="$(verify_lines spec_inbox "$root" 2>&1)"; then
+    if $archive_verified && $compaction_verified; then
+        if rows="$(verify_lines diagnostic_inbox_escalations "$root" "$inbox" "$open_changes" doctor)"; then
+            while IFS= read -r advisory; do [ -z "$advisory" ] || advisories+=("$advisory"); done <<< "$rows"
+        else
+            findings+=("Owner inbox: could not check escalations against open change tasks")
+        fi
+    fi
+else
+    inbox_error="${inbox%%$'\n'*}"
     case "$inbox_error" in
         'Unsupported inbox entry at '*) ;;
         *) inbox_error="Invalid specs/inbox.md" ;;
     esac
     findings+=("$inbox_error: expected headed items with a date, actor and disposition, and structured **Answer** fields (inbox-template.md)")
-    rows=""
+    inbox=""
 fi
-while IFS="$SEP" read -r line date who state _ _ _ _ _ _ problems; do
+while IFS="$SEP" read -r line date who state _ _ _ _ _ _ problems _; do
     [ -n "$line" ] || continue
     case "$state" in
         open) open_count=$((open_count + 1)); { [ -n "$oldest" ] && [[ ! "$date" < "$oldest" ]]; } || oldest="$date" ;;
@@ -870,7 +885,21 @@ while IFS="$SEP" read -r line date who state _ _ _ _ _ _ problems; do
             *) advisories+=("Owner inbox specs/inbox.md:$line: $problems; reconcile with /prdkit-inbox") ;;
         esac
     fi
-done <<< "$rows"
+done <<< "$inbox"
+if [ "$item_limit" != 0 ] && [ "$open_count" -gt 0 ]; then
+    if sizes="$(verify_lines spec_reading_lines "$root/specs/inbox.md" line-budgets)"; then
+        rows="$(printf '%s\n%s\n' "$sizes" "$inbox" | awk -F "$SEP" -v limit="$item_limit" '
+            NF == 1 { split($0, size, " "); total += size[2]; through[size[1]] = total; next }
+            $4 == "open" {
+                reading = through[$13] - through[$1 - 1]
+                if (reading > limit)
+                    printf "Budget: specs/inbox.md:%s: %s has %s reading lines, over its %s-line item budget; link background instead of inlining it\n", $1, $5, reading, limit
+            }')"
+        while IFS= read -r advisory; do [ -z "$advisory" ] || advisories+=("$advisory"); done <<< "$rows"
+    else
+        findings+=("Budget reader failed: specs/inbox.md; item reading budgets are unverified")
+    fi
+fi
 [ "$open_count" -eq 0 ] || advisories+=("Owner inbox: $open_count open item(s), oldest from $oldest ($(spec_days_between "$oldest" "$today") days)")
 [ "$processing" -eq 0 ] || advisories+=("Owner inbox: $processing item(s) awaiting agent processing, not another owner answer; incorporate and verify spec/policy, provenance and obligations with /prdkit-inbox")
 [ "$resolved" -eq 0 ] || advisories+=("Owner inbox: $resolved resolved-state item(s) retained; verify canonical decisions, provenance and remaining obligations, then remove them (spec.md, Resolve owner answers)")

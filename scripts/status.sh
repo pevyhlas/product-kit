@@ -56,6 +56,8 @@ later="$(if [ -n "$stage_now" ]; then
 fi)"
 changes="$(verify_lines spec_open_changes "$root" "$archive_index")"
 inbox="$(verify_lines spec_inbox "$root")"
+escalations="$(verify_lines diagnostic_inbox_escalations "$root" "$inbox" "$changes" status)"
+escalations=$'\n'"$escalations"
 records="$(verify_lines spec_records "$root")"
 merged_prs="$(diagnostic_merged_pr_counts "$root" "$host" "$changes")"
 planned_rows=""
@@ -64,7 +66,7 @@ if [ -n "$changes" ]; then planned_rows="$(verify_lines spec_planned_at "$root")
 change_root_at() { case "$1" in /*) printf '%s\n' "$1" ;; *) printf '%s/%s\n' "$root" "$1" ;; esac; }
 known_task_parts() { awk -F "$SEP" '$1 == "part" { printf " %s", $2 } END { print " " }' <<< "$1"; }
 change_metadata() { # open rows -> same rows with PR/marker counts and task metadata appended
-    local row id loc change_root metadata tallies graph known other_items other_headers root_parts merged planned
+    local row id loc change_root metadata tallies graph known other_items other_headers root_parts merged planned owner_tasks key
     root_parts="$(known_task_parts "$part_graph")" || return 1
     while IFS= read -r row; do
         [ -n "$row" ] || continue
@@ -105,7 +107,12 @@ change_metadata() { # open rows -> same rows with PR/marker counts and task meta
         merged="$(diagnostic_change_pr_count "$id" "$merged_prs")"
         planned="$(awk -F "$SEP" -v id="$id" -v number="${id%%-*}-" '
             $1 == id || $1 == number { count++ } END { print count + 0 }' <<< "$planned_rows")"
-        printf '%s\037%s\037%s\037%s\n' "$row" "$merged" "$planned" "$tallies" || return 1
+        key=$'\n'"$id$SEP"; owner_tasks=""
+        if [[ "$escalations" = *"$key"* ]]; then
+            owner_tasks="${escalations#*"$key"}"
+            owner_tasks="${owner_tasks%%$'\n'*}"
+        fi
+        printf '%s\037%s\037%s\037%s\037%s\n' "$row" "$merged" "$planned" "$owner_tasks" "$tallies" || return 1
     done <<< "$1"
 }
 detailed_changes="$(verify_lines change_metadata "$changes")"
@@ -277,14 +284,14 @@ distance() { # rev -> "<commits on the default branch not deployed> <deployed co
 
 # --- Longest pole ---------------------------------------------------------------------------
 pole=""; pole_waits=""
-stalled="$(printf '%s\n' "$changes" | awk -F '\037' '$12 != "" { print $11 "\037" $1 "\037" $12 "\037" $5 }' | sort -t "$SEP" -k1,1nr | head -1)"
+stalled="$(printf '%s\n' "$detailed_changes" | awk -F '\037' '$12 != "" { print $11 "\037" $1 "\037" $12 "\037" ($18 != "" ? "the owner" : $5) }' | sort -t "$SEP" -k1,1nr | head -1)"
 if [ -n "$stalled" ]; then
     IFS="$SEP" read -r att cid items_stalled waits <<< "$stalled"
     pole="$cid acceptance $items_stalled (stalled, up to $att attempts)"
     pole_waits="${waits:-an owner decision on the alternatives note}"
 fi
 if [ -z "$pole" ]; then
-    waiting="$(printf '%s\n' "$changes" | awk -F '\037' 'NF && $5 != "" && tolower($5) != "nothing" { print ($3 == "" ? "9999-99-99" : $3) "\037" $1 "\037" $5 }' | sort | head -1)"
+    waiting="$(printf '%s\n' "$detailed_changes" | awk -F '\037' '$18 != "" || ($5 != "" && tolower($5) != "nothing") { print ($3 == "" ? "9999-99-99" : $3) "\037" $1 "\037" ($18 != "" ? "the owner" : $5) }' | sort | head -1)"
     if [ -n "$waiting" ]; then
         IFS="$SEP" read -r _ cid waits <<< "$waiting"
         pole="$cid"; pole_waits="$waits"
@@ -328,9 +335,10 @@ if $json; then
         sep=,
     done <<< "$items"
     printf '],"changes":['; sep=""
-    while IFS="$SEP" read -r id title opened step waits nxt parent total passed failed maxatt stalled_items ws ns loc merged planned tags tallies unassigned invalid open_tasks; do
+    while IFS="$SEP" read -r id title opened step waits nxt parent total passed failed maxatt stalled_items ws ns loc merged planned owner_tasks tags tallies unassigned invalid open_tasks; do
         [ -n "$id" ] || continue
         [ -z "$open_tasks" ] || step=specified
+        [ -z "$owner_tasks" ] || waits="the owner"
         flag=false; case "$unclosed" in *" $id "*) flag=true ;; esac
         printf '%s{"id":%s,"title":%s,"opened":%s,"age_days":%s,"step":%s,"waiting_on":%s,"next":%s,"parent":%s,"location":%s,"merged_unclosed":%s,"state_fields":{"waiting_on":"%s","next":"%s"},"acceptance":{"total":%s,"passed":%s,"failed_or_blocked":%s,"max_attempts":%s,"stalled":%s}' "$sep" \
             "$(js "$id")" "$(js "$title")" "$(js "$opened")" "$(ji "$(age "$opened")")" "$(js "$step")" "$(js "$waits")" \
@@ -340,6 +348,10 @@ if $json; then
         printf ',"merged_prs":%s,"planned_markers":%s' \
             "$(if [ "$merged" = unknown ]; then js "$merged"; else ju "$merged"; fi)" "$(ju "$planned")"
         [ -z "$open_tasks" ] || printf ',"open_tasks":%s' "$(ju "$open_tasks")"
+        if [ -n "$owner_tasks" ]; then
+            read -r -a owner_task_ids <<< "$owner_tasks"
+            printf ',"owner_blocked_tasks":%s' "$(json_array "${owner_task_ids[@]}")"
+        fi
         printf '}'; sep=,
     done <<< "$detailed_changes"
     printf '],"part_parents":'; sep="["
@@ -365,13 +377,14 @@ if $json; then
         sep=,
     done <<< "$holds"
     printf '],"inbox":['; sep=""
-    while IFS="$SEP" read -r line date who state words id kind tags revision answer _; do
+    while IFS="$SEP" read -r line date who state words id kind tags revision answer _ blocks _; do
         [ -n "$line" ] || continue
         [ "$state" = open ] || [ "$state" = processing ] || [ "$state" = unknown ] || continue
-        printf '%s{"line":%s,"date":%s,"age_days":%s,"from":%s,"state":%s,"words":%s,"id":%s,"kind":%s,"tags":%s,"revision":%s,"answer":%s}' "$sep" \
+        printf '%s{"line":%s,"date":%s,"age_days":%s,"from":%s,"state":%s,"words":%s,"id":%s,"kind":%s,"tags":%s,"revision":%s,"answer":%s' "$sep" \
             "$(ju "$line")" "$(js "$date")" "$(ji "$(age "$date")")" "$(js "$who")" "$(js "$state")" "$(js "$words")" \
             "$(js "$id")" "$(js "$kind")" "$(js "$tags")" "$(js "$revision")" "$(js "$answer")"
-        sep=,
+        [ -z "$blocks" ] || printf ',"blocks":%s' "$(js "$blocks")"
+        printf '}'; sep=,
     done <<< "$inbox"
     printf '],"unmerged_branches":['; sep=""
     while IFS="$SEP" read -r branch date squash; do
@@ -456,8 +469,8 @@ while IFS="$SEP" read -r kind part parent; do
 done <<< "$part_graph"
 
 render_changes() {
-    local id title opened step waits nxt parent total passed failed maxatt stalled_items ws ns loc merged planned tags tallies unassigned invalid open_tasks a tally counts
-    while IFS="$SEP" read -r id title opened step waits nxt parent total passed failed maxatt stalled_items ws ns loc merged planned tags tallies unassigned invalid open_tasks; do
+    local id title opened step waits nxt parent total passed failed maxatt stalled_items ws ns loc merged planned owner_tasks tags tallies unassigned invalid open_tasks a tally counts
+    while IFS="$SEP" read -r id title opened step waits nxt parent total passed failed maxatt stalled_items ws ns loc merged planned owner_tasks tags tallies unassigned invalid open_tasks; do
         [ -n "$id" ] || continue
         a="$(age "$opened")"
         printf '  %s — %s\n' "$id" "$title"
@@ -481,7 +494,8 @@ render_changes() {
         [ -z "$unassigned" ] || printf '    tasks: unassigned %s/%s checked\n' "${unassigned%%:*}" "${unassigned#*:}"
         invalid_task_parts "$invalid"
         [ -z "$stalled_items" ] || printf '    stalled: %s (alternatives note and owner decision due)\n' "$stalled_items"
-        [ -z "$waits" ] || printf '    waiting on: %s\n' "$waits"
+        if [ -n "$owner_tasks" ]; then printf '    waiting on: the owner (tasks: %s)\n' "$owner_tasks"
+        elif [ -n "$waits" ]; then printf '    waiting on: %s\n' "$waits"; fi
         [ -z "$nxt" ] || printf '    next: %s\n' "$nxt"
         [ "$ws" = present ] || printf '    State: Waiting on is %s\n' "$ws"
         [ "$ns" = present ] || printf '    State: Next is %s\n' "$ns"
@@ -542,11 +556,11 @@ done <<< "$holds"
 
 printf '\nOwner queue\n'
 queued=0
-while IFS="$SEP" read -r line date who state words _; do
+while IFS="$SEP" read -r line date who state words _ _ _ _ _ _ blocks _; do
     [ -n "$line" ] || continue
     [ "$state" = open ] || continue
     queued=$((queued + 1))
-    printf '  %s %s, %s days: %s\n' "$date" "$who" "$(age "$date")" "$words"
+    printf '  %s %s, %s days: %s%s\n' "$date" "$who" "$(age "$date")" "$words" "${blocks:+ (blocks $blocks)}"
 done <<< "$inbox"
 [ "$queued" -gt 0 ] || printf '  Nothing open.\n'
 
