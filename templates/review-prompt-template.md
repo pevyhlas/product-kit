@@ -70,8 +70,10 @@ Return:
   delivers? Does it add plan, execution or verdict text to the record? Does the record restate a
   spec item? Does the PR leave a rule, hold or carry that stays true after merge only in a change record?
   Name its home: a spec line, `specs/records.md` for a hold, or a named open record for unfinished
-  work. Put hygiene-only observations before `## Findings` and outside Counts: Medium for a hold
-  or constraint, Low otherwise. Report a contradiction with the live spec as a spec finding.
+  work. Put hygiene-only observations between the report header and `## Findings`, each as
+  `- Advisory (Medium): …` for a hold or constraint or `- Advisory (Low): …` otherwise; they stay
+  outside Counts and do not affect the verdict. Report a contradiction with the live spec as a
+  spec finding under `## Findings`.
 - Anything not verifiable from the package; never guess a pass.
 - In local mode, return the report and disposition bound to {HEAD_SHA} for durable project
   evidence. In GitHub mode, submit a normal review under your own configured account for {HEAD_SHA}. Use

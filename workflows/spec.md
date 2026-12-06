@@ -442,7 +442,8 @@ Optional closeout checklist, before final review:
 2. **Keep standing** a decision with a meaningful rejected alternative, reserved choice, expiring
    exception or revisit trigger. Cite the governing rule instead of repeating it.
 3. **Retire** the narrative after checking destinations and active references. Keep its ID,
-   reason, destination and a pinned history reference (commit and path).
+   reason, destination and a pinned history reference (commit and path); the commit must stay
+   reachable from a shared Git ref, so a squash-merged branch-only commit does not qualify.
 
 - Keep: the part defines retries; the decision keeps the rejected alternative and when to revisit it.
 - Retire: the interface owns the timeout and the rationale no longer affects any choice.
