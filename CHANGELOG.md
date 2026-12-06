@@ -26,6 +26,15 @@ change by change.
   Standalone gate behavior is unchanged. Refresh pinned `adoption-manifest-sha256` on upgrade
   (#285; patch-level addition).
 
+## [3.6.1] — 2026-12-06 — configurable inbox budget
+
+### Added
+
+- Set `inbox-budget-lines` in `.prdkit/memory/config.md` to adjust doctor's inbox reading
+  budget. The default stays 150 (also for an empty value, as with the other settings), 0 disables
+  the budget check, and invalid values now make doctor fail. Inbox guidance shows how to keep
+  entries short (#322; patch-level addition).
+
 ## [3.6.0] — 2026-12-06 — record hygiene signals and review onboarding
 
 ### Added
