@@ -35,7 +35,8 @@ assert_eq '' "$OUTPUT"
 it 'an incomplete diff inventory refuses even when Git reports success'
 scan_without_history() (
     git() {
-        if [ "${3:-}" = diff-tree ] && [ "${4:-}" = --stdin ]; then return 0; fi
+        # Drain the request so the writer is not cut off by a closed pipe.
+        if [ "${3:-}" = diff-tree ] && [ "${4:-}" = --stdin ]; then cat > /dev/null; return 0; fi
         command git "$@"
     }
     review_record_history "$PROJECT" "$ID" "$BASE" HEAD "$WORK"
