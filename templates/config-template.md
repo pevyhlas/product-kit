@@ -17,6 +17,11 @@ reports a larger file, and 0 disables the check. Optional adoption-gate keys for
 `adoption-manifest-sha256` and `adoption-source` (when the kit is not at `.product-kit`); update
 them together on every kit bump.
 
+Set `record-max-age-days` or `record-max-merged-prs` in `## Configuration` to opt into
+doctor's age or merged-PR advisories for open change records. Set either to a non-negative
+integer; each advisory triggers above its limit. Both are off by default and are skipped
+for records with open children, an outcome checkpoint, or an unknown merged PR count.
+
 In GitHub mode, `review-integration-branches` optionally lists additional remote-tracking integration branches,
 comma-separated (for example `origin/develop, origin/release`). The review check accepts only
 `origin/HEAD` and this list, read from its committed config, never a change-local edit, as the

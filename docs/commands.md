@@ -15,6 +15,11 @@ own the operational behavior, starting with [protocol.md](../workflows/protocol.
    milestone evidence and no-progress counts stay distinct from PR/test totals. The
    **Specified changes** group shows open task counts and age from `Opened`; JSON adds
    `open_tasks` to those entries in `changes`, alongside `age_days`. Read-only.
+   Each open change shows `merged_prs` and `planned_markers` in JSON and their counts in text.
+   The GitHub adapter counts merged PRs in `origin` whose head branch exactly equals the change
+   ID, the review launcher's explicit branch selection. Missing or incomplete host evidence
+   (including `host: none`, or missing `gh` or Python 3) yields `"unknown"` for `merged_prs`.
+   `planned_markers` counts local spec markers naming the change ID or its number alone.
 - [`/prdkit-inbox`](../commands/prdkit-inbox.md) — reconcile recorded answers, then review owner
   questions one at a time through the agent. Select IDs or tags in ordinary words (for example,
   `tags ux, export`); `preview` requests a read-only review. Answers update the governing spec
