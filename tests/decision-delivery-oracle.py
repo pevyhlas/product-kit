@@ -189,6 +189,9 @@ def branch(case, base):
         "invalid-delimiter": "- review-layer-floors on\n",
         "invalid-value": "- review-layer-floors: invalid\n",
         "invalid-blank": "- review-layer-floors:\n",
+        "distinct-underscore": "- review-layer-floors_notes: project notes\n",
+        "distinct-dot": "- review-layer-floors.notes: project notes\n",
+        "distinct-hyphen": "- review-layer-floors-notes: project notes\n",
     }
     config += layer_rows[case.setting]
     if case.path_floor:
@@ -293,8 +296,11 @@ def gate(head, runtime=True, history=""):
         env["PATH"] = str(SCRATCH / "unavailable") + os.pathsep + env["PATH"]
     if history == "diff-failed":
         env["PATH"] = str(SCRATCH / "failed-diff") + os.pathsep + env["PATH"]
-    result = subprocess.run(["bash", KIT / "check-review.sh", "--json", "--head", head, "002-delivery"],
-                            cwd=ROOT, capture_output=True, env=env, text=True)
+    try:
+        result = subprocess.run(["bash", KIT / "check-review.sh", "--json", "--head", head, "002-delivery"],
+                                cwd=ROOT, capture_output=True, env=env, encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise AssertionError(f"Gate output must be valid UTF-8: {exc.object!r}") from exc
     return result.returncode, json.loads(result.stdout)
 
 
@@ -332,7 +338,8 @@ def cases():
             for link in ("absent", "valid"):
                 yield Case(setting=setting, layer=layer, link=link, edit="no-parent" if link == "absent" else "exact",
                            candidate_setting="on" if setting != "on" and link == "absent" else "")
-    for setting in ("invalid-delimiter", "invalid-value", "invalid-blank"):
+    for setting in ("invalid-delimiter", "invalid-value", "invalid-blank",
+                    "distinct-underscore", "distinct-dot", "distinct-hyphen"):
         yield Case(setting=setting, layer="code", path="docs/item.md", link="absent", declared=2, edit="no-parent")
     yield Case(setting="on", candidate_setting="off", link="absent", declared=2, edit="no-parent")
     for link in ("duplicate", "unknown", "self", "malformed", "misplaced", "hidden"):

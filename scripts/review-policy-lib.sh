@@ -246,7 +246,9 @@ review_classify_paths() { # input: checked NUL-separated paths
 }
 
 record_tiers() { # stdin -> one line per **Tier** field; '?' for malformed, with any conflicting tier
-    awk -v mode="${1:-}" "$SPEC_CHANGE_TAG_AWK"'
+    # Git blobs can contain invalid UTF-8. Match the tier syntax as bytes so
+    # macOS awk does not abort and echo an invalid byte in its diagnostic.
+    LC_ALL=C awk -v mode="${1:-}" "$SPEC_CHANGE_TAG_AWK"'
         BEGIN {
             token = "(`T[0-3]`|T[0-3])"
             separator = "([[:space:]:;(),.-]|—|–|·)"

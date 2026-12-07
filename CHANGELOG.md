@@ -43,7 +43,7 @@ change by change.
   change for existing inputs. Projects enabling `review-layer-floors: on` must raise standalone
   L1 and combined-spec edits to T3; previously passing lower-tier split part edits must declare
    T3 or use verified decision delivery. A malformed trusted `review-layer-floors` setting
-   blocks the gate; omitting the key defaults to `off` (#316, #317, #318).
+   blocks the gate; omitting that exact key defaults to `off` (#316, #317, #318).
 
 ### Changed (breaking)
 
