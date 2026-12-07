@@ -17,12 +17,15 @@ PARENT = "specs/changes/001-decision.md"
 CHILD = "specs/changes/002-delivery.md"
 LOG = ".prdkit/history/log/002-delivery.md"
 LINK = f"**Implements**: {PARENT}#Tasks T001"
+STEP = "**Step**: specified\n"
+COMMENTED_STEP = "**Step**<!-- note -->: specified\n"
 SEED = "decision-delivery-v1"
 
 
 @dataclass(frozen=True)
 class Case:
     setting: str = "unset"
+    candidate_setting: str = ""
     layer: str = "L2"
     link: str = "valid"
     declared: int = 1
@@ -119,7 +122,7 @@ def expected(case):
             floor = 3
     if case.edit != "no-parent" and not proof:
         floor = 3
-    refused = case.declared < floor or case.setting == "invalid"
+    refused = case.declared < floor or case.setting.startswith("invalid-")
     return int(refused), max(case.declared, floor, case.path_floor), needs_proof, reason
 
 
@@ -132,7 +135,7 @@ def parent_text(case):
         "## Stays owner\n", "- Owner retains approval of changes to the promise.\n\n",
         "## Escalate if\n", "- The promise needs to change.\n\n",
         "## Tasks\n", *tasks, "\n",
-        "## State\n", "**Step**: specified\n", f"**Feature status**: {case.state}\n",
+        "## State\n", STEP, f"**Feature status**: {case.state}\n",
         "**Waiting on**: nothing\n", "**Next**: deliver the approved tasks\n",
     ]
     return "".join(lines)
@@ -142,7 +145,13 @@ def malformed(case, original):
     change = case.parent_fault.partition(":")[2]
     substitutions = {
         "tier": ("**Tier**: T3", "**Tier**: T2"),
-        "step": ("**Step**: specified\n", "**Step**: specified\n**Step**: specified\n"),
+        "step-duplicate": (STEP, STEP * 2),
+        "step-fenced": (STEP, f"~~~example\n{STEP}~~~\n{COMMENTED_STEP}"),
+        "step-commented": (STEP, f"<!--\n{STEP}-->\n{COMMENTED_STEP}"),
+        "step-raw-duplicate": (STEP, f"<!--\n{STEP}-->\n{STEP}"),
+        "step-visible-duplicate": (STEP, STEP + COMMENTED_STEP),
+        "step-outside": ("## State\n" + STEP, STEP + "## State\n"),
+        "step-outside-hidden": ("## State\n" + STEP, f"<!--\n{STEP}-->\n## State\n{COMMENTED_STEP}"),
         "owner": ("- Owner retains approval of changes to the promise.\n", "<!-- - Owner retains approval. -->\n"),
         "section": ("## State", "## State\n\n## State"),
         "subsection": ("**Feature status**: pending", "### Notes\n**Feature status**: pending"),
@@ -175,8 +184,13 @@ def malformed(case, original):
 def branch(case, base):
     git("checkout", "-q", "--detach", base)
     config = "## Configuration\n"
-    if case.setting != "unset":
-        config += f"- review-layer-floors: {case.setting}\n"
+    layer_rows = {
+        "unset": "", "off": "- review-layer-floors: off\n", "on": "- review-layer-floors: on\n",
+        "invalid-delimiter": "- review-layer-floors on\n",
+        "invalid-value": "- review-layer-floors: invalid\n",
+        "invalid-blank": "- review-layer-floors:\n",
+    }
+    config += layer_rows[case.setting]
     if case.path_floor:
         policy = json.dumps({"paths": [{"glob": "**", "min_tier": f"T{case.path_floor}"}]})
         config += f"- review-path-policy: {policy}\n"
@@ -228,9 +242,13 @@ def branch(case, base):
         git("checkout", "-q", "--detach", branch_tip)
         git("merge", "-q", "--no-edit", "main")
     remaining = [key for key in case.open_keys if key != 1]
-    final = original.replace("- [ ] T001 Deliver outcome 1.\n", "")
+    # Keep malformed Step text in both blobs so the only parent delta is progress.
+    final = malformed(case, original) if fault.startswith("step-") else original
+    if case.edit != "status-only":
+        final = final.replace("- [ ] T001 Deliver outcome 1.\n", "")
     final = final.replace(f"**Feature status**: {case.state}", "**Feature status**: " +
-                          ("in-progress" if remaining else "complete"))
+                          ("in-progress" if remaining and case.edit not in {"wrong-status", "status-only"}
+                           else "complete"))
     if case.history == "two-state":
         write(PARENT, final)
         commit("expected state")
@@ -264,11 +282,8 @@ def branch(case, base):
         commit("close carrier")
         if case.history == "log-change":
             write(LOG, "- 2026-01-02 002-delivery: Edit closing evidence later\n")
-    if case.setting in {"unset", "off"}:
-        # Candidate attempts to turn floors on cannot change routing. Leave the
-        # policy file alone for linked cases, where any such change is protected.
-        if case.edit == "no-parent" and case.link in {"absent", "hidden"}:
-            write(CONFIG, config.replace("- review-layer-floors: off\n", "") + "- review-layer-floors: on\n")
+    if case.candidate_setting:
+        write(CONFIG, "## Configuration\n" + layer_rows[case.candidate_setting])
     return git("rev-parse", "main"), commit("delivery head")
 
 
@@ -296,6 +311,11 @@ def compare(case, base):
         found = (code, int(result["tier"][1]), bool(proof), proof and proof["reason"])
         assert found == required, (required, found, result)
         assert result["authority"] == "structural", result
+        layer_findings = [problem for problem in result["problems"] if "review-layer-floors" in problem]
+        assert len(layer_findings) == int(case.setting.startswith("invalid-")), result
+        if case.parent_fault.startswith("parent-ineligible:step-"):
+            assert any("but its floor is T3" in problem and PARENT in problem
+                       for problem in result["problems"]), result
         if proof and proof["status"] == "verified":
             assert proof == dict(status="verified", reason=None, parent=PARENT, task="T001",
                                  target=target, head=head, parent_blob=git("rev-parse", f"{target}:{PARENT}")), proof
@@ -310,21 +330,28 @@ def cases():
     for setting, layer in product(("unset", "off", "on"), PATHS):
         if layer != "policy":
             for link in ("absent", "valid"):
-                yield Case(setting=setting, layer=layer, link=link, edit="no-parent" if link == "absent" else "exact")
-    yield Case(setting="invalid", link="absent", edit="no-parent")
+                yield Case(setting=setting, layer=layer, link=link, edit="no-parent" if link == "absent" else "exact",
+                           candidate_setting="on" if setting != "on" and link == "absent" else "")
+    for setting in ("invalid-delimiter", "invalid-value", "invalid-blank"):
+        yield Case(setting=setting, layer="code", path="docs/item.md", link="absent", declared=2, edit="no-parent")
+    yield Case(setting="on", candidate_setting="off", link="absent", declared=2, edit="no-parent")
     for link in ("duplicate", "unknown", "self", "malformed", "misplaced", "hidden"):
-        yield Case(link=link, edit="no-parent" if link == "hidden" else "exact")
+        yield Case(link=link, edit="no-parent" if link == "hidden" else "exact",
+                   candidate_setting="on" if link == "hidden" else "")
     yield Case(declared=0)
     yield Case(declared=3, link="misplaced", edit="extra", runtime=False)
     yield Case(runtime=False)
-    yield Case(runtime=False, link="absent", edit="no-parent")
+    yield Case(runtime=False, link="absent", edit="no-parent", candidate_setting="on")
     yield Case(layer="policy")
     yield Case(layer="none")
     yield Case(layer="code", path_floor=2)
+    yield Case(setting="on", declared=2)
     for fault in (
         "parent-missing:missing", "parent-unreadable:mode", "parent-unreadable:encoding",
         "parent-unreadable:symlink", "parent-unreadable:framing",
-        *("parent-ineligible:" + item for item in ("tier", "step", "owner", "section", "subsection", "terminal", "link")),
+        *("parent-ineligible:" + item for item in ("tier", "owner", "section", "subsection", "terminal", "link")),
+        *("parent-ineligible:step-" + item for item in ("duplicate", "fenced", "commented", "raw-duplicate",
+                                                       "visible-duplicate", "outside", "outside-hidden")),
         *("task-not-open:" + item for item in ("duplicate", "checked", "hidden", "outside", "nested", "continuation", "delivered")),
         *("invalid-bounds:" + item for item in ("invalid-glob", "repeated-glob", "json", "missing-bounds", "repeated-bounds", "nested-bounds")),
     ):
@@ -339,6 +366,8 @@ def cases():
     yield Case(closed=True, history="log-change")
     yield Case(closed=True, history="log-early")
     yield Case(edit="extra")
+    yield Case(edit="wrong-status")
+    yield Case(edit="status-only")
     for pattern, path in product(("src/*/a?.txt", "src/**/a?.txt"),
                                  ("src/ax.txt", "src/x/ax.txt", "src/x/y/ax.txt", "src/x/abx.txt")):
         yield Case(layer="code", pattern=pattern, path=path)
@@ -365,9 +394,17 @@ exec "$REAL_FIXTURE_GIT" "$@"
 """)
     stub.chmod(0o755)
     os.environ["REAL_FIXTURE_GIT"] = shutil.which("git")
+    failed = total = 0
     for case in cases():
-        compare(case, base)
-    print(f"{sum(1 for _ in cases())} generated Git cases")
+        total += 1
+        try:
+            compare(case, base)
+        except AssertionError as exc:
+            print(exc)
+            failed += 1
+    print(f"{total - failed}/{total} generated Git cases passed")
+    if failed:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

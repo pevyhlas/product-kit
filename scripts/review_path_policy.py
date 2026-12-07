@@ -336,10 +336,12 @@ def decision_parent(bash, work, source, lines, signals, location, *, open_requir
     issues.extend((row[2], "the decision cannot have **Implements**")
                   for row in rows if row[:2] == ("field", "Implements"))
     steps = [row for row in rows if row[:2] == ("field", "Step")]
+    step_line = steps[0][2] if steps else 0
     if (evidence == b"-\n" or len(steps) != 1 or steps[0][3] != "State"
-            or masked[steps[0][2] - 1] != "**Step**: specified"):
-        issues.append((steps[0][2] if steps else next(iter(sections["State"]), 0),
-                       "expected one visible **Step**: specified directly in ## State"))
+            or lines[step_line - 1] != "**Step**: specified"
+            or lines[step_line - 1] != masked[step_line - 1]):
+        issues.append((step_line or next(iter(sections["State"]), 0),
+                        "expected one visible **Step**: specified directly in ## State"))
     statuses = [row for row in rows if row[:2] == ("field", "Feature status")]
     state_line = 0
     if not statuses:

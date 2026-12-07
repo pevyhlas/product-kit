@@ -2664,7 +2664,8 @@ spec_review_config_section() {
                 if (candidate) {
                     label=key_label(raw)
                     if (routing != "" && label ~ /^review-path-policy[ *_]*([:=]|$)/) print n > routing
-                    if (layers != "" && label ~ /^review-layer-floors[ *_]*([:=]|$)/) print n > layers
+                    # Route the layer key even when its assignment delimiter is missing.
+                    if (layers != "" && label ~ /^review-layer-floors([^a-z0-9-]|$)/) print n > layers
                 }
             }
         }

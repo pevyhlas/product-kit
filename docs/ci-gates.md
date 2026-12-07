@@ -406,8 +406,10 @@ doctor reports invalid or missing adopted status as information, including under
 Projects that want T3 for standalone L1, split parts and `specs/SPEC.md` can opt in with
 `- review-layer-floors: on` at the trusted policy tip P. Split parts can still use verified
 decision delivery when covered by Bounds. Use the split layout to delegate L2 edits; the
-combined spec always requires T3 when opted in. `off` (the default) preserves existing tiers
-for ordinary spec edits. L0 stays at T3 in either setting.
+combined spec always requires T3 when opted in. `off` (also used when the key is absent)
+preserves existing tiers for ordinary spec edits. L0 stays at T3 in either setting.
+The gate refuses a malformed trusted `review-layer-floors` setting in `## Configuration`,
+including a missing `:`, a blank or unsupported value, or a duplicate setting.
 
 ### Trusted path policy
 
@@ -476,7 +478,7 @@ With the key present, `--json` adds `review_path_policy`:
 |---|---|
 | `status` | `evaluated`, `invalid`, or `unavailable`; an evaluated result can still fail issuer, review or structural checks. |
 | `declared_tier`, `effective_tier` | The record's declaration and calculated tier, or `null` when unknown. Top-level `tier` uses the effective tier when known. |
-| `floor` | Highest floor independent of the declaration, with its winning `sources` (`path` with glob and path, `record` or `l0` with detail); `null` when unknown. |
+| `floor` | Highest floor independent of the declaration, with its winning `sources` (`path` with glob and path, or `record`, `l0`, `layer` for the opt-in L1 floor, or `decision` for refused delivery, each with detail); `null` when unknown. |
 | `required_lenses` | Each lens, all its `path`, `tier` or `builtin-tier` reasons, its state (`satisfied`, `missing` or `not-checked`), and its approval or `null`. Approval records give `reviewer`, `review`, `given_on` and `kind`. |
 | `issuer_policy` | `configured`, `missing`, `invalid`, `not-checked` or `not-applicable`, and affected keys with their states. |
 | `errors`, `warnings` | Named configuration or range errors and local advisories. Git paths with undecodable bytes include `path_bytes_hex` and an escaped display `path`. |
