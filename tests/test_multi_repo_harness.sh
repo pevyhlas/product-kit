@@ -825,4 +825,75 @@ worker_base="$(git -C "$worker" rev-parse HEAD)"
 run launch
 assert_eq 1 "$STATUS" "$OUTPUT"
 assert_eq closure "$(tail -n 1 <<< "$OUTPUT" | jq -r '.error.code')"
+
+it 'bounded delivery uses the receiving target and requires verified topology'
+parent_record=specs/changes/004-decision.md
+change=005-delivery
+record="specs/changes/$change.md"
+git -C "$worker" checkout -q --detach "$full_base" || exit 1
+mkdir -p "$worker/${record%/*}" || exit 1
+cat > "$worker/$parent_record" <<'MD'
+# Change: Linked decision
+
+**Tier**: T3
+
+## Bounds
+- Delivery paths: ["implementation.txt", "specs/parts/part-2.md"]
+
+## Stays owner
+- Changes to the product promise.
+
+## Escalate if
+- The product promise needs to change.
+
+## Tasks
+- [ ] T001 Deliver the linked behavior.
+
+## State
+**Step**: specified
+**Feature status**: pending
+MD
+printf '%s\n' '- review-layer-floors: on' >> "$worker/.prdkit/memory/config.md"
+git -C "$worker" add -A && git -C "$worker" commit -qm 'approve the receiving decision' || exit 1
+worker_base="$(git -C "$worker" rev-parse HEAD)"
+git -C "$worker" update-ref refs/heads/main "$worker_base" &&
+    git -C "$worker" update-ref refs/remotes/origin/main "$worker_base" &&
+    git --git-dir="$fixtures/kit/linked/repo.git" fetch -q "$worker" +refs/heads/main:refs/heads/main &&
+    git -C "$worker" checkout -qb "$change" || exit 1
+cat > "$worker/$record" <<'MD'
+# Change: Deliver linked behavior
+
+**Tier**: T1 · **Parts**: P2
+**Implements**: specs/changes/004-decision.md#Tasks T001
+
+## State
+**Step**: review
+MD
+sed '/^- \[ \] T001 /d; s/^\*\*Feature status\*\*: pending$/**Feature status**: complete/' \
+    "$worker/$parent_record" > "$worker/progress"
+mv "$worker/progress" "$worker/$parent_record"
+printf 'linked behavior\n' > "$worker/implementation.txt"
+printf '\nMore part details.\n' >> "$worker/specs/parts/part-2.md"
+git -C "$worker" add -A && git -C "$worker" commit -qm 'deliver the receiving task' || exit 1
+worker_head="$(git -C "$worker" rev-parse HEAD)"
+: > "$GH_STUB_DIR/file-reads"
+run launch
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq "verified T1 verified $worker_base" "$(jq -r \
+    '.native | [.multi_repo.status,.tier,.decision_delivery.status,.decision_delivery.target] | join(" ")' <<< "$OUTPUT")"
+assert_eq '' "$(awk -F '\t' -v path="$parent_record" '$3 == path' "$GH_STUB_DIR/file-reads")"
+printf '%s\n' 'contents/specs/product.md' > "$GH_STUB_DIR/failing-route"
+run gate --json
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_eq 'unavailable T3 false' "$(jq -r \
+    '[.multi_repo.status,.tier,has("decision_delivery")] | join(" ")' <<< "$OUTPUT")"
+rm "$GH_STUB_DIR/failing-route"
+jq -cn --arg sha "$worker_base" '{ref:"refs/heads/product/canon",object:{type:"commit",sha:$sha}}' \
+    > "$GH_STUB_DIR/move-default"
+run gate --json
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" "default branch or commit moved"
+assert_eq 'unavailable T3 false' "$(jq -r \
+    '[.multi_repo.status,.tier,has("decision_delivery")] | join(" ")' <<< "$OUTPUT")"
+rm "$GH_STUB_DIR/move-default" "$GH_STUB_DIR/first-bind"
 finish

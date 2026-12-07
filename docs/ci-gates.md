@@ -375,6 +375,42 @@ must have its own per-change entry at the closing commit; the shared log alone c
 establish a close.
 See [the configuration template](../templates/config-template.md) for key syntax.
 
+### Decision delivery
+
+The [decision-first workflow](../workflows/change.md#decision-first-verified-delivery) lets a
+T1/T2 change deliver one task from a locally linked T3 decision. The gate binds the open decision
+to the committed target T and checks that the head removes exactly the named task, updates
+Feature status, and stays within the decision's `Delivery paths`. That allowlist uses the
+[trusted path policy](#trusted-path-policy) glob grammar. A verified edit removes only that
+parent record's tier contribution; other records, requirements, and approvals still apply.
+L0, L1, combined-spec and kit policy edits cannot use the exception. Reviewers check that the
+delivery actually satisfies the task and honors the decision's constraints and escalation rules.
+
+**Trust contract.** Install the updated trusted gate and registered launcher before using
+this flow. On every eligible target, require the gate for integration and prevent direct
+pushes, force pushes and bypasses. The gate treats a qualifying T3 record on that protected
+target as the trusted target decision and makes no host query for its original approval.
+Re-approve older or imported decisions at T3 when their approval under an enforcing gate
+cannot be established. In `host: none`, maintain equivalent owner discipline on the committed
+local target; the gate checks structure and does not attest who approved it. To revoke or amend
+a decision, update each target that authorizes it. Bind or serialize integration so a green
+result against an earlier target cannot authorize a merge against the new one; recheck the
+actual target, policy and head under the [launcher contract](#trusted-all-pr-execution--check-pr-reviewsh).
+
+Only an attempted lower-tier delivery needs Python 3.11+ for this proof. A failed proof
+refuses the lower claim; declare T3 for a deviation. The optional JSON `decision_delivery`
+reports `verified` or `refused`, a refusal reason, and the bound parent, task, target, head and
+parent blob when available. It carries no approval. Status shows the recorded Feature status;
+doctor reports invalid or missing adopted status as information, including under `--strict`.
+
+Projects that want T3 for standalone L1, split parts and `specs/SPEC.md` can opt in with
+`- review-layer-floors: on` at the trusted policy tip P. Split parts can still use verified
+decision delivery when covered by Bounds. Use the split layout to delegate L2 edits; the
+combined spec always requires T3 when opted in. `off` (also used when the key is absent)
+preserves existing tiers for ordinary spec edits. L0 stays at T3 in either setting.
+The gate refuses a malformed trusted `review-layer-floors` setting in `## Configuration`,
+including a missing `:`, a blank or unsupported value, or a duplicate setting.
+
 ### Trusted path policy
 
 The optional `review-path-policy` assignment is a single-line JSON object in trusted
@@ -419,7 +455,7 @@ committed local integration tip (`main`, `master` fallback, or a local `--base`)
   no negation, character class, brace expansion or basename search. Use JSON `\u003c`
   or `\u003e` to avoid literal Markdown comment markers in a value.
 
-The effective tier is the maximum of the declaration, existing record and L0 floors,
+The effective tier is the maximum of the declaration, applicable record and built-in floors,
 and matching path floors. A new path floor raises the approval minimum without requiring
 a record edit. The existing refusal for lowering a legacy floor and the structural T0
 docs-only check still apply. T0 can require a lens even with no base approval minimum.
@@ -442,7 +478,7 @@ With the key present, `--json` adds `review_path_policy`:
 |---|---|
 | `status` | `evaluated`, `invalid`, or `unavailable`; an evaluated result can still fail issuer, review or structural checks. |
 | `declared_tier`, `effective_tier` | The record's declaration and calculated tier, or `null` when unknown. Top-level `tier` uses the effective tier when known. |
-| `floor` | Highest floor independent of the declaration, with its winning `sources` (`path` with glob and path, `record` or `l0` with detail); `null` when unknown. |
+| `floor` | Highest floor independent of the declaration, with its winning `sources` (`path` with glob and path, or `record`, `l0`, `layer` for the opt-in L1 floor, or `decision` for refused delivery, each with detail); `null` when unknown. |
 | `required_lenses` | Each lens, all its `path`, `tier` or `builtin-tier` reasons, its state (`satisfied`, `missing` or `not-checked`), and its approval or `null`. Approval records give `reviewer`, `review`, `given_on` and `kind`. |
 | `issuer_policy` | `configured`, `missing`, `invalid`, `not-checked` or `not-applicable`, and affected keys with their states. |
 | `errors`, `warnings` | Named configuration or range errors and local advisories. Git paths with undecodable bytes include `path_bytes_hex` and an escaped display `path`. |

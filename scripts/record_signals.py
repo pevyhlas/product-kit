@@ -132,6 +132,14 @@ def task_line(line):
     return bullet, text, task, task_text
 
 
+def task_advisory(text, task, task_text):
+    if task and task[1] != " ":
+        return "Checked task; remove the delivered task line"
+    if (task or re.match(rf"^{TASK_ID}\b|^delivered:", text, re.I)) and DELIVERED.search(task_text):
+        return "Delivered task; remove the delivered task line"
+    return None
+
+
 def hygiene(lines):
     state_line = reading = 0
     for number, raw, section, level, title in record_lines(lines):
@@ -159,12 +167,9 @@ def hygiene(lines):
             continue
 
         bullet, text, task, task_text = task_line(raw.rstrip())
-        if section == "Tasks" and task and task[1] != " ":
-            yield "record", number, "Checked task; remove the delivered task line"
-        elif section == "Tasks" and bullet and (
-            task or re.match(rf"^{TASK_ID}\b|^delivered:", text, re.I)
-        ) and DELIVERED.search(task_text):
-            yield "record", number, "Delivered task; remove the delivered task line"
+        issue = task_advisory(text, task, task_text) if section == "Tasks" and bullet else None
+        if issue:
+            yield "record", number, issue
         elif section in REVIEW_SECTIONS and REVIEW_NARRATIVE.match(text):
             yield "record", number, REVIEW_ADVISORY
     if state_line and reading > 50:

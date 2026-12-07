@@ -212,19 +212,43 @@ review_read_fields() { # legacy|local|path root policy ref workspace; section on
 review_path_config() ( # root policy commit work; write section, attempted line numbers and any error
     local root="$1" at="$2" work="$3" blob
     export GIT_ALLOW_PROTOCOL=""
-    : > "$work/path-config" && : > "$work/path-lines" && : > "$work/path-section-error" || return 1
+    : > "$work/path-config" && : > "$work/path-lines" && : > "$work/layer-lines" &&
+        : > "$work/path-section-error" || return 1
     blob="$(_spec_regular_blob_at "$root" "$at" .prdkit/memory/config.md 2>/dev/null)" || return 1
     if [ -n "$blob" ]; then
         _spec_history_git "$root" cat-file blob "$blob" > "$work/path-config" 2>/dev/null || return 1
     fi
     # Route even a malformed attempted key; only a verified raw blob can activate policy.
     LC_ALL=C tr -d '\000' < "$work/path-config" > "$work/path-scan" || return 1
-    spec_review_config_section "$work/path-section-error" "$work/path-lines" \
+    spec_review_config_section "$work/path-section-error" "$work/path-lines" "$work/layer-lines" \
         < "$work/path-scan" > "$work/path-section" || [ -s "$work/path-section-error" ]
 )
 
+review_path_class() { # literal path -> one built-in layer or policy class
+    case "$1" in
+        specs/product.md|specs/product|specs/product/*) printf 'L0\n' ;;
+        specs/architecture.md|specs/architecture|specs/architecture/*|specs/design.md|specs/decisions|specs/decisions/*)
+            printf 'L1\n' ;;
+        specs/parts|specs/parts/*) printf 'L2\n' ;;
+        specs/SPEC.md) printf 'mixed\n' ;;
+        .prdkit|.prdkit/*|.product-kit|.product-kit/*|.github/workflows|.github/workflows/*)
+            printf 'policy\n' ;;
+        *) printf 'other\n' ;;
+    esac
+}
+
+review_classify_paths() { # input: checked NUL-separated paths
+    local file=""
+    while IFS= read -r -d '' file; do
+        [ -n "$file" ] && review_path_class "$file" || return 1
+    done
+    [ -z "$file" ]
+}
+
 record_tiers() { # stdin -> one line per **Tier** field; '?' for malformed, with any conflicting tier
-    awk -v mode="${1:-}" "$SPEC_CHANGE_TAG_AWK"'
+    # Git blobs can contain invalid UTF-8. Match the tier syntax as bytes so
+    # macOS awk does not abort and echo an invalid byte in its diagnostic.
+    LC_ALL=C awk -v mode="${1:-}" "$SPEC_CHANGE_TAG_AWK"'
         BEGIN {
             token = "(`T[0-3]`|T[0-3])"
             separator = "([[:space:]:;(),.-]|—|–|·)"
@@ -358,7 +382,8 @@ review_record_history() ( # root id base head work
         [[ -n "$start" && "$start" != *$'\n'* ]] || return 1
     review_record_diff "$root" "$start" "$head" "$work" > "$work/record-diff" || return 1
     expected="$(verify_nul_count "$work/record-diff")" || return 1
-    : > "$work/record-blobs" && : > "$work/record-paths" && : > "$work/record-floors" || return 1
+    : > "$work/record-blobs" && : > "$work/record-paths" && : > "$work/record-versions" &&
+        : > "$work/record-blob-tiers" || return 1
     revisions=("")
     while IFS= read -r -d '' meta; do
         checked=$((checked + 1))
@@ -408,9 +433,12 @@ review_record_history() ( # root id base head work
         printf '%s\0' "$entry" >> "$work/record-paths" || return 1
         shown="$(LC_ALL=C printf '%q' "$entry")" || return 1
         for ((i = 0; i < ${#modes[@]}; i++)); do
+            [ "${#blobs[i]}" -eq "${#head}" ] &&
+                printf '%s\0%s %s %s\0' "$entry" "${modes[i]}" "${blobs[i]}" "${revisions[i]}" \
+                >> "$work/record-versions" || return 1
             case "${modes[i]}" in
                 100644|100755)
-                    [ -n "${revisions[i]}" ] && [ "${#blobs[i]}" -eq "${#head}" ] &&
+                    [ -n "${revisions[i]}" ] &&
                         printf '%s %s %s\n' "${blobs[i]}" "${revisions[i]}" "$shown" >> "$work/record-blobs" || return 1 ;;
             esac
         done
@@ -438,7 +466,7 @@ review_record_history() ( # root id base head work
         tiers="$(record_tiers --floor < "$work/record-text")" || return 1
         [ -n "$tiers" ] || continue
         while IFS= read -r tier; do
-            printf '%s %s %s\n' "$tier" "$revision" "$shown" >> "$work/record-floors" || return 1
+            printf '%s %s\n' "$blob" "$tier" >> "$work/record-blob-tiers" || return 1
         done <<< "$tiers"
     done < "$work/record-unique"
     if [ -n "$problem" ]; then
@@ -446,6 +474,34 @@ review_record_history() ( # root id base head work
         return 2
     fi
 )
+
+# Parse each distinct blob once, but choose the first source only after filtering
+# by literal path. An identical blob at another path still supplies a floor.
+review_record_floors() { # work [exempt path]
+    local work="$1" exempt="${2:-}" file="" mode blob revision meta shown
+    local sources="$work/record-blobs"
+    if [ -n "$exempt" ]; then
+        sources="$work/record-floor-sources"
+        while IFS= read -r -d '' file; do
+            IFS= read -r -d '' meta || return 1
+            [ "$file" != "$exempt" ] || continue
+            IFS=' ' read -r mode blob revision <<< "$meta"
+            case "$mode" in
+                100644|100755)
+                    shown="$(LC_ALL=C printf '%q' "$file")" || return 1
+                    printf '%s %s %s\n' "$blob" "$revision" "$shown" || return 1 ;;
+            esac
+        done < "$work/record-versions" > "$sources" || return 1
+        [ -z "$file" ] || return 1
+    fi
+    LC_ALL=C awk '
+        FILENAME == ARGV[1] { tiers[$1] = tiers[$1] $2; next }
+        NF >= 3 && !seen[$1]++ && ($1 in tiers) {
+            b = $1; revision = $2; sub(/^[^ ]+ [^ ]+ /, "")
+            for (i = 1; i < length(tiers[b]); i += 2)
+                print substr(tiers[b], i, 2), revision, $0
+        }' "$work/record-blob-tiers" "$sources"
+}
 
 # Convert NUL-delimited Git paths to an injective line format for portable awk.
 # Escape '%' first; tabs, spaces and non-ASCII bytes can be kept verbatim.

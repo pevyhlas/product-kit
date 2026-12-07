@@ -113,6 +113,7 @@ change_metadata() { # open rows -> same rows with PR/marker counts and task meta
         tallies="$(printf '%s\n' "$metadata" | awk -F "$SEP" -v known="$known" -v missing="$missing" '
             $1 == "tags" { tag_rows++; tags = $2; next }
             $1 == "specified" { open = $2; next }
+            $1 == "feature-status" { feature = $2; next }
             $1 == "task" {
                 issue = $5
                 if (issue != "malformed" && $2 != "" && !index(known, " " $2 " ")) issue = missing
@@ -131,7 +132,7 @@ change_metadata() { # open rows -> same rows with PR/marker counts and task meta
                 }
                 printf "\037"
                 if ("" in total) printf "%d:%d", checked[""], total[""]
-                print "\037" invalid "\037" open
+                print "\037" invalid "\037" feature "\037" open
             }')" || return 1
         merged="$(diagnostic_change_pr_count "$id" "$merged_prs")"
         planned="$(awk -F "$SEP" -v id="$id" -v number="${id%%-*}-" '
@@ -364,7 +365,7 @@ if $json; then
         sep=,
     done <<< "$items"
     printf '],"changes":['; sep=""
-    while IFS="$SEP" read -r id title opened step waits nxt parent total passed failed maxatt stalled_items ws ns loc merged planned owner_tasks tags tallies unassigned invalid open_tasks; do
+    while IFS="$SEP" read -r id title opened step waits nxt parent total passed failed maxatt stalled_items ws ns loc merged planned owner_tasks tags tallies unassigned invalid feature_status open_tasks; do
         [ -n "$id" ] || continue
         [ -z "$open_tasks" ] || step=specified
         [ -z "$owner_tasks" ] || waits="the owner"
@@ -381,6 +382,11 @@ if $json; then
             read -r -a owner_task_ids <<< "$owner_tasks"
             printf ',"owner_blocked_tasks":%s' "$(json_array "${owner_task_ids[@]}")"
         fi
+        case "$feature_status" in
+            '') ;;
+            unknown) printf ',"feature_status":null' ;;
+            *) printf ',"feature_status":%s' "$(js "$feature_status")" ;;
+        esac
         printf '}'; sep=,
     done <<< "$detailed_changes"
     printf '],"part_parents":'; sep="["
@@ -502,8 +508,8 @@ while IFS="$SEP" read -r kind part parent; do
 done <<< "$part_graph"
 
 render_changes() {
-    local id title opened step waits nxt parent total passed failed maxatt stalled_items ws ns loc merged planned owner_tasks tags tallies unassigned invalid open_tasks a tally counts
-    while IFS="$SEP" read -r id title opened step waits nxt parent total passed failed maxatt stalled_items ws ns loc merged planned owner_tasks tags tallies unassigned invalid open_tasks; do
+    local id title opened step waits nxt parent total passed failed maxatt stalled_items ws ns loc merged planned owner_tasks tags tallies unassigned invalid feature_status open_tasks a tally counts
+    while IFS="$SEP" read -r id title opened step waits nxt parent total passed failed maxatt stalled_items ws ns loc merged planned owner_tasks tags tallies unassigned invalid feature_status open_tasks; do
         [ -n "$id" ] || continue
         a="$(age "$opened")"
         printf '  %s — %s\n' "$id" "$title"
@@ -518,6 +524,7 @@ render_changes() {
         [ "$failed" -eq 0 ] || printf ', %s failing or blocked' "$failed"
         [ "$maxatt" -eq 0 ] || printf ', up to %s attempts' "$maxatt"
         printf '\n'
+        [ -z "$feature_status" ] || printf '    feature status: %s\n' "$feature_status"
         printf '    merged PRs: %s; planned markers: %s\n' "$merged" "$planned"
         [ -z "$tags" ] || printf '    tags: %s\n' "$tags"
         for tally in $tallies; do

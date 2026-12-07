@@ -37,7 +37,7 @@ while [ "$#" -gt 0 ]; do
     esac
     shift
 done
-root="$(get_repo_root)"; findings=(); advisories=(); checkpoint_note=""
+root="$(get_repo_root)"; findings=(); advisories=(); information=()
 host="$(install_manifest_host "$root/.prdkit/.manifest" 2>&1)" || host=invalid
 topology_json=""; topology_text=""; topology_status=""; topology_parts=""
 topology_repository=""; topology_allocated_ids=""; topology_local_parts=""
@@ -62,7 +62,7 @@ report() {
             "$result" "$(json_array ${findings[@]+"${findings[@]}"})" "$(json_array ${advisories[@]+"${advisories[@]}"})" "$trace_json" "$strict"
         printf ',"adoption":%s' "$(diagnostic_adoption "$root")"
         printf ',"budget_excess_reading_lines":%s' "$budget_excess_reading_lines"
-        [ -z "$checkpoint_note" ] || printf ',"information":%s' "$(json_array "$checkpoint_note")"
+        [ "${#information[@]}" -eq 0 ] || printf ',"information":%s' "$(json_array "${information[@]}")"
         if [ "${#authority_records[@]}" -gt 0 ]; then printf ',"authority_records":%s' "$(json_array "${authority_records[@]}")"; fi
         if $inventory; then printf ',"configuration":%s' "$(diagnostic_configuration "$root")"; fi
         [ -z "$topology_json" ] || printf ',"multi_repo":%s' "$topology_json"
@@ -76,7 +76,7 @@ report() {
         for reason in ${findings[@]+"${findings[@]}"}; do printf '  %s\n' "$reason"; done
         for reason in ${advisories[@]+"${advisories[@]}"}; do printf '  advisory: %s\n' "$reason"; done
         [ "${#advisories[@]}" -eq 0 ] || printf 'Advisories do not fail doctor; --strict makes them failing findings.\n'
-        [ -z "$checkpoint_note" ] || printf '  info: %s\n' "$checkpoint_note"
+        for reason in ${information[@]+"${information[@]}"}; do printf '  info: %s\n' "$reason"; done
         for reason in ${authority_records[@]+"${authority_records[@]}"}; do printf '  checked authority: %s\n' "$reason"; done
         printf 'No repairs performed. A clean report is not readiness.\n'
         if $inventory; then
@@ -657,6 +657,11 @@ while IFS="$SEP" read -r id _ _ _ _ _ _ _ _ _ _ _ ws ns loc; do
     case "$file" in /*) ;; *) file="$root/$file" ;; esac
     open_tasks="$(spec_specified_tasks "$file")"
     if [ "$open_tasks" = 0 ]; then advise_empty_specified "$id"; fi
+    if LC_ALL=C grep -Eq 'Feature status|Delivery paths' "$file"; then
+        feature="$(spec_change_metadata "$file" feature)"
+        IFS="$SEP" read -r _ _ line issue <<< "$feature"
+        [ -z "$issue" ] || information+=("${file#"$root"/}:$line: $issue")
+    fi
 done <<< "$open_changes"
 
 # Project the same open records and parent links as status. Query the host only for opted-in
@@ -1078,7 +1083,7 @@ if $in_git; then
             fi
         fi
         [ "$checkpoint_count" -le 8 ] || checkpoint_only="$checkpoint_only and $((checkpoint_count - 8)) more"
-        [ -z "$checkpoint_only" ] || checkpoint_note="Held open only by an outcome checkpoint: $checkpoint_only"
+        [ -z "$checkpoint_only" ] || information+=("Held open only by an outcome checkpoint: $checkpoint_only")
     fi
 fi
 

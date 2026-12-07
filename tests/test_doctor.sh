@@ -2717,6 +2717,74 @@ run bash -c "cd '$EX' && bash .prdkit/scripts/bash/doctor.sh --strict --json"
 assert_eq 0 "$STATUS" "$OUTPUT"
 assert_eq 0 "$(jq '.trace["template-placeholder"]' <<< "$OUTPUT")"
 
+it "status and doctor project the same feature status, with informational issues under strict"
+mkdir -p "$EX/specs/changes"
+progress_record() { # path state open_count layout
+    local file="$1" state="$2" open="$3" layout="$4"
+    {
+        printf '# Change: Track feature progress\n\n**Tier**: T3\n\n## Bounds\n'
+        if [ "$layout" = adopted ]; then printf '%s\n' '- Delivery paths: ["src/**"]'; fi
+        printf '\n## Tasks\n'
+        if [ "$open" -eq 1 ]; then printf '%s\n' '- [ ] T001 Deliver the outcome.'; fi
+        printf '\n## State\n**Step**: specified\n**Waiting on**: nothing\n**Next**: deliver the task\n'
+        case "$layout" in
+            absent|adopted) ;;
+            hidden) printf '<!--\n**Feature status**: %s\n-->\n' "$state" ;;
+            duplicate) printf '**Feature status**: %s\n**Feature status**: %s\n' "$state" "$state" ;;
+            nested) printf '### Notes\n**Feature status**: %s\n' "$state" ;;
+            *) printf '**Feature status**: %s\n' "$state" ;;
+        esac
+    } > "$file"
+}
+case_no=50
+for shape in absent adopted hidden duplicate nested exact; do
+    for state in pending in-progress complete dropped unknown; do
+        for open in 0 1; do
+            case_no=$((case_no + 1))
+            id="0$case_no-progress"
+            progress_record "$EX/specs/changes/$id.md" "$state" "$open" "$shape"
+            expected=null; message=true
+            if [ "$shape" = absent ] || [ "$shape" = hidden ]; then
+                expected=absent; message=false
+            elif [ "$shape" = exact ]; then
+                case "$state:$open" in
+                    pending:1|in-progress:1|complete:0|dropped:0) expected="$state"; message=false ;;
+                esac
+            fi
+            printf '%s %s %s\n' "$id" "$expected" "$message"
+        done
+    done
+done > "$_SCRATCH_CWD/progress-cases"
+run bash -c 'cd "$1" && bash .prdkit/scripts/bash/status.sh --json' _ "$EX"
+assert_eq 0 "$STATUS" "$OUTPUT"
+printf '%s\n' "$OUTPUT" > "$_SCRATCH_CWD/progress-status"
+run bash -c 'cd "$1" && bash .prdkit/scripts/bash/doctor.sh --json' _ "$EX"
+assert_eq 0 "$STATUS" "$OUTPUT"
+printf '%s\n' "$OUTPUT" > "$_SCRATCH_CWD/progress-doctor"
+while read -r id expected message; do
+    assert_eq "$expected" "$(jq -r --arg id "$id" '.changes[] | select(.id==$id) |
+        if has("feature_status") then .feature_status else "absent" end' "$_SCRATCH_CWD/progress-status")" "$id status"
+    assert_eq "$message" "$(jq --arg path "specs/changes/$id.md:" 'any(.information[]?; startswith($path))' \
+        "$_SCRATCH_CWD/progress-doctor")" "$id informational diagnostic"
+    rm "$EX/specs/changes/$id.md"
+done < "$_SCRATCH_CWD/progress-cases"
+WINNER="$EX/.worktrees/041-progress"
+git -C "$EX" -c user.name=test -c user.email=t@example.com commit -qm 'progress worktree base' --allow-empty || exit 1
+git -C "$EX" worktree add -q -b 041-progress "$WINNER" HEAD || exit 1
+mkdir -p "$WINNER/specs/changes"
+progress_record "$EX/specs/changes/041-progress.md" pending 1 exact
+progress_record "$WINNER/specs/changes/041-progress.md" pending 1 duplicate
+run bash -c 'cd "$1" && bash .prdkit/scripts/bash/status.sh --json' _ "$EX"
+assert_eq null "$(jq -r '.changes[] | select(.id=="041-progress").feature_status' <<< "$OUTPUT")" 'uses the winning record'
+run bash -c 'cd "$1" && bash .prdkit/scripts/bash/status.sh' _ "$EX"
+assert_contains "$OUTPUT" 'feature status: unknown'
+run bash -c 'cd "$1" && bash .prdkit/scripts/bash/doctor.sh --strict --json' _ "$EX"
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq true "$(jq 'any(.information[]?; contains(".worktrees/041-progress/specs/changes/041-progress.md:"))' \
+    <<< "$OUTPUT")" 'strict reports the winning record without promoting the issue'
+rm "$WINNER/specs/changes/041-progress.md" "$EX/specs/changes/041-progress.md"
+git -C "$EX" worktree remove "$WINNER" || exit 1
+
 it "the generated catalog detects a new slot and a stale slot independently"
 generator="$PK_ROOT/scripts/maintainer/generate-template-residue.py"
 catalog="$PK_ROOT/scripts/template-residue.tsv"

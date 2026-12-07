@@ -120,3 +120,51 @@ and it was `specified` at the merge base. Keep Step `specified` while delivery r
 removes the remaining tasks, reconciles the markers and [closes the change](review.md#closing).
 An open checkbox line anywhere in the record, including in a comment or code example, blocks
 closing until removed. Moving into or out of `specified` is a reviewed edit.
+
+### Decision first, verified delivery
+
+Use this variant when the owner wants to approve a decision at T3 and delegate its bounded
+implementation. Install the trusted gate and launcher first and use a protected integration
+target that admits T3 decisions only through the required gate. Review the decision at T3
+before relying on it, including when adopting an older decision whose approval is uncertain.
+Merge the decision record open with `**Step**: specified` and `**Feature status**: pending`
+directly under `## State`. Give it one of each section using these headings:
+
+```markdown
+## Bounds
+
+- Delivery paths: ["src/reporting/**","specs/parts/p2-reporting.md","tests/reporting/**"]
+- Keep the existing retention limit.
+
+## Stays owner
+
+- Changes to the retention limit or the public contract.
+
+## Escalate if
+
+- Delivery requires a different retention guarantee.
+
+## Tasks
+
+- [ ] T003 Show the report timestamp; reporting checks.
+```
+
+Keep the prose constraints in Bounds. The JSON array uses the trusted path policy's glob
+grammar; each pattern delegates every path it matches. Write visible, top-level, unchecked
+task bullets with unique `T###` keys and outcomes; the existing scoped part prefix is optional.
+Never reuse a key. Give each owner and escalation section a real bullet (`- None.` if applicable).
+
+For each task, open a separate numbered change and use its ID for the branch and the gate.
+Declare T1 or T2 on that carrier and add one exact header line, for example
+`**Implements**: specs/changes/004-reporting.md#Tasks T003`. It names the decision on the
+same receiving repository's target. In the delivery PR, delete exactly that task row from
+the decision and set Feature status to `in-progress` if tasks remain or `complete` if none do.
+Close the carrier normally. Keep the decision open at `complete` until a suitable T3 PR can
+close it. Only a separately reviewed T3 edit can change the decision, change Step, or set
+`dropped` after the owner disposes of the remaining work. Feature status records task progress;
+review and acceptance still need their own evidence.
+
+If work exceeds the approved paths or decision, declare T3 and use normal review. Update the
+decision on each target to revoke or change what that target delegates. Recheck delivery against
+the intended target before integration; if another PR changed the decision's progress, sync and
+recalculate the deletion and status.

@@ -61,6 +61,13 @@ Return:
   or required bound text cannot be verified, mark the obligation unverified.
   Check every listed item, not only those the record names. A violated constraint or non-goal is
   high; a quality the change weakens without its check is medium.
+- **Decision delivery below T3**: Read the gate-bound parent and task at the trusted target,
+  the full Bounds, Stays owner and Escalate if, and the exact-head diff and acceptance evidence.
+  Verify that the removed task is delivered, no requirement or owner decision changed, and no
+  escalation condition applies. A verified path envelope does not establish semantic fit.
+  Block an unjustified lower tier or a deviation; cite the path or obligation and require a T3
+  declaration. If required evidence is unavailable, name the gap and leave review pending.
+  A raised Tier uses ordinary T3 review.
 - **One home** (`.prdkit/workflows/spec.md`, Organizing): if the diff suggests a duplicated or
   changed fact and `specs/` is readable at {HEAD_SHA}, search it (except `inbox.md` and `changes/`)
   for the relevant IDs and terms (never a required input). A copy the diff adds or edits is

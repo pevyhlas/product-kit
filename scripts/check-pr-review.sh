@@ -656,7 +656,7 @@ extract() {
         path=".prdkit/scripts/bash/$file"
         entry="$(git -C "$objects" ls-tree "$policy" -- "$path")" || return 1
         # Older trusted checkers may not have these modules.
-        case "$file" in review_checks.py|review_check_map.py|review_path_policy.py|manifest-host-lib.sh)
+        case "$file" in review_checks.py|review_check_map.py|review_path_policy.py|record_signals.py|manifest-host-lib.sh)
             if ! $queue && [ -z "$entry" ]; then continue; fi ;;
         esac
         read -r mode kind blob path <<< "$entry"
@@ -679,7 +679,7 @@ extract_manifest() {
 }
 extract_review_closure() {
     extract check-review.sh common.sh spec-lib.sh spec-navigation-lib.sh review-policy-lib.sh \
-        github-reviews-lib.sh review_checks.py review_check_map.py review_path_policy.py manifest-host-lib.sh &&
+        github-reviews-lib.sh review_checks.py review_check_map.py review_path_policy.py record_signals.py manifest-host-lib.sh &&
         extract_manifest
 }
 extract_closure() {
