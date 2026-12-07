@@ -23,8 +23,9 @@ outcome checkpoint scaffold even if a customized change template omits it.
 Numbering requires the current history layout in the current checkout, the base of any new
 worktree, and the integration tips it reads. An unrelated checkout with the old layout is a
 read-only numbering source: it warns once, but its records, closed history, and `planned:`
-markers still count. If an input in an unrelated checkout does not parse, numbering warns, names
-that checkout and the skipped input, and still counts the claims that parse there. An explicit
+markers still count. If an entry in an unrelated checkout does not parse, numbering warns, names
+that checkout and the entry, skips only that entry, and keeps its leading digits reserved; a
+read, permission or identification problem there stops numbering as before. An explicit
 `--number` cannot reassign an old-layout plan to a different slug. If the claims cannot be read
 reliably, stop and follow the diagnostic; do not bypass the number lock by creating a record by
 hand.

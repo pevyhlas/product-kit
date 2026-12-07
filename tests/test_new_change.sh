@@ -826,7 +826,7 @@ assert_eq 1 "$(grep -Fc '.worktrees/unregistered' "$diag")"
 assert_eq "$old_status" "$(git -C "$outside" status --porcelain=v1)"
 assert_eq "$old_index" "$(git -C "$outside" ls-files --stage -t)"
 
-it "an unreadable or ambiguous old index in another checkout warns, naming it, and its other claims count"
+it "an old index in another checkout: unreadable refuses; one that does not parse is skipped, naming it"
 bad_sibling="$legacy_repo/.worktrees/broken"
 mkdir -p "$bad_sibling/specs/changes"
 : > "$bad_sibling/specs/changes/070-kept.md"
@@ -837,13 +837,19 @@ for problem in missing-target duplicate; do
         printf '**Allocated through**: 100\n**Allocated through**: 200\n' > "$bad_sibling/specs/archive.md"
     fi
     run capture_diagnostics bash .prdkit/scripts/bash/new-change.sh --json --no-branch --short-name salvaged "desc"
-    assert_eq 0 "$STATUS" "$problem: allocation proceeds"
-    assert_contains "$OUTPUT" '"CHANGE_ID":"071-salvaged"' "$problem: the readable record still counts"
-    assert_contains "$(cat "$diag")" "Warning: counting only the numbering inputs that parse in '$bad_sibling'"
-    assert_contains "$(cat "$diag")" "Warning: skipped $bad_sibling/specs/archive.md"
-    assert_contains "$(cat "$diag")" "git worktree remove '$bad_sibling'"
+    if [ "$problem" = missing-target ]; then
+        assert_eq 1 "$STATUS" "$problem: a file that cannot be read refuses, as before"
+        assert_eq '' "$OUTPUT" "$problem: no result on stdout"
+        assert_contains "$(cat "$diag")" "$bad_sibling/specs/archive.md: expected a readable regular file"
+        assert_contains "$(cat "$diag")" "Error: cannot read old-layout numbering inputs in '$bad_sibling'; use git worktree remove '$bad_sibling'"
+    else
+        assert_eq 0 "$STATUS" "$problem: allocation proceeds"
+        assert_contains "$OUTPUT" '"CHANGE_ID":"071-salvaged"' "$problem: the readable record still counts"
+        assert_contains "$(cat "$diag")" "Warning: skipped what does not parse in '$bad_sibling': $bad_sibling/specs/archive.md:2: duplicate Allocated through field"
+        assert_contains "$(cat "$diag")" "Warning: reading old history as a read-only numbering source; use git worktree remove '$bad_sibling'"
+        assert_not_contains "$(cat "$diag")" 'Error'
+    fi
     assert_contains "$(cat "$diag")" 'cleanup-change.sh --closed'
-    assert_not_contains "$(cat "$diag")" 'Error'
     rm -f "$bad_sibling/specs/archive.md" specs/changes/071-salvaged.md
 done
 rm "$bad_sibling/specs/changes/070-kept.md"
@@ -853,7 +859,7 @@ printf '%s\n' '- 2026-10-17 094-ambiguous:' '- 2026-10-17 095-closed: completed'
 run capture_diagnostics bash .prdkit/scripts/bash/new-change.sh --json --no-branch --number 95 --short-name folded-collision "desc"
 assert_eq 1 "$STATUS"
 assert_eq '' "$OUTPUT" 'a partial folded-log scan emits no result'
-assert_contains "$(cat "$diag")" "Warning: skipped $bad_sibling/specs/log.md:1: ambiguous closed-change row"
+assert_contains "$(cat "$diag")" "Warning: skipped what does not parse in '$bad_sibling': $bad_sibling/specs/log.md:1: ambiguous closed-change row"
 assert_contains "$(cat "$diag")" 'change number 095 is at or below the allocated high-water mark 095'
 assert_eq absent "$([ -e specs/changes/095-folded-collision.md ] && echo present || echo absent)" 'a partial scan does not allocate a record'
 rm -f specs/changes/095-folded-collision.md
@@ -876,10 +882,10 @@ fi
 rm "$bad_sibling/specs/log.md"
 cd "$PROJ2" || exit 1
 
-it "a numbering input that does not parse in another worktree warns, naming it, and its other claims count"
-# Generated cases: another worktree in each supported and unsupported layout x numbering mode.
-# Every worktree holds record 130-foreign. The oracle derives the expected number, warnings and
-# refusal from the layout label alone: <current|old>-<problem>.
+it "an entry that does not parse in another worktree is skipped, naming it; its other claims count"
+# Generated cases: another worktree in each layout x problem x numbering mode. Every worktree
+# holds record 130-foreign. The oracle derives the expected outcome, warnings and refusal from
+# the label alone: <current|old>-<problem>.
 PROJ4="$(make_inited_project)"; track_tmp "$PROJ4"
 PROJ4="$(cd "$PROJ4" && pwd -P)"
 cd "$PROJ4" || exit 1
@@ -903,33 +909,51 @@ populate_layout() { # label
         *-features) mkdir -p "$foreign/specs/features/old" && printf '# Old\n' > "$foreign/specs/features/old/spec.md" ;;
         *-bad-archive) printf '**Log condensed through**: abc\n' > "$history/archive.md" ;;
         *-dangling-archive) ln -s nowhere "$history/archive.md" ;;
-        *-ambiguous-log) printf -- '- 2026-10-17 094-ambiguous:\n- 2026-10-17 135-later: closed\n' > "$history/log.md" ;;
+        *-ambiguous-log) printf -- '- 2026-10-17 136-ambiguous:\n- 2026-10-17 135-later: closed\n' > "$history/log.md" ;;
         *-crlf-log) printf -- '- 2026-10-17 135-later: closed\r\n' > "$history/log.md" ;;
         *-malformed-entry) mkdir -p "$history/log" && printf 'not a log line\n' > "$history/log/135-later.md" ;;
     esac
 }
-oracle_high_water() { # label
+oracle_outcome() { # label -> "refuse", or the high-water mark, then any number a skipped entry reserves and its name
     case "$1" in
+        *-dangling-archive) echo refuse ;;
         *-counter-number|*-counter-committed) echo 140 ;;
-        *-ambiguous-log|*-crlf-log|*-malformed-entry) echo 135 ;;
+        *-crlf-log) echo 135 ;;
+        *-ambiguous-log) echo '135 136 136-ambiguous' ;;
+        *-malformed-entry) echo '130 135 135-later' ;;
         *) echo 130 ;;
     esac
 }
 oracle_warnings() { # label -> one expected fragment per line
-    local quoted="'$foreign'" archive history
+    local quoted="'$foreign'" archive history skip
     history="$foreign/$(layout_history "$1")"; archive="$history/archive.md"
-    case "$1" in old-*) echo "[prdkit] Warning: reading old history as a read-only numbering source in $quoted; use git worktree remove $quoted or cleanup-change.sh --closed." ;; esac
-    case "$1" in *-ok) return ;; esac
-    echo "[prdkit] Warning: counting only the numbering inputs that parse in $quoted; use git worktree remove $quoted or cleanup-change.sh --closed."
+    skip="[prdkit] Warning: skipped what does not parse in $quoted: "
     case "$1" in
-        *-counter-number|*-counter-committed) echo "[prdkit] Warning: read the retired feature counter at $archive:3 as allocation floor 140" ;;
-        *-counter-none) echo "[prdkit] Warning: read the retired feature counter at $archive:3 as allocation floor 000" ;;
-        *-counter-text) echo "[prdkit] Warning: skipped $archive:3: the retired feature counter is not a number" ;;
-        *-features) echo "[prdkit] Warning: skipped $foreign/specs/features: unsupported specs/features/ layout" ;;
-        *-bad-archive) echo "[prdkit] Warning: skipped $archive:1: expected a cutoff number or none" ;;
-        *-dangling-archive) echo "[prdkit] Warning: skipped $archive: none of its numbering claims could be read" ;;
-        *-ambiguous-log) echo "[prdkit] Warning: skipped $history/log.md:1: ambiguous closed-change row" ;;
-        *-malformed-entry) echo "[prdkit] Warning: skipped $history/log/135-later.md: malformed log entry; its file name still claims a number" ;;
+        old-dangling-archive) ;;
+        old-*) echo "[prdkit] Warning: reading old history as a read-only numbering source; use git worktree remove $quoted or cleanup-change.sh --closed." ;;
+    esac
+    # The current layout's retired-counter check names the archive relative to the checkout.
+    case "$1" in current-counter-*) archive=.prdkit/history/archive.md ;; esac
+    case "$1" in
+        *-counter-number) echo "[prdkit] Warning: read the retired feature counter at $archive:3 in $quoted as allocation floor 140" ;;
+        *-counter-committed)
+            echo "[prdkit] Warning: read the retired feature counter at $archive:3 in $quoted as allocation floor 140"
+            echo "[prdkit] Warning: read the retired feature counter at $archive (HEAD):3 in $quoted as allocation floor 140" ;;
+        *-counter-none) echo "[prdkit] Warning: read the retired feature counter at $archive:3 in $quoted as allocation floor 000" ;;
+        *-counter-text) echo "${skip}Unsupported feature counter in $archive:3: current archives reserve change numbers" ;;
+        *-features) echo "${skip}Unsupported specs/features/ layout: expected specs/SPEC.md" ;;
+        *-bad-archive) echo "${skip}$archive:1: expected a cutoff number or none" ;;
+        current-dangling-archive)
+            echo "$archive: cannot read condensed log index (expected text)"
+            echo "[prdkit] Error: cannot read numbering inputs in $quoted; use git worktree remove $quoted or cleanup-change.sh --closed." ;;
+        old-dangling-archive)
+            echo "$archive: expected a readable regular file"
+            echo "[prdkit] Error: cannot read old-layout numbering inputs in $quoted; use git worktree remove $quoted or cleanup-change.sh --closed." ;;
+        *-ambiguous-log) echo "${skip}$history/log.md:1: ambiguous closed-change row" ;;
+        current-crlf-log) echo "${skip}Invalid text in .prdkit/history/log.md: expected LF-terminated Markdown" ;;
+        old-crlf-log) echo "${skip}$history/log.md: incomplete or unreadable folded log" ;;
+        current-malformed-entry) echo "${skip}Malformed log entry: $history/log/135-later.md; expected one LF-terminated line" ;;
+        old-malformed-entry) echo "${skip}$history/log/135-later.md: malformed log entry" ;;
     esac
 }
 for layout in current-ok old-ok current-counter-number old-counter-number current-counter-none old-counter-none \
@@ -937,34 +961,207 @@ for layout in current-ok old-ok current-counter-number old-counter-number curren
               old-bad-archive current-dangling-archive old-dangling-archive old-ambiguous-log current-crlf-log \
               old-crlf-log current-malformed-entry old-malformed-entry; do
     git worktree add -q --detach "$foreign" HEAD && populate_layout "$layout" || exit 1
-    high="$(oracle_high_water "$layout")"
-    for mode in auto at-mark above-mark; do
+    read -r high reserved reserver <<< "$(oracle_outcome "$layout")"
+    modes="auto at-mark above-mark"
+    [ -z "$reserved" ] || modes="$modes at-reserved"
+    for mode in $modes; do
         label="$layout $mode"
         args=(--json --no-branch --short-name foreign-probe)
-        case "$mode" in
-            at-mark) args+=(--number "$high") ;;
-            above-mark) args+=(--number "$((high + 10))") ;;
+        case "$high:$mode" in
+            refuse:*) ;;
+            *:at-mark) args+=(--number "$high") ;;
+            *:above-mark) args+=(--number "$((high + 10))") ;;
+            *:at-reserved) args+=(--number "$reserved") ;;
         esac
         run bash .prdkit/scripts/bash/new-change.sh "${args[@]}" desc
-        case "$mode" in
-            auto|above-mark)
-                [ "$mode" = auto ] && expected=$((high + 1)) || expected=$((high + 10))
-                assert_eq 0 "$STATUS" "$label: allocates"
-                assert_contains "$OUTPUT" "\"CHANGE_ID\":\"$expected-foreign-probe\"" "$label: number $expected"
-                assert_not_contains "$OUTPUT" 'Error' "$label: no error" ;;
-            at-mark)
-                assert_eq 1 "$STATUS" "$label: refuses"
-                assert_contains "$OUTPUT" "[prdkit] Error: change number $high is at or below the allocated high-water mark $high" "$label: the worktree's claims count"
-                assert_not_contains "$OUTPUT" '"CHANGE_ID"' "$label: no result" ;;
-        esac
+        if [ "$high" = refuse ]; then
+            assert_eq 1 "$STATUS" "$label: a file that cannot be read refuses"
+            assert_not_contains "$OUTPUT" '"CHANGE_ID"' "$label: no result"
+        else
+            case "$mode" in
+                auto|above-mark)
+                    if [ "$mode" = above-mark ]; then expected=$((high + 10)); else expected=$((high + 1)); fi
+                    # Automatic numbering steps past a number a skipped entry reserves.
+                    [ "$mode:$expected" != "auto:$reserved" ] || expected=$((expected + 1))
+                    assert_eq 0 "$STATUS" "$label: allocates"
+                    assert_contains "$OUTPUT" "\"CHANGE_ID\":\"$expected-foreign-probe\"" "$label: number $expected"
+                    assert_not_contains "$OUTPUT" 'Error' "$label: no error" ;;
+                at-mark)
+                    assert_eq 1 "$STATUS" "$label: refuses"
+                    assert_contains "$OUTPUT" "[prdkit] Error: change number $high is at or below the allocated high-water mark $high" "$label: the worktree's claims count"
+                    assert_not_contains "$OUTPUT" '"CHANGE_ID"' "$label: no result" ;;
+                at-reserved)
+                    assert_eq 1 "$STATUS" "$label: refuses"
+                    assert_contains "$OUTPUT" "[prdkit] Error: change number $reserved is reserved by skipped entry $reserver in $foreign, which does not parse" "$label: the skipped entry's number stays reserved"
+                    assert_not_contains "$OUTPUT" '"CHANGE_ID"' "$label: no result" ;;
+            esac
+        fi
         while IFS= read -r warning; do
-            assert_contains "$OUTPUT" "$warning" "$label: $warning"
+            [ -z "$warning" ] || assert_contains "$OUTPUT" "$warning" "$label: $warning"
         done <<< "$(oracle_warnings "$layout")"
-        [ "$(oracle_warnings "$layout")" != '' ] || assert_not_contains "$OUTPUT" 'Warning' "$label: no warning"
+        case "$layout" in *-ok) assert_not_contains "$(grep -v 'reading old history' <<< "$OUTPUT")" 'Warning' "$label: no other warning" ;; esac
         rm -f specs/changes/*-foreign-probe.md
     done
     git worktree remove --force "$foreign" || exit 1
 done
+
+it "skipping an entry in another worktree reads every claim the strict read does"
+# Generated agreement check: each claim source of each layout, alone and together, read once as
+# it stands and once with an entry that does not parse added. Both reads must allocate the number
+# after the highest claim (the oracle: the largest number among the case's atoms) and print the
+# same diagnostics apart from the skipped entry's warning.
+atom_number() { # layout atom -> its claim number, unique per layout
+    local n=0 atom
+    for atom in record log-row commented-row log-entry archive floor archive-index index-record head-record planned; do
+        [ "$atom" != "$2" ] || break
+        n=$((n + 1))
+    done
+    if [ "$1" = current ]; then printf '05%d\n' "$n"; else printf '07%d\n' "$n"; fi
+}
+atom_id() { printf '%s-%s\n' "$(atom_number "$1" "$2")" "$2"; }
+atom_add() { # layout atom -> one claim from that source in the foreign worktree
+    local h=.prdkit/history id
+    [ "$1" = current ] || h=specs
+    id="$(atom_id "$1" "$2")"
+    case "$2" in
+        record) printf '# Change\n' > "$foreign/specs/changes/$id.md" ;;
+        log-row) printf -- '- 2026-10-01 %s: closed\n' "$id" >> "$foreign/$h/log.md" ;;
+        commented-row) printf -- '<!--\n- 2026-10-01 %s: closed\n-->\n' "$id" >> "$foreign/$h/log.md" ;;
+        log-entry) mkdir -p "$foreign/$h/log" && printf -- '- 2026-10-01 %s: closed\n' "$id" > "$foreign/$h/log/$id.md" ;;
+        archive) printf '**Log condensed through**: %s\n' "${id%%-*}" >> "$foreign/$h/archive.md" ;;
+        floor) printf '**Allocated through**: %s\n' "${id%%-*}" >> "$foreign/$h/archive.md" ;;
+        archive-index)
+            # Staged, then left out of the checkout: only the Git index holds it.
+            printf '**Log condensed through**: %s\n' "${id%%-*}" > "$foreign/$h/archive.md" &&
+                git -C "$foreign" add -f "$h/archive.md" &&
+                git -C "$foreign" update-index --skip-worktree "$h/archive.md" &&
+                rm -f -- "${foreign:?}/$h/archive.md" ;;
+        index-record)
+            printf '# Change\n' > "$foreign/specs/changes/$id.md" &&
+                git -C "$foreign" add -f "specs/changes/$id.md" && rm -f -- "${foreign:?}/specs/changes/$id.md" ;;
+        head-record)
+            printf '# Change\n' > "$foreign/specs/changes/$id.md" &&
+                git -C "$foreign" add -f "specs/changes/$id.md" && git -C "$foreign" commit -qm 'head-only record' &&
+                git -C "$foreign" rm -q --cached "specs/changes/$id.md" && rm -f -- "${foreign:?}/specs/changes/$id.md" ;;
+        planned) printf '\n- A future change (planned: %s)\n' "$id" >> "$foreign/specs/product.md" ;;
+    esac
+}
+agreement_atoms() { # layout -> the claim sources a worktree in that layout has
+    case "$1" in
+        current) echo record log-row commented-row log-entry archive floor archive-index planned ;;
+        old) echo record log-row log-entry archive floor index-record head-record planned ;;
+    esac
+}
+agreement_trigger() { # layout -> add one entry that does not parse
+    case "$1" in
+        current) mkdir -p "$foreign/specs/features/x" && printf '# X\n' > "$foreign/specs/features/x/spec.md" ;;
+        old) printf -- '- 2026-10-01 001-x:\n' >> "$foreign/specs/log.md" ;;
+    esac
+}
+agreement_case() { # layout atoms...
+    local layout="$1" atom number highest=0 expected strict_diag strict_status label skipped
+    shift
+    label="$layout: $*"
+    skipped="[prdkit] Warning: skipped what does not parse in '$foreign': "
+    git worktree add -q --detach "$foreign" HEAD && mkdir -p "$foreign/specs/changes" "$foreign/.prdkit/history" || exit 1
+    # An old-layout worktree has its folded log; its base row claims 060.
+    if [ "$layout" = old ]; then printf -- '- 2026-10-01 060-base: closed\n' > "$foreign/specs/log.md"; highest=60; fi
+    for atom in "$@"; do
+        atom_add "$layout" "$atom" || exit 1
+        number="$(atom_number "$layout" "$atom")"; number=$((10#$number))
+        [ "$number" -le "$highest" ] || highest="$number"
+    done
+    expected="$(printf '%03d' "$((highest + 1))")"
+    run capture_diagnostics bash .prdkit/scripts/bash/new-change.sh --json --no-branch --short-name agree "desc"
+    strict_status="$STATUS"; strict_diag="$(cat "$diag")"
+    assert_eq 0 "$STATUS" "$label: the strict read allocates"
+    assert_contains "$OUTPUT" "\"CHANGE_ID\":\"$expected-agree\"" "$label: the strict read counts every claim"
+    rm -f specs/changes/*-agree.md
+    agreement_trigger "$layout" || exit 1
+    run capture_diagnostics bash .prdkit/scripts/bash/new-change.sh --json --no-branch --short-name agree "desc"
+    assert_eq "$strict_status" "$STATUS" "$label: skipping an entry keeps the outcome"
+    assert_contains "$OUTPUT" "\"CHANGE_ID\":\"$expected-agree\"" "$label: skipping an entry keeps every claim"
+    assert_contains "$(cat "$diag")" "$skipped" "$label: the skipped entry is named"
+    assert_eq "$strict_diag" "$(grep -vF "$skipped" "$diag")" "$label: the same diagnostics apart from the skipped entry"
+    rm -f specs/changes/*-agree.md
+    git worktree remove --force "$foreign" || exit 1
+}
+for layout in current old; do
+    for atom in $(agreement_atoms "$layout"); do agreement_case "$layout" "$atom"; done
+    # Together, except the index-only archive, which needs the archive file absent.
+    # shellcheck disable=SC2046 # one word per atom
+    agreement_case "$layout" $(agreement_atoms "$layout" | sed 's/ archive-index//')
+done
+
+it "reviewer reproductions: skipping an entry never drops a claim the strict read counts"
+# Each case ends as the strict read does: a refusal, or a number that does not collide.
+# An index-only (skip-worktree) archive in the current layout, beside a retired specs/features/.
+mkdir -p .prdkit/history && printf '**Log condensed through**: 020\n' > .prdkit/history/archive.md
+git add -f .prdkit/history/archive.md && git commit -qm 'archive' || exit 1
+git rm -q .prdkit/history/archive.md && git commit -qm 'drop archive' || exit 1
+git worktree add -q --detach "$foreign" HEAD~1 || exit 1
+git -C "$foreign" update-index --skip-worktree .prdkit/history/archive.md &&
+    rm -f -- "${foreign:?}/.prdkit/history/archive.md" || exit 1
+mkdir -p "$foreign/specs/features/x" && printf '# X\n' > "$foreign/specs/features/x/spec.md" || exit 1
+run bash .prdkit/scripts/bash/new-change.sh --json --no-branch --number 15 --short-name probe desc
+assert_eq 1 "$STATUS" 'index-only archive: --number 15 refuses'
+assert_contains "$OUTPUT" 'condenses the log through 020' 'index-only archive: its cutoff counts'
+run bash .prdkit/scripts/bash/new-change.sh --json --no-branch --short-name probe desc
+assert_contains "$OUTPUT" '"CHANGE_ID":"021-probe"' 'index-only archive: automatic numbering passes the cutoff'
+rm -f specs/changes/*-probe.md
+git worktree remove --force "$foreign" || exit 1
+printf '# Change\n' > specs/changes/040-cur.md && git add specs/changes/040-cur.md && git commit -qm current || exit 1
+# A commented row in the current layout's folded log, beside a retired specs/features/.
+git worktree add -q --detach "$foreign" HEAD || exit 1
+mkdir -p "$foreign/.prdkit/history" && printf -- '<!--\n- 2026-10-01 041-x: closed\n-->\n' > "$foreign/.prdkit/history/log.md" || exit 1
+mkdir -p "$foreign/specs/features/x" && printf '# X\n' > "$foreign/specs/features/x/spec.md" || exit 1
+run bash .prdkit/scripts/bash/new-change.sh --json --no-branch --short-name probe desc
+assert_contains "$OUTPUT" '"CHANGE_ID":"042-probe"' 'commented log row: read as the strict read reads it'
+rm -f specs/changes/*-probe.md
+git worktree remove --force "$foreign" || exit 1
+# A record only in HEAD and the index (sparse checkout), beside an ambiguous old-layout row.
+git worktree add -q --detach "$foreign" HEAD || exit 1
+mkdir -p "$foreign/specs/changes" && printf '# Hidden\n' > "$foreign/specs/changes/041-hidden.md" &&
+    printf -- '- 2026-10-01 001-x: closed\n' > "$foreign/specs/log.md" || exit 1
+git -C "$foreign" add -f specs/changes/041-hidden.md specs/log.md && git -C "$foreign" commit -qm hidden || exit 1
+git -C "$foreign" sparse-checkout set --no-cone '/*' '!/specs/changes/' || exit 1
+assert_eq absent "$([ -e "$foreign/specs/changes/041-hidden.md" ] && echo present || echo absent)" 'the sparse checkout hides the record'
+printf -- '- 2026-10-01 002-x:\n' >> "$foreign/specs/log.md"
+run bash .prdkit/scripts/bash/new-change.sh --json --no-branch --short-name probe desc
+assert_contains "$OUTPUT" '"CHANGE_ID":"042-probe"' 'sparse record: the committed and staged record still counts'
+assert_contains "$OUTPUT" "Warning: skipped what does not parse in '$foreign': $foreign/specs/log.md:2: ambiguous closed-change row"
+rm -f specs/changes/*-probe.md
+run bash .prdkit/scripts/bash/new-change.sh --json --no-branch --number 41 --short-name probe desc
+assert_eq 1 "$STATUS" 'sparse record: --number 41 refuses'
+assert_contains "$OUTPUT" 'at or below the allocated high-water mark 041'
+rm -f specs/changes/*-probe.md
+git -C "$foreign" sparse-checkout disable || exit 1
+git worktree remove --force "$foreign" || exit 1
+# An unreadable directory in an old-layout worktree refuses, as before.
+if [ "$(id -u)" -ne 0 ]; then
+    for dir in specs/changes specs/log; do
+        git worktree add -q --detach "$foreign" HEAD || exit 1
+        mkdir -p "$foreign/specs/changes" "$foreign/specs/log" &&
+            printf -- '- 2026-10-01 001-x: closed\n' > "$foreign/specs/log.md" || exit 1
+        case "$dir" in
+            specs/changes) printf '# Hidden\n' > "$foreign/specs/changes/041-hidden.md" ;;
+            specs/log) printf -- '- 2026-10-01 041-hidden: closed\n' > "$foreign/specs/log/041-hidden.md" ;;
+        esac
+        chmod 000 "$foreign/$dir" || exit 1
+        for number in '' 41; do
+            run bash .prdkit/scripts/bash/new-change.sh --json --no-branch ${number:+--number "$number"} --short-name probe desc
+            assert_eq 1 "$STATUS" "unreadable $dir${number:+ --number $number}: refuses"
+            assert_contains "$OUTPUT" "$foreign/$dir: expected a readable directory"
+            assert_contains "$OUTPUT" "Error: cannot read old-layout numbering inputs in '$foreign'"
+            assert_not_contains "$OUTPUT" '"CHANGE_ID"'
+            rm -f specs/changes/*-probe.md
+        done
+        chmod 700 "$foreign/$dir" || exit 1
+        git worktree remove --force "$foreign" || exit 1
+    done
+else
+    printf '%s\n' 'SKIP: root can read mode-000 directories'
+fi
 cd "$PROJ2" || exit 1
 
 it "only committed integration policy adds trusted un-checked-out tips to the history snapshot"

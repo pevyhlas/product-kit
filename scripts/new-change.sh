@@ -153,14 +153,37 @@ list_claimed() {
     return 0
 }
 
-# This checkout's claims, then those read once from every other checkout, old-layout ones last.
+# This checkout's claims, then those of every other checkout, old-layout ones last. The refresh
+# under the lock reads the current-layout ones again, quietly: the first read showed the warnings.
+REREAD_FOREIGN=false
 list_spec_claims() {
-    local rows
+    local rows checkout
     rows="$(checkout_claims "$REPO_ROOT")" || return 1
     [ -z "$rows" ] || printf '%s\n' "$rows" || return 1
+    if [ "$REREAD_FOREIGN" = true ]; then
+        # This runs in a command substitution: the globals it rebuilds are discarded.
+        FOREIGN_CLAIMS=""
+        while IFS= read -r checkout; do
+            [ -n "$checkout" ] || continue
+            rows="$(foreign_rows "$checkout" 2>/dev/null)" ||
+                { checkout_notice Error 'cannot read numbering inputs in' "$checkout"; return 1; }
+            add_foreign_rows "$rows" "$checkout"
+        done <<< "$CURRENT_CHECKOUTS"
+    fi
     [ -z "$FOREIGN_CLAIMS" ] || printf '%s\n' "$FOREIGN_CLAIMS" || return 1
     [ -z "$LEGACY_CLAIMS" ] || printf '%s\n' "$LEGACY_CLAIMS" || return 1
     return 0
+}
+
+# Another checkout's rows, read by the same readers as this checkout's (old layout: as
+# spec_legacy_numbering reads it). An entry there that does not parse is skipped with a warning
+# naming the checkout and leaves a "skipped entry" row; any other failure stops, as it does here.
+foreign_rows() { # checkout [old-layout checkout-mode]
+    (
+        # shellcheck disable=SC2034 # read by the spec-lib.sh readers
+        SPEC_NUMBERING_TOLERANT="$1"
+        if [ -n "${2:-}" ]; then spec_legacy_numbering "$1" "$3"; else checkout_claims "$1" archive; fi
+    ) 3>&1
 }
 
 checkout_claims() { # current-layout checkout [archive] -> claim rows, then optionally its "legacy archive" row
@@ -276,6 +299,15 @@ claimed_numbers() { # rows [rows already warned about]
         line="$raw" where=""
         case "$line" in *$'\t'*) where=" ${line#*$'\t'}"; line="${line%%$'\t'*}" ;; esac
         case "$line" in
+            'skipped entry '*)
+                # Another checkout's entry that does not parse, already warned about where it
+                # was read: its leading digits, when they fit a change number, stay reserved.
+                name="${line#skipped entry }"
+                case "$name" in [0-9][0-9][0-9]*) ;; *) continue ;; esac
+                lead="${name%%[!0-9]*}"
+                while [ "${lead#0}" != "$lead" ]; do lead="${lead#0}"; done
+                [ "${#lead}" -gt 9 ] || printf '%s\tunparsed %s%s\n' "$((10#${lead:-0}))" "$line" "$where" || return 1
+                continue ;;
             'committed '*) name="${line#committed }"; name="${name#* }" ;;
             'planned in the spec '*) name="${line#planned in the spec }" ;;
             'old-layout plan '*) name="${line#old-layout plan }" ;;
@@ -433,10 +465,10 @@ if [ "$HAS_GIT" = true ]; then
         { echo "[prdkit] Error: could not identify local integration tips" >&2; exit 1; }
     spec_require_history_tips "$REPO_ROOT" "$INTEGRATION_TIPS" || exit 1
 fi
-# Another checkout is a read-only numbering source. A permission or identity problem there
-# still stops allocation, since its claims cannot be listed at all. An input that does not
-# parse is skipped with a warning naming the checkout; the claims that still parse count.
-FOREIGN_CLAIMS="" LEGACY_CLAIMS="" FOREIGN_ARCHIVES="" CURRENT_ARCHIVES=""
+# Another checkout is a read-only numbering source, read as this one is (see foreign_rows): an
+# entry there that does not parse is skipped with a warning naming the checkout; a read,
+# permission or identity problem still stops allocation, since its claims cannot be listed.
+FOREIGN_CLAIMS="" LEGACY_CLAIMS="" FOREIGN_ARCHIVES="" CURRENT_ARCHIVES="" CURRENT_CHECKOUTS=""
 while IFS= read -r checkout; do
     [ "$checkout" != "$REPO_ROOT" ] && [ -d "$checkout" ] || continue
     if [ ! -r "$checkout" ] || [ ! -x "$checkout" ]; then
@@ -467,17 +499,17 @@ while IFS= read -r checkout; do
         exit 1
     fi
     if [ -n "$old" ]; then
-        checkout_notice Warning 'reading old history as a read-only numbering source in' "$checkout"
-        foreign_rows="$(spec_legacy_numbering "$checkout" "$checkout_mode" 2>/dev/null)" || foreign_rows=$'\n'
+        if ! rows="$(foreign_rows "$checkout" old "$checkout_mode")"; then
+            checkout_notice Error 'cannot read old-layout numbering inputs in' "$checkout"
+            exit 1
+        fi
+        printf "[prdkit] Warning: reading old history as a read-only numbering source; use git worktree remove '%s' or cleanup-change.sh --closed.\n" \
+            "${checkout//\'/\'\\\'\'}" >&2
     else
-        foreign_rows="$(checkout_claims "$checkout" archive 2>/dev/null)" || foreign_rows=$'\n'
+        rows="$(foreign_rows "$checkout")" || { checkout_notice Error 'cannot read numbering inputs in' "$checkout"; exit 1; }
+        CURRENT_CHECKOUTS="${CURRENT_CHECKOUTS:+$CURRENT_CHECKOUTS$'\n'}$checkout"
     fi
-    # Output never ends in a newline, so this marks a failed read.
-    if [ "$foreign_rows" = $'\n' ]; then
-        checkout_notice Warning 'counting only the numbering inputs that parse in' "$checkout"
-        foreign_rows="$(spec_numbering_salvage "$checkout" "${old:+old}" "$checkout_mode")" || exit 1
-    fi
-    add_foreign_rows "$foreign_rows" "$checkout" "$old"
+    add_foreign_rows "$rows" "$checkout" "$old"
 done <<< "$CHECKOUTS"
 ARCHIVE_DETAILS="$(list_archive_details)"
 COMMITTED_CLAIMS="$(list_committed_claims)"
@@ -491,6 +523,7 @@ fi
 NUM="$(printf '%03d' "$CHANGE_NUMBER")"
 if [ "$AUTO_NUMBER" = true ]; then
     # Refresh branch claims in case a branch was created outside the numbering lock.
+    REREAD_FOREIGN=true
     REFRESHED="$(list_claimed)" || exit 1
     CLAIMS="$(claimed_numbers "$REFRESHED${COMMITTED_CLAIMS:+$'\n'$COMMITTED_CLAIMS}" "$RAW_CLAIMS")"
     while OWNER="$(number_owner "$CHANGE_NUMBER")"; do
@@ -533,6 +566,10 @@ if [ "$AUTO_NUMBER" = false ]; then
     while IFS=$'\t' read -r held_number held_line; do
         [ "$held_number" = "$CHANGE_NUMBER" ] || continue
         case "$held_line" in
+            'unparsed skipped entry '*)
+                printf '[prdkit] Error: change number %s is reserved by %s, which does not parse; omit --number or choose a different number.\n' \
+                    "$NUM" "${held_line#unparsed }" >&2
+                exit 1 ;;
             'unparsed '*)
                 held_line="${held_line#unparsed }"
                 printf '[prdkit] Error: invalid change number in %s (expected three to nine ASCII decimal digits before the hyphen). %s\n' \
