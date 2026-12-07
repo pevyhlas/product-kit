@@ -20,6 +20,22 @@ change by change.
   last semicolon. The rows never fail doctor, including `--strict`; other records and projects
   see unchanged output (#321; patch-level addition).
 
+### Fixed
+
+- `new-change.sh` no longer stops every checkout over one claim it cannot parse (#329, #330). A
+  branch, record or log entry whose number prefix does not parse is skipped with a warning that
+  names it and where it was found; when it starts with three or more digits, those digits stay
+  reserved, so automatic numbering skips that number and `--number` with it still stops with the
+  current error and remedy. In another checkout, numbering reads the same sources as before
+  (working tree, Git index, committed files, logs, archives and `planned:` markers); an entry
+  there that does not parse is skipped with a warning naming that checkout and the entry, and
+  its leading digits stay reserved the same way. A retired feature counter whose value parses is
+  that checkout's allocation floor. Read, permission and identification problems there, and a
+  folded log or archive that is not valid text (a CR or NUL byte can join or hide its rows), still
+  stop allocation as before, as do layout problems in the current checkout and in the
+  integration tips it reads; the error for an unreadable checkout now names it. Valid inputs
+  number as before.
+
 ## [3.7.0] — 2026-12-07 — decision delivery, shared specs and merge queues
 
 ### Added

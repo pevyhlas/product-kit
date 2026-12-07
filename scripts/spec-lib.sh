@@ -5,6 +5,8 @@
 # fields — and never writes. Bash 3.2 and POSIX awk only.
 # shellcheck disable=SC2034 # used by the scripts that source this library
 SPEC_SEP="$(printf '\037')"
+# Only new-change.sh sets this, for one reader call; never inherit it (see _spec_unparsed).
+SPEC_NUMBERING_TOLERANT=""
 if ! declare -F verify_lf_file >/dev/null; then
     source "$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/common.sh"
 fi
@@ -501,26 +503,52 @@ spec_require_layout() { # root
     local name
     for name in product-spec targets features archive; do
         if _spec_dir_used "$1/specs/$name"; then
-            printf 'Unsupported specs/%s/ layout: expected specs/SPEC.md or split specs/product.md and specs/architecture.md, specs/changes/<id>.md records and .prdkit/history/archive.md history.\n' "$name" >&2
-            return 1
+            _spec_unparsed "Unsupported specs/$name/ layout: expected specs/SPEC.md or split specs/product.md and specs/architecture.md, specs/changes/<id>.md records and .prdkit/history/archive.md history." ||
+                return 1
         fi
     done
     _spec_reject_feature_counter "$1/.prdkit/history/archive.md" .prdkit/history/archive.md
 }
 
+# For another checkout's numbering, a retired feature counter whose value parses is that
+# checkout's allocation floor: a "legacy archive" row with no condensed log.
 _spec_reject_feature_counter() { # file diagnostic-path
-    local line nr=0
-    if [ -f "$1" ]; then
-        while IFS= read -r line || [ -n "$line" ]; do
-            nr=$((nr + 1))
-            _spec_trim "${line//[*_\`#|>]/}"
-            case "$_spec_t" in
-                [Ll][Aa][Ss][Tt]' '0.[Xx]' '[Ff][Ee][Aa][Tt][Uu][Rr][Ee]*)
-                    printf 'Unsupported feature counter in %s:%s: current archives reserve change numbers with **Log condensed through**: <number>.\n' "$2" "$nr" >&2
-                    return 1 ;;
-            esac
-        done < "$1" || return 1
+    local counter value
+    counter="$(_spec_feature_counter "$1")" || return 1
+    [ -n "$counter" ] || return 0
+    value="${counter#* }"
+    if [ -n "${SPEC_NUMBERING_TOLERANT:-}" ] && [ -n "$value" ]; then
+        printf "[prdkit] Warning: read the retired feature counter at %s:%s in '%s' as allocation floor %03d\n" \
+            "$2" "${counter%% *}" "$SPEC_NUMBERING_TOLERANT" "$value" >&2
+        printf 'legacy archive 0%s-%s0%s%s%s%s\n' "$SPEC_SEP" "$SPEC_SEP" "$SPEC_SEP" "$value" "$SPEC_SEP" "${counter%% *}"
+        return 0
     fi
+    _spec_unparsed "Unsupported feature counter in $2:${counter%% *}: current archives reserve change numbers with **Log condensed through**: <number>."
+}
+
+# The first retired "Last 0.x feature" line: its line number, a space, then its value as a
+# decimal number (none is 0), or nothing after the space when the value is not one to nine digits.
+_spec_feature_counter() { # file
+    local line nr=0 digits
+    [ -f "$1" ] || return 0
+    while IFS= read -r line || [ -n "$line" ]; do
+        nr=$((nr + 1))
+        _spec_trim "${line//[*_\`#|>]/}"
+        case "$_spec_t" in
+            [Ll][Aa][Ss][Tt]' '0.[Xx]' '[Ff][Ee][Aa][Tt][Uu][Rr][Ee]*)
+                _spec_trim "${_spec_t:16}"
+                case "$_spec_t" in
+                    [Nn][Oo][Nn][Ee]|[Nn][Oo][Nn][Ee][!A-Za-z0-9]*) digits=0 ;;
+                    *) digits="${_spec_t%%[!0-9]*}" ;;
+                esac
+                if [ -n "$digits" ] && [ "${#digits}" -le 9 ]; then
+                    printf '%s %d\n' "$nr" "$((10#$digits))"
+                else
+                    printf '%s \n' "$nr"
+                fi
+                return 0 ;;
+        esac
+    done < "$1" || return 1
 }
 
 # Current spec files present, or none yet.
@@ -583,8 +611,10 @@ spec_archive_log_details() ( # root [diagnostic-path]
     _spec_archive_log_file "$1/$path" "$diagnostic"
 )
 
+# An archive whose fields do not parse is one entry: another checkout's numbering skips it (as if
+# absent). An archive that is not valid text is not one entry, and stops everywhere.
 _spec_archive_log_file() { # file diagnostic-path [diagnostic-context [folded-log-path]]
-    local parsed expected end index pointer line floor floor_line context="${3:-}"
+    local parsed expected end index pointer line floor floor_line context="${3:-}" status
     if [ ! -e "$1" ] && [ ! -L "$1" ]; then echo 0; return 0; fi
     if [ ! -f "$1" ] || ! review_file_without_nul "$1"; then
         printf '%s: cannot read condensed log index (expected text)%s\n' "$2" "$context" >&2
@@ -688,20 +718,26 @@ _spec_archive_log_file() { # file diagnostic-path [diagnostic-context [folded-lo
         }
         END {
             if (bad) exit 1
-            if (NR != expected) fail("incomplete archive read (expected " expected + 0 " lines, checked " NR ")")
+            # A read failure, not a parse failure.
+            if (NR != expected) { print NR ": incomplete archive read (expected " expected + 0 " lines, checked " NR ")"; exit 3 }
             if (pending) { print label_line ": expected a cutoff number or none"; exit 1 }
             print cutoff + 0 ranges "\037" (pointer != "" ? pointer : "-") "\037" value_line + 0 \
                   "\037" (floor_line ? floor : "-") "\037" floor_line + 0
         }
     ' "$1")" || {
+        status="$?"
+        if [ "$status" -eq 1 ] && [ -n "$parsed" ]; then
+            _spec_unparsed "$2:$parsed$context" || return 1
+            echo 0; return 0
+        fi
         printf '%s:%s%s\n' "$2" "${parsed:- cannot read condensed log index}" "$context" >&2
         return 1
     }
     IFS="$SPEC_SEP" read -r index pointer line floor floor_line <<< "$parsed"
     if ! [[ "$index" =~ ^[0-9]+(\ [0-9]+-[0-9]+)*$ && "$line" =~ ^[0-9]+$ &&
         "$floor" =~ ^(-|[0-9]+)$ && "$floor_line" =~ ^[0-9]+$ ]]; then
-        printf '%s: incomplete condensed log index%s\n' "$2" "$context" >&2
-        return 1
+        _spec_unparsed "$2: incomplete condensed log index$context" || return 1
+        echo 0; return 0
     fi
     if [ "$pointer" != - ] && ! verify_lf_file "$1"; then
         printf '%s:%s: sparse condensed log index requires LF-terminated text%s\n' "$2" "$line" "$context" >&2
@@ -846,10 +882,12 @@ spec_archive_log_integration() { # root [frozen tips [details]] -> distinct comm
 
 spec_number_claims_at() ( # root commit -> allocated log and record numbers, no fetch
     local paths blob
-    paths="$(verify_lines _spec_history_git "$1" ls-tree "$2" -- specs/changes/ .prdkit/history/log/)" || return 1
+    paths="$(verify_lines _spec_history_git "$1" -c core.quotePath=false ls-tree "$2" -- specs/changes/ .prdkit/history/log/)" || return 1
+    # A valid ID, or three or more leading digits that run into another character before
+    # the hyphen (an invalid number the numbering reader warns about).
     LC_ALL=C awk '
-        $1 ~ /^100(644|755)$/ && $2 == "blob" &&
-        $4 ~ /^(specs\/changes|\.prdkit\/history\/log)\/[0-9][0-9][0-9][0-9]*-[a-z0-9-]+\.md$/ && NF == 4 {
+        $1 ~ /^100(644|755)$/ && $2 == "blob" && NF == 4 &&
+        $4 ~ /^(specs\/changes|\.prdkit\/history\/log)\/[0-9][0-9][0-9][0-9]*(-[a-z0-9-]+|[^0-9\/-][^\/]*-[^\/]*)\.md$/ {
             n = split($4, path, "/"); sub(/\.md$/, "", path[n]); print "committed", path[n-1], path[n]
         }
     ' <<< "$paths" || return 1
@@ -857,8 +895,16 @@ spec_number_claims_at() ( # root commit -> allocated log and record numbers, no 
     [ -n "$blob" ] || return 0
     set -o pipefail
     _spec_history_git "$1" cat-file blob "$blob" |
-        sed -n 's/^- [0-9-]* \([0-9][0-9][0-9]*-[a-z0-9-]*\):.*/committed log \1/p'
+        spec_log_claim_ids | sed 's/^/committed log /'
 )
+
+# Closed-log lines -> the change IDs they claim: a valid ID, or a name whose three or more
+# leading digits run into another character before its hyphen (an invalid number the
+# numbering reader warns about).
+spec_log_claim_ids() {
+    LC_ALL=C sed -n -e 's/^- [0-9-]* \([0-9][0-9][0-9]*-[a-z0-9-]*\):.*/\1/p' \
+        -e 's/^- [0-9-]* \([0-9][0-9][0-9][0-9]*[^0-9 :-][^ :]*-[^ :]*\):.*/\1/p'
+}
 
 # Numbering only: combine the working, staged and committed claims of an unrelated
 # old-layout checkout. A sparse or staged-away path must not hide an allocation.
@@ -963,33 +1009,50 @@ _spec_legacy_numbering_blob() { # root path oid scratch-tree context
     fi
 }
 
+# Numbering of another checkout runs the same readers with SPEC_NUMBERING_TOLERANT set to that
+# checkout and file descriptor 3 open to the caller. An entry that does not parse then becomes a
+# warning naming the checkout instead of a stop, and a "skipped entry <name>" row on descriptor 3
+# (past any reader that captures standard output) keeps the number its name starts with reserved.
+# Read, permission, identification and whole-file text failures still stop. Unset, the message is the error.
+_spec_unparsed() { # message [entry name] -> 0 when skipped, 1 to stop
+    if [ -z "${SPEC_NUMBERING_TOLERANT:-}" ]; then
+        printf '%s\n' "$1" >&2
+        return 1
+    fi
+    printf "[prdkit] Warning: skipped what does not parse in '%s': %s\n" "$SPEC_NUMBERING_TOLERANT" "$1" >&2
+    [ -z "${2:-}" ] || printf 'skipped entry %s\n' "$2" >&3
+}
+
 _spec_legacy_numbering_file() { # file relative-path diagnostic-path
     local id row log_path=.prdkit/history/log.md
     case "$2" in
         specs/changes/*)
-            id="${2##*/}"; id="${id%.md}"; row="${id%%-*}"
-            if is_change_id "$id" && [ "${#row}" -le 9 ]; then
-                printf 'change record %s\n' "$id"
-            elif [[ "$id" = [0-9][0-9][0-9]*-* ]]; then
-                printf '%s: ambiguous change record name\n' "$3" >&2
-                return 1
-            fi ;;
+            # Records claim by name; the numbering reader decides whether the name parses.
+            id="${2##*/}"; id="${id%.md}"
+            printf 'change record %s\n' "$id" ;;
         */archive.md)
             [ "$2" != specs/archive.md ] || log_path=specs/log.md
             _spec_reject_feature_counter "$1" "$3" || return 1
             row="$(_spec_archive_log_file "$1" "$3" '' "$log_path")" || return 1
             printf 'legacy archive %s%s%s\n' "$row" "$SPEC_SEP" "$2" ;;
         */log.md)
+            # Not one entry: a bare CR or a NUL can join or hide rows, so this stops everywhere.
             verify_lf_file "$1" allow-empty || { printf '%s: incomplete or unreadable folded log\n' "$3" >&2; return 1; }
             # Prose and compaction rows are not claims. A date and an ID-like
             # field, however, must conform to the closed-row format.
-            LC_ALL=C awk -v path="$3" "$SPEC_METADATA_SKIP_AWK"'
+            LC_ALL=C awk -v path="$3" -v tolerant="${SPEC_NUMBERING_TOLERANT:-}" "$SPEC_METADATA_SKIP_AWK"'
                 { if (metadata_skip($0)) next }
                 /^- [0-9-]+ [0-9]/ {
                     if ($0 !~ /^- [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9][0-9]+-[a-z0-9]+(-[a-z0-9]+)*: [[:space:]]*[^[:space:]]/ ||
                         index($3, "-") > 10) {
-                        print path ":" NR ": ambiguous closed-change row" > "/dev/stderr"
-                        exit 1
+                        if (tolerant == "") {
+                            print path ":" NR ": ambiguous closed-change row" > "/dev/stderr"
+                            exit 1
+                        }
+                        # As _spec_unparsed does, but on standard output, which reaches the caller.
+                        print "[prdkit] Warning: skipped what does not parse in \047" tolerant "\047: " path ":" NR ": ambiguous closed-change row" > "/dev/stderr"
+                        sub(/:.*$/, "", $3); print "skipped entry", $3
+                        next
                     }
                     sub(/:$/, "", $3); print "closed change", $3
                 }
@@ -997,8 +1060,9 @@ _spec_legacy_numbering_file() { # file relative-path diagnostic-path
         */log/*)
             id="${2##*/}"; id="${id%.md}"; row="${id%%-*}"
             if [ "${#row}" -gt 9 ] || ! spec_log_entry_valid "$1" "$id"; then
-                printf '%s: malformed log entry\n' "$3" >&2
-                return 1
+                [ -r "$1" ] || { printf '%s: malformed log entry\n' "$3" >&2; return 1; }
+                _spec_unparsed "$3: malformed log entry" "$id"
+                return
             fi
             printf 'closed change %s\n' "$id" ;;
     esac
@@ -1096,18 +1160,23 @@ spec_archive_log_proof() ( # root index pointer
 # .prdkit/history/log.md (compact.md). Callers match the dated lines they need; awk ends every line.
 spec_log_entries() { # root
     if [ -f "$1/.prdkit/history/log.md" ]; then
+        # Not one entry: a bare CR or a NUL can join or hide rows, so this stops everywhere.
         verify_lf_file "$1/.prdkit/history/log.md" || { echo 'Invalid text in .prdkit/history/log.md: expected LF-terminated Markdown' >&2; return 1; }
         awk 1 "$1/.prdkit/history/log.md" || return 1
     fi
     spec_log_files "$@"
 }
 spec_log_files() { # root -> the entry files' lines only
-    local file id
+    local file id malformed
     for file in "$1"/.prdkit/history/log/[0-9]*.md; do
         [ -f "$file" ] && [ ! -L "$file" ] || continue
         id="${file##*/}"; id="${id%.md}"
         if ! spec_log_entry_valid "$file" "$id"; then
-            printf 'Malformed log entry: %s; expected one LF-terminated line: - <date> <id>: <what changed>\n' "$file" >&2; return 1
+            malformed="Malformed log entry: $file; expected one LF-terminated line: - <date> <id>: <what changed>"
+            # Another checkout's numbering skips the entry, keeping its number reserved.
+            [ -r "$file" ] || { printf '%s\n' "$malformed" >&2; return 1; }
+            _spec_unparsed "$malformed" "$id" || return 1
+            continue
         fi
         awk 1 "$file" || return 1
     done
