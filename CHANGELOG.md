@@ -13,6 +13,12 @@ change by change.
 
 ### Added
 
+- `doctor.sh` lists informational readiness rows for an open decision record with delegated
+  delivery tasks (`**Step**: specified` plus Feature status or Delivery paths): any refusal
+  the delivery gate would give, with its reason, a missing or placeholder Intent, a Spec edits
+  table without a row, and a task naming no check after its last semicolon. The rows never
+  fail doctor, including `--strict`; other records and projects see unchanged output
+  (#321; patch-level addition).
 - Opt-in GitHub `merge_group: checks_requested` review checks each proven queue member on
   its own exact head with live policy. Group runs add `group` JSON and refuse unproven
   membership or unsafe base drift; PR-event output and exits are unchanged. Includes

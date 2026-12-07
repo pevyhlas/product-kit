@@ -661,6 +661,15 @@ while IFS="$SEP" read -r id _ _ _ _ _ _ _ _ _ _ _ ws ns loc; do
         feature="$(spec_change_metadata "$file" feature)"
         IFS="$SEP" read -r _ _ line issue <<< "$feature"
         [ -z "$issue" ] || information+=("${file#"$root"/}:$line: $issue")
+        # A decision with open delivery tasks: what the gate or a maker would miss (never failing).
+        if [[ "$open_tasks" =~ ^[1-9][0-9]*$ ]]; then
+            if rows="$(python3 -I -B -X utf8 "$SCRIPT_DIR/review_path_policy.py" readiness "$file" \
+                "${file#"$root"/}" "$BASH" 2>/dev/null)"; then
+                while IFS= read -r row; do [ -z "$row" ] || information+=("$row"); done <<< "$rows"
+            else
+                information+=("${file#"$root"/}: Decision readiness unavailable; it needs Python 3.11 or newer")
+            fi
+        fi
     fi
 done <<< "$open_changes"
 
