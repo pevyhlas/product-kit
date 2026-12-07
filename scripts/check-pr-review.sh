@@ -140,7 +140,8 @@ refuse() { phase="$1"; error_code="$2"; status="${3:-1}"; exit "$status"; }
 trap finish EXIT
 trap 'request_signal interrupted' INT TERM HUP
 trap 'request_signal overall-timeout' USR1
-trap 'refuse "$phase" command-failed' ERR
+# Classify in the supervisor; an inherited trap must not exit a command substitution.
+trap '[ "$BASH_SUBSHELL" -ne 0 ] || refuse "$phase" command-failed' ERR
 
 repository=""; event=""; policy_ref=""
 while [ "$#" -gt 0 ]; do
@@ -593,7 +594,10 @@ jq -e --arg repo "$repository" --arg rid "$GITHUB_REPOSITORY_ID" --arg event "$G
 pr="$(jq -r .pull_request.number "$root/event")"
 [[ "$pr" =~ ^[1-9][0-9]*$ ]] || refuse binding pr
 sha "$(jq -r .pull_request.base.sha "$root/event")" || refuse binding event-base
+# The binding reader was already a function; keep its original trap scope.
+set +E
 read_bindings before
+set -E
 jq -e --slurpfile p "$root/before.pr" '
     .pull_request.head.sha == $p[0].head.sha and .pull_request.head.ref == $p[0].head.ref and
     .pull_request.head.repo.id == $p[0].head.repo.id and .pull_request.base.ref == $p[0].base.ref
@@ -1036,11 +1040,15 @@ QUEUE_WORKER
     esac
 fi
 
+# Keep the top-level ERR classification for commands moved into PR stages.
+# The merge-group worker has its own refusal contract.
+set -E
 bind_pr
 fetch_pr
 setup_policy
 select_pr
 native_pr
+set +E
 phase=binding
 read_bindings after
 cmp -s "$root/before.binding" "$root/after.binding" || refuse binding context-moved

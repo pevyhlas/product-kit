@@ -36,6 +36,9 @@ git branch -f main "$queue_policy" &&
 {
     printf '#!/bin/bash\nremote=%q\nreal_git=%q\nfixture=%q\n' "$queue_remote" "$REAL_GIT" "$FIX"
     cat <<'GIT'
+if [ -f "$fixture/git-config-fail" ] && [ "${3:-}" = config ] && [ "${4:-}" = core.hooksPath ]; then
+    exit 78
+fi
 args=()
 for arg in "$@"; do
     case "$arg" in
@@ -226,7 +229,7 @@ queue_fixture_case() {
     local entries=(41)
     queue_target="$target_advance"
     group="$single_group"
-    rm -f "$queue_fixture/read-merge-queue" "$after_page" "$FIX/queue-ref-mode" "$FIX/cleanup-fail" \
+    rm -f "$queue_fixture/read-merge-queue" "$after_page" "$FIX/queue-ref-mode" "$FIX/cleanup-fail" "$FIX/git-config-fail" \
         "$queue_fixture/routes/queue-integration%2Freview-"*-cursor-50.json
     case "$name" in
         closes|objection|head-moved-before|head-moved-during|stale-step|dequeue|reenqueue|reorder|rename|file-directory|duplicate-head|extra-step|octopus|rebased|position-gap|wrong-prefix)
@@ -331,6 +334,7 @@ queue_fixture_case() {
                          {before:$old,after:$current,timestamp:"2026-01-03T00:00:00Z"}]' ;;
         owner-ancestor) with_queue_fixture fx_owner_review 41 APPROVED "$head41" '{"fullDatabaseId":"1201"}' ;;
         app-on-group) with_queue_fixture fx_check_run "$group" group-suite 321 100 'Review fixture' COMPLETED SUCCESS ;;
+        git-config-failure) touch "$FIX/git-config-fail" ;;
         cleanup) touch "$FIX/cleanup-fail" ;;
     esac
 }
@@ -424,6 +428,7 @@ while IFS='|' read -r name expected_rc expected_transport expected_error expecte
     assert_scratch_clean "$SCRATCH_BEFORE"
 done <<'QUEUE_EXPECTATIONS'
 single|0|complete|-|41|1101|1
+git-config-failure|1|refused|fetch/init|-|-|0
 closes|0|complete|-|41,42|1101,1102|2
 objection|1|complete|-|41,42|1102|2
 head-moved-before|1|refused|binding/queue-member-head-moved|-|-|0
