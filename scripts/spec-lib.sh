@@ -2630,6 +2630,11 @@ spec_review_config_section() {
                 }
             }
         }
+        # Routed keys share one grammar: the key, any emphasis or spaces key_label
+        # leaves, then a boundary. A longer key such as key_notes stays distinct.
+        function review_key(label, key, boundary) {
+            return label ~ ("^" key "[ *_]*(" boundary "|$)")
+        }
         function scan(raw,n,   s,title,level,in_example,is_config,label) {
             # Legacy mawk can collapse adjacent optional spaces to just one.
             s=raw; sub(/\r$/, "", s); sub(/^(   |  | )/, "", s)
@@ -2663,9 +2668,9 @@ spec_review_config_section() {
                 previous=spaces(raw)
                 if (candidate) {
                     label=key_label(raw)
-                    if (routing != "" && label ~ /^review-path-policy[ *_]*([:=]|$)/) print n > routing
-                    # Route the exact layer key, including rows missing the assignment delimiter.
-                    if (layers != "" && label ~ /^review-layer-floors([[:space:]:=]|$)/) print n > layers
+                    if (routing != "" && review_key(label, "review-path-policy", "[:=]")) print n > routing
+                    # Route the layer key even when its assignment delimiter is missing.
+                    if (layers != "" && review_key(label, "review-layer-floors", "[[:space:]:=]")) print n > layers
                 }
             }
         }

@@ -86,6 +86,28 @@ PATHS = {
 }
 
 
+# The gate's config-key grammar: the key, optional emphasis or spaces ([ *_]*), then a boundary.
+# Every routed spelling except the exact "- key: off|on" row is a malformed setting; a key that
+# continues past the decoration with any other character is a distinct key the gate ignores.
+LAYER_KEY = "review-layer-floors"
+DECORATIONS = {"plain": ("", ""), "bold": ("**", "**"), "underline-bold": ("__", "__"), "star": ("", "*"),
+               "underscore": ("", "_"), "double-underscore": ("", "__"), "space": ("", " ")}
+BOUNDARIES = {"colon": ": on", "equals": "= on", "space": " on", "tab": "\ton", "end": ""}
+CONTINUATIONS = {"word": "notes: project notes", "dot": ".notes: project notes",
+                 "hyphen": "-notes: project notes"}
+LAYER_ROWS = {
+    "unset": "", "off": f"- {LAYER_KEY}: off\n", "on": f"- {LAYER_KEY}: on\n",
+    "invalid-value": f"- {LAYER_KEY}: invalid\n", "invalid-blank": f"- {LAYER_KEY}:\n",
+}
+for (decoration, (before, after)), (boundary, tail) in product(DECORATIONS.items(), BOUNDARIES.items()):
+    row = f"- {before}{LAYER_KEY}{after}{tail}\n"
+    if row != LAYER_ROWS["on"]:
+        LAYER_ROWS[f"invalid-key-{decoration}-{boundary}"] = row
+for (decoration, (before, after)), (continuation, tail) in product(DECORATIONS.items(), CONTINUATIONS.items()):
+    if not after.isspace():
+        LAYER_ROWS[f"distinct-{decoration}-{continuation}"] = f"- {before}{LAYER_KEY}{after}{tail}\n"
+
+
 def expected(case):
     floor = 3 if case.layer == "L0" or case.sibling else 0
     if case.setting == "on" and case.layer == "L1":
@@ -184,16 +206,7 @@ def malformed(case, original):
 def branch(case, base):
     git("checkout", "-q", "--detach", base)
     config = "## Configuration\n"
-    layer_rows = {
-        "unset": "", "off": "- review-layer-floors: off\n", "on": "- review-layer-floors: on\n",
-        "invalid-delimiter": "- review-layer-floors on\n",
-        "invalid-value": "- review-layer-floors: invalid\n",
-        "invalid-blank": "- review-layer-floors:\n",
-        "distinct-underscore": "- review-layer-floors_notes: project notes\n",
-        "distinct-dot": "- review-layer-floors.notes: project notes\n",
-        "distinct-hyphen": "- review-layer-floors-notes: project notes\n",
-    }
-    config += layer_rows[case.setting]
+    config += LAYER_ROWS[case.setting]
     if case.path_floor:
         policy = json.dumps({"paths": [{"glob": "**", "min_tier": f"T{case.path_floor}"}]})
         config += f"- review-path-policy: {policy}\n"
@@ -286,7 +299,7 @@ def branch(case, base):
         if case.history == "log-change":
             write(LOG, "- 2026-01-02 002-delivery: Edit closing evidence later\n")
     if case.candidate_setting:
-        write(CONFIG, "## Configuration\n" + layer_rows[case.candidate_setting])
+        write(CONFIG, "## Configuration\n" + LAYER_ROWS[case.candidate_setting])
     return git("rev-parse", "main"), commit("delivery head")
 
 
@@ -338,8 +351,7 @@ def cases():
             for link in ("absent", "valid"):
                 yield Case(setting=setting, layer=layer, link=link, edit="no-parent" if link == "absent" else "exact",
                            candidate_setting="on" if setting != "on" and link == "absent" else "")
-    for setting in ("invalid-delimiter", "invalid-value", "invalid-blank",
-                    "distinct-underscore", "distinct-dot", "distinct-hyphen"):
+    for setting in (key for key in LAYER_ROWS if key.startswith(("invalid-", "distinct-"))):
         yield Case(setting=setting, layer="code", path="docs/item.md", link="absent", declared=2, edit="no-parent")
     yield Case(setting="on", candidate_setting="off", link="absent", declared=2, edit="no-parent")
     for link in ("duplicate", "unknown", "self", "malformed", "misplaced", "hidden"):
