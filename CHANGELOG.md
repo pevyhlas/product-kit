@@ -14,11 +14,11 @@ change by change.
 ### Added
 
 - `doctor.sh` lists informational readiness rows for an open decision record with delegated
-  delivery tasks (`**Step**: specified` plus Feature status or Delivery paths): any refusal
-  the delivery gate would give, with its reason, a missing or placeholder Intent, a Spec edits
-  table without a row, and a task naming no check after its last semicolon. The rows never
-  fail doctor, including `--strict`; other records and projects see unchanged output
-  (#321; patch-level addition).
+  delivery tasks (`**Step**: specified` plus Feature status or Delivery paths outside
+  comments): any refusal the delivery gate would give, with its reason, a missing or
+  placeholder Intent, a Spec edits table without a row, and a task naming no check after its
+  last semicolon. The rows never fail doctor, including `--strict`; other records and projects
+  see unchanged output (#321; patch-level addition).
 
 ## [3.7.0] — 2026-12-07 — decision delivery, shared specs and merge queues
 

@@ -215,6 +215,70 @@ for args in "" "--json" "--strict" "--strict --json"; do
 done
 rm -f "$PROJ"/specs/changes/0*-ordinary.md "$ORACLE"/specs/changes/0*-ordinary.md
 
+# Ordinary records made from the shipped change template keep its comments, which name both
+# Feature status and Delivery paths; only the comment-masked projection decides opt-in.
+TEMPLATE="$PK_ROOT/templates/change-template.md"
+template_record() { # variant (raw keeps every placeholder) tier
+    awk -v variant="$1" -v tier="$2" '
+        function starts(prefix) { return index($0, prefix) == 1 }
+        starts("**Step**: ") { print "**Step**: specified"; next }
+        $0 == "## Tasks" {
+            print; print ""
+            print "- [ ] T001 Show the report age; none; reporting checks"
+            if (variant == "spec-only") print "- [ ] T002 Warn on a stale report; T001; reporting checks"
+            next
+        }
+        variant == "raw" { print; next }
+        starts("# Change: ") { print "# Change: Report age"; next }
+        starts("**Opened**: ") { print "**Opened**: 2026-12-01"; next }
+        starts("**Tier**: ") { print "**Tier**: " tier; next }
+        $0 == "<Why now, for whom?>" { print "Readers cannot tell how fresh a report is."; next }
+        $0 == "|-------|----|------|------|" {
+            print
+            print "| L2 | P1 | Show the report age | " (variant == "spec-only" ? "delivered later" : "") " |"
+            next
+        }
+        starts("**Next**: ") {
+            print "**Next**: deliver T001" (variant == "spec-only" ? " in an implementing PR" : "")
+            next
+        }
+        { print }' "$TEMPLATE"
+}
+
+it "template-derived ordinary records at Step specified with open tasks are byte-identical to pinned origin/main"
+if LC_ALL=C grep -q '<!--.*Delivery paths' "$TEMPLATE" && LC_ALL=C grep -q '<!--.*Feature status' "$TEMPLATE"; then
+    _ok "the change template names Delivery paths and Feature status inside comments"
+else
+    _no "the change template names Delivery paths and Feature status inside comments"
+fi
+rm -f "$PROJ/$FILE" "$ORACLE/$FILE"
+template_cases='t1 T1
+t2 T2
+spec-only T2
+raw T2'
+while read -r variant tier; do
+    record="specs/changes/021-template-$variant.md"
+    template_record "$variant" "$tier" > "$PROJ/$record" || exit 1
+    cp "$PROJ/$record" "$ORACLE/$record" || exit 1
+    assert_eq "$(LC_ALL=C grep '<!--' "$TEMPLATE")" "$(LC_ALL=C grep '<!--' "$PROJ/$record")" \
+        "$variant: the template comments are kept"
+    assert_eq 1 "$(LC_ALL=C grep -c '^\*\*Step\*\*: specified$' "$PROJ/$record")" "$variant: Step specified"
+    # shellcheck disable=SC1090,SC1091 # the installed libraries
+    open="$(cd "$PROJ" && source .prdkit/scripts/bash/common.sh && source .prdkit/scripts/bash/spec-lib.sh &&
+        spec_specified_tasks "$record")"
+    if [[ "$open" =~ ^[1-9][0-9]*$ ]]; then _ok "$variant: open delivery tasks ($open)"
+    else _no "$variant: open delivery tasks" "spec_specified_tasks printed '$open'"; fi
+    for args in "" "--json" "--strict" "--strict --json"; do
+        # shellcheck disable=SC2086 # fixed flags
+        run bash -c 'cd "$1" && shift && bash .prdkit/scripts/bash/doctor.sh "$@"; echo "exit $?"' _ "$PROJ" $args
+        candidate="$OUTPUT"
+        # shellcheck disable=SC2086 # fixed flags
+        run bash -c 'cd "$1" && shift && bash .prdkit/scripts/bash/doctor.sh "$@"; echo "exit $?"' _ "$ORACLE" $args
+        assert_eq "$OUTPUT" "$candidate" "$variant: doctor ${args:-(text)}"
+    done
+    rm -f "$PROJ/$record" "$ORACLE/$record"
+done <<< "$template_cases"
+
 it "without Python, an opted-in record gets one unavailable row and the same --strict exit"
 no_python="$_SCRATCH_CWD/no-python"
 mkdir -p "$no_python" || exit 1
@@ -236,5 +300,19 @@ assert_eq "$FILE: Decision readiness unavailable; it needs Python 3.11 or newer"
     "$(jq -r '.information[]? | select(contains(": Decision readiness"))' "$_SCRATCH_CWD/candidate.json")"
 assert_eq "$(without_readiness "$_SCRATCH_CWD/pinned.json")" "$(without_readiness "$_SCRATCH_CWD/candidate.json")" \
     "no Python: only the unavailable row differs"
+
+it "with Python 3.11+, a failed readiness call is not reported as a missing Python"
+if python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+    failing="$_SCRATCH_CWD/failing-readiness"
+    mkdir -p "$failing" || exit 1
+    # shellcheck disable=SC2016 # the shim expands its own arguments
+    printf '#!/bin/sh\ncase "$*" in *review_path_policy.py\\ readiness*) exit 1 ;; esac\nexec %s "$@"\n' \
+        "'$(command -v python3)'" > "$failing/python3" && chmod +x "$failing/python3" || exit 1
+    capture "$PROJ" candidate "$failing:$PATH"
+    assert_eq "$FILE: Decision readiness unavailable; the readiness check failed" \
+        "$(jq -r '.information[]? | select(contains(": Decision readiness"))' "$_SCRATCH_CWD/candidate.json")"
+else
+    _ok "skipped: python3 is older than 3.11 here"
+fi
 
 finish
