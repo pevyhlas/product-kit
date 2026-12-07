@@ -30,7 +30,8 @@ change by change.
   (working tree, Git index, committed files, logs, archives and `planned:` markers); an entry
   there that does not parse is skipped with a warning naming that checkout and the entry, and
   its leading digits stay reserved the same way. A retired feature counter whose value parses is
-  that checkout's allocation floor. Read, permission and identification problems there still
+  that checkout's allocation floor. Read, permission and identification problems there, and a
+  folded log or archive that is not valid text (a CR or NUL byte can join or hide its rows), still
   stop allocation as before, as do layout problems in the current checkout and in the
   integration tips it reads; the error for an unreadable checkout now names it. Valid inputs
   number as before.

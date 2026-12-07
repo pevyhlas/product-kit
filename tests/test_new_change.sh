@@ -916,9 +916,8 @@ populate_layout() { # label
 }
 oracle_outcome() { # label -> "refuse", or the high-water mark, then any number a skipped entry reserves and its name
     case "$1" in
-        *-dangling-archive) echo refuse ;;
+        *-dangling-archive|*-crlf-log) echo refuse ;;
         *-counter-number|*-counter-committed) echo 140 ;;
-        *-crlf-log) echo 135 ;;
         *-ambiguous-log) echo '135 136 136-ambiguous' ;;
         *-malformed-entry) echo '130 135 135-later' ;;
         *) echo 130 ;;
@@ -929,7 +928,7 @@ oracle_warnings() { # label -> one expected fragment per line
     history="$foreign/$(layout_history "$1")"; archive="$history/archive.md"
     skip="[prdkit] Warning: skipped what does not parse in $quoted: "
     case "$1" in
-        old-dangling-archive) ;;
+        old-dangling-archive|old-crlf-log) ;;
         old-*) echo "[prdkit] Warning: reading old history as a read-only numbering source; use git worktree remove $quoted or cleanup-change.sh --closed." ;;
     esac
     # The current layout's retired-counter check names the archive relative to the checkout.
@@ -950,8 +949,13 @@ oracle_warnings() { # label -> one expected fragment per line
             echo "$archive: expected a readable regular file"
             echo "[prdkit] Error: cannot read old-layout numbering inputs in $quoted; use git worktree remove $quoted or cleanup-change.sh --closed." ;;
         *-ambiguous-log) echo "${skip}$history/log.md:1: ambiguous closed-change row" ;;
-        current-crlf-log) echo "${skip}Invalid text in .prdkit/history/log.md: expected LF-terminated Markdown" ;;
-        old-crlf-log) echo "${skip}$history/log.md: incomplete or unreadable folded log" ;;
+        # A folded log that is not valid text is not one entry: it refuses, as in this checkout.
+        current-crlf-log)
+            echo "Invalid text in .prdkit/history/log.md: expected LF-terminated Markdown"
+            echo "[prdkit] Error: cannot read numbering inputs in $quoted; use git worktree remove $quoted or cleanup-change.sh --closed." ;;
+        old-crlf-log)
+            echo "$history/log.md: incomplete or unreadable folded log"
+            echo "[prdkit] Error: cannot read old-layout numbering inputs in $quoted; use git worktree remove $quoted or cleanup-change.sh --closed." ;;
         current-malformed-entry) echo "${skip}Malformed log entry: $history/log/135-later.md; expected one LF-terminated line" ;;
         old-malformed-entry) echo "${skip}$history/log/135-later.md: malformed log entry" ;;
     esac
@@ -975,7 +979,7 @@ for layout in current-ok old-ok current-counter-number old-counter-number curren
         esac
         run bash .prdkit/scripts/bash/new-change.sh "${args[@]}" desc
         if [ "$high" = refuse ]; then
-            assert_eq 1 "$STATUS" "$label: a file that cannot be read refuses"
+            assert_eq 1 "$STATUS" "$label: a file that cannot be read or is not valid text refuses"
             assert_not_contains "$OUTPUT" '"CHANGE_ID"' "$label: no result"
         else
             case "$mode" in
@@ -1162,6 +1166,47 @@ if [ "$(id -u)" -ne 0 ]; then
 else
     printf '%s\n' 'SKIP: root can read mode-000 directories'
 fi
+
+it "a folded log or archive in another worktree that is not valid text refuses as here"
+# Generated cases: layout x file x byte problem x numbering mode. A bare CR joins two rows and a NUL
+# can hide one, so the file is not skipped entry by entry: every case refuses with this checkout's
+# message, and the worktree's 043 claim is never handed out.
+# shellcheck disable=SC2016 # backticks are a Markdown code span, not command substitution
+bad_text() { # case folded-log-path -> the file's bytes; 043 is the claim the bytes can hide
+    case "$1" in
+        log-bare-cr) printf -- '- 2026-10-01 041-a: closed\r- 2026-10-01 043-b: closed\n' ;;
+        log-leading-nul) printf -- '- 2026-10-01 041-a: closed\n\000- 2026-10-01 043-b: closed\n' ;;
+        archive-nul) printf '# Archive\n\000\n**Log condensed through**: 043\n' ;;
+        archive-sparse-cr) printf -- '**Log condensed through**: 040; also 043; those entries: `git show abcdef1:%s`\r\n' "$2" ;;
+    esac
+}
+for layout in current old; do
+    for problem in log-bare-cr log-leading-nul archive-nul archive-sparse-cr; do
+        if [ "$layout" = current ]; then history=.prdkit/history; else history=specs; fi
+        file="$history/${problem%%-*}.md"
+        git worktree add -q --detach "$foreign" HEAD && mkdir -p "$foreign/$history" &&
+            bad_text "$problem" "$history/log.md" > "$foreign/$file" || exit 1
+        case "$layout:$problem" in
+            current:log-*) expected='Invalid text in .prdkit/history/log.md: expected LF-terminated Markdown' ;;
+            old:log-*) expected="$foreign/$file: incomplete or unreadable folded log" ;;
+            *:archive-nul) expected="$foreign/$file: cannot read condensed log index (expected text)" ;;
+            *:archive-sparse-cr) expected="$foreign/$file:1: sparse condensed log index requires LF-terminated text" ;;
+        esac
+        if [ "$layout" = current ]; then inputs='numbering inputs'; else inputs='old-layout numbering inputs'; fi
+        for number in '' 43; do
+            label="$layout $problem${number:+ --number $number}"
+            run bash .prdkit/scripts/bash/new-change.sh --json --no-branch ${number:+--number "$number"} --short-name probe desc
+            assert_eq 1 "$STATUS" "$label: refuses"
+            assert_contains "$OUTPUT" "$expected" "$label: this checkout's message"
+            assert_contains "$OUTPUT" "[prdkit] Error: cannot read $inputs in '$foreign'" "$label: names the worktree"
+            assert_not_contains "$OUTPUT" 'skipped what does not parse' "$label: not skipped as an entry"
+            assert_not_contains "$OUTPUT" '"CHANGE_ID"' "$label: no result"
+            assert_eq absent "$(compgen -G 'specs/changes/*-probe.md' >/dev/null && echo present || echo absent)" "$label: no record"
+            rm -f specs/changes/*-probe.md
+        done
+        git worktree remove --force "$foreign" || exit 1
+    done
+done
 cd "$PROJ2" || exit 1
 
 it "only committed integration policy adds trusted un-checked-out tips to the history snapshot"

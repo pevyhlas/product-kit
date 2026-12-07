@@ -611,17 +611,14 @@ spec_archive_log_details() ( # root [diagnostic-path]
     _spec_archive_log_file "$1/$path" "$diagnostic"
 )
 
-# An archive that does not parse is one entry: another checkout's numbering skips it (as if absent).
+# An archive whose fields do not parse is one entry: another checkout's numbering skips it (as if
+# absent). An archive that is not valid text is not one entry, and stops everywhere.
 _spec_archive_log_file() { # file diagnostic-path [diagnostic-context [folded-log-path]]
     local parsed expected end index pointer line floor floor_line context="${3:-}" status
     if [ ! -e "$1" ] && [ ! -L "$1" ]; then echo 0; return 0; fi
-    status=2
-    [ ! -f "$1" ] || { review_file_without_nul "$1"; status="$?"; }
-    if [ "$status" -ne 0 ]; then
-        # Only NUL bytes in a readable file are a parse failure.
-        [ "$status" -eq 1 ] || { printf '%s: cannot read condensed log index (expected text)%s\n' "$2" "$context" >&2; return 1; }
-        _spec_unparsed "$2: cannot read condensed log index (expected text)$context" || return 1
-        echo 0; return 0
+    if [ ! -f "$1" ] || ! review_file_without_nul "$1"; then
+        printf '%s: cannot read condensed log index (expected text)%s\n' "$2" "$context" >&2
+        return 1
     fi
     expected="$(wc -l < "$1")" || return 1
     if [ -s "$1" ]; then
@@ -743,8 +740,8 @@ _spec_archive_log_file() { # file diagnostic-path [diagnostic-context [folded-lo
         echo 0; return 0
     fi
     if [ "$pointer" != - ] && ! verify_lf_file "$1"; then
-        _spec_unparsed "$2:$line: sparse condensed log index requires LF-terminated text$context" || return 1
-        echo 0; return 0
+        printf '%s:%s: sparse condensed log index requires LF-terminated text%s\n' "$2" "$line" "$context" >&2
+        return 1
     fi
     printf '%s\n' "$parsed"
 }
@@ -1016,7 +1013,7 @@ _spec_legacy_numbering_blob() { # root path oid scratch-tree context
 # checkout and file descriptor 3 open to the caller. An entry that does not parse then becomes a
 # warning naming the checkout instead of a stop, and a "skipped entry <name>" row on descriptor 3
 # (past any reader that captures standard output) keeps the number its name starts with reserved.
-# Read, permission and identification failures still stop. Unset, the message is the error.
+# Read, permission, identification and whole-file text failures still stop. Unset, the message is the error.
 _spec_unparsed() { # message [entry name] -> 0 when skipped, 1 to stop
     if [ -z "${SPEC_NUMBERING_TOLERANT:-}" ]; then
         printf '%s\n' "$1" >&2
@@ -1039,10 +1036,8 @@ _spec_legacy_numbering_file() { # file relative-path diagnostic-path
             row="$(_spec_archive_log_file "$1" "$3" '' "$log_path")" || return 1
             printf 'legacy archive %s%s%s\n' "$row" "$SPEC_SEP" "$2" ;;
         */log.md)
-            if ! verify_lf_file "$1" allow-empty; then
-                [ -r "$1" ] || { printf '%s: incomplete or unreadable folded log\n' "$3" >&2; return 1; }
-                _spec_unparsed "$3: incomplete or unreadable folded log" || return 1
-            fi
+            # Not one entry: a bare CR or a NUL can join or hide rows, so this stops everywhere.
+            verify_lf_file "$1" allow-empty || { printf '%s: incomplete or unreadable folded log\n' "$3" >&2; return 1; }
             # Prose and compaction rows are not claims. A date and an ID-like
             # field, however, must conform to the closed-row format.
             LC_ALL=C awk -v path="$3" -v tolerant="${SPEC_NUMBERING_TOLERANT:-}" "$SPEC_METADATA_SKIP_AWK"'
@@ -1164,13 +1159,9 @@ spec_archive_log_proof() ( # root index pointer
 # change touch different files and never conflict. Compaction folds the entry files into
 # .prdkit/history/log.md (compact.md). Callers match the dated lines they need; awk ends every line.
 spec_log_entries() { # root
-    local invalid='Invalid text in .prdkit/history/log.md: expected LF-terminated Markdown'
     if [ -f "$1/.prdkit/history/log.md" ]; then
-        if ! verify_lf_file "$1/.prdkit/history/log.md"; then
-            # Another checkout's numbering still reads the rows of readable text.
-            [ -r "$1/.prdkit/history/log.md" ] || { echo "$invalid" >&2; return 1; }
-            _spec_unparsed "$invalid" || return 1
-        fi
+        # Not one entry: a bare CR or a NUL can join or hide rows, so this stops everywhere.
+        verify_lf_file "$1/.prdkit/history/log.md" || { echo 'Invalid text in .prdkit/history/log.md: expected LF-terminated Markdown' >&2; return 1; }
         awk 1 "$1/.prdkit/history/log.md" || return 1
     fi
     spec_log_files "$@"
