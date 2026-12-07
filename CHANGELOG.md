@@ -11,6 +11,15 @@ change by change.
 
 ## [Unreleased]
 
+### Fixed
+
+- The awk byte-safety scan in `tests/test_script_safety.sh` no longer grows without end on a
+  shell variable that refers to itself, such as `R="$R x"` spliced into an awk program, which
+  could exhaust a CI runner (#296). It reports the variable at the line that closes the cycle, or
+  past 100 substitutions into one program, and scans the rest. The empty-result assertions also
+  check the scan's exit status, so a crashed scan fails the suite. Kit tests only; nothing
+  installed changes.
+
 ## [3.7.1] — 2026-12-07 — decision readiness and numbering warnings
 
 ### Added
