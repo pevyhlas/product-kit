@@ -13,6 +13,10 @@ change by change.
 
 ### Added
 
+- Opt-in GitHub `merge_group: checks_requested` review checks each proven queue member on
+  its own exact head with live policy. Group runs add `group` JSON and refuse unproven
+  membership or unsafe base drift; PR-event output and exits are unchanged. Includes
+  protected-pilot and per-ID close guidance (#264; patch-level addition).
 - GitHub repositories can opt in to a shared spec with `init.sh --spec-root self` or
   `--spec-root owner/repo`. The linked gate verifies pinned root canon and local ownership while
   retaining local records and reviews; missing or changed evidence refuses an opted-in pass.
@@ -57,6 +61,12 @@ change by change.
   ordinary doctor as well (#319, #322).
 - `review-report.sh lint --strict` now rejects a malformed or misplaced opening
   `Lens:` header and invalid fit fields; such reports previously passed (#320).
+
+### Fixed
+
+- `check-pr-review.sh` reports an unexpected launcher command failure as
+  `<stage>/command-failed`; some such failures reported `interrupted`. `interrupted` now means
+  a cancellation signal arrived. Exits are unchanged (#264).
 
 ## [3.6.1] — 2026-12-06 — configurable inbox budget
 

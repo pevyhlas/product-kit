@@ -625,7 +625,7 @@ it reports the rejected SHA in `owner_approval_not_ancestors`.
 
 ### Trusted all-PR execution — `check-pr-review.sh`
 
-The launcher authenticates inputs and transports **one** native evaluation; it does not review
+The launcher binds host inputs and transports the native evaluation for each bound PR; it does not review
 or grant permission to merge. An ordinary candidate-controlled workflow or same-name successful
 check is not enforcement. The consumer must register an authenticated required workflow with an
 immutable repository/path/source identity, protect it without bypass, and verify registration and
@@ -654,7 +654,8 @@ the registry requires the updated workflow before resuming merges. A branch rena
 deliberate change of policy branch requires a reviewed workflow update, not a fallback.
 
 [GitHub ruleset workflows][events] support only `pull_request`, `pull_request_target` and
-`merge_group`, using their default activity types. This integration uses only `pull_request`.
+`merge_group`, using their default activity types. This integration uses `pull_request` and
+optionally [`merge_group`](#github-merge-queue).
 A **required workflow** identifies W; a **required status check** is a different
 [ruleset rule][rules]. An ordinary Actions run on `pull_request_review` is not a new
 attempt of W. The launcher can consume review events in other trusted integrations;
@@ -684,12 +685,8 @@ that capability does not make GitHub dispatch them to W.
 **Threat model: a pass is a snapshot.** Dismissal after the last live review read
 (even before the job finishes) can leave a stale green check until a rerun.
 Owner-coordinated merges narrow that window; they do not make review and merge
-atomic. Do not use unattended auto-merge with this procedure. A [merge queue][queue]
-can request checks on a new group SHA, but this PR launcher checks an individual
-PR head, not a group or its constituent PRs. Adding `merge_group` to W does not
-implement that mapping or check their live approvals. Consumers requiring queue
-support or protection against a concurrent dismissal must keep their existing
-enforcement until they have a separately verified merge-time control. Prove the
+atomic. Do not use unattended auto-merge with this procedure. Consumers requiring
+protection against a concurrent dismissal need a separately verified merge-time control. Prove the
 rerun behavior on a protected pilot PR: dismiss its approval and verify that the rerun blocks
 the same head, then approve it again and verify that a fresh run passes.
 
@@ -827,6 +824,58 @@ host/tool stderr stays private to the invocation, never printed as workflow comm
 Only native exit 0, host pass, empty problems and matching change/PR/H/T/P/canonical target plus
 the qualifying approvals required for that tier can exit 0. Usage exits 2; all other refusals/failures exit 1.
 Missing/partial host data never falls back to offline success. Final CI certifies the actual remote H.
+
+#### GitHub merge queue
+
+Opt in on a protected pilot before relying on [GitHub merge queues][queue]. Upgrade the
+protected policy installation and W together, updating any adoption pins through the usual
+reviewed upgrade. Keep the existing PR trigger and add the group trigger to the registered
+workflow:
+
+```yaml
+on:
+  pull_request: {types: [opened, synchronize, reopened]}
+  merge_group: {types: [checks_requested]}
+```
+
+For group events, the trusted pre-shell constructor also preserves the host's `GITHUB_REF`
+and `GITHUB_SHA` and installs the validated regular blob `merge_queue.py` beside the launcher
+from the same immutable source. The queue path needs trusted Python 3.11+ and the current
+native policy helper closure. Keep the fixed repository and protected policy ref, isolated
+runner and read-only job. Verify that its credential can read the complete queue and the
+exact refs; a same-name status check does not substitute for W.
+
+A group result is reported on the synthetic commit. The launcher proves an ordered prefix of
+the live queue against Git, evaluates each PR on its own exact head against the live target
+and protected policy, and rechecks the binding before returning. It accepts only the merge
+representation with one two-parent step per member and an event base equal to the live target.
+The proof is limited to eight members and 100 live entries over two pages. Keep member-head
+checks on PR events and run required integration checks on the group SHA too.
+
+An unchanged head can retain exact-head approvals when the group applies the identical net
+delta. Edits to the same file or an ancestor path, or drift in protected context, refuse reuse.
+Protected context includes `.prdkit`, `.product-kit`, `.github/workflows` and current path-policy
+floors above T0 or explicit path lenses. Distinct regular per-ID close additions are exempt
+from the intrinsic directory guard, subject to overlap, configured path rules and native close
+validation. Keep shared close indexes and compaction in separate maintenance changes, and
+obtain any required exact-head approvals on the final close commit. Refresh the member
+against the updated target, or land the conflicting earlier member first and then refresh
+and requeue. A fresh approval alone does not clear a drift refusal.
+
+Group JSON adds `group` (null until identity is bound), with the event ref and base, group SHA,
+live target and policy tips, and ordered proven members with their own `pr_head`, `step_head`
+and native result/exit. The top-level `native` and `native_exit` are null. A complete run with
+a native block or preview exits 1; only all passes, a successful rebind and verified cleanup
+exit 0. `host: none` has no queue path.
+
+On the protected pilot, verify real single- and multi-member payloads, ref visibility,
+pagination, topology, event base and supported states. Verify that GitHub consumes the fresh
+required group attempt and blocks missing, failed, cancelled or stale attempts, including
+dequeue/re-enqueue, head movement, and dismissal and reapproval on the same head. Exercise
+same-name workflow spoof rejection, a clean pair of per-ID closes and overlap/protected-context
+refusals. Keep the existing protected merge process if these checks cannot be established.
+Review and check reads remain snapshots: use the existing refresh/hold procedure where
+enforceable, and verify that a rerun or requeue actually supersedes any previous success.
 
 ## Spec and context advisories — `doctor.sh --strict`
 

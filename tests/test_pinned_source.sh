@@ -82,7 +82,7 @@ cp .git/status.saved .prdkit/scripts/bash/status.sh
 restore_manifest
 
 it 'missing and extra paths cannot disappear into rewritten manifests'
-for target in .prdkit/scripts/bash/status.sh .prdkit/workflows/review.md .claude/commands/prdkit.md; do
+for target in .prdkit/scripts/bash/status.sh .prdkit/scripts/bash/merge_queue.py .prdkit/workflows/review.md .claude/commands/prdkit.md; do
     mv "$target" .git/path.saved
     awk -v p="$target" '$2 != p' .git/manifest.saved > .prdkit/.manifest
     reject_source

@@ -29,6 +29,12 @@ files. Preserve each original row's reviewed commit or PR locator. To find the o
 commit after folding, run
 `git log --diff-filter=A -- .prdkit/history/log/<id>.md`; compaction may retain that commit SHA.
 For a renamed entry, `--follow` can trace the earlier path. Keep no task lists or acceptance tables.
+
+For queued closes, use the per-ID entry and compact in a separate serialized maintenance change.
+Derive any shared closed-ID index from supported history or refresh it separately; remove any
+requirement to edit a shared index on every close before activating the queue. Same-ID closes,
+shared spec edits and compaction touching the same history still require coordination.
+
 `.prdkit/history/log.md` past its budget keeps its newest entries. Condense older entries under
 a cutoff below every open or planned change and every retained live entry. Above that
 cutoff, condense any older closed entries as an exact sparse set. Keep archive summaries

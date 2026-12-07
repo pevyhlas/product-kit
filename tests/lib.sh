@@ -231,6 +231,36 @@ fx_pr() { # number head [JSON overrides, including head/base/author]
     [ -f "$GH_STUB_DIR/reviews/$1.json" ] || printf '%s\n' '[]' > "$GH_STUB_DIR/reviews/$1.json"
 }
 
+fx_queue_snapshot() { # repo branch before|after ordered PR numbers
+    local repo="$1" branch="$2" snapshot="$3" fixture encoded id pr offset cursor
+    local files=(/dev/null)
+    shift 3
+    fixture="$GH_STUB_DIR/repos/$repo"
+    id="$(cat "$fixture/id")" || return 1
+    mkdir -p "$fixture/routes" || return 1
+    encoded="$(jq -nr --arg branch "$branch" '$branch | @uri')" || return 1
+    for pr in "$@"; do files+=("$fixture/pulls/$pr.json"); done
+    for offset in 0 50; do
+        if [ "$offset" -ne 0 ] && [ "$#" -le "$offset" ]; then break; fi
+        cursor=first
+        if [ "$offset" -ne 0 ]; then cursor="cursor-$offset"; fi
+        jq -s --arg repo "$repo" --arg id "repo-$id" --arg queue "queue-$id-$branch" \
+            --argjson offset "$offset" '
+            {id:$id,nameWithOwner:$repo} as $repository |
+            length as $total |
+            to_entries[$offset:$offset+50] |
+            map(.key as $position | .value as $pr | ("entry-"+($pr.number|tostring)) as $entry |
+                {cursor:("cursor-"+(($position+1)|tostring)),node:{id:$entry,position:($position+1),
+                 enqueuedAt:"2026-01-03T00:00:00Z",state:($pr.queue_state // "AWAITING_CHECKS"),
+                 mergeQueue:{id:$queue},pullRequest:{id:$pr.node_id,number:$pr.number,headRefOid:$pr.head.sha,
+                     isInMergeQueue:true,mergeQueueEntry:{id:$entry}}}}) |
+            {data:{repository:($repository + {mergeQueue:{id:$queue,repository:$repository,
+                entries:{totalCount:$total,edges:.,pageInfo:{startCursor:.[0].cursor,endCursor:.[-1].cursor,
+                          hasNextPage:($total>$offset+50),hasPreviousPage:($offset>0)}}}})}}
+        ' "${files[@]}" > "$fixture/routes/queue-$encoded-$snapshot-$cursor.json" || return 1
+    done
+}
+
 fx_review() { # PR body [GraphQL review JSON overrides]
     local overrides="${3:-}" next next_id
     [ -n "$overrides" ] || overrides='{}'

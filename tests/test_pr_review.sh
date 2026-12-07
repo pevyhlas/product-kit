@@ -49,6 +49,8 @@ ORIGINAL_PATH="$PATH"
 # selection, trusted extraction, review pagination and native evaluation are real.
 {
     printf '#!/bin/bash\n'
+    printf 'if [ -f %q ] && [ "${3:-}" = config ] && [ "${4:-}" = core.hooksPath ]; then exit 78; fi\n' \
+        "$FIX/git-config-fail"
     printf 'for a in "$@"; do\n'
     printf '  if [ "$a" = fetch ]; then\n'
     printf '    [ ! -e %q ] || { sleep 60 & echo $! > %q; wait; }\n' "$FIX/hang" "$FIX/descendant"
@@ -583,6 +585,23 @@ assert_eq null "$(jq .native_exit "$FIX/stdout")"
 bindings "$HEAD_SHA"
 touch "$FIX/fetch-fail"; launch; rm "$FIX/fetch-fail"
 assert_eq acquisition "$(printf '%s' "$OUTPUT" | jq -r .error.code)"
+
+it 'PR and review events preserve the command failure diagnostic for scratch Git setup'
+# Expected exit, error and stderr from origin/main with core.hooksPath config exiting 78.
+touch "$FIX/git-config-fail"
+for event_name in pull_request pull_request_review; do
+    bindings "$HEAD_SHA"
+    if [ "$event_name" = pull_request_review ]; then
+        jq '.action="submitted"' "$FIX/event" > "$FIX/new-event" &&
+            mv "$FIX/new-event" "$FIX/event" || exit 1
+    fi
+    launch "GITHUB_EVENT_NAME=$event_name"
+    assert_eq 1 "$STATUS" "$event_name exit"
+    assert_eq '{"stage":"fetch","code":"command-failed"}' "$(jq -c .error "$FIX/stdout")" "$event_name JSON error"
+    assert_eq 'check-pr-review: fetch/command-failed' "$(cat "$FIX/stderr")" "$event_name stderr"
+done
+rm "$FIX/git-config-fail"
+bindings "$HEAD_SHA"
 
 it 'partial native pagination is unavailable, not an empty successful host response'
 printf '{"incomplete":' > "$GH_STUB_DIR/routes/graphql_PrdkitReviews-7.json"
@@ -1125,4 +1144,5 @@ if [ -n "$LEAKED" ]; then
 fi
 rmdir "$SENTINEL"
 source "$TESTS_DIR/pr-review-process-cases.sh"
+source "$TESTS_DIR/pr-review-queue-cases.sh"
 finish

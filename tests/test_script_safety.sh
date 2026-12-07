@@ -890,7 +890,8 @@ while IFS= read -r -d '' file; do scripts+=("$file"); done < <(
         ! -path scripts/pr-facts.py ! -path scripts/facts.py ! -path scripts/review_checks.py \
         ! -path scripts/review_check_map.py ! -path scripts/review_path_policy.py \
         ! -path scripts/review_onboarding.py ! -path scripts/review_onboarding_github.py \
-        ! -path scripts/record_signals.py ! -path scripts/spec_topology.py ! -path scripts/multi_repo_github.py -print0)
+        ! -path scripts/record_signals.py ! -path scripts/spec_topology.py ! -path scripts/multi_repo_github.py \
+        ! -path scripts/merge_queue.py -print0)
 assert_eq "" "$(cd "$PK_ROOT" && runtime_check "${scripts[@]}")" "every script beneath scripts/ stays within the runtime allowlist"
 
 it "status, doctor and bounds read arrows, dashes and accents beside IDs, links and names"

@@ -23,13 +23,15 @@ set -euo pipefail
 PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin
 export PATH LC_ALL=C LANG=C
 umask 077
-phase=bootstrap; error_code=interrupted; root=""; operation=""
+phase=bootstrap; error_code=""; root=""; operation=""
 work=""; reader_out=""; reader_err=""
 guarded_pgids=()
 finishing=false; pending_signal=""; groups_verified=true
 native=null; native_exit=null; transport=refused; status=1; policy_error=""
 capture_error=""
 deadline=$((SECONDS+600))
+queue=false; group=null
+[ "${GITHUB_EVENT_NAME:-}" != merge_group ] || queue=true
 
 # All output is buffered until owned processes are gone and private scratch is deleted.
 check_signal() {
@@ -65,6 +67,9 @@ remove_scratch() {
 }
 finish() {
     finishing=true
+    # refuse records every deliberate classification. Any other exit is errexit or a fatal
+    # shell error: a failed command, unless a signal trap already queued a cancellation.
+    [ -n "$error_code" ] || error_code="${pending_signal:-command-failed}"
     trap - EXIT ERR
     # Queue, rather than default or exit on, repeated catchable signals during teardown.
     trap 'request_signal interrupted' INT TERM HUP
@@ -74,8 +79,25 @@ finish() {
     # Keep that diagnostic after verified cleanup without inventing a native exit.
     if [ -n "$capture_error" ]; then
         native=null; native_exit=null; transport=refused; status=1
-    elif $groups_verified && [ "$native" = null ] && [ -n "$root" ] && [ -f "$root/native.json" ]; then
+    elif ! $queue && $groups_verified && [ "$native" = null ] && [ -n "$root" ] && [ -f "$root/native.json" ]; then
         if one_object "$root/native.json"; then native="$(cat "$root/native.json")"; fi
+    fi
+    if $queue && $groups_verified && [ -n "$root" ]; then
+        if [ -f "$root/group.json" ]; then
+            if ! one_object "$root/group.json" || ! group="$(cat "$root/group.json")"; then
+                group=null; phase=native; error_code=capture-failed; transport=refused; status=1
+            fi
+        elif [ "$transport" = complete ]; then
+            group=null; phase=native; error_code=capture-failed; transport=refused; status=1
+        fi
+    fi
+    if $queue && [ "$phase" = binding ] && [ -n "$root" ] && [ -f "$root/queue-phase" ]; then
+        case "$error_code" in
+            interrupted|overall-timeout)
+                if read -r queue_phase < "$root/queue-phase"; then
+                    case "$queue_phase" in fetch|extract|select|native) phase="$queue_phase" ;; esac
+                fi ;;
+        esac
     fi
     if ! $groups_verified || ! remove_scratch; then
         phase=cleanup; error_code=cleanup-failed; transport=refused; status=1
@@ -89,14 +111,29 @@ finish() {
             phase=cleanup; error_code="$pending_signal"; transport=refused; status=1
         fi
     fi
-    if [ "$transport" = complete ]; then
-        printf '{"launcher":"complete","error":null,"native_exit":%s,"native":%s}\n' "$native_exit" "$native"
-    else
-        printf 'check-pr-review: %s/%s\n' "$phase" "$error_code" >&2
+    if [ "$transport" = refused ]; then
+        case "$error_code" in
+            queue-*) printf 'check-pr-review: %s %s\n' "$phase" "$error_code" >&2 ;;
+            context-moved)
+                if $queue; then printf 'check-pr-review: %s %s\n' "$phase" "$error_code" >&2
+                else printf 'check-pr-review: %s/%s\n' "$phase" "$error_code" >&2; fi ;;
+            *) printf 'check-pr-review: %s/%s\n' "$phase" "$error_code" >&2 ;;
+        esac
         if [ "$error_code" = policy-ref-required ]; then
             printf '%s\n' 'Product-Kit 3.1 requires --policy-ref <protected branch> in the registered required workflow.' >&2
         fi
-        if [ "$error_code" = invalid-policy ] && [ -n "$policy_error" ]; then printf '%s\n' "$policy_error" >&2; fi
+        if ! $queue && [ "$error_code" = invalid-policy ] && [ -n "$policy_error" ]; then printf '%s\n' "$policy_error" >&2; fi
+    fi
+    if $queue; then
+        if [ "$transport" = complete ]; then
+            printf '{"launcher":"complete","error":null,"native_exit":null,"native":null,"group":%s}\n' "$group"
+        else
+            printf '{"launcher":"refused","error":{"stage":"%s","code":"%s"},"native_exit":null,"native":null,"group":%s}\n' \
+                "$phase" "$error_code" "$group"
+        fi
+    elif [ "$transport" = complete ]; then
+        printf '{"launcher":"complete","error":null,"native_exit":%s,"native":%s}\n' "$native_exit" "$native"
+    else
         printf '{"launcher":"refused","error":{"stage":"%s","code":"%s"},"native_exit":%s,"native":%s}\n' \
             "$phase" "$error_code" "$native_exit" "$native"
     fi
@@ -127,9 +164,14 @@ done
 case "${repository#*/}" in .|..|*.git) refuse bootstrap usage 2 ;; esac
 [ -n "$event" ] && [ -f "$event" ] && [ ! -L "$event" ] || refuse bootstrap usage 2
 case "$event" in /*) ;; *) event="$PWD/$event" ;; esac
-case "${GITHUB_EVENT_NAME:-}" in pull_request|pull_request_review) ;; *) refuse bootstrap context ;; esac
-[ "${GITHUB_REPOSITORY:-}" = "$repository" ] &&
-    [[ "${GITHUB_REPOSITORY_ID:-}" =~ ^[1-9][0-9]*$ ]] || refuse bootstrap context
+case "${GITHUB_EVENT_NAME:-}" in pull_request|pull_request_review|merge_group) ;; *) refuse bootstrap context ;; esac
+if $queue; then
+    launcher_dir="${BASH_SOURCE[0]%/*}"
+    case "${BASH_SOURCE[0]}" in /*) ;; */*) launcher_dir="$PWD/$launcher_dir" ;; *) launcher_dir="$PWD" ;; esac
+else
+    [ "${GITHUB_REPOSITORY:-}" = "$repository" ] &&
+        [[ "${GITHUB_REPOSITORY_ID:-}" =~ ^[1-9][0-9]*$ ]] || refuse bootstrap context
+fi
 [ -n "${GH_TOKEN:-}" ] || refuse bootstrap credential
 cross_repo_read_token="${PRDKIT_CROSS_REPO_READ_TOKEN:-}"
 unset PRDKIT_CROSS_REPO_READ_TOKEN
@@ -373,7 +415,7 @@ collect_operation() {
     fi
     if [ -f "$operation/work.status" ]; then
         bounded_exit="$(guard_status work)" || capture_error="${capture_error:-capture-failed}"
-        if [ "$phase" = native ] && [ "$native_exit" = null ]; then native_exit="$bounded_exit"; fi
+        if ! $queue && [ "$phase" = native ] && [ "$native_exit" = null ]; then native_exit="$bounded_exit"; fi
     fi
     # Writers are gone (or unverified). Let readers drain ordinary EOF, then
     # retire their own groups even when workload shutdown could not be proved.
@@ -530,6 +572,7 @@ read_bindings() {
         --arg policy "$policy" --arg tip "$target" --slurpfile p "$root/$prefix.pr" \
         '[$policy_ref,$target,$head,$policy,$tip,$p[0].head.ref,$p[0].head.repo.id]' > "$root/$prefix.binding"
 }
+bind_pr() {
 phase=binding
 bounded 120 "$root/event" "$root/event.err" cat -- "$event" || refuse binding event-read
 one_object "$root/event" || refuse binding event-json
@@ -558,9 +601,9 @@ jq -e --slurpfile p "$root/before.pr" '
     .pull_request.head.sha == $p[0].head.sha and .pull_request.head.ref == $p[0].head.ref and
     .pull_request.head.repo.id == $p[0].head.repo.id and .pull_request.base.ref == $p[0].base.ref
 ' "$root/event" >/dev/null || refuse binding event-mismatch
+}
 
-phase=fetch
-objects="$root/objects"
+init_objects() {
 git init -q --template="$root/template" "$objects" >/dev/null 2>"$root/git.err" || refuse fetch init
 # No caller config/template, object store, alternates, hooks, attributes, worktree or remotes.
 git -C "$objects" config core.hooksPath "$root/template"
@@ -581,8 +624,12 @@ esac
 ASKPASS
 chmod 700 "$root/askpass"
 export GIT_ASKPASS="$root/askpass"
+}
+
+fetch_pr() {
+phase=fetch
+init_objects
 canonical="refs/remotes/origin/$target_branch"
-url="https://github.com/$repository.git"
 bounded 120 "$root/fetch.out" "$root/fetch.err" git -C "$objects" fetch --no-tags --no-recurse-submodules \
     --no-auto-maintenance "$url" \
     "+refs/pull/$pr/head:refs/prdkit/head" \
@@ -601,6 +648,7 @@ unset GIT_ASKPASS
 rm "$root/askpass"
 bounded 120 "$root/fsck.out" "$root/fsck.err" git -C "$objects" fsck --full --no-reflogs \
     "$head" "$target" "$policy" || refuse fetch incomplete
+}
 
 extract() {
     local file entry mode kind blob path
@@ -609,7 +657,7 @@ extract() {
         entry="$(git -C "$objects" ls-tree "$policy" -- "$path")" || return 1
         # Older trusted checkers may not have these modules.
         case "$file" in review_checks.py|review_check_map.py|review_path_policy.py|record_signals.py|manifest-host-lib.sh)
-            [ -n "$entry" ] || continue ;;
+            if ! $queue && [ -z "$entry" ]; then continue; fi ;;
         esac
         read -r mode kind blob path <<< "$entry"
         case "$mode:$kind:$path" in
@@ -635,10 +683,12 @@ extract_review_closure() {
         extract_manifest
 }
 extract_closure() {
+    if $queue; then "$@"; return; fi
     bounded 120 "$root/extract.out" "$root/extract.err" /bin/bash --noprofile --norc -euc \
-        "$(declare -f extract extract_manifest extract_review_closure)"$'\n''objects="$1"; policy="$2"; root="$3"; shift 3; "$@"' \
+        "$(declare -f extract extract_manifest extract_review_closure)"$'\n''queue=false; objects="$1"; policy="$2"; root="$3"; shift 3; "$@"' \
         _ "$objects" "$policy" "$root" "$@"
 }
+setup_policy() {
 phase=extract
 extract_closure extract_review_closure || refuse extract closure
 # Source only enumerated, policy-bound native parsers; never adjacent caller files.
@@ -692,6 +742,8 @@ path_policy_route() ( # the frozen policy workspace; print active or absent
     mkdir "$root/path-routing" || return 1
     if declare -F review_path_config >/dev/null; then
         review_path_config "$objects" "$policy" "$root/path-routing" || return 1
+    elif $queue; then
+        return 2
     else
         # Before the native router existed, only an absent policy is supported.
         # The trusted section reader still owns section boundaries and validation.
@@ -712,7 +764,11 @@ path_policy_route() ( # the frozen policy workspace; print active or absent
     fi
     if [ -s "$root/path-routing/path-lines" ]; then printf 'active\n'; else printf 'absent\n'; fi
 )
-path_route="$(path_policy_route 2> "$root/path-route.err")" || refuse binding invalid-policy
+path_route="$(path_policy_route 2> "$root/path-route.err")" || {
+    route_status=$?
+    if $queue && [ "$route_status" -eq 2 ]; then refuse extract closure; fi
+    refuse binding invalid-policy
+}
 path_policy=false
 case "$path_route" in
     active)
@@ -724,6 +780,7 @@ case "$path_route" in
     absent) ;;
     *) refuse binding invalid-policy ;;
 esac
+}
 
 select_carrier() {
     local start path id bases introduced_count modified="" blob tasks
@@ -785,6 +842,7 @@ select_carrier() {
     [ "$tasks" != - ] || return 1
     printf '%s\n' "$modified"
 }
+select_pr() {
 phase=select
 bounded 120 "$root/selected" "$root/select.err" /bin/bash --noprofile --norc -euc \
     "$(declare -f select_carrier capture_file sha is_change_id)"$'\n'\
@@ -792,14 +850,20 @@ bounded 120 "$root/selected" "$root/select.err" /bin/bash --noprofile --norc -eu
     _ "$objects" "$root" "$target" "$head" "$head_branch" "$topology" || refuse select assignment
 selected="$(cat "$root/selected")"
 is_change_id "$selected" || refuse select assignment
+}
 
+native_arguments() {
+    native_args=("$root/trusted/check-review.sh" --json --diagnostics --repo "$objects"
+        --base "$canonical" --head "$head" --pr "https://github.com/$repository/pull/$pr" "$selected")
+}
+
+native_pr() {
 phase=native
 if [ -n "$topology" ]; then
     export PRDKIT_CROSS_REPO_READ_TOKEN="$cross_repo_read_token"
 fi
-if bounded 180 "$root/native.json" "$root/native.err" /bin/bash --noprofile --norc \
-    "$root/trusted/check-review.sh" --json --diagnostics --repo "$objects" \
-    --base "$canonical" --head "$head" --pr "https://github.com/$repository/pull/$pr" "$selected"; then
+native_arguments
+if bounded 180 "$root/native.json" "$root/native.err" /bin/bash --noprofile --norc "${native_args[@]}"; then
     : # Keep the observed command exit, distinct from timeout/capture classification.
 fi
 unset PRDKIT_CROSS_REPO_READ_TOKEN
@@ -812,10 +876,14 @@ case "$bounded_limit" in
     timeout) refuse native execution-limit ;;
 esac
 check_signal
+validate_native
+}
+
+validate_native() {
 jq -e '
     (.problems|type) == "array" and (.authority|type) == "string" and
     (.result == "pass" or .result == "fail" or .result == "preview")
-' "$root/native.json" >/dev/null || refuse native result-shape
+' "$native_file" >/dev/null || refuse native result-shape
 if [ "$native_exit" -eq 0 ]; then
     # Previously installed checkers bind policy_at but do not emit policy_ref.
     jq -e --arg id "$selected" --arg pr "https://github.com/$repository/pull/$pr" \
@@ -873,7 +941,7 @@ if [ "$native_exit" -eq 0 ]; then
         (.tier == "T0" or
          ((.tier | IN("T1","T2","T3")) and any(.reviews[]; .role=="publisher") and
           (.tier != "T3" or any(.reviews[]; .role=="owner"))))
-    ' "$root/native.json" >/dev/null || refuse native inconsistent-result
+    ' "$native_file" >/dev/null || refuse native inconsistent-result
     if [ -n "$topology" ]; then
         start="$(cat "$root/selected-start")" || refuse native inconsistent-result
         sha "$start" || refuse native inconsistent-result
@@ -896,15 +964,86 @@ if [ "$native_exit" -eq 0 ]; then
                 (.root.ref | type == "string" and test("^refs/heads/[^\\x00-\\x20\\x7f]+\\z")) and
                 (.root.sha | type == "string" and test("^[0-9a-f]{40}\\z"))
              end)
-        ' "$root/native.json" >/dev/null || refuse native inconsistent-result
+        ' "$native_file" >/dev/null || refuse native inconsistent-result
     fi
 else
     jq -e --argjson rc "$native_exit" '
         (.result == "fail" and .authority == "host" and (.problems|length) > 0 and $rc == 1) or
         (.result == "preview" and .authority != "host" and
             (($rc == 1) or ($rc == 3 and .problems == [])))
-    ' "$root/native.json" >/dev/null || refuse native inconsistent-result
+    ' "$native_file" >/dev/null || refuse native inconsistent-result
 fi
+}
+
+objects="$root/objects"
+url="https://github.com/$repository.git"
+native_file="$root/native.json"
+
+if $queue; then
+    # This private worker contains only functions from the registered launcher.
+    # Its children stay in the Python operation's supervised process group.
+    {
+        declare -f init_objects setup_policy extract extract_manifest extract_review_closure extract_closure \
+            sha branch jq capture_file select_carrier native_arguments validate_native
+        cat <<'QUEUE_WORKER'
+set -euo pipefail
+queue=true
+refuse() { printf '%s %s\n' "$1" "$2" > "$worker_refusal"; exit "${3:-1}"; }
+action="$1"; root="$2"; repository="$3"; shift 3
+objects="$root/objects"
+worker_refusal="$root/worker-refusal"
+case "$action" in
+    init) init_objects ;;
+    policy)
+        policy="$1"; canonical="$2"; setup_policy
+        printf '%s\n%s\n' "$path_policy" "$topology" ;;
+    select)
+        target="$1"; head="$2"; head_branch="$3"; topology="$4"; root="$5"
+        source "$objects/../trusted/common.sh"
+        select_carrier ;;
+    native|validate)
+        canonical="$1"; head="$2"; pr="$3"; selected="$4"; topology="$5"; shift 5
+        if [ "$action" = native ]; then
+            native_arguments
+            exec /bin/bash --noprofile --norc "${native_args[@]}"
+        else
+            policy="$1"; policy_source="$2"; policy_tracking="$3"; target="$4"; path_policy="$5"
+            native_exit="$6"; native_file="$7"; root="$8"
+            validate_native
+        fi ;;
+    *) exit 1 ;;
+esac
+QUEUE_WORKER
+    } > "$root/queue-worker"
+    phase=bootstrap
+    [ -f "$launcher_dir/merge_queue.py" ] && [ ! -L "$launcher_dir/merge_queue.py" ] ||
+        refuse bootstrap queue-runtime
+    bounded 120 "$root/python.out" "$root/python.err" python3 -I -B \
+        -c 'import sys; sys.exit(sys.version_info < (3, 11))' || refuse bootstrap queue-runtime
+    phase=binding
+    export PRDKIT_CROSS_REPO_READ_TOKEN="$cross_repo_read_token"
+    if bounded 600 "$root/queue.out" "$root/queue.err" python3 -I -B "$launcher_dir/merge_queue.py" \
+        "$root" "$repository" "$policy_ref" "$event" "$((deadline-SECONDS))"; then
+        :
+    fi
+    unset PRDKIT_CROSS_REPO_READ_TOKEN
+    case "$bounded_limit" in
+        timeout) refuse binding overall-timeout ;;
+        overflow) refuse binding capture-limit ;;
+    esac
+    read -r queue_result queue_stage queue_code < "$root/queue.out" || refuse bootstrap queue-runtime
+    case "$queue_result:$bounded_exit" in
+        complete:0|complete:1) transport=complete; status="$bounded_exit"; exit "$status" ;;
+        refused:1) refuse "$queue_stage" "$queue_code" ;;
+        *) refuse bootstrap queue-runtime ;;
+    esac
+fi
+
+bind_pr
+fetch_pr
+setup_policy
+select_pr
+native_pr
 phase=binding
 read_bindings after
 cmp -s "$root/before.binding" "$root/after.binding" || refuse binding context-moved
