@@ -11,6 +11,8 @@ change by change.
 
 ## [Unreleased]
 
+## [3.7.1] — 2026-12-07 — decision readiness and numbering warnings
+
 ### Added
 
 - `doctor.sh` lists informational readiness rows for an open decision record with delegated
