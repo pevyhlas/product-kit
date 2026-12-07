@@ -11,6 +11,15 @@ change by change.
 
 ## [Unreleased]
 
+### Added
+
+- `doctor.sh` lists informational readiness rows for an open decision record with delegated
+  delivery tasks (`**Step**: specified` plus Feature status or Delivery paths outside
+  comments): any refusal the delivery gate would give, with its reason, a missing or
+  placeholder Intent, a Spec edits table without a row, and a task naming no check after its
+  last semicolon. The rows never fail doctor, including `--strict`; other records and projects
+  see unchanged output (#321; patch-level addition).
+
 ### Fixed
 
 - `new-change.sh` no longer stops every checkout over one claim it cannot parse (#329, #330).
