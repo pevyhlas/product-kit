@@ -142,65 +142,103 @@ list_checkouts() {
 }
 
 # Claims: open and closed records, planned markers and branches. Archive indexes and
-# integration-tip records/logs are loaded separately under the lock.
+# integration-tip records/logs are loaded separately under the lock. Each row may end with a
+# tab and where it was found; that location only names the claim in warnings.
 list_claimed() {
     list_spec_claims || return 1
     if [ "$HAS_GIT" = true ]; then
-        git for-each-ref --format='local branch %(refname:strip=2)' refs/heads || return 1
-        git for-each-ref --format='remote branch %(refname:strip=3)' refs/remotes || return 1
+        git for-each-ref --format='local branch %(refname:strip=2)%09at %(refname)' refs/heads || return 1
+        git for-each-ref --format='remote branch %(refname:strip=3)%09at %(refname)' refs/remotes || return 1
     fi
     return 0
 }
 
+# This checkout's claims, then those read once from every other checkout, old-layout ones last.
 list_spec_claims() {
-    local checkout path name entries planned
-    while IFS= read -r checkout; do
-        is_legacy_checkout "$checkout" && continue
-        spec_require_layout "$checkout" || return 1
-        for path in "$checkout"/specs/changes/[0-9]*.md; do
-            [ -f "$path" ] && { name="${path##*/}"; echo "change record ${name%.md}"; }
-        done
-        entries="$(spec_log_entries "$checkout")" || return 1
-        sed -n 's/^- [0-9-]* \([0-9][0-9][0-9]*-[a-z0-9-]*\):.*/closed change \1/p' <<< "$entries" || return 1
-        planned="$(spec_planned_changes "$checkout")" || return 1
-        while IFS= read -r name; do
-            [ -z "$name" ] || printf 'planned in the spec %s\n' "$name"
-        done <<< "$planned"
-    done <<< "$CHECKOUTS"
+    local rows
+    rows="$(checkout_claims "$REPO_ROOT")" || return 1
+    [ -z "$rows" ] || printf '%s\n' "$rows" || return 1
+    [ -z "$FOREIGN_CLAIMS" ] || printf '%s\n' "$FOREIGN_CLAIMS" || return 1
     [ -z "$LEGACY_CLAIMS" ] || printf '%s\n' "$LEGACY_CLAIMS" || return 1
     return 0
 }
 
-is_legacy_checkout() {
-    local checkout
-    while IFS= read -r checkout; do
-        [ "$checkout" != "$1" ] || return 0
-    done <<< "$LEGACY_CHECKOUTS"
-    return 1
+checkout_claims() { # current-layout checkout [archive] -> claim rows, then optionally its "legacy archive" row
+    local checkout="$1" path name entries planned details
+    spec_require_layout "$checkout" || return 1
+    for path in "$checkout"/specs/changes/[0-9]*.md; do
+        [ -f "$path" ] || continue
+        name="${path##*/}"
+        printf 'change record %s\tin %s\n' "${name%.md}" "$checkout" || return 1
+    done
+    entries="$(spec_log_entries "$checkout")" || return 1
+    spec_log_claim_ids <<< "$entries" |
+        while IFS= read -r name; do printf 'closed change %s\tin %s\n' "$name" "$checkout"; done || return 1
+    planned="$(spec_planned_changes "$checkout")" || return 1
+    while IFS= read -r name; do
+        [ -z "$name" ] || printf 'planned in the spec %s\n' "$name" || return 1
+    done <<< "$planned"
+    [ "${2:-}" = archive ] || return 0
+    details="$(spec_archive_log_details "$checkout" "$checkout/.prdkit/history/archive.md")" || return 1
+    printf 'legacy archive %s\n' "$details"
 }
 
-legacy_checkout_notice() { # severity message path
-    printf "[prdkit] %s: %s; use git worktree remove '%s' or cleanup-change.sh --closed.\n" \
-        "$1" "$2" "${3//\'/\'\\\'\'}" >&2
+checkout_notice() { # severity message path
+    local quoted="${3//\'/\'\\\'\'}"
+    printf "[prdkit] %s: %s '%s'; use git worktree remove '%s' or cleanup-change.sh --closed.\n" \
+        "$1" "$2" "$quoted" "$quoted" >&2
 }
 
+# Rows read from another checkout: claims carry the checkout as their location. Archive rows
+# join the archive details: current-layout ones in sorted checkout order (keyed by checkout),
+# then old-layout ones in checkout order.
+add_foreign_rows() { # rows checkout [old]
+    local row
+    while IFS= read -r row; do
+        case "$row" in
+            'legacy archive '*)
+                if [ -n "${3:-}" ]; then
+                    FOREIGN_ARCHIVES="${FOREIGN_ARCHIVES:+$FOREIGN_ARCHIVES$'\n'}${row#legacy archive }"
+                else
+                    CURRENT_ARCHIVES="${CURRENT_ARCHIVES:+$CURRENT_ARCHIVES$'\n'}$2$ARCHIVE_KEY${row#legacy archive }"
+                fi
+                continue ;;
+            'planned in the spec '*|'old-layout plan '*) ;;
+            ?*) row="${row%%$'\t'*}"$'\t'"in $2" ;;
+            *) continue ;;
+        esac
+        if [ -n "${3:-}" ]; then
+            LEGACY_CLAIMS="${LEGACY_CLAIMS:+$LEGACY_CLAIMS$'\n'}$row"
+        else
+            FOREIGN_CLAIMS="${FOREIGN_CLAIMS:+$FOREIGN_CLAIMS$'\n'}$row"
+        fi
+    done <<< "$1"
+}
+
+ARCHIVE_KEY="$(printf '\036')"
 list_archive_details() {
-    local checkouts checkout
+    local checkouts checkout row
     checkouts="$(sort -u <<< "$CHECKOUTS")" || return 1
     while IFS= read -r checkout; do
-        is_legacy_checkout "$checkout" && continue
-        spec_archive_log_details "$checkout" "$checkout/.prdkit/history/archive.md" || return 1
+        if [ "$checkout" = "$REPO_ROOT" ]; then
+            spec_archive_log_details "$checkout" "$checkout/.prdkit/history/archive.md" || return 1
+            continue
+        fi
+        while IFS= read -r row; do
+            case "$row" in "$checkout$ARCHIVE_KEY"*) printf '%s\n' "${row#"$checkout$ARCHIVE_KEY"}" || return 1 ;; esac
+        done <<< "$CURRENT_ARCHIVES"
     done <<< "$checkouts"
-    [ -z "$LEGACY_ARCHIVES" ] || printf '%s\n' "$LEGACY_ARCHIVES" || return 1
+    [ -z "$FOREIGN_ARCHIVES" ] || printf '%s\n' "$FOREIGN_ARCHIVES" || return 1
     [ "$HAS_GIT" = true ] || return 0
     spec_archive_log_integration "$REPO_ROOT" "$INTEGRATION_TIPS" details
 }
 
 list_committed_claims() {
-    local rev
+    local rev rows
     while IFS= read -r rev; do
         [ -n "$rev" ] || continue
-        spec_number_claims_at "$REPO_ROOT" "$rev" || return 1
+        rows="$(spec_number_claims_at "$REPO_ROOT" "$rev")" || return 1
+        [ -z "$rows" ] || printf '%s\n' "$rows" | sed "s/\$/$(printf '\t')in commit $rev/" || return 1
     done <<< "$INTEGRATION_TIPS"
 }
 
@@ -227,9 +265,16 @@ claim_remedy() { # raw claim row -> how to clear it where it is read
     esac
 }
 
-claimed_numbers() { # raw claim rows -> decimal number and source, separated by a tab
-    local line name number
-    while IFS= read -r line; do
+# Raw claim rows -> decimal number and source, separated by a tab. A name with three or more
+# leading digits and a hyphen claims a number. If its prefix is not three to nine ASCII decimal
+# digits, it is skipped with a warning, and its leading digits, when they fit a change number,
+# stay reserved as an "unparsed" row. Rows also present in the second argument are not warned
+# about again.
+claimed_numbers() { # rows [rows already warned about]
+    local raw line name number where lead reserve warned=$'\n'"${2:-}"$'\n'
+    while IFS= read -r raw; do
+        line="$raw" where=""
+        case "$line" in *$'\t'*) where=" ${line#*$'\t'}"; line="${line%%$'\t'*}" ;; esac
         case "$line" in
             'committed '*) name="${line#committed }"; name="${name#* }" ;;
             'planned in the spec '*) name="${line#planned in the spec }" ;;
@@ -239,12 +284,23 @@ claimed_numbers() { # raw claim rows -> decimal number and source, separated by 
             *) continue ;;
         esac
         case "$name" in [0-9][0-9][0-9]*-*) ;; *) continue ;; esac
-        number="$(decimal_number "${name%%-*}")" || {
-            printf '[prdkit] Error: invalid change number in %s (expected three to nine ASCII decimal digits before the hyphen). %s\n' \
-                "$line" "$(claim_remedy "$line")" >&2
-            return 1
-        }
-        printf '%s\t%s\n' "$number" "$line" || return 1
+        if number="$(decimal_number "${name%%-*}")"; then
+            printf '%s\t%s\n' "$number" "$line" || return 1
+            continue
+        fi
+        lead="${name%%[!0-9]*}"
+        while [ "${lead#0}" != "$lead" ]; do lead="${lead#0}"; done
+        number=""
+        if [ "${#lead}" -le 9 ]; then
+            number="$((10#${lead:-0}))"
+            printf '%s\tunparsed %s\n' "$number" "$line" || return 1
+            reserve="$(printf 'change number %03d stays reserved' "$number")"
+        else
+            reserve='it reserves no change number'
+        fi
+        case "$warned" in *$'\n'"$raw"$'\n'*) continue ;; esac
+        printf '[prdkit] Warning: skipped %s%s: invalid change number (expected three to nine ASCII decimal digits before the hyphen); %s. %s\n' \
+            "$line" "$where" "$reserve" "$(claim_remedy "$line")" >&2
     done <<< "$1"
 }
 
@@ -266,9 +322,11 @@ allocated_high_water() {
 }
 
 next_number() {
-    local highest="$HIGH_WATER" number
-    while IFS=$'\t' read -r number _; do
+    local highest="$HIGH_WATER" number line
+    while IFS=$'\t' read -r number line; do
         [ -n "$number" ] || continue
+        # A skipped claim reserves only its own number.
+        case "$line" in 'unparsed '*) continue ;; esac
         [ "$number" -gt "$highest" ] && highest=$number
     done <<< "$CLAIMS"
     number_after "$highest"
@@ -282,7 +340,7 @@ number_after() {
 number_owner() { # decimal number; prints the claiming source
     local number line
     while IFS=$'\t' read -r number line; do
-        if [ "$number" = "$1" ]; then printf '%s\n' "$line"; return 0; fi
+        if [ "$number" = "$1" ]; then printf '%s\n' "${line#unparsed }"; return 0; fi
     done <<< "$CLAIMS"
     return 1
 }
@@ -375,11 +433,14 @@ if [ "$HAS_GIT" = true ]; then
         { echo "[prdkit] Error: could not identify local integration tips" >&2; exit 1; }
     spec_require_history_tips "$REPO_ROOT" "$INTEGRATION_TIPS" || exit 1
 fi
-LEGACY_CHECKOUTS="" LEGACY_CLAIMS="" LEGACY_ARCHIVES=""
+# Another checkout is a read-only numbering source. A permission or identity problem there
+# still stops allocation, since its claims cannot be listed at all. An input that does not
+# parse is skipped with a warning naming the checkout; the claims that still parse count.
+FOREIGN_CLAIMS="" LEGACY_CLAIMS="" FOREIGN_ARCHIVES="" CURRENT_ARCHIVES=""
 while IFS= read -r checkout; do
     [ "$checkout" != "$REPO_ROOT" ] && [ -d "$checkout" ] || continue
     if [ ! -r "$checkout" ] || [ ! -x "$checkout" ]; then
-        legacy_checkout_notice Error 'cannot read numbering inputs in' "$checkout"
+        checkout_notice Error 'cannot read numbering inputs in' "$checkout"
         exit 1
     fi
     # The layout probe looks under specs/. An inaccessible parent can make old
@@ -388,7 +449,7 @@ while IFS= read -r checkout; do
     if { [ -e "$specs_dir" ] || [ -L "$specs_dir" ]; } &&
         { [ ! -d "$specs_dir" ] || [ ! -r "$specs_dir" ] || [ ! -x "$specs_dir" ]; }; then
         printf '%s: expected a readable and searchable directory\n' "$specs_dir" >&2
-        legacy_checkout_notice Error 'cannot read numbering inputs in' "$checkout"
+        checkout_notice Error 'cannot read numbering inputs in' "$checkout"
         exit 1
     fi
     checkout_mode=--filesystem
@@ -396,33 +457,33 @@ while IFS= read -r checkout; do
     if [ "$checkout_mode" = --git ]; then
         actual_checkout="$(git -C "$checkout" rev-parse --show-toplevel)" &&
             [ "$checkout" = "$actual_checkout" ] ||
-            { legacy_checkout_notice Error 'cannot identify numbering inputs in' "$checkout"; exit 1; }
+            { checkout_notice Error 'cannot identify numbering inputs in' "$checkout"; exit 1; }
         history_mode=--head
     else
         history_mode=--filesystem
     fi
     if ! old="$(spec_old_history_checkout "$checkout" "$history_mode")"; then
-        legacy_checkout_notice Error 'cannot check history layout in' "$checkout"
+        checkout_notice Error 'cannot check history layout in' "$checkout"
         exit 1
     fi
-    [ -n "$old" ] || continue
-    if ! legacy_rows="$(spec_legacy_numbering "$checkout" "$checkout_mode")"; then
-        legacy_checkout_notice Error 'cannot read old-layout numbering inputs in' "$checkout"
-        exit 1
+    if [ -n "$old" ]; then
+        checkout_notice Warning 'reading old history as a read-only numbering source in' "$checkout"
+        foreign_rows="$(spec_legacy_numbering "$checkout" "$checkout_mode" 2>/dev/null)" || foreign_rows=$'\n'
+    else
+        foreign_rows="$(checkout_claims "$checkout" archive 2>/dev/null)" || foreign_rows=$'\n'
     fi
-    legacy_checkout_notice Warning 'reading old history as a read-only numbering source' "$checkout"
-    LEGACY_CHECKOUTS="${LEGACY_CHECKOUTS:+$LEGACY_CHECKOUTS$'\n'}$checkout"
-    while IFS= read -r row; do
-        case "$row" in
-            'legacy archive '*) LEGACY_ARCHIVES="${LEGACY_ARCHIVES:+$LEGACY_ARCHIVES$'\n'}${row#legacy archive }" ;;
-            ?*) LEGACY_CLAIMS="${LEGACY_CLAIMS:+$LEGACY_CLAIMS$'\n'}$row" ;;
-        esac
-    done <<< "$legacy_rows"
+    # Output never ends in a newline, so this marks a failed read.
+    if [ "$foreign_rows" = $'\n' ]; then
+        checkout_notice Warning 'counting only the numbering inputs that parse in' "$checkout"
+        foreign_rows="$(spec_numbering_salvage "$checkout" "${old:+old}" "$checkout_mode")" || exit 1
+    fi
+    add_foreign_rows "$foreign_rows" "$checkout" "$old"
 done <<< "$CHECKOUTS"
 ARCHIVE_DETAILS="$(list_archive_details)"
 COMMITTED_CLAIMS="$(list_committed_claims)"
 RAW_CLAIMS="$(list_claimed)" || exit 1
-CLAIMS="$(claimed_numbers "$RAW_CLAIMS${COMMITTED_CLAIMS:+$'\n'$COMMITTED_CLAIMS}")"
+RAW_CLAIMS="$RAW_CLAIMS${COMMITTED_CLAIMS:+$'\n'$COMMITTED_CLAIMS}"
+CLAIMS="$(claimed_numbers "$RAW_CLAIMS")"
 HIGH_WATER="$(allocated_high_water)"
 if [ -z "$CHANGE_NUMBER" ]; then
     CHANGE_NUMBER="$(next_number)"; AUTO_NUMBER=true
@@ -430,8 +491,8 @@ fi
 NUM="$(printf '%03d' "$CHANGE_NUMBER")"
 if [ "$AUTO_NUMBER" = true ]; then
     # Refresh branch claims in case a branch was created outside the numbering lock.
-    RAW_CLAIMS="$(list_claimed)" || exit 1
-    CLAIMS="$(claimed_numbers "$RAW_CLAIMS")"
+    REFRESHED="$(list_claimed)" || exit 1
+    CLAIMS="$(claimed_numbers "$REFRESHED${COMMITTED_CLAIMS:+$'\n'$COMMITTED_CLAIMS}" "$RAW_CLAIMS")"
     while OWNER="$(number_owner "$CHANGE_NUMBER")"; do
         CHANGE_NUMBER="$(number_after "$CHANGE_NUMBER")"
         NEXT="$(printf '%03d' "$CHANGE_NUMBER")"
@@ -471,6 +532,13 @@ if [ "$AUTO_NUMBER" = false ]; then
     HOLDERS=""
     while IFS=$'\t' read -r held_number held_line; do
         [ "$held_number" = "$CHANGE_NUMBER" ] || continue
+        case "$held_line" in
+            'unparsed '*)
+                held_line="${held_line#unparsed }"
+                printf '[prdkit] Error: invalid change number in %s (expected three to nine ASCII decimal digits before the hyphen). %s\n' \
+                    "$held_line" "$(claim_remedy "$held_line")" >&2
+                exit 1 ;;
+        esac
         held="${held_line##* }"
         case "$held_line" in
             "planned in the spec "*)

@@ -11,6 +11,18 @@ change by change.
 
 ## [Unreleased]
 
+### Fixed
+
+- `new-change.sh` no longer stops every checkout over one claim it cannot parse (#329, #330).
+  A branch, record or log entry whose number prefix does not parse is skipped with a warning
+  that names it and where it was found; when it starts with three or more digits, those digits
+  stay reserved, so automatic numbering skips that number and `--number` with it still stops
+  with the current error and remedy. An input that does not parse in another checkout is skipped
+  with a warning naming that checkout, and the claims that parse there still count; a retired
+  feature counter whose value parses is that checkout's allocation floor. Layout problems in the
+  current checkout and in the integration tips it reads still stop allocation, and the error for
+  an unreadable checkout now names it. Valid inputs number as before.
+
 ## [3.7.0] — 2026-12-07 — decision delivery, shared specs and merge queues
 
 ### Added

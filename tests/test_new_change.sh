@@ -10,48 +10,134 @@ SCRIPT="$PROJ/.prdkit/scripts/bash/new-change.sh"
 MAIN_BRANCH="$(git -C "$PROJ" branch --show-current)"
 cd "$PROJ" || exit 1
 
-it "numbering rejects malformed or overlong claims and names the remedy"
-assert_invalid_claim() {
-    run bash "$SCRIPT" --no-branch --short-name number-probe desc
-    assert_eq 1 "$STATUS" "$1 stops allocation"
-    assert_contains "$OUTPUT" "invalid change number in $1 (expected three to nine ASCII decimal digits before the hyphen)"
-    assert_contains "$OUTPUT" "$2" "$1 names the remedy"
-}
+it "an invalid claim number warns and reserves only its leading digits"
+# Generated cases: claim name x source x numbering mode. The oracle below derives the expected
+# number, warning and refusal from the case labels alone; 122-base holds the number below.
 REMEDY_RECORD='Rename or delete that record in the checkout or linked worktree that holds it.'
 REMEDY_LOCAL='Rename or delete that local branch.'
 REMEDY_REMOTE="Rename or delete it on remote 'other' if it is still there, then run git fetch --prune 'other'."
 REMEDY_LOG='Correct that entry in the .prdkit/history log of the checkout that holds it.'
 REMEDY_COMMITTED='Commit the rename or removal on the current branch and each integration branch that carries it, then update the local refs.'
-mkdir -p specs/changes || exit 1
-touch specs/changes/123abc-note.md || exit 1
-assert_invalid_claim 'change record 123abc-note' "$REMEDY_RECORD"
-rm specs/changes/123abc-note.md || exit 1
-git worktree add -q --detach .worktrees/claim-probe &&
-    mkdir -p .worktrees/claim-probe/specs/changes &&
-    touch .worktrees/claim-probe/specs/changes/123wt-note.md || exit 1
-assert_invalid_claim 'change record 123wt-note' "$REMEDY_RECORD"
-git worktree remove --force .worktrees/claim-probe || exit 1
-long_claim=0099999999999999999999-note
-for bad_branch in 123b-x "$long_claim"; do
-    git branch "$bad_branch" || exit 1
-    assert_invalid_claim "local branch $bad_branch" "$REMEDY_LOCAL"
-    git branch -q -D "$bad_branch" || exit 1
+claim_name() { # name label
+    case "$1" in
+        valid) echo 123-valid ;;
+        letter) echo 123b-x ;;
+        overlong-zeros) echo 000000000123-long ;;
+        overlong-huge) echo 0099999999999999999999-note ;;
+        nonascii-tail) printf '123\331\241-x\n' ;;    # ASCII 123, then ARABIC-INDIC DIGIT ONE
+        nonascii-all) printf '\331\241\331\242\331\243-x\n' ;;
+        nohyphen) echo 123b ;;
+    esac
+}
+claim_kind() { # name label -> parsed | reserved | unreserved | ignored
+    case "$1" in
+        valid) echo parsed ;;
+        letter|overlong-zeros|nonascii-tail) echo reserved ;;
+        overlong-huge) echo unreserved ;;
+        *) echo ignored ;;
+    esac
+}
+source_row() { # source label -> the claim row prefix in messages
+    case "$1" in
+        local) echo 'local branch' ;; remote) echo 'remote branch' ;; record) echo 'change record' ;;
+        log) echo 'closed change' ;; committed) echo 'committed changes' ;;
+    esac
+}
+source_remedy() {
+    case "$1" in
+        local) echo "$REMEDY_LOCAL" ;; remote) echo "$REMEDY_REMOTE" ;; record) echo "$REMEDY_RECORD" ;;
+        log) echo "$REMEDY_LOG" ;; committed) echo "$REMEDY_COMMITTED" ;;
+    esac
+}
+source_allocates() { # source label -> 0 when a parsed claim there raises the high-water mark
+    case "$1" in record|log|committed) return 0 ;; *) return 1 ;; esac
+}
+mode_number() { # mode label -> explicit --number (none for auto)
+    case "$1" in equal) echo 123 ;; below) echo 110 ;; above) echo 130 ;; esac
+}
+# Oracle: "ok NNN" or "refuse <message fragment>", from labels only.
+oracle_outcome() { # name source mode
+    local kind n
+    kind="$(claim_kind "$1")"; n="$(mode_number "$3")"
+    if [ "$3" = auto ]; then
+        case "$kind" in parsed|reserved) echo 'ok 124' ;; *) echo 'ok 123' ;; esac
+        return
+    fi
+    if [ "$kind" = parsed ] && source_allocates "$2" && [ "$n" -le 123 ]; then
+        echo "refuse change number $(printf '%03d' "$n") is at or below the allocated high-water mark 123"
+    elif [ "$kind" = reserved ] && [ "$n" -eq 123 ]; then
+        echo "refuse invalid change number in $(source_row "$2") $(claim_name "$1") (expected three to nine ASCII decimal digits before the hyphen). $(source_remedy "$2")"
+    else
+        echo "ok $n"
+    fi
+}
+oracle_warning() { # name source -> expected warning fragment, or nothing
+    local where
+    case "$2" in
+        local) where="at refs/heads/$(claim_name "$1")" ;;
+        remote) where="at refs/remotes/other/$(claim_name "$1")" ;;
+        record|log) where="in $PROJ" ;;
+        committed) where="in commit $(git rev-parse refs/remotes/origin/main)" ;;
+    esac
+    case "$(claim_kind "$1")" in
+        reserved) echo "[prdkit] Warning: skipped $(source_row "$2") $(claim_name "$1") $where: invalid change number (expected three to nine ASCII decimal digits before the hyphen); change number 123 stays reserved. $(source_remedy "$2")" ;;
+        unreserved) echo "[prdkit] Warning: skipped $(source_row "$2") $(claim_name "$1") $where: invalid change number (expected three to nine ASCII decimal digits before the hyphen); it reserves no change number. $(source_remedy "$2")" ;;
+    esac
+}
+place_claim() { # name source
+    local name; name="$(claim_name "$1")"
+    case "$2" in
+        local) git branch "$name" ;;
+        remote) git update-ref "refs/remotes/other/$name" HEAD ;;
+        record) mkdir -p specs/changes && : > "specs/changes/$name.md" ;;
+        log) mkdir -p .prdkit/history && printf -- '- 2026-10-01 %s: closed\n' "$name" > .prdkit/history/log.md ;;
+        committed) git update-ref refs/remotes/origin/main HEAD &&
+            printf '\n' | trusted_edit refs/remotes/origin/main "specs/changes/$name.md" ;;
+    esac
+}
+clear_claim() { # name source
+    local name; name="$(claim_name "$1")"
+    case "$2" in
+        local) git branch -q -D "$name" ;;
+        remote) git update-ref -d "refs/remotes/other/$name" ;;
+        record) rm "specs/changes/$name.md" ;;
+        log) rm .prdkit/history/log.md ;;
+        committed) git update-ref -d refs/remotes/origin/main ;;
+    esac
+}
+git branch 122-base || exit 1
+for claim in valid letter overlong-zeros overlong-huge nonascii-tail nonascii-all nohyphen; do
+    for claim_source in local remote record log committed; do
+        place_claim "$claim" "$claim_source" || exit 1
+        warning="$(oracle_warning "$claim" "$claim_source")"
+        for mode in auto equal below above; do
+            label="$claim $claim_source $mode"
+            args=(--json --no-branch --short-name number-probe)
+            [ "$mode" = auto ] || args+=(--number "$(mode_number "$mode")")
+            run bash "$SCRIPT" "${args[@]}" desc
+            expected="$(oracle_outcome "$claim" "$claim_source" "$mode")"
+            case "$expected" in
+                ok*)
+                    assert_eq 0 "$STATUS" "$label: allocates"
+                    assert_contains "$OUTPUT" "\"CHANGE_ID\":\"${expected#ok }-number-probe\"" "$label: number ${expected#ok }"
+                    assert_not_contains "$OUTPUT" 'Error' "$label: no error" ;;
+                *)
+                    assert_eq 1 "$STATUS" "$label: refuses"
+                    assert_contains "$OUTPUT" "[prdkit] Error: ${expected#refuse }" "$label: refusal and remedy"
+                    assert_not_contains "$OUTPUT" '"CHANGE_ID"' "$label: no result" ;;
+            esac
+            if [ -n "$warning" ]; then
+                assert_contains "$OUTPUT" "$warning" "$label: warning names the claim and where it was found"
+                assert_eq 1 "$(grep -c 'Warning: skipped' <<< "$OUTPUT")" "$label: one warning"
+            else
+                assert_not_contains "$OUTPUT" 'Warning' "$label: no warning"
+            fi
+            rm -f specs/changes/*-number-probe.md
+        done
+        clear_claim "$claim" "$claim_source" || exit 1
+    done
 done
-git update-ref refs/remotes/other/123b-remote HEAD || exit 1
-assert_invalid_claim 'remote branch 123b-remote' "$REMEDY_REMOTE"
-git update-ref -d refs/remotes/other/123b-remote || exit 1
-mkdir -p .prdkit/history || exit 1
-printf -- '- 2026-10-01 %s: closed\n' "$long_claim" > .prdkit/history/log.md || exit 1
-assert_invalid_claim "closed change $long_claim" "$REMEDY_LOG"
-rm .prdkit/history/log.md || exit 1
-git update-ref refs/remotes/origin/main HEAD &&
-    printf '\n' | trusted_edit refs/remotes/origin/main "specs/changes/$long_claim.md" || exit 1
-assert_invalid_claim "committed changes $long_claim" "$REMEDY_COMMITTED"
-git update-ref -d refs/remotes/origin/main || exit 1
-git checkout -q -b claim-probe && touch "specs/changes/$long_claim.md" && git add "specs/changes/$long_claim.md" &&
-    git commit -qm 'claim on the current branch' && rm "specs/changes/$long_claim.md" || exit 1
-assert_invalid_claim "committed changes $long_claim" "$REMEDY_COMMITTED"
-git checkout -q -f "$MAIN_BRANCH" && git branch -q -D claim-probe || exit 1
+git branch -q -D 122-base || exit 1
 
 it "automatic numbering never exceeds nine digits"
 git branch 999999999-limit || exit 1
@@ -740,32 +826,35 @@ assert_eq 1 "$(grep -Fc '.worktrees/unregistered' "$diag")"
 assert_eq "$old_status" "$(git -C "$outside" status --porcelain=v1)"
 assert_eq "$old_index" "$(git -C "$outside" ls-files --stage -t)"
 
-it "an unreadable or ambiguous old index fails closed with cleanup remedies"
+it "an unreadable or ambiguous old index in another checkout warns, naming it, and its other claims count"
 bad_sibling="$legacy_repo/.worktrees/broken"
-mkdir -p "$bad_sibling/specs"
+mkdir -p "$bad_sibling/specs/changes"
+: > "$bad_sibling/specs/changes/070-kept.md"
 for problem in missing-target duplicate; do
     if [ "$problem" = missing-target ]; then
         ln -s nowhere "$bad_sibling/specs/archive.md"
     else
         printf '**Allocated through**: 100\n**Allocated through**: 200\n' > "$bad_sibling/specs/archive.md"
     fi
-    run capture_diagnostics bash .prdkit/scripts/bash/new-change.sh --json --no-worktree --short-name refused "desc"
-    assert_eq 1 "$STATUS"
-    assert_eq '' "$OUTPUT" 'no result on stdout'
-    assert_contains "$(cat "$diag")" "$bad_sibling"
-    assert_contains "$(cat "$diag")" 'git worktree remove'
+    run capture_diagnostics bash .prdkit/scripts/bash/new-change.sh --json --no-branch --short-name salvaged "desc"
+    assert_eq 0 "$STATUS" "$problem: allocation proceeds"
+    assert_contains "$OUTPUT" '"CHANGE_ID":"071-salvaged"' "$problem: the readable record still counts"
+    assert_contains "$(cat "$diag")" "Warning: counting only the numbering inputs that parse in '$bad_sibling'"
+    assert_contains "$(cat "$diag")" "Warning: skipped $bad_sibling/specs/archive.md"
+    assert_contains "$(cat "$diag")" "git worktree remove '$bad_sibling'"
     assert_contains "$(cat "$diag")" 'cleanup-change.sh --closed'
-    rm "$bad_sibling/specs/archive.md"
+    assert_not_contains "$(cat "$diag")" 'Error'
+    rm -f "$bad_sibling/specs/archive.md" specs/changes/071-salvaged.md
 done
-assert_eq '' "$(git branch --list '*-refused')"
+rm "$bad_sibling/specs/changes/070-kept.md"
 
 it "an ambiguous old folded-log row cannot hide a later claim"
 printf '%s\n' '- 2026-10-17 094-ambiguous:' '- 2026-10-17 095-closed: completed' > "$bad_sibling/specs/log.md"
 run capture_diagnostics bash .prdkit/scripts/bash/new-change.sh --json --no-branch --number 95 --short-name folded-collision "desc"
 assert_eq 1 "$STATUS"
 assert_eq '' "$OUTPUT" 'a partial folded-log scan emits no result'
-assert_contains "$(cat "$diag")" "$bad_sibling/specs/log.md:1: ambiguous closed-change row"
-assert_contains "$(cat "$diag")" 'cannot read old-layout numbering inputs'
+assert_contains "$(cat "$diag")" "Warning: skipped $bad_sibling/specs/log.md:1: ambiguous closed-change row"
+assert_contains "$(cat "$diag")" 'change number 095 is at or below the allocated high-water mark 095'
 assert_eq absent "$([ -e specs/changes/095-folded-collision.md ] && echo present || echo absent)" 'a partial scan does not allocate a record'
 rm -f specs/changes/095-folded-collision.md
 
@@ -777,7 +866,7 @@ if [ "$(id -u)" -ne 0 ]; then
     chmod 700 "$bad_sibling/specs" || exit 1
     assert_eq 1 "$STATUS"
     assert_eq '' "$OUTPUT" 'unreadable specs emit no result'
-    assert_contains "$(cat "$diag")" "cannot read numbering inputs in; use git worktree remove '$bad_sibling'"
+    assert_contains "$(cat "$diag")" "Error: cannot read numbering inputs in '$bad_sibling'; use git worktree remove '$bad_sibling'"
     assert_contains "$(cat "$diag")" 'cleanup-change.sh --closed'
     assert_eq absent "$([ -e specs/changes/095-hidden-claim.md ] && echo present || echo absent)" 'unreadable specs do not allocate a record'
     rm -f specs/changes/095-hidden-claim.md
@@ -785,6 +874,97 @@ else
     printf '%s\n' 'SKIP: root can read a mode-000 specs directory'
 fi
 rm "$bad_sibling/specs/log.md"
+cd "$PROJ2" || exit 1
+
+it "a numbering input that does not parse in another worktree warns, naming it, and its other claims count"
+# Generated cases: another worktree in each supported and unsupported layout x numbering mode.
+# Every worktree holds record 130-foreign. The oracle derives the expected number, warnings and
+# refusal from the layout label alone: <current|old>-<problem>.
+PROJ4="$(make_inited_project)"; track_tmp "$PROJ4"
+PROJ4="$(cd "$PROJ4" && pwd -P)"
+cd "$PROJ4" || exit 1
+git add -A && git commit -qm installed || exit 1
+foreign="$PROJ4/.worktrees/foreign"
+layout_history() { # label -> history directory of that layout, relative to the worktree
+    case "$1" in old-*) echo specs ;; *) echo .prdkit/history ;; esac
+}
+populate_layout() { # label
+    local history; history="$foreign/$(layout_history "$1")"
+    mkdir -p "$foreign/specs/changes" "$history" || return 1
+    printf '# Change\n' > "$foreign/specs/changes/130-foreign.md"
+    case "$1" in
+        old-ok) printf -- '- 2026-10-01 120-old: closed\n' > "$history/log.md" ;;
+        *-counter-number) printf '# Archive\n\n**Last 0.x feature**: 140\n' > "$history/archive.md" ;;
+        *-counter-none) printf '# Archive\n\n**Last 0.x feature**: none\n' > "$history/archive.md" ;;
+        *-counter-text) printf '# Archive\n\n**Last 0.x feature**: TBD\n' > "$history/archive.md" ;;
+        *-counter-committed)
+            printf '# Archive\n\n**Last 0.x feature**: 140\n' > "$history/archive.md" &&
+                git -C "$foreign" add "$history/archive.md" && git -C "$foreign" commit -qm 'old archive' ;;
+        *-features) mkdir -p "$foreign/specs/features/old" && printf '# Old\n' > "$foreign/specs/features/old/spec.md" ;;
+        *-bad-archive) printf '**Log condensed through**: abc\n' > "$history/archive.md" ;;
+        *-dangling-archive) ln -s nowhere "$history/archive.md" ;;
+        *-ambiguous-log) printf -- '- 2026-10-17 094-ambiguous:\n- 2026-10-17 135-later: closed\n' > "$history/log.md" ;;
+        *-crlf-log) printf -- '- 2026-10-17 135-later: closed\r\n' > "$history/log.md" ;;
+        *-malformed-entry) mkdir -p "$history/log" && printf 'not a log line\n' > "$history/log/135-later.md" ;;
+    esac
+}
+oracle_high_water() { # label
+    case "$1" in
+        *-counter-number|*-counter-committed) echo 140 ;;
+        *-ambiguous-log|*-crlf-log|*-malformed-entry) echo 135 ;;
+        *) echo 130 ;;
+    esac
+}
+oracle_warnings() { # label -> one expected fragment per line
+    local quoted="'$foreign'" archive history
+    history="$foreign/$(layout_history "$1")"; archive="$history/archive.md"
+    case "$1" in old-*) echo "[prdkit] Warning: reading old history as a read-only numbering source in $quoted; use git worktree remove $quoted or cleanup-change.sh --closed." ;; esac
+    case "$1" in *-ok) return ;; esac
+    echo "[prdkit] Warning: counting only the numbering inputs that parse in $quoted; use git worktree remove $quoted or cleanup-change.sh --closed."
+    case "$1" in
+        *-counter-number|*-counter-committed) echo "[prdkit] Warning: read the retired feature counter at $archive:3 as allocation floor 140" ;;
+        *-counter-none) echo "[prdkit] Warning: read the retired feature counter at $archive:3 as allocation floor 000" ;;
+        *-counter-text) echo "[prdkit] Warning: skipped $archive:3: the retired feature counter is not a number" ;;
+        *-features) echo "[prdkit] Warning: skipped $foreign/specs/features: unsupported specs/features/ layout" ;;
+        *-bad-archive) echo "[prdkit] Warning: skipped $archive:1: expected a cutoff number or none" ;;
+        *-dangling-archive) echo "[prdkit] Warning: skipped $archive: none of its numbering claims could be read" ;;
+        *-ambiguous-log) echo "[prdkit] Warning: skipped $history/log.md:1: ambiguous closed-change row" ;;
+        *-malformed-entry) echo "[prdkit] Warning: skipped $history/log/135-later.md: malformed log entry; its file name still claims a number" ;;
+    esac
+}
+for layout in current-ok old-ok current-counter-number old-counter-number current-counter-none old-counter-none \
+              current-counter-text old-counter-text old-counter-committed current-features current-bad-archive \
+              old-bad-archive current-dangling-archive old-dangling-archive old-ambiguous-log current-crlf-log \
+              old-crlf-log current-malformed-entry old-malformed-entry; do
+    git worktree add -q --detach "$foreign" HEAD && populate_layout "$layout" || exit 1
+    high="$(oracle_high_water "$layout")"
+    for mode in auto at-mark above-mark; do
+        label="$layout $mode"
+        args=(--json --no-branch --short-name foreign-probe)
+        case "$mode" in
+            at-mark) args+=(--number "$high") ;;
+            above-mark) args+=(--number "$((high + 10))") ;;
+        esac
+        run bash .prdkit/scripts/bash/new-change.sh "${args[@]}" desc
+        case "$mode" in
+            auto|above-mark)
+                [ "$mode" = auto ] && expected=$((high + 1)) || expected=$((high + 10))
+                assert_eq 0 "$STATUS" "$label: allocates"
+                assert_contains "$OUTPUT" "\"CHANGE_ID\":\"$expected-foreign-probe\"" "$label: number $expected"
+                assert_not_contains "$OUTPUT" 'Error' "$label: no error" ;;
+            at-mark)
+                assert_eq 1 "$STATUS" "$label: refuses"
+                assert_contains "$OUTPUT" "[prdkit] Error: change number $high is at or below the allocated high-water mark $high" "$label: the worktree's claims count"
+                assert_not_contains "$OUTPUT" '"CHANGE_ID"' "$label: no result" ;;
+        esac
+        while IFS= read -r warning; do
+            assert_contains "$OUTPUT" "$warning" "$label: $warning"
+        done <<< "$(oracle_warnings "$layout")"
+        [ "$(oracle_warnings "$layout")" != '' ] || assert_not_contains "$OUTPUT" 'Warning' "$label: no warning"
+        rm -f specs/changes/*-foreign-probe.md
+    done
+    git worktree remove --force "$foreign" || exit 1
+done
 cd "$PROJ2" || exit 1
 
 it "only committed integration policy adds trusted un-checked-out tips to the history snapshot"
