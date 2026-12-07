@@ -11,6 +11,17 @@ change by change.
 
 ## [Unreleased]
 
+### Fixed
+
+- Review packages capture `.prdkit/memory/config.md` only through its `## Configuration`
+  section, not the per-key documentation after it, so a default install's inline obligations
+  use about 8.8 KiB of the 16 KiB cap instead of all but 44 bytes. A config without that
+  section, or with an invalid one, is still captured whole. The config's policy row in
+  `context-manifest.tsv` now ends at the section's last line, and a package that overflowed only
+  because of that prose lists `obligations.md` as a default read instead of requiring full
+  context. No obligation text is dropped and no input that built before fails now. A test keeps
+  25% of the cap free for the installed policy (#331; patch-level fix).
+
 ## [3.7.1] — 2026-12-07 — decision readiness and numbering warnings
 
 ### Added

@@ -150,11 +150,11 @@ reject_reserved() {
     assert_contains "$OUTPUT" "conflicting --evidence $path"
 }
 
-[ "$#" -gt 0 ] || set -- context paths facts lean obligations no-specs empty-endpoints merged-history reconcile references reference-style part-grammar plain-brackets edge-blanks nontext
+[ "$#" -gt 0 ] || set -- context paths facts lean config-policy obligations no-specs empty-endpoints merged-history reconcile references reference-style part-grammar plain-brackets edge-blanks nontext
 for mode in "$@"; do
     case "$mode" in
         obligations|reconcile|references|reference-style|plain-brackets|edge-blanks|nontext) setup_small ;;
-        lean) setup_small installed-policy ;;
+        lean|config-policy) setup_small installed-policy ;;
         no-specs|empty-endpoints|merged-history) setup_no_specs ;;
         *) setup ;;
     esac
@@ -537,7 +537,9 @@ EOF
         facts)
             it "Only copied facts get a spot in the default reading list"
             if build; then
-                assert_eq $'diff.patch\nindex.md' "$(default_read_paths)" 'diff and inline obligations without facts'
+                # The installed policy and this canon fit the obligation cap; obligations.md is required.
+                assert_eq $'diff.patch\nindex.md\nobligations.md' "$(default_read_paths)" 'diff and obligations without facts'
+                assert_not_contains "$(cat "$PKG/index.md")" '**Required full context:**'
                 assert_contains "$(default_reads)" '2. `index.md`, [Review obligations]'
                 assert_not_contains "$(default_reads)" 'evidence/facts/'
                 assert_eq absent "$([ -e "$PKG/evidence/facts" ] || echo absent)"
@@ -571,7 +573,7 @@ EOF
             if build --facts --evidence proof/result.txt --evidence "${cache%/facts}/ci.md" \
                 --evidence proof/CI-2.MD --evidence other/ci.md --evidence third/CI.md --evidence other/ci.md; then
                 assert_eq 2 "$(jq .ROUND <<<"$OUTPUT")" 'validation failures do not allocate a round'
-                assert_eq $'diff.patch\nevidence/facts/summary.md\nindex.md' "$(default_read_paths)" 'exact default read order'
+                assert_eq $'diff.patch\nevidence/facts/summary.md\nindex.md\nobligations.md' "$(default_read_paths)" 'exact default read order'
                 assert_contains "$(cat "$PKG/index.md")" 'no other file is a default read'
                 assert_file "$PKG/evidence/result.txt"
                 assert_eq absent "$([ -e "$PKG/evidence/.prdkit" ] && echo present || echo absent)"
@@ -632,13 +634,66 @@ EOF
                 assert_contains "$(cat "$PKG/obligations.md")" 'Keep the published label stable for automated clients.'
                 assert_contains "$(cat "$PKG/obligations.md")" 'coordinator must verify the copied facts pair'
                 assert_contains "$(cat "$PKG/manifest.tsv")" $'obligations.md\t'
-                for source in .prdkit/memory/{constitution,agents,config}.md; do
+                # Keep 25% of the 16384-byte obligation cap free, so policy template growth
+                # fails here rather than dropping inline obligations in adopting projects.
+                bytes="$(wc -c < "$PKG/obligations.md")"
+                if [ "$bytes" -le 12288 ]; then _ok "installed obligations are $bytes bytes"
+                else _no 'installed obligations leave under 25% of the 16384-byte cap' "$bytes"; fi
+                for source in .prdkit/memory/{constitution,agents}.md; do
                     artifact="$(awk -F '\t' -v p="$source" '$3 == p && $7 == "policy" {print $1}' "$PKG/context-manifest.tsv")"
                     run cmp "$PKG/$artifact" "$source"
                     assert_eq 0 "$STATUS" "trusted $source remains byte-exact"
                 done
                 integrity
             fi ;;
+        config-policy)
+            it "Config policy is captured through its Configuration section, and whole when that is absent or invalid"
+            stock="$(cat .prdkit/memory/config.md)"
+            rows="$(awk '/^## Configuration$/ { s=1; next } s && /^#/ { exit } s && /^- / { print }' .prdkit/memory/config.md)"
+            prose="${stock#*$'\n## Meaning\n'}"
+            all_rows="$(printf -- '- %s\n' 'context-budget-bytes: 16384' 'adoption-pin: 0123456789abcdef0123456789abcdef01234567' \
+                "adoption-manifest-sha256: $(printf '%064d' 0)" 'adoption-source: vendor/kit' 'inbox-budget-lines: 150' \
+                'inbox-item-budget-lines: 30' 'record-max-age-days: 14' 'record-max-merged-prs: 3' \
+                'review-integration-branches: origin/develop' 'review-t0-paths: docs/, README.md' 'review-host: github' \
+                'review-publishers: bot:1001' 'review-owner: user:1004' 'owner-approval: exact-head-opt-in' \
+                'publisher-approval: diff-carry' 'review-lenses: code=bot:1001' \
+                'review-path-policy: {"paths":[{"glob":"**","min_tier":"T0"}]}' 'review-layer-floors: on')"
+            cfg="$(mktemp -d)" || exit 1; track_tmp "$cfg"
+            # Generated shapes: rows (none, installed, every documented key) x what follows the section.
+            for keys in none default all; do
+                for tail in none meaning level-one; do
+                    {
+                        printf '# Optional settings\n\nPreamble policy.\n\n## Configuration\n\n'
+                        case "$keys" in default) printf '%s\n' "$rows" ;; all) printf '%s\n' "$all_rows" ;; esac
+                        case "$tail" in
+                            meaning) printf '\n## Meaning\n\n%s\n' "$prose" ;;
+                            level-one) printf '\n# Notes\n\nPROSE_AFTER_SECTION\n' ;;
+                        esac
+                    } > "$cfg/section-$keys-$tail"
+                done
+            done
+            printf '# Optional settings\n\n- review-host: github\n\nNo section here.\n' > "$cfg/whole-absent"
+            printf '## Configuration\n\n- review-host: github\n\n## Configuration\n\nDuplicate.\n' > "$cfg/whole-invalid"
+            # Oracle: every line through the end of the Configuration section.
+            expected_config() { awk '/^## Configuration$/ { s=1; print; next } s && /^##? / { exit } { print }' "$1"; }
+            for config in "$cfg"/*; do
+                name="${config##*/}"
+                trusted_edit refs/remotes/origin/main .prdkit/memory/config.md < "$config" || exit 1
+                build || continue
+                artifact="$(awk -F '\t' '$3 == ".prdkit/memory/config.md" && $7 == "policy" {print $1}' "$PKG/context-manifest.tsv")"
+                section="$(obligations_section)"
+                case "$name" in
+                    whole-*) run cmp "$PKG/$artifact" "$config"; assert_eq 0 "$STATUS" "$name: captured whole" ;;
+                    *)
+                        assert_eq "$(expected_config "$config")" "$(cat "$PKG/$artifact")" "$name: through its section"
+                        assert_not_contains "$section" 'PROSE_AFTER_SECTION' "$name: later prose dropped"
+                        assert_not_contains "$section" 'Optional adoption-gate keys' "$name: key documentation dropped" ;;
+                esac
+                while IFS= read -r row; do
+                    assert_contains "$section" "$row" "$name: keeps $row"
+                done < <(expected_config "$config" | awk '/^- / { print }')
+                assert_not_contains "$section" '**Required full context:**' "$name: obligations stay inline"
+            done ;;
         obligations)
             it "The one-line installed fixture exposes each unchanged requirement in a default read"
             assert_eq label.txt "$(git diff --name-only "$BASE" HEAD)"
