@@ -79,6 +79,14 @@ revision.
 Check trusted policy separately, along with required verification and prior findings. Put any
 missing mandatory obligation or unresolved question inline in the dispatch prompt with its source
 path.
+For a claimed decision delivery below T3, attach the gate output and the exact trusted target
+parent blob named by `decision_delivery` to **Review obligations**, with the bound task and its
+cited acceptance evidence. Verify against the exact-head diff that the removed task was delivered,
+no requirement or owner decision changed, and no escalation condition applies. Read the full Bounds,
+Stays owner and Escalate if. A verified path envelope does not establish semantic fit. Block on an
+unjustified lower tier or a deviation: cite the path or obligation and require a T3 declaration.
+If required evidence is unavailable, name the gap and leave review pending. A raised Tier uses
+ordinary T3 review.
 Every result names its command, revision, environment, completion/exit status and limits; running
 logs are not completed evidence. Copy required sibling/remote evidence into the
 checkout first with original source provenance, then attach or place the package inside the

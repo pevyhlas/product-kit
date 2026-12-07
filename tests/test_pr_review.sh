@@ -231,6 +231,162 @@ assert_eq 0 "$STATUS" "$OUTPUT"
 assert_eq true "$(jq '.native.path_checks == [{name:"Guide",app:321,state:"success",paths:["docs/guide.md"]}]' "$FIX/stdout")"
 git branch -f main "$BASE"
 
+it 'trusted decision proof leaves exact-head publisher, lens, App and objection checks in force'
+git checkout -q --detach "$BASE" || exit 1
+cat >> .prdkit/memory/config.md <<'POLICY'
+- review-lenses: code=bot:1001, design=bot:1001
+- review-path-policy: {"paths":[{"glob":"**","min_tier":"T0"},{"glob":"src/**","min_tier":"T2","require":["code"]}]}
+POLICY
+printf '| design | reviewer |\n' >> .prdkit/memory/agents.md
+printf '%s\n' '{"version":2,"checks":{"Delivery":"app:321"},"paths":{"src/**":["Delivery"]}}' \
+    > .prdkit/memory/review-checks.json
+git add -A && git commit -qm 'trusted decision policy' || exit 1
+DECISION_POLICY="$(git rev-parse HEAD)"
+git branch -f main "$DECISION_POLICY"
+git checkout -q --detach "$BASE"
+DECISION_PARENT=specs/changes/004-decision.md
+DELIVERY_ID=005-delivery
+mkdir -p specs/changes src
+cat > "$DECISION_PARENT" <<'RECORD'
+# Change: Decision
+**Tier**: T3
+
+## Bounds
+- Delivery paths: ["src/**"]
+
+## Stays owner
+- Keep the public contract.
+
+## Escalate if
+- The contract needs to change.
+
+## Tasks
+- [ ] T004 Implement the approved behavior.
+
+## State
+**Step**: specified
+**Feature status**: pending
+RECORD
+git add "$DECISION_PARENT" && git commit -qm 'admitted trusted target decision' || exit 1
+DECISION_TARGET="$(git rev-parse HEAD)"
+git branch -f integration "$DECISION_TARGET"
+DECISION_BLOB="$(git rev-parse "$DECISION_TARGET:$DECISION_PARENT")"
+printf '# Change: Delivery\n**Tier**: T1\n**Implements**: %s#Tasks T004\n\n## State\n**Step**: review\n' \
+    "$DECISION_PARENT" > "specs/changes/$DELIVERY_ID.md"
+sed -e '/^- \[ \] T004 /d' -e 's/Feature status\*\*: pending/Feature status**: complete/' \
+    "$DECISION_PARENT" > decision.tmp && mv decision.tmp "$DECISION_PARENT"
+printf 'delivery\n' > src/delivery.txt
+git add -A && git commit -qm 'deliver decision task' || exit 1
+DELIVERY_HEAD="$(git rev-parse HEAD)"
+fx_check_run "$DECISION_TARGET" stale 321 200 Delivery COMPLETED SUCCESS
+for head_approval in exact stale; do
+    for head_check in exact absent; do
+        bindings "$DELIVERY_HEAD" "$DELIVERY_ID" integration
+        if [ "$head_approval" = stale ]; then
+            jq --arg old "$DECISION_TARGET" '.[0].commit.oid=$old' "$GH_STUB_DIR/reviews/7.json" > "$FIX/review"
+            mv "$FIX/review" "$GH_STUB_DIR/reviews/7.json"
+        fi
+        if [ "$head_check" = exact ]; then
+            fx_check_run "$DELIVERY_HEAD" delivery 321 201 Delivery COMPLETED SUCCESS
+        else rm -f "$GH_STUB_DIR/check-suites/$DELIVERY_HEAD.json"; fi
+        : > "$GH_STUB_DIR/requests"
+        launch
+        online_expected=1
+        if [ "$head_approval:$head_check" = exact:exact ]; then online_expected=0; fi
+        assert_eq "$online_expected" "$STATUS" "$head_approval publisher, $head_check App: $OUTPUT"
+        assert_eq true "$(jq --arg head "$DELIVERY_HEAD" --arg target "$DECISION_TARGET" --arg blob "$DECISION_BLOB" \
+            --arg parent "$DECISION_PARENT" '.native | .tier=="T2" and .authority=="host" and
+            .decision_delivery=={status:"verified",reason:null,parent:$parent,task:"T004",head:$head,target:$target,parent_blob:$blob}' \
+            "$FIX/stdout")" "proof and path-policy lift still apply"
+        assert_not_contains "$(cat "$GH_STUB_DIR/requests")" "$DECISION_PARENT" 'no parent host lookup'
+        assert_eq 1 "$(grep -c 'query PrdkitReviews' "$GH_STUB_DIR/requests")" 'only the delivery PR reviews are requested'
+    done
+done
+bindings "$DELIVERY_HEAD" "$DELIVERY_ID" integration
+fx_check_run "$DELIVERY_HEAD" delivery 321 201 Delivery COMPLETED SUCCESS
+fx_owner_review 7 CHANGES_REQUESTED "$DELIVERY_HEAD"
+launch
+assert_eq 1 "$STATUS" 'owner objection blocks a verified delivery'
+assert_eq verified "$(jq -r '.native.decision_delivery.status' "$FIX/stdout")"
+assert_eq 1 "$(jq '.native.blocking | length' "$FIX/stdout")"
+
+git update-ref refs/remotes/origin/main "$DECISION_POLICY"
+git update-ref refs/remotes/origin/integration "$DECISION_TARGET"
+git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+run bash .prdkit/scripts/bash/check-review.sh --json --base origin/integration "$DELIVERY_ID"
+assert_eq 3 "$STATUS" "$OUTPUT"
+assert_eq '["preview","verified"]' "$(jq -c '[.result,.decision_delivery.status]' <<< "$OUTPUT")"
+
+mkdir -p .prdkit/history/log
+printf '%s\n' "- 2026-01-02 $DELIVERY_ID: Deliver decision task" > ".prdkit/history/log/$DELIVERY_ID.md"
+git rm -q "specs/changes/$DELIVERY_ID.md" && git add -A && git commit -qm 'close delivery carrier' || exit 1
+DELIVERY_CLOSED="$(git rev-parse HEAD)"
+bindings "$DELIVERY_CLOSED" "$DELIVERY_ID" integration
+fx_check_run "$DELIVERY_CLOSED" closing 321 202 Delivery COMPLETED SUCCESS
+launch
+assert_eq 0 "$STATUS" "closed carrier: $OUTPUT"
+assert_eq verified "$(jq -r '.native.decision_delivery.status' "$FIX/stdout")"
+
+git checkout -q --detach "$DECISION_TARGET"
+git show "$DELIVERY_HEAD:$DECISION_PARENT" > "$DECISION_PARENT"
+git add "$DECISION_PARENT" && git commit -qm 'another delivery takes the final task' || exit 1
+git branch -f integration HEAD
+bindings "$DELIVERY_HEAD" "$DELIVERY_ID" integration
+launch
+assert_eq 1 "$STATUS" 'the same head must recheck after another delivery changes the target'
+assert_eq parent-baseline "$(jq -r '.native.decision_delivery.reason' "$FIX/stdout")"
+git branch -f integration "$DECISION_TARGET"
+
+# A targeted P policy may omit the parent, but a different inherited copy
+# contributes a separate trusted floor.
+for policy_parent in identical different; do
+    git branch -f main "$DECISION_POLICY"
+    {
+        git show "$DECISION_TARGET:$DECISION_PARENT"
+        if [ "$policy_parent" = different ]; then printf '\nDifferent decision on the policy branch.\n'; fi
+    } | trusted_edit refs/heads/main "$DECISION_PARENT" || exit 1
+    bindings "$DELIVERY_HEAD" "$DELIVERY_ID" integration
+    launch
+    if [ "$policy_parent" = identical ]; then
+        assert_eq 0 "$STATUS" "$OUTPUT"
+        assert_eq verified "$(jq -r '.native.decision_delivery.status' "$FIX/stdout")"
+    else
+        assert_eq 1 "$STATUS" "$OUTPUT"
+        assert_eq parent-baseline "$(jq -r '.native.decision_delivery.reason' "$FIX/stdout")"
+    fi
+done
+git checkout -q --detach "$DECISION_POLICY"
+git rm -q .prdkit/scripts/bash/record_signals.py && git commit -qm 'older trusted closure' || exit 1
+git branch -f main HEAD
+bindings "$DELIVERY_HEAD" "$DELIVERY_ID" integration
+launch
+assert_eq 1 "$STATUS" 'the helper in H cannot stand in for a missing trusted helper'
+assert_eq proof-unavailable "$(jq -r '.native.decision_delivery.reason' "$FIX/stdout")"
+git branch -f main "$DECISION_POLICY"
+
+git checkout -q --detach "$DELIVERY_HEAD"
+sed -e 's/\*\*Tier\*\*: T1/**Tier**: T3/' "specs/changes/$DELIVERY_ID.md" > decision.tmp
+mv decision.tmp "specs/changes/$DELIVERY_ID.md"
+printf 'A reviewed decision deviation.\n' >> "$DECISION_PARENT"
+git add -A && git commit -qm 'declare deviation at T3' || exit 1
+DEVIATION="$(git rev-parse HEAD)"
+bindings "$DEVIATION" "$DELIVERY_ID" integration
+fx_check_run "$DEVIATION" deviation 321 203 Delivery COMPLETED SUCCESS
+fx_owner_review 7 APPROVED "$DELIVERY_HEAD"
+launch
+assert_eq 1 "$STATUS" 'T3 deviation needs the current head owner approval'
+assert_eq null "$(jq -r '.native.decision_delivery' "$FIX/stdout")"
+fx_owner_review 7 APPROVED "$DEVIATION"
+launch
+assert_eq 0 "$STATUS" "fresh owner approval: $OUTPUT"
+git branch -f main "$BASE"
+git branch -f integration "$BASE"
+git symbolic-ref --delete refs/remotes/origin/HEAD
+git update-ref -d refs/remotes/origin/main
+git update-ref -d refs/remotes/origin/integration
+git checkout -q --detach "$HEAD_SHA"
+bindings "$HEAD_SHA"
+
 it 'review events re-evaluate live approvals without a push or a top-level PR number'
 git checkout -q --detach "$HEAD_SHA"
 sed 's/T0/T1/' specs/changes/001-carrier.md > record.new; mv record.new specs/changes/001-carrier.md

@@ -35,6 +35,15 @@ change by change.
   acceptance. Its report header adds five machine-readable fit fields, and
   `spec-fit` reports require all five. Gate decisions and output are
   unchanged (#320).
+- T3 decisions can delegate one task to a separate T1/T2 carrier. The trusted gate verifies
+  the exact parent progress edit and its path Bounds, exempting only that parent's floor.
+  Install the trusted gate and launcher before adopting the controls. Gate JSON adds
+  `decision_delivery` for attempted proofs; status exposes `feature_status` and doctor
+  reports invalid adopted status without changing strict exits. Default projects see no tier
+  change for existing inputs. Projects enabling `review-layer-floors: on` must raise standalone
+  L1 and combined-spec edits to T3; previously passing lower-tier split part edits must declare
+   T3 or use verified decision delivery. A malformed trusted `review-layer-floors` setting
+   blocks the gate; omitting that exact key defaults to `off` (#316, #317, #318).
 
 ### Changed (breaking)
 

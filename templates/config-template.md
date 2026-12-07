@@ -110,6 +110,10 @@ single-line assignments under `## Configuration`:
 See the [review gate docs](https://github.com/pevyhlas/product-kit/blob/main/docs/ci-gates.md#trusted-path-policy)
 for the full contract.
 
+For T3 spec-layer floors, set `- review-layer-floors: on` in `## Configuration`.
+Omit it or use `off` to keep existing tiers. Verified decision delivery can still
+lower the tier for split parts; see the review gate docs above.
+
 For an optional review onboarding plan and GitHub settings readback, declare the checks
 required on every PR in a separate committed `.prdkit/memory/review-onboarding.json`.
 See [review onboarding](https://github.com/pevyhlas/product-kit/blob/main/docs/ci-gates.md#review-onboarding);

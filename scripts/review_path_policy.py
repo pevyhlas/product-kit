@@ -1,8 +1,10 @@
 """Trusted path floors and review lens obligations, independent of the code host."""
 
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 
@@ -261,6 +263,271 @@ def write_lines(path, lines):
     path.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
 
 
+class DecisionRefused(ValueError):
+    def __init__(self, reason, detail):
+        super().__init__(detail)
+        self.reason = reason
+
+
+def prove(condition, reason, detail):
+    if not condition:
+        raise DecisionRefused(reason, detail)
+
+
+def decision_shell(bash, command, *args, data=b""):
+    scripts = Path(__file__).resolve().parent
+    env = dict(os.environ, BASH_ENV="", GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1",
+               GIT_ALLOW_PROTOCOL="")
+    load = 'set -euo pipefail; source "$1/spec-lib.sh"; source "$1/review-policy-lib.sh"; shift; '
+    return subprocess.run([bash, "--noprofile", "--norc", "-c", load + command, "_", scripts, *args],
+                          input=data, capture_output=True, check=True, env=env).stdout
+
+
+def decision_entry(bash, root, revision, path, reason):
+    try:
+        return decision_shell(bash, 'review_record_tree_entry "$@"', root, revision, path).split()
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise DecisionRefused(reason, f"Cannot read {path} at {revision}; make its objects available") from exc
+
+
+def decision_blob(bash, root, entry):
+    return decision_shell(bash, 'git -C "$1" cat-file blob "$2"', root, entry[2])
+
+
+def decision_rows(data):
+    rows = []
+    for row in data.decode("utf-8").split("\n")[:-1]:
+        kind, label, number, *detail = row.split("\x1f")
+        rows.append((kind, label, int(number), *detail))
+    return rows
+
+
+def decision_projection(bash, work, lines, signals):
+    shown = dict(signals.visible_lines(line + "\n" for line in lines))
+    masked = [shown.get(number, "") for number in range(1, len(lines) + 1)]
+    (work / "decision-visible").write_bytes(
+        "".join(line + "\n" for line in masked).encode("utf-8", "surrogateescape"))
+    rows = decision_rows(decision_shell(
+        bash, 'spec_change_metadata "$1" decision-visible', work / "decision-visible"))
+    return masked, rows
+
+
+def decision_parent(bash, work, source, lines, signals, location, *, open_required):
+    masked, rows = decision_projection(bash, work, lines, signals)
+    evidence = decision_shell(bash, '''
+        record_tiers < "$1" > "$3/raw-tiers"
+        record_tiers < "$2" > "$3/visible-tiers"
+        spec_change_metadata "$1" decision > "$3/raw-projection"
+        spec_specified_tasks "$1"
+    ''', source, work / "decision-visible", work)
+    raw_tasks = {row[2]: row[1:] for row in decision_rows((work / "raw-projection").read_bytes())
+                 if row[0] == "decision-task"}
+    sections = {section: [row[2] for row in rows if row[:2] == ("section", section)]
+                for section in ("Bounds", "Stays owner", "Escalate if", "Tasks", "State")}
+    issues = []
+    if any((work / name).read_bytes() != b"T3\n" for name in ("raw-tiers", "visible-tiers")):
+        issues.append((0, "expected exactly one visible **Tier**: T3"))
+    for section, matches in sections.items():
+        first = next(iter(matches), 0)
+        if not first or lines[first - 1] != f"## {section}" or lines[first - 1] != masked[first - 1]:
+            issues.append((first, f"expected one exact ## {section} section"))
+        elif len(matches) > 1:
+            issues.append((matches[1], f"duplicate ## {section} section"))
+    issues.extend((row[2], "the decision cannot have **Implements**")
+                  for row in rows if row[:2] == ("field", "Implements"))
+    steps = [row for row in rows if row[:2] == ("field", "Step")]
+    step_line = steps[0][2] if steps else 0
+    if (evidence == b"-\n" or len(steps) != 1 or steps[0][3] != "State"
+            or lines[step_line - 1] != "**Step**: specified"
+            or lines[step_line - 1] != masked[step_line - 1]):
+        issues.append((step_line or next(iter(sections["State"]), 0),
+                        "expected one visible **Step**: specified directly in ## State"))
+    statuses = [row for row in rows if row[:2] == ("field", "Feature status")]
+    state_line = 0
+    if not statuses:
+        issues.append((next(iter(sections["State"]), 0), "expected one **Feature status** in ## State"))
+    else:
+        _, _, state_line, area = statuses[0]
+        states = {f"**Feature status**: {state}": state
+                  for state in ("pending", "in-progress", "complete", "dropped")}
+        state = states.get(lines[state_line - 1])
+        if not state or area != "State" or lines[state_line - 1] != masked[state_line - 1]:
+            issues.append((state_line, "expected an exact standalone **Feature status** in ## State"))
+        elif open_required and state in {"complete", "dropped"}:
+            issues.append((state_line, f"decision status {state} cannot authorize delivery"))
+        if len(statuses) > 1:
+            issues.append((statuses[1][2], "duplicate **Feature status** field"))
+    for section in ("Stays owner", "Escalate if"):
+        if sections[section] and not any(row[:2] == ("owner", section) for row in rows):
+            issues.append((sections[section][0], f"## {section} needs a nonempty prose bullet"))
+    if issues:
+        line, message = min(issues, key=lambda issue: issue[0])
+        where = f"{location}:{line}" if line else location
+        raise DecisionRefused("parent-ineligible", f"{where}: {message}")
+    return state_line, int(evidence), rows, raw_tasks, masked
+
+
+def decision_tasks(rows, raw_tasks, masked, count, signals, location, task):
+    tasks = {}
+    for _, key, number, issue in (row for row in rows if row[0] == "decision-task"):
+        reason = "task-not-open"
+        where = f"{location}:{number}: cannot verify {task}: "
+        prove(not issue, reason, where + issue)
+        prove(raw_tasks.get(number) == (key, number, ""), reason, where + "task is not an exact source row")
+        bullet, text, checkbox, outcome = signals.task_line(masked[number - 1].rstrip())
+        issue = signals.task_advisory(text, checkbox, outcome) if bullet else None
+        prove(not issue, reason, where + (issue or ""))
+        prove(key not in tasks, reason, where + f"duplicate task {key}")
+        tasks[key] = number
+    prove(len(tasks) == count, "task-not-open",
+          f"{location}: {task}: ## Tasks does not account for every raw open checkbox")
+    return tasks
+
+
+def decision_bounds(rows, lines, masked, location):
+    bounds = [row for row in rows if row[0] == "bound"]
+    number = bounds[min(1, len(bounds) - 1)][2] if bounds else None
+    where = f"{location}:{number}" if number else location
+    prefix = "- Delivery paths: "
+    reason = "invalid-bounds"
+    prove(len(bounds) == 1 and bounds[0][3] == "Bounds"
+          and lines[number - 1].startswith(prefix) and lines[number - 1] == masked[number - 1],
+          reason, f"{where}: expected one standalone - Delivery paths: <JSON> directly in ## Bounds")
+    raw = lines[number - 1][len(prefix):]
+    prove("<!--" not in raw and "-->" not in raw, reason,
+          f"{where}: use JSON Unicode escapes for Markdown comment delimiters")
+    try:
+        value = json.loads(raw, parse_constant=invalid_constant)
+        require(isinstance(value, list) and value, "", "expected a nonempty JSON array")
+        patterns = set()
+        for i, pattern in enumerate(value):
+            entry = f"Delivery paths[{i}]"
+            validate_glob(pattern, entry)
+            require(pattern not in patterns, entry, f"duplicate glob {pattern!r}")
+            patterns.add(pattern)
+    except (ValueError, RecursionError) as exc:
+        entry = exc.entry if isinstance(exc, PolicyError) and exc.entry else "Delivery paths"
+        raise DecisionRefused(reason, f"{where}: {entry}: {exc}") from exc
+    return patterns
+
+
+def decision_versions(work, parent, original, final, head):
+    raw = (work / "record-versions").read_bytes()
+    fields = raw.split(b"\0")[:-1]
+    prove(raw.endswith(b"\0") and len(fields) % 2 == 0, "proof-unavailable",
+          "Cannot read the complete branch and net record inventory")
+    seen = False
+    for path, meta in zip(fields[::2], fields[1::2]):
+        if path != parent.encode("ascii"):
+            continue
+        seen = True
+        mode, blob, revision = meta.split(b" ")
+        prove(mode == b"100644" and blob in {original, final} and revision, "parent-edit",
+              f"{parent} at {revision.decode('ascii') or head}: the branch contains another version or mode")
+    prove(seen, "proof-unavailable", f"{parent} is missing from the branch and net record inventory")
+
+
+def decision_close(bash, root, start, head, last, log):
+    if not last:
+        return False
+    before_close = decision_shell(bash, 'git -C "$1" rev-parse --verify "$2^"', root, last).strip()
+    entry = decision_entry(bash, root, last, log, "proof-unavailable")
+    return (entry[:2] == [b"100644", b"blob"]
+            and entry == decision_entry(bash, root, head, log, "proof-unavailable")
+            and not decision_entry(bash, root, start, log, "proof-unavailable")
+            and not decision_entry(bash, root, before_close.decode("ascii"), log, "proof-unavailable"))
+
+
+def decision_scope(bash, root, inventory, patterns, child, parent, log, start, head, last):
+    exempt = {child.encode("ascii"), parent.encode("ascii")}
+    if log.encode("ascii") in inventory and decision_close(bash, root, start, head, last, log):
+        exempt.add(log.encode("ascii"))
+    delivery = [raw for raw in inventory if raw not in exempt]
+    prove(delivery, "no-delivery-path", "The diff has no delivery path outside the record and close metadata")
+    classes = decision_shell(bash, "review_classify_paths", data=b"\0".join(delivery) + b"\0").splitlines()
+    paths = [raw.decode("utf-8", "surrogateescape") for raw in delivery]
+    for path, layer in zip(paths, classes, strict=True):
+        prove(layer in {b"L2", b"other"}, "protected-path",
+              f'{json.dumps(visible(path), ensure_ascii=False)} is a protected path; claim **Tier**: T3')
+    for path in paths:
+        prove(any(glob_matches(pattern, path) for pattern in patterns), "outside-bounds",
+              f'{json.dumps(visible(path), ensure_ascii=False)} is outside the trusted target decision’s Delivery paths')
+
+
+def decision(work, bash, root, policy, target, start, head, child, parent, task, log, last, link_line):
+    # Keep the optional decision dependency out of the ordinary path-policy route.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        import record_signals as signals
+    finally:
+        sys.path.pop(0)
+    blob = ""
+    try:
+        carrier = work / "selected-record"
+        lines = carrier.read_bytes().decode("utf-8", "surrogateescape").split("\n")[:-1]
+        masked, rows = decision_projection(bash, work, lines, signals)
+        links = [row for row in rows if row[:2] == ("field", "Implements")]
+        prove(links == [("field", "Implements", int(link_line), "header")]
+              and masked[int(link_line) - 1] == lines[int(link_line) - 1],
+              "invalid-link", f"{child}:{link_line}: expected one visible standalone **Implements** in the header")
+        try:
+            inventory = changed_paths(root, start, head, context="decision delivery")
+        except (ValueError, OSError) as exc:
+            raise DecisionRefused("proof-unavailable", str(exc)) from exc
+        location = f"{parent} at {target}"
+        original = decision_entry(bash, root, target, parent, "parent-unreadable")
+        prove(original, "parent-missing", f"{location}: no open decision record on the trusted target")
+        prove(original[:2] == [b"100644", b"blob"], "parent-unreadable",
+              f"{location}: expected a regular non-executable decision record")
+        try:
+            raw = decision_blob(bash, root, original)
+            blob = original[2].decode("ascii")
+            lines = raw.decode("utf-8").split("\n")[:-1]
+        except (UnicodeError, OSError, subprocess.SubprocessError) as exc:
+            raise DecisionRefused("parent-unreadable", f"{location}: cannot read UTF-8 decision text") from exc
+        prove(raw.endswith(b"\n") and b"\0" not in raw and b"\r" not in raw,
+              "parent-unreadable", f"{location}: expected NUL-free, CR-free, LF-terminated text")
+        for revision, label in ((start, "change start"), (policy, "trusted policy tip")):
+            if revision != target:
+                entry = decision_entry(bash, root, revision, parent, "parent-baseline")
+                prove(entry == original or (label == "trusted policy tip" and not entry), "parent-baseline",
+                      f"{parent} at the {label} {revision} differs from {target}; sync or review at T3")
+        source = work / "decision-parent"
+        source.write_bytes(raw)
+        state_line, count, rows, raw_tasks, masked = decision_parent(
+            bash, work, source, lines, signals, location, open_required=True)
+        tasks = decision_tasks(rows, raw_tasks, masked, count, signals, location, task)
+        prove(task in tasks, "task-not-open", f"{location}: {task} is not open in ## Tasks")
+        patterns = decision_bounds(rows, lines, masked, location)
+        final = decision_entry(bash, root, head, parent, "parent-edit")
+        next_state = "**Feature status**: " + ("in-progress" if len(tasks) > 1 else "complete")
+        lines[state_line - 1] = masked[state_line - 1] = next_state
+        del lines[tasks[task] - 1]
+        del masked[tasks[task] - 1]
+        expected = "".join(line + "\n" for line in lines).encode("utf-8")
+        try:
+            exact = final[:2] == [b"100644", b"blob"] and decision_blob(bash, root, final) == expected
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise DecisionRefused("parent-edit", f"{parent} at {head}: cannot read the proposed decision") from exc
+        prove(exact, "parent-edit", f"{parent} at {head}: delete only {task} and set {next_state}")
+        source.write_bytes(expected)
+        try:
+            _, count, rows, raw_tasks, final_masked = decision_parent(
+                bash, work, source, lines, signals, f"{parent} at {head}", open_required=False)
+            remaining = decision_tasks(rows, raw_tasks, final_masked, count, signals, f"{parent} at {head}", task)
+        except DecisionRefused as exc:
+            raise DecisionRefused("parent-edit", str(exc)) from exc
+        prove(masked == final_masked and list(remaining) == [key for key in tasks if key != task],
+              "parent-edit", f"{parent} at {head}: deleting {task} changes other visible decision text")
+        decision_versions(work, parent, original[2], final[2], head)
+        decision_scope(bash, root, inventory, patterns, child, parent, log, start, head, last)
+    except DecisionRefused as exc:
+        return exc.reason, blob, visible(str(exc))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return "proof-unavailable", blob, f"Cannot read the complete decision proof for {parent} at {target}"
+    return "verified", blob, f"Decision delivery: {task} in trusted target decision {parent} at {target}"
+
+
 def render(report, mapping, replay, host, head, work):
     problems = [error["message"] for error in report["errors"]]
     issuer = report["issuer_policy"]
@@ -311,6 +578,8 @@ def main(action, directory, *args):
         report, mapping = load_json(work / "path-obligations")
         replay = load_json(work / "path-replay") if authority == "host" else None
         render(report, mapping, replay, host, head, work)
+    elif action == "decision":
+        write_lines(work / "decision-result", ["\x1f".join(decision(work, *args))])
     else:
         raise ValueError(f"Unknown action {action!r}")
 

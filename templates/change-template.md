@@ -12,6 +12,8 @@
 
 **Parent**: none
 
+<!-- For a decision delivery carrier only: **Implements**: specs/changes/<change-id>.md#Tasks T003 -->
+
 ## Intent
 
 <Why now, for whom?>
@@ -25,6 +27,8 @@
 
 - <C-01>: holds: <how>.
 - Others in scope: hold.
+
+<!-- For a T3 decision, add its Delivery paths, Stays owner and Escalate if controls (workflows/change.md). -->
 
 ## Approach
 
@@ -49,5 +53,6 @@ Delete the line in the PR that delivers it; do not check it off. -->
 **Waiting on**: nothing
 **Next**: <next action>
 <!-- Set Step to specified for a spec-only PR that leaves delivery tasks open (workflows/change.md). -->
+<!-- For a new T3 decision only: **Feature status**: pending -->
 <!-- Outcome checkpoint format: .prdkit/scripts/bash/outcome-checkpoint.md -->
 <!-- Verdicts live in publisher-authored PR reviews, never in this record (workflows/review.md). -->
