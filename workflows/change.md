@@ -164,6 +164,11 @@ close it. Only a separately reviewed T3 edit can change the decision, change Ste
 `dropped` after the owner disposes of the remaining work. Feature status records task progress;
 review and acceptance still need their own evidence.
 
+While such a decision has open tasks, `doctor.sh` lists informational readiness rows, never
+failing even under `--strict`: any refusal the gate would give the decision, a missing or
+placeholder Intent, a Spec edits table without a row, and a task naming no check after its last
+semicolon. Whether a maker still needs another spec decision is not mechanical; review judges it.
+
 If work exceeds the approved paths or decision, declare T3 and use normal review. Update the
 decision on each target to revoke or change what that target delegates. Recheck delivery against
 the intended target before integration; if another PR changed the decision's progress, sync and

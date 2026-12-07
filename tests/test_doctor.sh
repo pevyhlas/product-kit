@@ -2764,7 +2764,8 @@ printf '%s\n' "$OUTPUT" > "$_SCRATCH_CWD/progress-doctor"
 while read -r id expected message; do
     assert_eq "$expected" "$(jq -r --arg id "$id" '.changes[] | select(.id==$id) |
         if has("feature_status") then .feature_status else "absent" end' "$_SCRATCH_CWD/progress-status")" "$id status"
-    assert_eq "$message" "$(jq --arg path "specs/changes/$id.md:" 'any(.information[]?; startswith($path))' \
+    assert_eq "$message" "$(jq --arg path "specs/changes/$id.md:" \
+        'any(.information[]?; startswith($path) and (contains(": Decision readiness") | not))' \
         "$_SCRATCH_CWD/progress-doctor")" "$id informational diagnostic"
     rm "$EX/specs/changes/$id.md"
 done < "$_SCRATCH_CWD/progress-cases"

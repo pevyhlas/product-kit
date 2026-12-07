@@ -297,6 +297,8 @@ function decision_scan(line,    s, depth, details, key, issue, task, raw_task) {
         if (!decision_heading && decision_parts == 1) change_task_scope(decision_parts_value, decision_scoped)
         decision_heading = 1
         if (depth <= 2) {
+            if (mode == "readiness")
+                print "section\037" (depth == 2 && heading_title ~ /^(Intent|Spec edits)$/ ? heading_title : "") "\037" NR
             decision_area = decision_section = ""
             if (depth == 2 && heading_title ~ /^(Bounds|Stays owner|Escalate if|Tasks|State)$/) {
                 decision_area = decision_section = heading_title
@@ -2317,13 +2319,15 @@ spec_changes() { # root
 # for specified records and the optional feature-status row. Decision emits source
 # locations and task keys, never untrusted prose; decision-visible takes visibility
 # already projected by record_signals. Link and feature select only their own rows.
+# Readiness takes the same projected input and emits each section boundary, naming only
+# Intent and Spec edits, for doctor's decision-readiness advice.
 # Scope emits the explicit field values for topology validation.
-spec_change_metadata() { # file [tags|status|create|scope|decision|decision-visible|link|feature]
+spec_change_metadata() { # file [tags|status|create|scope|decision|decision-visible|readiness|link|feature]
     local file="$1" expected rows mode="${2:-}" kind label line projection=false
     verify_lf_file "$file" || return 1
     expected="$(wc -l < "$file")" || return 1
     case "$mode" in
-        decision|decision-visible|link|feature) projection=true ;;
+        decision|decision-visible|readiness|link|feature) projection=true ;;
         status) if LC_ALL=C grep -Eq 'Feature status|Delivery paths' "$file"; then projection=true; fi ;;
     esac
     # shellcheck disable=SC2016 # the single-quoted program uses awk fields
@@ -2342,8 +2346,8 @@ spec_change_metadata() { # file [tags|status|create|scope|decision|decision-visi
         {
             if (mode == "status" || projection == "true") specified_line($0)
             if (projection == "true")
-                decision_scan(mode == "decision-visible" ? $0 : metadata_visible($0))
-            if (mode ~ /^(decision|decision-visible|feature|link)$/ || metadata_skip($0)) next
+                decision_scan(mode ~ /^(decision-visible|readiness)$/ ? $0 : metadata_visible($0))
+            if (mode ~ /^(decision|decision-visible|readiness|feature|link)$/ || metadata_skip($0)) next
         }
         /^##+[[:space:]]/ {
             if (!section) {
@@ -2360,8 +2364,8 @@ spec_change_metadata() { # file [tags|status|create|scope|decision|decision-visi
         }
         END {
             if (NR != expected) exit 1
-            if (projection == "true" && mode != "link") decision_status(specified_tasks())
-            if (mode ~ /^(decision|decision-visible|feature|link)$/) exit
+            if (projection == "true" && mode !~ /^(link|readiness)$/) decision_status(specified_tasks())
+            if (mode ~ /^(decision|decision-visible|readiness|feature|link)$/) exit
             if (mode == "status" && (open = specified_tasks()) != "-") print "specified\037" open
             n = split(mode == "create" ? "Tags" : "Parts Journeys Tags", labels, " ")
             for (i = 1; i <= n; i++) {
@@ -2375,7 +2379,7 @@ spec_change_metadata() { # file [tags|status|create|scope|decision|decision-visi
             print "tags\037" (issue == "" ? tags : "") "\037" field_line["Tags"] "\037" issue
         }' "$file")" || return 1
     case "$mode" in
-        decision|decision-visible|feature|link)
+        decision|decision-visible|readiness|feature|link)
             [ -z "$rows" ] || printf '%s\n' "$rows"
             return $? ;;
     esac

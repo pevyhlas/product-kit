@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 
 if __name__ == "__main__":
@@ -313,6 +314,16 @@ def decision_projection(bash, work, lines, signals):
 
 
 def decision_parent(bash, work, source, lines, signals, location, *, open_required):
+    issues, state_line, evidence, rows, raw_tasks, masked = decision_parent_issues(
+        bash, work, source, lines, signals, open_required=open_required)
+    if issues:
+        line, message = min(issues, key=lambda issue: issue[0])
+        where = f"{location}:{line}" if line else location
+        raise DecisionRefused("parent-ineligible", f"{where}: {message}")
+    return state_line, int(evidence), rows, raw_tasks, masked
+
+
+def decision_parent_issues(bash, work, source, lines, signals, *, open_required):
     masked, rows = decision_projection(bash, work, lines, signals)
     evidence = decision_shell(bash, '''
         record_tiers < "$1" > "$3/raw-tiers"
@@ -360,11 +371,7 @@ def decision_parent(bash, work, source, lines, signals, location, *, open_requir
     for section in ("Stays owner", "Escalate if"):
         if sections[section] and not any(row[:2] == ("owner", section) for row in rows):
             issues.append((sections[section][0], f"## {section} needs a nonempty prose bullet"))
-    if issues:
-        line, message = min(issues, key=lambda issue: issue[0])
-        where = f"{location}:{line}" if line else location
-        raise DecisionRefused("parent-ineligible", f"{where}: {message}")
-    return state_line, int(evidence), rows, raw_tasks, masked
+    return issues, state_line, evidence, rows, raw_tasks, masked
 
 
 def decision_tasks(rows, raw_tasks, masked, count, signals, location, task):
@@ -454,13 +461,18 @@ def decision_scope(bash, root, inventory, patterns, child, parent, log, start, h
               f'{json.dumps(visible(path), ensure_ascii=False)} is outside the trusted target decision’s Delivery paths')
 
 
-def decision(work, bash, root, policy, target, start, head, child, parent, task, log, last, link_line):
+def record_signals():
     # Keep the optional decision dependency out of the ordinary path-policy route.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     try:
         import record_signals as signals
     finally:
         sys.path.pop(0)
+    return signals
+
+
+def decision(work, bash, root, policy, target, start, head, child, parent, task, log, last, link_line):
+    signals = record_signals()
     blob = ""
     try:
         carrier = work / "selected-record"
@@ -528,6 +540,84 @@ def decision(work, bash, root, policy, target, start, head, child, parent, task,
     return "verified", blob, f"Decision delivery: {task} in trusted target decision {parent} at {target}"
 
 
+INTENT_PLACEHOLDER = "<Why now, for whom?>"
+TABLE_DELIMITER = re.compile(r"\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?")
+TASK_KEY = re.compile(r"T[0-9]{3}[ \t]+")
+
+
+def table_rows(text):
+    """Count table body rows (below a delimiter row) with a nonblank cell."""
+    count, body = 0, False
+    for line in text:
+        row = line.strip(" \t")
+        if not row.startswith("|"):
+            body = False
+        elif TABLE_DELIMITER.fullmatch(row):
+            body = True
+        elif body and row.strip("| \t"):
+            count += 1
+    return count
+
+
+def task_check(text):
+    """The check a task names: the text after its last semicolon (outcome; dependency; check)."""
+    outcome = TASK_KEY.sub("", text, count=1)
+    return outcome.rpartition(";")[2].strip(" \t.") if ";" in outcome else ""
+
+
+def readiness(record, location, bash):
+    """Advise, read-only, what a maker would miss in an open decision before delegated delivery.
+
+    The gate's own projection and checks decide sections and tasks; a refusal keeps its reason."""
+    signals = record_signals()
+    raw = Path(record).read_bytes()
+    if not raw.endswith(b"\n") or b"\0" in raw or b"\r" in raw:
+        raise ValueError(f"{location}: expected NUL-free, CR-free, LF-terminated text")
+    lines = raw.decode("utf-8", "surrogateescape").split("\n")[:-1]
+    found = []
+    with tempfile.TemporaryDirectory() as directory:
+        work = Path(directory)
+        source = work / "decision-parent"
+        source.write_bytes(raw)
+        issues, _, count, rows, raw_tasks, masked = decision_parent_issues(
+            bash, work, source, lines, signals, open_required=True)
+        found.extend((line, f"the delivery gate refuses it (parent-ineligible): {message}")
+                     for line, message in issues)
+        checks = [lambda: decision_bounds(rows, lines, masked, location)]
+        if count.strip().isdigit():
+            checks.insert(0, lambda: decision_tasks(rows, raw_tasks, masked, int(count), signals,
+                                                    location, "a task"))
+        for check in checks:
+            try:
+                check()
+            except DecisionRefused as exc:
+                where = re.match(rf"{re.escape(location)}(?::([0-9]+))?: (.*)", str(exc), re.S)
+                line, message = (int(where[1] or 0), where[2]) if where else (0, str(exc))
+                found.append((line, f"the delivery gate refuses it ({exc.reason}): {message}"))
+        sections = [row for row in decision_rows(decision_shell(
+            bash, 'spec_change_metadata "$1" readiness', work / "decision-visible")) if row[0] == "section"]
+    def body(name):
+        start = next((row[2] for row in sections if row[1] == name), 0)
+        end = next((row[2] for row in sections if row[2] > start), len(lines) + 1)
+        return start, [masked[number - 1] for number in range(start + 1, end)] if start else []
+    start, text = body("Intent")
+    if not start:
+        found.append((0, "no ## Intent section (the L0/L1 summary)"))
+    elif not any(line.strip(" \t") not in ("", INTENT_PLACEHOLDER) for line in text):
+        found.append((start, "## Intent is empty or the template placeholder (the L0/L1 summary)"))
+    start, text = body("Spec edits")
+    if not start:
+        found.append((0, "no ## Spec edits section"))
+    elif not table_rows(text):
+        found.append((start, "## Spec edits has no table row"))
+    for _, key, number, issue in (row for row in rows if row[0] == "decision-task"):
+        if not issue and not task_check(signals.task_line(masked[number - 1].rstrip())[3]):
+            found.append((number, f"task {key} names no check (end it with ; <check name>)"))
+    for line, message in sorted(found, key=lambda item: item[0]):
+        where = f"{location}:{line}" if line else location
+        print(visible(f"{where}: Decision readiness: {message}"))
+
+
 def render(report, mapping, replay, host, head, work):
     problems = [error["message"] for error in report["errors"]]
     issuer = report["issuer_policy"]
@@ -568,6 +658,8 @@ def render(report, mapping, replay, host, head, work):
 
 
 def main(action, directory, *args):
+    if action == "readiness":
+        return readiness(directory, *args)
     work = Path(directory)
     if action == "evaluate":
         report, mapping = obligations(*args[:9], work, *args[9:])
