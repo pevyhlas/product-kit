@@ -23,7 +23,7 @@ set -euo pipefail
 PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin
 export PATH LC_ALL=C LANG=C
 umask 077
-phase=bootstrap; error_code=interrupted; root=""; operation=""
+phase=bootstrap; error_code=""; root=""; operation=""
 work=""; reader_out=""; reader_err=""
 guarded_pgids=()
 finishing=false; pending_signal=""; groups_verified=true
@@ -67,6 +67,9 @@ remove_scratch() {
 }
 finish() {
     finishing=true
+    # refuse records every deliberate classification. Any other exit is errexit or a fatal
+    # shell error: a failed command, unless a signal trap already queued a cancellation.
+    [ -n "$error_code" ] || error_code="${pending_signal:-command-failed}"
     trap - EXIT ERR
     # Queue, rather than default or exit on, repeated catchable signals during teardown.
     trap 'request_signal interrupted' INT TERM HUP
@@ -140,8 +143,7 @@ refuse() { phase="$1"; error_code="$2"; status="${3:-1}"; exit "$status"; }
 trap finish EXIT
 trap 'request_signal interrupted' INT TERM HUP
 trap 'request_signal overall-timeout' USR1
-# Classify in the supervisor; an inherited trap must not exit a command substitution.
-trap '[ "$BASH_SUBSHELL" -ne 0 ] || refuse "$phase" command-failed' ERR
+trap 'refuse "$phase" command-failed' ERR
 
 repository=""; event=""; policy_ref=""
 while [ "$#" -gt 0 ]; do
@@ -594,10 +596,7 @@ jq -e --arg repo "$repository" --arg rid "$GITHUB_REPOSITORY_ID" --arg event "$G
 pr="$(jq -r .pull_request.number "$root/event")"
 [[ "$pr" =~ ^[1-9][0-9]*$ ]] || refuse binding pr
 sha "$(jq -r .pull_request.base.sha "$root/event")" || refuse binding event-base
-# The binding reader was already a function; keep its original trap scope.
-set +E
 read_bindings before
-set -E
 jq -e --slurpfile p "$root/before.pr" '
     .pull_request.head.sha == $p[0].head.sha and .pull_request.head.ref == $p[0].head.ref and
     .pull_request.head.repo.id == $p[0].head.repo.id and .pull_request.base.ref == $p[0].base.ref
@@ -1040,15 +1039,11 @@ QUEUE_WORKER
     esac
 fi
 
-# Keep the top-level ERR classification for commands moved into PR stages.
-# The merge-group worker has its own refusal contract.
-set -E
 bind_pr
 fetch_pr
 setup_policy
 select_pr
 native_pr
-set +E
 phase=binding
 read_bindings after
 cmp -s "$root/before.binding" "$root/after.binding" || refuse binding context-moved

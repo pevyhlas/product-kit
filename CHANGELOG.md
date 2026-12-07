@@ -53,6 +53,12 @@ change by change.
 - `review-report.sh lint --strict` now rejects a malformed or misplaced opening
   `Lens:` header and invalid fit fields; such reports previously passed (#320).
 
+### Fixed
+
+- `check-pr-review.sh` reports an unexpected launcher command failure as
+  `<stage>/command-failed`; some such failures reported `interrupted`. `interrupted` now means
+  a cancellation signal arrived. Exits are unchanged (#264).
+
 ## [3.6.1] — 2026-12-06 — configurable inbox budget
 
 ### Added
