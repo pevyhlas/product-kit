@@ -19,6 +19,11 @@ change by change.
   table without a row, and a task naming no check after its last semicolon. The rows never
   fail doctor, including `--strict`; other records and projects see unchanged output
   (#321; patch-level addition).
+
+## [3.7.0] — 2026-12-07 — decision delivery, shared specs and merge queues
+
+### Added
+
 - Opt-in GitHub `merge_group: checks_requested` review checks each proven queue member on
   its own exact head with live policy. Group runs add `group` JSON and refuse unproven
   membership or unsafe base drift; PR-event output and exits are unchanged. Includes
@@ -52,8 +57,8 @@ change by change.
   reports invalid adopted status without changing strict exits. Default projects see no tier
   change for existing inputs. Projects enabling `review-layer-floors: on` must raise standalone
   L1 and combined-spec edits to T3; previously passing lower-tier split part edits must declare
-   T3 or use verified decision delivery. A malformed trusted `review-layer-floors` setting
-   blocks the gate; omitting that exact key defaults to `off` (#316, #317, #318).
+  T3 or use verified decision delivery. A malformed trusted `review-layer-floors` setting
+  blocks the gate; omitting that exact key defaults to `off` (#316, #317, #318).
 
 ### Changed (breaking)
 
