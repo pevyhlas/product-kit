@@ -1230,6 +1230,9 @@ for mode in exact-head diff-carry; do
         .reviews == [] and (.reviews_carried // []) == [] and
         [.reviews_repointed[] | [.reviewer,.reported,.given_on]] ==
         [[1001,$later,$head],[1003,$later,$head]]' <<< "$OUTPUT")" "$mode: moved reviews remain evidence only"
+    run bash "$CHECK" --pr "$PR" 001-reviewed
+    assert_contains "$OUTPUT" "on $later, which was pushed after the review; it was given on $moved but counts on no commit." \
+        "$mode: the text says the moved approval counts on no commit"
 
     printf '[]\n' > "$f"
     publisher_review APPROVED "$moved" "{\"submittedAt\":\"$t2\"}"
@@ -1237,6 +1240,73 @@ for mode in exact-head diff-carry; do
     online
     assert_eq 0 "$STATUS" "$mode: reviews reported on the head still count"
     assert_eq true "$(jq '[.reviews[].role] == ["publisher","owner"] and (.reviews_repointed | not)' <<< "$OUTPUT")"
+done
+
+it "a moved review given on the head still withdraws that account's head approval"
+publisher_policy '- publisher-approval: exact-head'
+printf '[]\n' > "$f"
+publisher_review APPROVED "$moved" '{"submittedAt":"2026-01-03T00:00:10Z"}'
+fx_owner_review 7 APPROVED "$moved" '{"submittedAt":"2026-01-03T00:00:10Z"}'
+publisher_review COMMENTED "$later" '{"submittedAt":"2026-01-03T00:00:20Z"}'
+fx_owner_review 7 DISMISSED "$later" '{"submittedAt":"2026-01-03T00:00:20Z"}' # a later approval, dismissed
+online; assert_eq 1 "$STATUS" 'a moved comment and a moved dismissed approval clear the head approvals'
+assert_contains "$OUTPUT" 'requires an independent review-publishers APPROVED review'
+assert_contains "$OUTPUT" "requires a review-owner APPROVED review on the exact PR head $moved"
+run bash "$CHECK" --pr "$PR" 001-reviewed
+assert_contains "$OUTPUT" "on $later, which was pushed after the review; it counts on $moved."
+
+it 'moved reviews agree with the given-on oracle across generated push activity and reviews'
+moved_fixtures="$(jq -cn --arg head "$moved" --arg later "$later" --arg t1 "$t1" --arg t3 "$t3" '
+    def at($second): "2026-01-03T00:00:\($second)Z";
+    def push($before; $after; $at): {$before,$after,timestamp:$at};
+    ("0"*40) as $none | "2026-01-06T00:00:00Z" as $back |
+    [{label:"returned head", events:[push($none;$head;$t1), push($head;$later;$t3), push($later;$head;$back)]},
+     {label:"feed gap", events:[push($none;$head;$t1), push($head;$later;$t3)]},
+     {label:"push in a submission second",
+      events:[push($none;$head;$t1), push($head;$later;at("20")), push($later;$head;$back)]}] as $feeds |
+    {reported:$head,state:"APPROVED"} as $approval |
+    [[], [$approval], (("APPROVED","COMMENTED","DISMISSED","CHANGES_REQUESTED") as $state |
+        {reported:$later,$state} | [.], [$approval,.], [.,$approval])] |
+    map(to_entries | map(.value + {at:at(["10","20"][.key])})) as $sequences |
+    $feeds[] as $feed | range(0; $sequences|length) as $i |
+    {label:"\($feed.label) \($i)", events:$feed.events,
+     publisher:$sequences[$i], owner:$sequences[($i + 5) % ($sequences|length)]}')" || exit 1
+for mode in exact-head diff-carry; do
+    publisher_policy "- publisher-approval: $mode"
+    while IFS= read -r fixture; do
+        label="$mode $(jq -r .label <<< "$fixture")"
+        push_activity "$(jq -c .events <<< "$fixture")"
+        printf '[]\n' > "$f"
+        while IFS=' ' read -r state reported at; do
+            publisher_review "$state" "$reported" "{\"submittedAt\":\"$at\"}"
+        done < <(jq -r '.publisher[] | "\(.state) \(.reported) \(.at)"' <<< "$fixture")
+        while IFS=' ' read -r state reported at; do
+            fx_owner_review 7 "$state" "$reported" "{\"submittedAt\":\"$at\"}"
+        done < <(jq -r '.owner[] | "\(.state) \(.reported) \(.at)"' <<< "$fixture")
+        # A review counts on the commit it was given on, but a moved approval never counts on the head.
+        # A change request on any commit blocks until a later approval counts.
+        expected="$(jq -c --arg head "$moved" '
+            (.events | sort_by(.timestamp)) as $pushes |
+            ($pushes | group_by(.after) | map({key:.[0].after, value:(map(.timestamp)|min)}) | from_entries) as $arrived |
+            def decide: reduce .[] as $r ({approved:false, blocked:false};
+                ($arrived[$r.reported] >= $r.at) as $moved |
+                (if $moved|not then $r.reported
+                 elif any($pushes[]; .timestamp==$r.at) then "unknown"
+                 else [$pushes[] | select(.timestamp < $r.at)] | last | .after end) as $given |
+                (if $r.state=="CHANGES_REQUESTED" then .blocked=true else . end) |
+                if $given!=$head then .
+                elif $r.state!="APPROVED" then .approved=false
+                elif $moved then .
+                else {approved:true, blocked:false} end);
+            (.publisher|decide) as $publisher | (.owner|decide) as $owner |
+            {roles:[(select($publisher.approved) | "publisher"), (select($owner.approved) | "owner")],
+             status:(if $publisher.approved and $owner.approved and ($publisher.blocked or $owner.blocked | not)
+                     then 0 else 1 end)}' <<< "$fixture")" || exit 1
+        online
+        assert_eq "$(jq .status <<< "$expected")" "$STATUS" "$label: exit"
+        assert_eq "$(jq -c .roles <<< "$expected")" "$(jq -c '[.reviews[].role]' <<< "$OUTPUT")" "$label: credited roles"
+        assert_eq '[]' "$(jq -c '.reviews_carried // []' <<< "$OUTPUT")" "$label: nothing carried"
+    done <<< "$moved_fixtures"
 done
 git update-ref refs/remotes/origin/main "$enabled_base"
 pushed "$given" "$t1" "$moved" "$t3"

@@ -81,11 +81,22 @@ context_source() { # rev, exact path, scratch name for other files -> context_fi
     esac
 }
 
-context_span() { # rev path first last obligation reason
+context_span() { # rev path first last|all|config obligation reason
     local rev="$1" path="$2" first="$3" last="$4" obligation="$5" reason="$6" context_file context_blob name=""
     local artifact source_rev source_path source_blob source_first source_last rest fresh=false end="$4"
     if ! context_source "$rev" "$path" blob; then
         context_gap "$obligation" "missing/unsafe/unreadable context $rev:$path"; return
+    fi
+    if [ "$last" = config ]; then
+        # Config policy ends with its Configuration section; the prose after it documents keys.
+        # Keep the whole file when that section is absent or invalid, or when the looser
+        # install_config_value/prdkit_config_value section does not also end there for good.
+        last="$(spec_review_config_section /dev/null < "$context_file" | awk 'END { print NR }')" || last=0
+        if [ "$last" = 0 ] || ! awk -v cut="$((last + 1))" '
+            NR == cut && (!/^##[[:space:]]/ || /^##[[:space:]]*Configuration/) { open=1 }
+            NR > cut && /^##[[:space:]]*Configuration/ { open=1 }
+            END { exit open }' "$context_file"; then last=all; fi
+        end="$last"
     fi
     [ "$last" != all ] || last="$(awk 'END { print NR }' "$context_file")"
     [ "$last" != 0 ] || first=0
@@ -545,7 +556,7 @@ review_context_build() {
     local path blob base_blob record record_rev count a entry base_material base_items hist_material reference_side
     local shared_inputs=false explicit_kind explicit_rev bounds_spec_presence
     local historical_rev='' record_paths scope_material scope_file='' context_blob context_file diff_options=()
-    local head_record_unresolved=false head_parent_unresolved=false
+    local head_record_unresolved=false head_parent_unresolved=false policy_end
     base_reference_gap=false
     undefined_link_gap=false
     no_spec_files=false
@@ -630,7 +641,8 @@ review_context_build() {
                 entry="$(git -C "$REPO_ROOT" ls-tree "$POLICY_AT" -- ":(literal)$path")" && [ -z "$entry" ]; then
                 continue
             fi
-            context_span "$POLICY_AT" "$path" 1 all policy "trusted default-branch policy"
+            policy_end=all; [ "$path" != .prdkit/memory/config.md ] || policy_end=config
+            context_span "$POLICY_AT" "$path" 1 "$policy_end" policy "trusted default-branch policy"
         fi
     done
     : > "$CTX_TMP/references-BASE"; : > "$CTX_TMP/references-HEAD"; : > "$CTX_TMP/references-historical"

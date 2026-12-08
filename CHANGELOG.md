@@ -22,6 +22,27 @@ change by change.
   (`select external-carrier`), and a local change may no longer delete a committed cross-repo
   record or drop its `**Delivery**: cross-repo` markup.
 
+### Fixed
+
+- Review packages capture `.prdkit/memory/config.md` only through its `## Configuration`
+  section, so a default install's inline obligations use about 8.8 KiB of the 16 KiB cap
+  instead of all but 44 bytes. Text after that section, such as the per-key documentation and
+  any prose an adopter added there, is no longer inlined; the full file stays at `policy_at`.
+  The whole file is still captured when that section is absent or invalid, or when the
+  adoption gate or doctor would read configuration rows after it. The config's policy row in
+  `context-manifest.tsv` now ends at the section's last line, and a package that overflowed only
+  because of that text lists `obligations.md` as a default read instead of requiring full
+  context. No configuration row is dropped and no input that built before fails now. A test
+  keeps 25% of the cap free for the installed policy (#331; patch-level fix).
+- The review gate again lets a review that GitHub moved to a later commit, given while the PR head
+  was the branch tip, withdraw that account's head approval when it is not an approval (#340): a
+  later comment, change request or dismissed approval binds to the head, and only a moved
+  approval counts on no commit. A PR that passed only because such a later review was ignored now
+  fails with exit 1; the account must approve the head again. A moved change request given on the
+  head now reports that head as its `blocking[].commit` instead of `unknown`. The text line for a
+  moved approval given on the head now says it counts on no commit instead of on the head (#302);
+  `reviews_repointed` is unchanged.
+
 ## [3.7.1] — 2026-12-07 — decision readiness and numbering warnings
 
 ### Added
