@@ -89,9 +89,13 @@ context_span() { # rev path first last|all|config obligation reason
     fi
     if [ "$last" = config ]; then
         # Config policy ends with its Configuration section; the prose after it documents keys.
-        # Keep the whole file when that section is absent or invalid.
+        # Keep the whole file when that section is absent or invalid, or when the looser
+        # install_config_value/prdkit_config_value section does not also end there for good.
         last="$(spec_review_config_section /dev/null < "$context_file" | awk 'END { print NR }')" || last=0
-        [ "$last" != 0 ] || last=all
+        if [ "$last" = 0 ] || ! awk -v cut="$((last + 1))" '
+            NR == cut && (!/^##[[:space:]]/ || /^##[[:space:]]*Configuration/) { open=1 }
+            NR > cut && /^##[[:space:]]*Configuration/ { open=1 }
+            END { exit open }' "$context_file"; then last=all; fi
         end="$last"
     fi
     [ "$last" != all ] || last="$(awk 'END { print NR }' "$context_file")"

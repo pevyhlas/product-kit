@@ -85,7 +85,8 @@ The four-column `manifest.tsv` inventories artifacts. `context-manifest.tsv` add
    compares bound bodies by ID across both revisions, including IDs that dropped out of
    candidate scope;
 - trusted constitution and any registry/config at `policy_at`, the config only through its
-  `## Configuration` section unless that section is absent or invalid; BASE and HEAD
+  `## Configuration` section when the adoption gate and doctor also read no rows after it
+  (otherwise, or when that section is absent or invalid, the whole file); BASE and HEAD
   product/architecture canon and `specs/design.md` where present, and conservative
   part/cross-interface context. The full diff remains authoritative for what changed. Absent
   conventional canon and optional registry/config files are not gaps, even if other specs exist.

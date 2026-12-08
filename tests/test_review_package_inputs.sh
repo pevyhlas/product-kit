@@ -634,11 +634,12 @@ EOF
                 assert_contains "$(cat "$PKG/obligations.md")" 'Keep the published label stable for automated clients.'
                 assert_contains "$(cat "$PKG/obligations.md")" 'coordinator must verify the copied facts pair'
                 assert_contains "$(cat "$PKG/manifest.tsv")" $'obligations.md\t'
-                # Keep 25% of the 16384-byte obligation cap free, so policy template growth
-                # fails here rather than dropping inline obligations in adopting projects.
+                # Keep 25% of the obligation cap free, so policy template growth fails here
+                # rather than dropping inline obligations in adopting projects.
+                cap="$(sed -n 's/.*local obligation_cap=\([0-9][0-9]*\) .*/\1/p' .prdkit/scripts/bash/review-context-lib.sh)"
                 bytes="$(wc -c < "$PKG/obligations.md")"
-                if [ "$bytes" -le 12288 ]; then _ok "installed obligations are $bytes bytes"
-                else _no 'installed obligations leave under 25% of the 16384-byte cap' "$bytes"; fi
+                if [ -n "$cap" ] && [ "$bytes" -le "$((cap * 3 / 4))" ]; then _ok "installed obligations are $bytes of $cap bytes"
+                else _no "installed obligations leave under 25% of the ${cap:-unknown}-byte cap" "$bytes"; fi
                 for source in .prdkit/memory/{constitution,agents}.md; do
                     artifact="$(awk -F '\t' -v p="$source" '$3 == p && $7 == "policy" {print $1}' "$PKG/context-manifest.tsv")"
                     run cmp "$PKG/$artifact" "$source"
@@ -659,24 +660,35 @@ EOF
                 'publisher-approval: diff-carry' 'review-lenses: code=bot:1001' \
                 'review-path-policy: {"paths":[{"glob":"**","min_tier":"T0"}]}' 'review-layer-floors: on')"
             cfg="$(mktemp -d)" || exit 1; track_tmp "$cfg"
-            # Generated shapes: rows (none, installed, every documented key) x what follows the section.
+            # Generated shapes. cut-*: rows (none, installed, every documented key), then nothing
+            # or the stock documentation. whole-*: rows after a line where the looser
+            # adoption-gate/doctor readers keep reading, a section that is absent, or an invalid one.
             for keys in none default all; do
-                for tail in none meaning level-one; do
+                for tail in none meaning level-one indented bare config-suffix reentry; do
+                    case "$keys:$tail" in *:none|*:meaning|default:*) ;; *) continue ;; esac
+                    case "$tail" in none|meaning) name="cut-$keys-$tail" ;; *) name="whole-$keys-$tail" ;; esac
                     {
                         printf '# Optional settings\n\nPreamble policy.\n\n## Configuration\n\n'
                         case "$keys" in default) printf '%s\n' "$rows" ;; all) printf '%s\n' "$all_rows" ;; esac
                         case "$tail" in
                             meaning) printf '\n## Meaning\n\n%s\n' "$prose" ;;
-                            level-one) printf '\n# Notes\n\nPROSE_AFTER_SECTION\n' ;;
+                            level-one) printf '\n# Notes\n\n- adoption-pin: 0123456789abcdef0123456789abcdef01234567\n' ;;
+                            indented) printf '\n   ## Local\n\n- inbox-budget-lines: 40\n' ;;
+                            bare) printf '\n##\n\n- record-max-merged-prs: 2\n' ;;
+                            config-suffix) printf '\n## Configuration notes\n\n- adoption-source: vendor/kit\n' ;;
+                            reentry) printf '\n## Meaning\n\nPROSE_AFTER_SECTION\n\n## Configuration notes\n\n- record-max-age-days: 9\n' ;;
                         esac
-                    } > "$cfg/section-$keys-$tail"
+                    } > "$cfg/$name"
                 done
             done
             printf '# Optional settings\n\n- review-host: github\n\nNo section here.\n' > "$cfg/whole-absent"
             printf '## Configuration\n\n- review-host: github\n\n## Configuration\n\nDuplicate.\n' > "$cfg/whole-invalid"
             # Oracle: every line through the end of the Configuration section.
             expected_config() { awk '/^## Configuration$/ { s=1; print; next } s && /^##? / { exit } { print }' "$1"; }
-            for config in "$cfg"/*; do
+            keys="$(printf '%s\n' "$all_rows" | sed 's/^- \([^:]*\):.*/\1/')"
+            lib=.prdkit/scripts/bash
+            mkdir -p "$cfg/root/.prdkit/memory"
+            for config in "$cfg"/cut-* "$cfg"/whole-*; do
                 name="${config##*/}"
                 trusted_edit refs/remotes/origin/main .prdkit/memory/config.md < "$config" || exit 1
                 build || continue
@@ -686,12 +698,21 @@ EOF
                     whole-*) run cmp "$PKG/$artifact" "$config"; assert_eq 0 "$STATUS" "$name: captured whole" ;;
                     *)
                         assert_eq "$(expected_config "$config")" "$(cat "$PKG/$artifact")" "$name: through its section"
-                        assert_not_contains "$section" 'PROSE_AFTER_SECTION' "$name: later prose dropped"
                         assert_not_contains "$section" 'Optional adoption-gate keys' "$name: key documentation dropped" ;;
                 esac
                 while IFS= read -r row; do
                     assert_contains "$section" "$row" "$name: keeps $row"
                 done < <(expected_config "$config" | awk '/^- / { print }')
+                # Every value the adoption-gate and doctor readers return is captured.
+                cp "$config" "$cfg/root/.prdkit/memory/config.md"
+                while IFS= read -r key; do
+                    for reader in "install_config_value $cfg/root/.prdkit/memory/config.md" "prdkit_config_value $cfg/root"; do
+                        # shellcheck disable=SC2086 # The reader and its file argument split on purpose.
+                        value="$(source "$lib/common.sh"; source "$lib/install-source-lib.sh"; source "$lib/context-budget-lib.sh"
+                            $reader "$key")" || continue
+                        [ -z "$value" ] || assert_contains "$(cat "$PKG/$artifact")" "$key: $value" "$name: ${reader%% *} $key"
+                    done
+                done <<< "$keys"
                 assert_not_contains "$section" '**Required full context:**' "$name: obligations stay inline"
             done ;;
         obligations)
