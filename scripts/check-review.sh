@@ -867,7 +867,7 @@ if $json; then
     if [ "$rejected_owner_commits" != '[]' ]; then
         printf ',"owner_approval_not_ancestors":%s' "$rejected_owner_commits"
     fi
-    if [ "$repointed" != '[]' ]; then printf ',"reviews_repointed":%s' "$repointed"; fi
+    if [ "$repointed" != '[]' ]; then printf ',"reviews_repointed":%s' "$(jq -c 'map(del(.bound))' <<< "$repointed")"; fi
     if [ "$publisher_approval" = diff-carry ]; then
         printf ',"publisher_approval":{"mode":"%s"},"reviews_carried":%s' "$publisher_approval" "$reviews_carried"
     fi
@@ -919,7 +919,8 @@ if ! $json; then
     if [ "$repointed" != '[]' ]; then
         jq -r --arg mode "$publisher_approval" '
             .[] | "GitHub reports review \(.review) by \(.reviewer) on \(.reported), which was pushed after the review; " +
-            (if $mode=="diff-carry" then
+            (if .given_on!="unknown" and .bound=="unknown" then "it was given on \(.given_on) but counts on no commit."
+             elif $mode=="diff-carry" then
                 if .given_on=="unknown" then "the commit it was given on is unknown." else "it was given on \(.given_on)." end
              elif .given_on=="unknown" then "it counts on no commit." else "it counts on \(.given_on)." end)' <<< "$repointed"
     fi
