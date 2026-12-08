@@ -953,7 +953,7 @@ if [ "$native_exit" -eq 0 ]; then
                 .state=="satisfied" and
                 (.reasons|type=="array" and length>0) and
                 all(.reasons[]; (.kind=="path" and path_reason) or
-                    (.kind=="tier" and .tier==$tier) or (.kind=="carrier" and (.detail|type=="string")) or
+                    (.kind=="tier" and .tier==$tier) or (.kind|IN("carrier","close") and (.detail|type=="string")) or
                     (.kind=="builtin-tier" and .tier=="T3" and $tier=="T3" and $lens=="design")) and
                 ($a.review|type=="string" and test("^[1-9][0-9]*\\z")) and
                 ($a.given_on|oid) and
@@ -966,6 +966,10 @@ if [ "$native_exit" -eq 0 ]; then
           (.tier != "T3" or any(.reviews[]; .role=="owner"))))
     ' "$native_file" >/dev/null || refuse native inconsistent-result
     if [ -n "$topology" ]; then
+        # A ride-along close is checked against live PR state the merge queue cannot rebind.
+        if $queue && jq -e '.multi_repo | has("closes")' "$native_file" >/dev/null; then
+            refuse native ride-along-close
+        fi
         start="$(cat "$root/selected-start")" || refuse native inconsistent-result
         sha "$start" || refuse native inconsistent-result
         carrier="${declared:-none}"; carrier="${carrier#none}"
@@ -974,6 +978,14 @@ if [ "$native_exit" -eq 0 ]; then
             --arg carrier "${carrier#external }" --argjson pr "$pr" '
             .multi_repo |
             .status == "verified" and
+            (if has("closes") then $carrier == "" and
+                (.closes | type == "array" and length > 0 and all(.[];
+                    (.change | type == "string" and test("^[0-9]{3,}-[a-z0-9-]+\\z")) and
+                    .record == "specs/changes/\(.change).md" and (.tier | IN("T0","T1","T2","T3")) and
+                    (.commit | type == "string" and test("^[0-9a-f]{40}\\z")) and
+                    (.prs | type == "array" and length > 0 and
+                        all(.[]; .state | IN("merged","dropped")))))
+             else true end) and
             (if $carrier == "" then has("carrier") | not
              else .carrier.locator == $carrier and .carrier.receiving.repository == $repo and
                 .carrier.receiving.pr == $pr and (.carrier.tier | IN("T0","T1","T2","T3")) and

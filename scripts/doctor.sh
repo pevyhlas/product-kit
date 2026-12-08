@@ -39,7 +39,7 @@ while [ "$#" -gt 0 ]; do
 done
 root="$(get_repo_root)"; findings=(); advisories=(); information=()
 host="$(install_manifest_host "$root/.prdkit/.manifest" 2>&1)" || host=invalid
-topology_json=""; topology_text=""; topology_status=""; topology_parts=""
+topology_json=""; topology_text=""; topology_status=""; topology_parts=""; topology_closes=""
 topology_repository=""; topology_allocated_ids=""; topology_local_parts=""
 if ! topology="$(install_manifest_spec_root "$root/.prdkit/.manifest" "$host" 2>&1)"; then
     findings+=("$topology"); topology=""
@@ -49,6 +49,8 @@ elif [ -n "$topology" ] && ! diagnostic_topology "$root" "$topology" "$resolve_l
     topology_status=unavailable
 fi
 if [ "$topology_status" = unavailable ]; then findings+=("$topology_text"); fi
+# A distributed record's close state is information, never a finding, even under --strict.
+while IFS= read -r row; do [ -z "$row" ] || information+=("ride-along close $row"); done <<< "$topology_closes"
 close_scope='this PR'; close_details='keep details in the PR'
 if [ "$host" = none ]; then
     close_scope='this change'; close_details='keep details in the change evidence'

@@ -125,6 +125,12 @@ removes the remaining tasks, reconciles the markers and [closes the change](revi
 An open checkbox line anywhere in the record, including in a comment or code example, blocks
 closing until removed. Moving into or out of `specified` is a reviewed edit.
 
+A `**Delivery**: cross-repo` record is the exception: its tasks name PRs in other repositories
+and stay in the record. Its owner drops a task by commenting `Drops: org/repo:N T003` on the
+closed, unmerged receiving PR. Once every named PR is merged or dropped, the record closes riding
+along with the next PR for another change in its repository
+([spec.md](spec.md#ownership-across-repositories), [review.md](review.md#closing)).
+
 ### Decision first, verified delivery
 
 Use this variant when the owner wants to approve a decision at T3 and delegate its bounded

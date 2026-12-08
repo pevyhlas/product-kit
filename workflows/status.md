@@ -12,6 +12,9 @@ reason it verifies the referenced entry in `specs/authority.md` and reports the 
 quote. A broken reference fails status with the records line number.
 
 The adoption summary separates recorded install version and observed spec layout.
+With a `spec-root`, `ride-along close` rows (JSON `multi_repo.closes`) say whether each
+distributed record is ready to close; offline they say `terminal state not checked`, and only
+`--resolve-linked` reads the PR states.
 `Compaction due` (JSON `compaction`) appears at ten closed changes logged since the latest
 `compaction` line, in either log order.
 

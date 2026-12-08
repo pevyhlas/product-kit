@@ -8,7 +8,12 @@
 # GIT_AUTHOR_NAME, GIT_AUTHOR_EMAIL, GIT_COMMITTER_NAME and GIT_COMMITTER_EMAIL for this invocation.
 #
 # Usage: close-change.sh [--pr <locator>] [--base <rev>] [--date YYYY-MM-DD] [-m <message>] <change-id> "<log text>"
+#        close-change.sh --ride-along --pr <url> [--date YYYY-MM-DD] [-m <message>] <record-id> "<log text>"
 #   In GitHub mode --pr is required. Local mode appends the reviewed commit to the row.
+#   --ride-along closes a distributed record (**Delivery**: cross-repo) of the trusted default
+#   inside the current branch's PR for another change: it needs spec-root, the record unchanged
+#   from the default copy, every listed PR merged or dropped (spec_topology.py readiness) and a
+#   passing check of the carrier change named by the branch.
 #   <log text> follows "- <date> <id>: " on the entry: "<intent> — <IDs and parts> — <disposition> — <PR>".
 #   The entire row is at most 200 characters. Omit **Tags**: the helper appends valid header tags.
 #   The entry is its own file, .prdkit/history/log/<id>.md, so two branches that
@@ -31,9 +36,9 @@ SCRIPT_DIR="$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/common.sh"
 source "$SCRIPT_DIR/spec-lib.sh"
 source "$SCRIPT_DIR/manifest-host-lib.sh"
-usage="Usage: close-change.sh [--pr <locator>] [--base <rev>] [--date YYYY-MM-DD] [-m <message>] <change-id> \"<log text>\" (whole row at most $SPEC_CLOSE_ROW_MAX characters; --pr required for GitHub)"
+usage="Usage: close-change.sh [--ride-along] [--pr <locator>] [--base <rev>] [--date YYYY-MM-DD] [-m <message>] <change-id> \"<log text>\" (whole row at most $SPEC_CLOSE_ROW_MAX characters; --pr required for GitHub)"
 github_usage="Usage: close-change.sh --pr <url> [--base <rev>] [--date YYYY-MM-DD] [-m <message>] <change-id> \"<intent> — <IDs and parts> — <disposition> — <PR>\" (whole row at most $SPEC_CLOSE_ROW_MAX characters)"
-base_args=(); base=""; pr=""; day=""; message=""; id=""; text=""; options=true
+base_args=(); base=""; pr=""; day=""; message=""; id=""; text=""; options=true; ride_along=false
 while [ "$#" -gt 0 ]; do
     if $options; then
         case "$1" in
@@ -41,8 +46,10 @@ while [ "$#" -gt 0 ]; do
                 [ "$#" -gt 1 ] || { echo "$usage" >&2; exit 2; }
                 case "$1" in --pr) pr="$2" ;; --base) base="$2"; base_args=(--base "$2") ;; --date) day="$2" ;; *) message="$2" ;; esac
                 shift 2; continue ;;
+            --ride-along) ride_along=true; shift; continue ;;
             --help|-h)
                 printf '%s\n' "$usage" \
+                    "--ride-along closes a distributed record that is ready to close inside the current branch's PR for another change." \
                     "Omit **Tags** from the description; the helper appends header tags." \
                     "Publishing the entry requires hard-link support in .prdkit/history/log/." \
                     "The closing commit uses the checkout's ambient Git identity." \
@@ -68,6 +75,16 @@ esac
 root="$(git rev-parse --show-toplevel 2>/dev/null)" || refuse "not inside a Git checkout"
 host="$(install_manifest_writer_host "$root/.prdkit/.manifest")" || exit 2
 if [ "$host" = github ] && [ -z "$pr" ]; then echo "$github_usage" >&2; exit 2; fi
+carrier="$id"
+if $ride_along; then
+    [ "$host" = github ] || refuse "--ride-along needs host: github and a committed spec-root"
+    [ -z "$base" ] || refuse "--ride-along reads the trusted default; omit --base"
+    topology="$(install_manifest_spec_root "$root/.prdkit/.manifest")" || exit 2
+    [ -n "$topology" ] || refuse "--ride-along needs a committed spec-root (multi-repository spec mode)"
+    carrier="$(git -C "$root" symbolic-ref --quiet --short HEAD 2>/dev/null)" || carrier=""
+    is_change_id "$carrier" && [ "$carrier" != "$id" ] ||
+        refuse "--ride-along runs on the branch of another change (the carrier); never on a branch named after $id"
+fi
 spec_require_history_layout "$root" || exit 1
 spec_objects_local "$root" || refuse "local Git cannot guarantee reads without fetching missing objects"
 export GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1
@@ -167,7 +184,20 @@ if [ -n "$folded" ]; then
 fi
 if [ "$host" = none ]; then default="$local_tip"
 else default="$(spec_default_branch "$root")" || refuse "could not identify the default branch"; fi
-if [ -n "$default" ]; then
+if $ride_along; then
+    # The closed record is the trusted default copy, unchanged on this branch.
+    [ -n "$default" ] || refuse "--ride-along needs the trusted default branch"
+    existing="$(verify_lines git -C "$root" ls-tree "$default" -- ":(literal)$path")" ||
+        refuse "could not check for $path on $default"
+    [ "$existing" = "100644 blob $record_oid"$'\t'"$path" ] ||
+        refuse "$path must be on $default and unchanged on this branch to ride along"
+    distributed="$(spec_change_metadata "$root/$path" carrier 2>/dev/null)" ||
+        refuse "cannot read the delivery markup of $path"
+    printf '%s\n' "$distributed" | LC_ALL=C grep -qx "scope${SPEC_SEP}Delivery${SPEC_SEP}cross-repo" ||
+        refuse "$path is not a distributed record (**Delivery**: cross-repo); close it with its own change"
+    ride_tasks="$(spec_specified_tasks "$root/$path")" && [ -n "$ride_tasks" ] && [ "$ride_tasks" != - ] ||
+        refuse "$path is not specified; only a specified distributed record rides along"
+elif [ -n "$default" ]; then
     existing="$(verify_lines git -C "$root" ls-tree "$default" -- ":(literal)$path")" ||
         refuse "could not check for $path on $default"
     if [ -n "$existing" ]; then
@@ -183,6 +213,8 @@ if [ -n "$default" ]; then
     fi
 fi
 open_tasks="$(spec_specified_tasks "$root/$path")" || refuse "could not check the Step and Tasks in $path at HEAD"
+# A distributed record's tasks close by their PRs' terminal state (readiness below), not checkboxes.
+if $ride_along; then open_tasks=0; fi
 case "$open_tasks" in
     -|0) ;;
     *) refuse "$path is specified and still has open tasks: finish or delete its tasks, or change Step for an owner disposition, first" ;;
@@ -192,7 +224,7 @@ esac
 check() {
     PRDKIT_CLOSE_CHECK_HISTORY=1 PRDKIT_CLOSE_EXPECT_HOST="$host" PRDKIT_CLOSE_EXPECT_BASE="${local_tip:-}" \
         bash "$SCRIPT_DIR/check-review.sh" \
-        ${pr_args[@]+"${pr_args[@]}"} --repo "$root" --head "$reviewed" ${base_args[@]+"${base_args[@]}"} "$id" 2>&1
+        ${pr_args[@]+"${pr_args[@]}"} --repo "$root" --head "$reviewed" ${base_args[@]+"${base_args[@]}"} "$carrier" 2>&1
 }
 if [ "$host" = none ]; then
     if ! out="$(check)" || [ -z "$out" ]; then
@@ -202,6 +234,22 @@ if [ "$host" = none ]; then
 elif ! out="$(verify_lines check)" || [ -z "$out" ]; then
     printf '%s\n' "$out" >&2
     refuse "check-review.sh does not pass at HEAD; resolve its problems and meet the tier's approval minimum first"
+fi
+if $ride_along; then
+    # Every PR the record lists is merged, or closed unmerged with owner drops, now.
+    ready_work="$(mktemp -d)" || refuse "cannot allocate readiness scratch"
+    trap 'rm -rf "$ready_work"' EXIT
+    ready_status=""; ready_summary=""
+    if command -v python3 >/dev/null && [ -f "$SCRIPT_DIR/spec_topology.py" ] &&
+        python3 -I -B -X utf8 "$SCRIPT_DIR/spec_topology.py" readiness "$ready_work" "$root" "$topology" "$id" \
+            2>/dev/null; then
+        IFS= read -r ready_status < "$ready_work/topology-status" || ready_status=""
+        IFS= read -r ready_summary < "$ready_work/topology-summary" || ready_summary=""
+    fi
+    rm -rf "$ready_work"; trap - EXIT
+    [ "$ready_status" = verified ] ||
+        refuse "cannot ride along: ${ready_summary:-$id: cannot read its PR states}"
+    printf '%s\n' "$ready_summary"
 fi
 check_reviewed_head() {
     [ "$(git -C "$root" rev-parse --verify HEAD)" = "$reviewed" ] ||
@@ -291,6 +339,10 @@ if [ "$host" = none ]; then
         refuse "the closing commit $head is not based on the reviewed commit $reviewed"
     printf '%s\n' "$out"
     printf 'Closed %s in %s (reviewed commit %s).\n' "$id" "$head" "$reviewed"
+    exit 0
+fi
+if $ride_along; then
+    printf 'Closed %s in %s, riding along with %s. Push this commit and rerun check-review.sh for %s; a ride-along close needs fresh approvals on the final head from every role.\n' "$id" "$head" "$carrier" "$carrier"
     exit 0
 fi
 printf 'Closed %s in %s. Push this commit and rerun check-review.sh before merging; obtain any fresh approvals it requires.\n' "$id" "$head"

@@ -775,6 +775,18 @@ description is reread before a pass. `multi_repo.carrier` reports the source com
 and receiving tasks. A merge queue member with a `Change:` line refuses as
 `select external-carrier`; a local record with one refuses as `select competing-carrier`.
 
+A distributed record closes by riding along with the next PR for another change in its own
+repository (`close-change.sh --ride-along --pr <url> <record-id> "<log text>"` on that PR's
+branch). The gate accepts the close only when one single-parent commit deletes the record,
+unchanged from the trusted default copy, and adds its one-line `.prdkit/history/log/<id>.md`,
+the PR also has its own change, and every PR the record's tasks name is merged or closed
+unmerged with an unedited `Drops: org/repo:N T003` comment by a numeric `review-owner` of the
+record's repository. Each PR state and drop comment is read again before a pass. The closed
+record's tier raises the floor and its lenses are required, and every role approves the final
+head: no carry and no close parent. A branch or PR named after the record cannot close it.
+`multi_repo.closes` reports each close's commit, tier, lenses and PR evidence. A merge queue
+member with a ride-along close refuses as `native ride-along-close`; merge it outside the queue.
+
 The exact native gate/helper closure is extracted as regular blobs from P's installed
 `.prdkit/scripts/bash/`, not from H or the old merge base: `check-review.sh`, `common.sh`,
 `spec-lib.sh`, its required `spec-navigation-lib.sh`, the `review-policy-lib.sh` and

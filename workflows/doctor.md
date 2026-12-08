@@ -62,6 +62,12 @@ objects locally, not full history. CI checkouts should fetch full history (for e
 
 Ordinary text and JSON distinguish the recorded install version from observed spec layout.
 
+With a `spec-root`, each distributed record (`**Delivery**: cross-repo`) on the local
+`origin/HEAD` adds a `ride-along close` information line (JSON `multi_repo.closes`):
+`terminal state not checked` offline; with `--resolve-linked`, `ready to close — include in the
+next PR` with per-PR evidence, `not ready to close` or `unknown/unavailable` when a read is
+incomplete. It is never a finding, even under `--strict`.
+
 For configuration/provenance questions add `--inventory --json`. It reports installed hashes,
 project-owned customizations, source pins and resolved versus projected agent models with winning
 rules. Unobserved active harness/model and runtime capabilities remain unknown. This is opt-in:

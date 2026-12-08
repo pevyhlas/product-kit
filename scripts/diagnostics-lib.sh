@@ -190,6 +190,10 @@ diagnostic_topology() { # checkout, selector, resolve (boolean), credential
             IFS= read -r topology_allocated_ids < "$work/topology-allocated-ids" &&
             topology_local_parts="$(cat "$work/topology-local-parts")" &&
             topology_parts="$(cat "$work/topology-parts")" || status=1
+        topology_closes=""
+        if [ "$status" -eq 0 ] && [ -s "$work/topology-closes" ]; then
+            topology_closes="$(cat "$work/topology-closes")" || status=1
+        fi
     else status=1; fi
     rm -rf "$work" || return 1
     return "$status"

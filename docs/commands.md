@@ -75,7 +75,10 @@ as local evidence. It is not a slash command or a gate.
 Opted-in repositories also report their spec role, configured root and locally available
 ownership evidence. `doctor.sh --resolve-linked` and `status.sh --resolve-linked` check
 the GitHub snapshot using a [separate read credential](ci-gates.md#linked-spec-gates); the
-default diagnostics are local and leave remote content unresolved.
+default diagnostics are local and leave remote content unresolved. In a record's repository,
+they list each distributed record on the trusted default as `ride-along close` information:
+terminal state not checked (default), not ready, unavailable, or `ready to close — include in
+the next PR`, the cue for `close-change.sh --ride-along` ([review.md](../workflows/review.md#closing)).
 
 The `status.sh` and `doctor.sh` adoption summary distinguishes the recorded installation
 version from the spec layout. In JSON, `adoption.installed_version` comes from

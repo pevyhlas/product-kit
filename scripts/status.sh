@@ -34,7 +34,7 @@ root="$(get_repo_root)"
 require_consumer_root "$root" status.sh
 host="$(install_manifest_host "$root/.prdkit/.manifest")" || exit 2
 topology="$(install_manifest_spec_root "$root/.prdkit/.manifest" "$host")" || exit 2
-topology_json=""; topology_text=""; topology_parts=""
+topology_json=""; topology_text=""; topology_parts=""; topology_closes=""
 topology_status=""; topology_allocated_ids=""
 if [ -n "$topology" ] && ! diagnostic_topology "$root" "$topology" "$resolve_linked" "$cross_repo_read_token"; then
     topology_text='Cannot read spec topology diagnostics: upgrade Product-Kit and use Python 3.11 or newer.'
@@ -447,6 +447,7 @@ printf 'Product-Kit status — %s (read-only)\n' "$today"
 diagnostic_adoption "$root" --text
 if [ -n "$topology_text" ]; then printf '%s\n' "$topology_text"; fi
 if [ -n "$topology_parts" ]; then printf '%s\n' "$topology_parts"; fi
+if [ -n "$topology_closes" ]; then printf '%s\n' "$topology_closes" | sed 's/^/  ride-along close /'; fi
 case "$layout" in
     none) [ -n "$topology" ] || printf '\nNo spec yet — start specs/product.md or specs/SPEC.md (.prdkit/workflows/init.md).\n' ;;
 esac

@@ -230,8 +230,15 @@ fx_repo_set() { # [--topology] owner/root=state [owner/linked=state ...]; call u
             git clone -q --bare "$seed" "$fixture/repo.git" &&
             git clone -q "$fixture/repo.git" "$checkout" &&
             git -C "$checkout" config user.email t@example.com &&
-            git -C "$checkout" config user.name test || return 1
+            git -C "$checkout" config user.name test &&
+            git -C "$checkout" config local.fixture-origin "$fixture/repo.git" &&
+            git -C "$checkout" config local.github-origin "https://github.com/$repo.git" || return 1
     done
+}
+
+fx_origin() { # checkout github|fixture: origin is the host URL (live diagnostics) or the local bare repository
+    local url
+    url="$(git -C "$1" config "local.$2-origin")" && git -C "$1" config remote.origin.url "$url"
 }
 
 fx_pr() { # number head [JSON overrides, including head/base/author]
@@ -288,6 +295,23 @@ fx_review() { # PR body [GraphQL review JSON overrides]
                body:$body,state:"COMMENTED",submittedAt:"2026-01-02T00:00:00Z",lastEditedAt:null,editor:null,
                author:$author[0],commit:{oid:$pr[0].head.sha}} * $overrides)]' "$GH_STUB_DIR/reviews/$1.json" > "$next" &&
         mv "$next" "$GH_STUB_DIR/reviews/$1.json"
+}
+
+fx_comment() { # PR author-id body [REST issue comment JSON overrides]; appends to comments/PR.json
+    local file="$GH_STUB_DIR/comments/$1.json" overrides="${4:-}" repo=owner/repo next_id
+    [ -n "$overrides" ] || overrides='{}'
+    case "$GH_STUB_DIR" in */repos/*/*) repo="${GH_STUB_DIR#*/repos/}" ;; esac
+    mkdir -p "$GH_STUB_DIR/comments" || return 1
+    [ -f "$file" ] || printf '[]\n' > "$file"
+    next_id="$(jq -n '[inputs[].id] | (max // 5000) + 1' "$GH_STUB_DIR"/comments/*.json)" || return 1
+    jq --argjson id "$next_id" --argjson number "$1" --argjson author "$2" --arg body "$3" \
+        --arg repo "$repo" --argjson overrides "$overrides" '
+        . + [({id:$id,body:$body,
+               issue_url:("https://api.github.com/repos/"+$repo+"/issues/"+($number|tostring)),
+               user:{id:$author,login:("user-"+($author|tostring)),type:"User"},
+               created_at:"2026-01-03T00:00:00Z",updated_at:"2026-01-03T00:00:00Z",
+               performed_via_github_app:null} * $overrides)]' "$file" > "$file.next" &&
+        mv "$file.next" "$file"
 }
 
 fx_owner_review() { # PR APPROVED|CHANGES_REQUESTED|DISMISSED commit [overrides]

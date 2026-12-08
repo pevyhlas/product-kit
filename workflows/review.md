@@ -270,6 +270,15 @@ spec; evidence stays on the PR. One file per closed
 change means two branches that each close a change never conflict in the log; compaction folds
 the entries into `.prdkit/history/log.md` ([compact.md](compact.md)).
 
+A distributed record (`**Delivery**: cross-repo`, [spec.md](spec.md#ownership-across-repositories))
+closes by riding along: on the branch of the next PR for another change in its repository, after
+that head passes, run `close-change.sh --ride-along --pr <url> <record-id> "<log text>"`. It
+needs the record unchanged from the trusted default copy and every listed PR merged or dropped
+by the owner. The gate then needs one single-parent commit that only deletes that record and adds
+its log entry, a net change of the carrier's own, the closed record's tier (the carrier's record
+claims at least it) and lenses (with an active `review-path-policy`), and approvals on the final head from every role: no carry. A merge
+queue member with a ride-along close refuses (`native ride-along-close`); merge it outside the queue.
+
 The closing commit uses the checkout's ambient Git identity. To use an agent identity, set
 `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` and `GIT_COMMITTER_EMAIL` for the
 helper invocation:
