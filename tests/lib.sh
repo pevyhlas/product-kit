@@ -138,9 +138,40 @@ use_gh_stub() { # [fixture directory]
 
 # The first repository is the root; the rest are linked test repositories.
 # Each uses the same record ID, a bare origin under repos/ and a checkout under clones/.
+# The default fixture record; its one %s is the record's step.
+FX_RECORD_FORMAT='# Change: Example\n\n**Opened**: 2026-01-01 · **Tier**: T1 · **Parent**: none\n\n## State\n\n**Step**: %s\n'
+
+fx_record_state() { # work-tree state [record [printf format]]: commit one record state on the current branch
+    local tree="$1" state="$2" record="${3:-specs/changes/001-example.md}" format="${4:-$FX_RECORD_FORMAT}"
+    local step branch="" id history
+    id="${record##*/}"; id="${id%.md}"; history=".prdkit/history/log/$id.md"
+    case "$state" in
+        open) step=building ;;
+        specified) step=specified ;;
+        closed) step=review ;;
+        branch-only) step=specified; branch="$(git -C "$tree" symbolic-ref --short HEAD)" || return 1 ;;
+        missing) return 0 ;;
+        *) echo "Invalid fixture record state: $state" >&2; return 1 ;;
+    esac
+    # A branch-only record is committed on topic/spec and never reaches the current branch.
+    if [ -n "$branch" ]; then git -C "$tree" checkout -qb topic/spec || return 1; fi
+    # shellcheck disable=SC2059 # The caller supplies the record format.
+    mkdir -p "$tree/${record%/*}" &&
+        printf "$format" "$step" > "$tree/$record" &&
+        git -C "$tree" add -- "$record" &&
+        git -C "$tree" commit -qm 'prepare record' || return 1
+    if [ "$state" = closed ]; then
+        mkdir -p "$tree/${history%/*}" &&
+            printf -- '- 2026-01-02 %s: Example\n' "$id" > "$tree/$history" &&
+            git -C "$tree" rm -q -- "$record" &&
+            git -C "$tree" add -- "$history" &&
+            git -C "$tree" commit -qm 'close record' || return 1
+    fi
+    if [ -n "$branch" ]; then git -C "$tree" checkout -q "$branch" || return 1; fi
+}
+
 fx_repo_set() { # [--topology] owner/root=state [owner/linked=state ...]; call use_gh_stub first
-    local entry repo state seed fixture checkout step topology=false root="" selector id=40 part default=main allocation
-    local record=specs/changes/001-example.md history=.prdkit/history/log/001-example.md
+    local entry repo state seed fixture checkout topology=false root="" selector id=40 part default=main allocation
     if [ "${1:-}" = --topology ]; then topology=true; shift; fi
     [ "$#" -gt 0 ] && [ -n "${GH_STUB_DIR:-}" ] || return 1
     for entry in "$@"; do
@@ -150,10 +181,7 @@ fx_repo_set() { # [--topology] owner/root=state [owner/linked=state ...]; call u
             return 1
         fi
         case "$state" in
-            open) step=building ;;
-            specified) step=specified ;;
-            closed) step=review ;;
-            missing) step= ;;
+            open|specified|closed|branch-only|missing) ;;
             *) echo "Invalid fixture record state: $state" >&2; return 1 ;;
         esac
         fixture="$GH_STUB_DIR/repos/$repo"
@@ -195,21 +223,8 @@ fx_repo_set() { # [--topology] owner/root=state [owner/linked=state ...]; call u
         fi
         git -C "$seed" branch -M "$default" &&
             git -C "$seed" add -A &&
-            git -C "$seed" commit -qm installed || return 1
-        if [ -n "$step" ]; then
-            mkdir -p "$seed/${record%/*}" &&
-                printf '# Change: Example\n\n**Opened**: 2026-01-01 · **Tier**: T1 · **Parent**: none\n\n## State\n\n**Step**: %s\n' \
-                    "$step" > "$seed/$record" &&
-                git -C "$seed" add -- "$record" &&
-                git -C "$seed" commit -qm 'prepare record' || return 1
-        fi
-        if [ "$state" = closed ]; then
-            mkdir -p "$seed/${history%/*}" &&
-                printf '%s\n' '- 2026-01-02 001-example: Example' > "$seed/$history" &&
-                git -C "$seed" rm -q -- "$record" &&
-                git -C "$seed" add -- "$history" &&
-                git -C "$seed" commit -qm 'close record' || return 1
-        fi
+            git -C "$seed" commit -qm installed &&
+            fx_record_state "$seed" "$state" || return 1
         mkdir -p "$fixture" "${checkout%/*}" &&
             { ! $topology || printf '%s\n' "$id" > "$fixture/id"; } &&
             git clone -q --bare "$seed" "$fixture/repo.git" &&

@@ -29,6 +29,6 @@ acceptance item still needs actual evidence. See [spec.md](../workflows/spec.md)
 ## Spec shared across repositories
 
 Each linked repository delivers changes with its own local record, numbering, review and
-close. The root keeps product and architecture canon; each repository owns the parts
-allocated to it. See [installation](getting-started.md#one-spec-across-repositories) and
+close, or delivers tasks of another repository's cross-repo record named by a `Change:` line.
+The root keeps product and architecture canon; each repository owns the parts allocated to it. See [installation](getting-started.md#one-spec-across-repositories) and
 [spec ownership](../workflows/spec.md#ownership-across-repositories).

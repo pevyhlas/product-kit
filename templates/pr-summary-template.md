@@ -17,6 +17,9 @@ Preserve this checkpoint here before a child record is deleted or the session is
 <Change ID/title; canonical IDs and design references; approved delta or Spec impact: none;
 exclusions. Explain only decisions a reviewer needs, not a second feature specification.>
 
+<!-- For tasks of another repository's cross-repo record, this PR has no local record: add one
+unindented line `Change: org/repo:N` naming that record (workflows/spec.md). -->
+
 ## Implementation
 
 <Approach and useful task/check mapping. For a handover, include remaining work or link the

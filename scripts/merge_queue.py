@@ -1,6 +1,6 @@
 """Bind a GitHub merge group to live PR heads; delegate reviews to the native gate."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 import json
 import math
@@ -123,6 +123,7 @@ class Member:
     head_repo: int
     head_branch: str
     step: str = ""
+    pr: dict | None = field(default=None, compare=False, repr=False)
 
     @property
     def pull_ref(self):
@@ -423,7 +424,7 @@ class QueueRun:
                         and head_repo is not None, CONTEXT)
                 self.branch(f'refs/heads/{head["ref"]}', INCOMPLETE)
                 require(head["sha"] == entry.head, HEAD_MOVED)
-                member = Member(entry, head_repo["id"], head["ref"])
+                member = Member(entry, head_repo["id"], head["ref"], pr=pr)
             except (KeyError, TypeError):
                 raise Refusal("binding", INCOMPLETE) from None
             if before:
@@ -508,8 +509,10 @@ class QueueRun:
             require(oid(start), DELTA)
             work = self.root / f"member-{member.entry.number}"
             work.mkdir()
+            pr = work / "pr.json"
+            pr.write_text(json.dumps(member.pr), encoding="utf-8")
             raw = self.worker("select", target, member.entry.head, member.head_branch, topology, work,
-                              stage="select", code="assignment")
+                              pr, member.entry.number, stage="select", code="assignment")
             change = raw.removesuffix(b"\n")
             require(CHANGE_ID.fullmatch(change), "assignment", "select")
             evidence["change"] = change.decode("ascii")

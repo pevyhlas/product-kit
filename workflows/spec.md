@@ -64,6 +64,16 @@ repository can edit its owned parts and keeps its own record and closing history
 product or architecture edits in the root before the linked change relies on them. Interpret
 references to a part or its `Code:` paths in the owning repository.
 
+One record can carry work into other repositories. Land it at its own repository's default
+branch with `**Step**: specified`, `**Delivery**: cross-repo`, `**Lenses**: none` or
+comma-separated review lenses, and a task per receiving outcome that names the receiving pull
+request: `- [ ] (P2) T003 <outcome> — PR: https://github.com/org/repo/pull/42`. Each task's part
+is in the record's `**Parts**` and allocated to the receiving repository. The receiving PR
+carries no local record; its description has one unindented line `Change: org/repo:N`, where
+`N` is the record number without leading zeroes. Its gate reads the pinned record, takes the
+record's tier and lenses as a minimum, and still needs this repository's own approvals. Keep
+a committed cross-repo record and its delivery markup until the cross-repo close.
+
 ## Generated tracking navigation
 
 Keep a short record ID near its source item, on a separate `Tracking:` line (below a heading,
