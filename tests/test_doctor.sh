@@ -668,7 +668,7 @@ done
 rm specs/changes/001-greeting.md
 git restore -- specs/architecture.md
 
-it "part rows in other tables use the same depth grammar"
+it "part-shaped first cells of other tables are not parts"
 cat >> specs/product.md <<'MD'
 
 ## Supported versions
@@ -679,16 +679,15 @@ cat >> specs/product.md <<'MD'
 | P1.2.3.4 stable | Supported |
 MD
 run bash "$DOCTOR" --json
-assert_eq 1 "$STATUS" "doctor rejects the missing parent and over-depth row"
-assert_contains "$OUTPUT" 'Missing Parent for P1.2.3'
-assert_contains "$OUTPUT" 'Part nesting exceeds 3 levels for P1.2.3.4'
+assert_eq 0 "$STATUS" "doctor checks no part grammar in another table: $OUTPUT"
+assert_not_contains "$OUTPUT" 'P1.2.3'
 run bash .prdkit/scripts/bash/status.sh --json
 assert_eq 0 "$STATUS"
-assert_eq '["P1","P1.2.3"]' "$(jq -c '[.items[].id | select(test("^P[0-9.]+$"))] | sort' <<< "$OUTPUT")"
+assert_eq '["P1"]' "$(jq -c '[.items[].id | select(test("^P[0-9.]+$"))] | sort' <<< "$OUTPUT")"
 printf '# Change: Check compatibility\n\n**Parts**: P1.2.3\n' > specs/changes/001-compatibility.md
 run bash .prdkit/scripts/bash/bounds.sh 001-compatibility
 assert_eq 0 "$STATUS"
-assert_contains "$OUTPUT" '(in scope: P1.2.3)'
+assert_contains "$OUTPUT" 'Not in the parts table, so not in scope: P1.2.3'
 rm specs/changes/001-compatibility.md
 git restore -- specs/product.md
 
