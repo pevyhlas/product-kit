@@ -74,6 +74,16 @@ carries no local record; its description has one unindented line `Change: org/re
 record's tier and lenses as a minimum, and still needs this repository's own approvals. Keep
 a committed cross-repo record and its delivery markup until the cross-repo close.
 
+The record is ready to close once every PR its tasks name is merged, or closed unmerged with an
+unedited comment by a numeric `review-owner` of the record's repository holding one
+`Drops: org/repo:N T003` line per task of that PR. In the record's repository,
+`doctor.sh --resolve-linked` and `status.sh --resolve-linked` show `ready to close — include in
+the next PR` with that evidence (information, never a finding). The close rides along with the
+next PR for another change there: after that PR's head passes, run
+`close-change.sh --ride-along --pr <url> <record-id> "<log text>"` on its branch, push, and get
+fresh approvals on the final head from every role ([review.md](review.md#closing)). Never close
+it on a branch or PR named after the record.
+
 ## Generated tracking navigation
 
 Keep a short record ID near its source item, on a separate `Tracking:` line (below a heading,

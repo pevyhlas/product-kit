@@ -191,13 +191,14 @@ def evaluate(paths, tiers, inventory, declared, legacy_floor, legacy_source, map
             report["status"] = "invalid"
             add_error(report, "unmapped-lens", "review-lenses",
                       f"{CONFIG} line {line}: T3 requires a review-lenses mapping for design")
-    # An external carrier's lenses are a minimum the receiving PR meets with its own approvals.
-    for lens in carrier:
-        required.setdefault(lens, []).append(dict(kind="carrier", detail="the external carrier record requires it"))
+    # An external carrier's or a ride-along closed record's lenses are a minimum the PR meets
+    # with its own approvals.
+    for lens, kind, detail, source in carrier:
+        required.setdefault(lens, []).append(dict(kind=kind, detail=detail))
         if lens not in mapping:
             report["status"] = "invalid"
             add_error(report, "unmapped-lens", "review-lenses",
-                      f"{CONFIG} line {line}: the external carrier requires lens {lens!r}, which has no review-lenses mapping")
+                      f"{CONFIG} line {line}: {source} requires lens {lens!r}, which has no review-lenses mapping")
     report["required_lenses"] = [
         dict(lens=lens, reasons=rows, state="not-checked", approval=None)
         for lens, rows in sorted(required.items())
@@ -254,8 +255,14 @@ def obligations(root, target, start, head, declared, floor, floor_kind, floor_de
                   f"{CONFIG} line {line}: cannot determine the declared tier and legacy floor")
         return report, mapping
     floor_detail = floor_detail.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
-    carrier = work / "carrier-lenses"
-    carrier = carrier.read_text(encoding="ascii").splitlines() if carrier.is_file() else ()
+    carrier = []
+    for name, kind, detail, source in (
+        ("carrier-lenses", "carrier", "the external carrier record requires it", "the external carrier"),
+        ("close-lenses", "close", "a ride-along closed record requires it", "a ride-along closed record"),
+    ):
+        lenses = work / name
+        if lenses.is_file():
+            carrier += [(lens, kind, detail, source) for lens in lenses.read_text(encoding="ascii").splitlines()]
     evaluate(paths, tiers, inventory, declared, floor, dict(kind=floor_kind, detail=floor_detail),
              mapping, line, report, carrier)
     return report, mapping

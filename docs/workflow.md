@@ -30,5 +30,9 @@ acceptance item still needs actual evidence. See [spec.md](../workflows/spec.md)
 
 Each linked repository delivers changes with its own local record, numbering, review and
 close, or delivers tasks of another repository's cross-repo record named by a `Change:` line.
+A change with code in several repositories lands its `**Delivery**: cross-repo` record with
+the first PR in its repository; the other repositories' PRs cite it. Once every named PR is
+merged or dropped by the owner, the record's close rides along with the next PR for another
+change in that repository; no close-only PR.
 The root keeps product and architecture canon; each repository owns the parts allocated to it. See [installation](getting-started.md#one-spec-across-repositories) and
 [spec ownership](../workflows/spec.md#ownership-across-repositories).

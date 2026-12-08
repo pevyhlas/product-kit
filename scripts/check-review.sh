@@ -155,7 +155,7 @@ problems=(); warnings=(); tier=""; record_at=""; record_only=false; start=""
 authority=none; pr_head=""; approvals='[]'; blocking='[]'; head_is_pr_head=false
 lenses=""; areas='[]'; reviews_fetched=false
 owner_evidence=""; rejected_owner_commits='[]'; repointed='[]'
-publisher_approval=""; reviews_carried='[]'; close_parent=""
+publisher_approval=""; reviews_carried='[]'; close_parent=""; closes=false
 owner_policy_change=""; path_checks=""; path_policy=""
 declared_tier=""; floor=""; floor_at=""; floor_kind=""; legacy_known=false; carrier_declared=""
 topology=""; topology_evidence=""; topology_summary=""; topology_status=""; topology_invalid=false
@@ -587,6 +587,9 @@ protect_distributed_records() {
     fi
     while IFS= read -r -d '' file; do
         case "$file" in specs/changes/*/*) continue ;; specs/changes/*.md) ;; *) continue ;; esac
+        # A validated ride-along close of another change (spec_topology.py) may delete its record.
+        if [ "$file" != "$path" ] && [ "$topology_status" = verified ] && [ -s "$work/topology-closes" ] &&
+            LC_ALL=C grep -Fqx -- "$(basename "$file" .md)" "$work/topology-closes"; then continue; fi
         for at in "$start" "$head"; do
             if ! GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 git -C "$root" cat-file blob "$at:$file" > "$work/distributed-$at" 2>/dev/null; then
                 [ "$at" = "$head" ] || continue 2
@@ -599,9 +602,37 @@ protect_distributed_records() {
             elif LC_ALL=C grep -qx "scope${SPEC_SEP}Delivery${SPEC_SEP}cross-repo" "$work/distributed-rows"; then
                 continue
             elif [ "$at" = "$start" ]; then continue 2; fi
+            if [ "$file" = "$path" ] && [ ! -s "$work/distributed-$head" ]; then
+                problems+=("$file is a distributed record (**Delivery**: cross-repo); its close rides along with a PR for another change (close-change.sh --ride-along), never one named after it")
+                continue 2
+            fi
             problems+=("$file is a distributed record (**Delivery**: cross-repo); keep the file and its delivery markup until the cross-repo close")
         done
     done < "$work/distributed-paths"
+}
+# Each validated ride-along close raises the floor to its record's tier and adds its lenses; the
+# PR still needs its own change apart from close metadata.
+ride_along_closes() {
+    local close close_tier rest
+    closes=false
+    [ "$topology_status" = verified ] && [ -s "$work/topology-closes" ] || return 0
+    closes=true
+    if [ "$path_route" != active ]; then
+        problems+=("A ride-along close needs a review-path-policy in the trusted configuration, so the closed record's lenses apply.")
+    fi
+    while read -r close close_tier rest; do
+        [[ "$close_tier" =~ ^T[0-3]$ ]] && [ -z "$rest" ] || { problems+=("Cannot read the ride-along close tiers."); return 0; }
+        raise_floor "$close_tier" "ride-along close $close (specs/changes/$close.md)"
+    done < "$work/close-tiers"
+    set -- . ":(exclude)$path" ":(exclude)$close_entry_path"
+    while IFS= read -r close; do
+        set -- "$@" ":(exclude)specs/changes/$close.md" ":(exclude).prdkit/history/log/$close.md"
+    done < "$work/topology-closes"
+    if ! rest="$(changed_since "$start" "$@")"; then
+        problems+=("Cannot read the change's diff; make the required objects available locally")
+    elif [ -z "$rest" ]; then
+        problems+=("A ride-along close needs a carrier PR with its own change apart from close metadata")
+    fi
 }
 review_raw_diff() { # Git diff command, then options/revisions/pathspecs
     local command="$1"; shift
@@ -764,6 +795,7 @@ if $external || $record_read; then
     if [ -n "$topology" ] && [ -n "$start" ] && [ "$start" != "$head" ] && ! $external; then
         protect_distributed_records
     fi
+    ride_along_closes
     if ! $external && ! $topology_invalid && { [ -z "$topology" ] || [ "$topology_status" = verified ]; }; then
         check_decision_delivery
     elif $external && [ "$topology_status" = verified ]; then
@@ -916,13 +948,19 @@ if [ "$path_route" = active ]; then
     if ! evaluate_path_policy; then
         path_policy_refuse unavailable unavailable-result review-path-policy "Cannot read the review-path-policy evaluation for $head"
     fi
+    if $closes; then
+        # A ride-along close is reviewed at the exact head by every role: no carry, no close parent.
+        # shellcheck disable=SC2034 # read by host_review_prepare in github-reviews-lib.sh
+        REVIEW_OWNER_APPROVAL=exact-head
+        [ "$REVIEW_PUBLISHER_APPROVAL" != diff-carry ] || REVIEW_PUBLISHER_APPROVAL=exact-head
+    fi
     if [ "$host" = github ] && [ "$path_state" = evaluated ] && [ ! -s "$work/path-issuers" ]; then
         host_review_prepare "$root" "$policy_at" "$base_canonical" "$import_base" "$head" "$pr_url" "$work" "$online"
     fi
 fi
 if $reviews_fetched; then
     # The record lookup uses <deletion commit>^ for a closed record.
-    if [ "$record_at" = "$head^" ] && [ "${#problems[@]}" -eq 0 ]; then
+    if [ "$record_at" = "$head^" ] && [ "${#problems[@]}" -eq 0 ] && ! $closes; then
         close_parent="$(review_close_parent 2>/dev/null)" || close_parent=""
     fi
 fi

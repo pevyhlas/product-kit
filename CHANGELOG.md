@@ -11,6 +11,17 @@ change by change.
 
 ## [Unreleased]
 
+### Added
+
+- A distributed (`**Delivery**: cross-repo`) record closes riding along with the next PR for
+  another change in its repository: `doctor.sh`/`status.sh --resolve-linked` show
+  `ready to close — include in the next PR` once every PR its tasks name is merged or closed
+  unmerged with an owner's `Drops: org/repo:N T003` comment, and `close-change.sh --ride-along`
+  adds the close to the carrier branch. The gate rechecks that evidence, accepts only one
+  single-parent deletion-and-log commit, applies the closed record's tier and lenses, and
+  requires approvals on the final head from every role. A merge queue member with a ride-along
+  close refuses (`native ride-along-close`).
+
 ## [3.8.0] — 2026-12-08 — external spec carrier and Markdown-faithful spec readers
 
 ### Added

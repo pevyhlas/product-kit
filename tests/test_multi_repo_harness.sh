@@ -1271,4 +1271,420 @@ assert_contains "$OUTPUT" "default branch or commit moved"
 assert_eq 'unavailable T3 false' "$(jq -r \
     '[.multi_repo.status,.tier,has("decision_delivery")] | join(" ")' <<< "$OUTPUT")"
 rm "$GH_STUB_DIR/move-default" "$GH_STUB_DIR/first-bind"
+
+it 'a code change in two repositories: the record merges with the first root PR and the linked PR passes'
+fx_repo_set --topology acme/root=missing acme/app=missing || exit 1
+ride_root="$GH_STUB_DIR/clones/acme/root"; ride_app="$GH_STUB_DIR/clones/acme/app"
+ride_root_git="$fixtures/acme/root/repo.git"; ride_app_git="$fixtures/acme/app/repo.git"
+ride_bin="$GH_STUB_DIR/ride-bin"
+mkdir "$ride_bin" || exit 1
+{
+    printf '#!/bin/bash\nexport GH_STUB_DIR=%q\n' "$GH_STUB_DIR"
+    printf 'if [ -f %q ]; then read -r GH_STUB_FAIL < %q; export GH_STUB_FAIL; fi\n' \
+        "$GH_STUB_DIR/ride-failing-route" "$GH_STUB_DIR/ride-failing-route"
+    # shellcheck disable=SC2016 # Literal variables in the fixture transport script.
+    printf '%s\n' 'if [ -n "${PRDKIT_CROSS_REPO_READ_TOKEN:-}" ]; then exit 71; fi'
+    # shellcheck disable=SC2016
+    printf '%s\n' 'if [[ "$*" == *" repos/acme/"* ]] && [ "${GH_TOKEN:-}" = fixture-token ]; then
+    [[ "$*" == *"--hostname github.com"* ]] || exit 72
+elif [ "${GH_TOKEN:-}" = fixture-token ]; then
+    exit 73
+fi'
+    printf 'exec %q "$@"\n' "$GH_STUB_DIR/bin/gh"
+} > "$ride_bin/gh"
+chmod +x "$ride_bin/gh"
+ride_in() { # repo command [args]: run a fixture helper against that repository's stub state
+    local GH_STUB_DIR="$fixtures/$1"
+    shift
+    "$@"
+}
+ride_pr() { # repo number head branch base-sha [JSON overrides]: the PR's live record
+    local GH_STUB_DIR="$fixtures/$1" id ref=main overrides="${6:-}"
+    [ -n "$overrides" ] || overrides='{}'
+    [ "$1" != acme/root ] || ref=product/canon
+    id="$(cat "$GH_STUB_DIR/id")" || return 1
+    mkdir -p "$GH_STUB_DIR/pulls" "$GH_STUB_DIR/reviews" "$GH_STUB_DIR/check-suites" || return 1
+    fx_pr "$2" "$3" "$(jq -cn --arg repo "$1" --argjson id "$id" --arg branch "$4" --arg base "$5" \
+        --arg ref "$ref" --argjson overrides "$overrides" '
+        {head:{ref:$branch,repo:{id:$id,full_name:$repo}},
+         base:{ref:$ref,sha:$base,repo:{id:$id,full_name:$repo}},merged:false} * $overrides')"
+}
+ride_terminal() { # repo number merged|closed|open
+    local file="$fixtures/$1/pulls/$2.json"
+    case "$3" in
+        merged) jq '. + {state:"closed",merged:true,merged_at:"2026-01-04T00:00:00Z"}' "$file" ;;
+        closed) jq '. + {state:"closed",merged:false,merged_at:null}' "$file" ;;
+        open) jq '. + {state:"open",merged:false,merged_at:null}' "$file" ;;
+    esac > "$file.next" && mv "$file.next" "$file"
+}
+ride_approve() { # repo number: one publisher approval and a passing check on the PR's current head
+    local publisher="$GH_STUB_DIR/publisher.json" GH_STUB_DIR="$fixtures/$1" head
+    cp "$publisher" "$GH_STUB_DIR/publisher.json" || return 1
+    head="$(jq -r .head.sha "$GH_STUB_DIR/pulls/$2.json")" || return 1
+    printf '{}\n' > "$GH_STUB_DIR/check-suites/$head.json"
+    fx_review "$2" 'review fixture' '{"state":"APPROVED"}' &&
+        fx_check_run "$head" "${1//\//-}-$head" 321 100 'Review fixture' COMPLETED SUCCESS
+}
+ride_gate() { # repo checkout PR change
+    run env PATH="$ride_bin:$PATH" PRDKIT_CROSS_REPO_READ_TOKEN=fixture-token \
+        bash "$2/.prdkit/scripts/bash/check-review.sh" --repo "$2" --pr "https://github.com/$1/pull/$3" --json "$4"
+}
+ride_root_base="$(git -C "$ride_root" rev-parse HEAD)" || exit 1
+git -C "$ride_root" checkout -qb 003-shared &&
+    mkdir -p "$ride_root/specs/changes" &&
+    printf '# Change: Shared delivery\n\n%s\n\n## Tasks\n\n%s\n%s\n\n## State\n\n**Step**: specified\n' \
+        '**Opened**: 2026-01-01 · **Tier**: T1 · **Parts**: P1, P2 · **Delivery**: cross-repo · **Lenses**: none' \
+        '- [ ] (P2) T001 Deliver the app part — PR: https://github.com/acme/app/pull/21' \
+        '- [ ] (P1) T002 Deliver the root follow-up — PR: https://github.com/acme/root/pull/19' \
+        > "$ride_root/specs/changes/003-shared.md" &&
+    printf 'root code\n' > "$ride_root/implementation.txt" &&
+    git -C "$ride_root" add -A && git -C "$ride_root" commit -qm 'shared record and root code' || exit 1
+ride_head="$(git -C "$ride_root" rev-parse HEAD)"
+ride_pr acme/root 17 "$ride_head" 003-shared "$ride_root_base" && ride_approve acme/root 17 || exit 1
+ride_gate acme/root "$ride_root" 17 003-shared
+assert_eq 0 "$STATUS" "first root PR: $OUTPUT"
+git --git-dir="$ride_root_git" fetch -q "$ride_root" +003-shared:refs/heads/product/canon &&
+    git -C "$ride_root" fetch -q origin && ride_terminal acme/root 17 merged || exit 1
+ride_app_base="$(git -C "$ride_app" rev-parse HEAD)" || exit 1
+git -C "$ride_app" checkout -qb app-delivery &&
+    printf 'app code\n' > "$ride_app/implementation.txt" &&
+    git -C "$ride_app" add -A && git -C "$ride_app" commit -qm 'app code' || exit 1
+ride_pr acme/app 21 "$(git -C "$ride_app" rev-parse HEAD)" app-delivery "$ride_app_base" \
+    '{"body":"Delivers the app part.\nChange: acme/root:3"}' && ride_approve acme/app 21 || exit 1
+ride_gate acme/app "$ride_app" 21 acme/root:3
+assert_eq 0 "$STATUS" "linked PR: $OUTPUT"
+assert_eq 'acme/root:3 T001' "$(jq -r '.multi_repo.carrier | [.locator,(.receiving.tasks|join(","))] | join(" ")' <<< "$OUTPUT")"
+git --git-dir="$ride_app_git" fetch -q "$ride_app" +app-delivery:refs/heads/main &&
+    ride_terminal acme/app 21 merged || exit 1
+
+it 'status and doctor report the distributed record as not checked, not ready, then ready to close'
+fx_origin "$ride_root" github || exit 1
+ride_diag() ( cd "$ride_root" && PATH="$ride_bin:$PATH" PRDKIT_CROSS_REPO_READ_TOKEN=fixture-token bash ".prdkit/scripts/bash/$1" "${@:2}" )
+run ride_diag status.sh
+assert_contains "$OUTPUT" 'ride-along close 003-shared: distributed record; terminal state not checked (use --resolve-linked)'
+ride_pr acme/root 19 1111111111111111111111111111111111111111 root-follow-up "$ride_root_base" || exit 1
+run ride_diag status.sh --resolve-linked
+assert_contains "$OUTPUT" 'ride-along close 003-shared: not ready to close (acme/root#19 is open)'
+ride_terminal acme/root 19 closed || exit 1
+run ride_diag status.sh --resolve-linked --json
+assert_eq not-ready "$(jq -r '.multi_repo.closes[0].state' <<< "$OUTPUT")" "$OUTPUT"
+ride_in acme/root fx_comment 19 1003 $'Not needed after all.\nDrops: acme/root:19 T002' || exit 1
+run ride_diag status.sh --resolve-linked --json
+assert_eq ready "$(jq -r '.multi_repo.closes[0].state' <<< "$OUTPUT")" "$OUTPUT"
+run ride_diag doctor.sh --resolve-linked --strict
+assert_contains "$OUTPUT" 'ride-along close 003-shared: ready to close — include in the next PR (acme/app#21 merged, acme/root#19 dropped T002)'
+fx_origin "$ride_root" fixture || exit 1
+
+it 'the close rides along with the next root PR for another change'
+git -C "$ride_root" checkout -q -b 004-next origin/product/canon &&
+    printf '# Change: Next\n\n**Tier**: T1 · **Parts**: P1\n\n## State\n\n**Step**: review\n' \
+        > "$ride_root/specs/changes/004-next.md" &&
+    printf 'next root code\n' > "$ride_root/implementation.txt" &&
+    git -C "$ride_root" add -A && git -C "$ride_root" commit -qm 'next root change' || exit 1
+ride_carrier_base="$(git -C "$ride_root" rev-parse origin/product/canon)"
+ride_reviewed="$(git -C "$ride_root" rev-parse HEAD)"
+ride_pr acme/root 18 "$ride_reviewed" 004-next "$ride_carrier_base" && ride_approve acme/root 18 || exit 1
+ride_gate acme/root "$ride_root" 18 004-next
+assert_eq 0 "$STATUS" "the carrier passes before the close: $OUTPUT"
+fx_origin "$ride_root" github || exit 1
+run ride_diag close-change.sh --ride-along --pr https://github.com/acme/root/pull/18 \
+    --date 2026-01-05 003-shared 'Shared delivery — T001, T002 — complete — acme/root#18'
+fx_origin "$ride_root" fixture || exit 1
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'riding along with 004-next'
+ride_closed="$(git -C "$ride_root" rev-parse HEAD)"
+ride_pr acme/root 18 "$ride_closed" 004-next "$ride_carrier_base" || exit 1
+ride_gate acme/root "$ride_root" 18 004-next
+assert_eq 1 "$STATUS" "earlier approvals do not carry: $OUTPUT"
+ride_approve acme/root 18 || exit 1
+ride_gate acme/root "$ride_root" 18 004-next
+assert_eq 0 "$STATUS" "valid ride-along close: $OUTPUT"
+assert_eq '003-shared T1 merged,dropped' "$(jq -r '.multi_repo.closes[0] | [.change,.tier,([.prs[].state]|join(","))] | join(" ")' <<< "$OUTPUT")"
+it 'a ride-along close refuses without verified terminal evidence; the carrier alone still passes'
+ride_record=specs/changes/003-shared.md; ride_log=.prdkit/history/log/003-shared.md
+ride_comments="$fixtures/acme/root/comments/19.json"
+cp "$ride_comments" "$GH_STUB_DIR/ride-comments.json" || exit 1
+ride_at() { # commit: PR 18 at that head with fresh approvals, checked out on 004-next
+    git -C "$ride_root" checkout -q -B 004-next "$1" &&
+        ride_pr acme/root 18 "$1" 004-next "$ride_carrier_base" && ride_approve acme/root 18
+}
+ride_refuses() { # commit label expected-problem: refused at its approved head; the carrier alone passes
+    ride_at "$1" || exit 1
+    ride_gate acme/root "$ride_root" 18 004-next
+    assert_eq 1 "$STATUS" "$2: $OUTPUT"
+    assert_contains "$OUTPUT" "$3" "$2"
+    ride_at "$ride_reviewed" || exit 1
+    ride_gate acme/root "$ride_root" 18 004-next
+    assert_eq 0 "$STATUS" "$2, without the close: $OUTPUT"
+}
+ride_terminal acme/app 21 open || exit 1
+ride_refuses "$ride_closed" 'an open linked PR' 'Ride-along close 003-shared: not ready to close: acme/app#21 is open'
+ride_terminal acme/app 21 merged || exit 1
+printf '[]\n' > "$ride_comments"
+ride_refuses "$ride_closed" 'a closed PR without drops' "acme/root#19 is closed unmerged without an owner's Drops: line for T002"
+ride_in acme/root fx_comment 19 1004 'Drops: acme/root:19 T002' || exit 1
+ride_refuses "$ride_closed" 'a drop by a non-owner' "acme/root#19 is closed unmerged without an owner's Drops: line for T002"
+cp "$GH_STUB_DIR/ride-comments.json" "$ride_comments" && mkdir -p "$fixtures/acme/root/comments/edited" &&
+    jq '.[0] | .body = "Drops: acme/root:19 T002"' "$ride_comments" > "$fixtures/acme/root/comments/edited/5001.json" || exit 1
+ride_refuses "$ride_closed" 'a drop comment that moves' 'acme/root#19: drop evidence comment 5001 moved'
+rm -r "$fixtures/acme/root/comments/edited"
+ride_moving="$fixtures/acme/root/pulls/19"
+jq '. + {state:"open"}' "$ride_moving.json" > "$ride_moving.next.json" && printf '1\n' > "$ride_moving.keep" || exit 1
+ride_refuses "$ride_closed" 'a dropped PR that reopens' 'acme/root#19: the pull request state moved'
+rm "$ride_moving.next.json" "$ride_moving.keep" "$ride_moving.served"
+printf '%s\n' 'issues/19/comments?per_page=100' > "$GH_STUB_DIR/ride-failing-route"
+ride_refuses "$ride_closed" 'unreadable drop evidence' 'acme/root: Required read unavailable'
+rm "$GH_STUB_DIR/ride-failing-route"
+
+it 'close-change.sh refuses a ride-along that is not ready or runs on the record branch'
+ride_terminal acme/app 21 open || exit 1
+git -C "$ride_root" checkout -q -B 004-next "$ride_reviewed" && fx_origin "$ride_root" github || exit 1
+run ride_diag close-change.sh --ride-along --pr https://github.com/acme/root/pull/18 \
+    --date 2026-01-05 003-shared 'Shared delivery — complete'
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'cannot ride along: 003-shared: not ready to close (acme/app#21 is open).'
+assert_eq "$ride_reviewed" "$(git -C "$ride_root" rev-parse HEAD)" 'a refused ride-along commits nothing'
+ride_terminal acme/app 21 merged || exit 1
+git -C "$ride_root" checkout -q -B 003-shared origin/product/canon || exit 1
+run ride_diag close-change.sh --ride-along --pr https://github.com/acme/root/pull/22 \
+    --date 2026-01-05 003-shared 'Shared delivery — complete'
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'never on a branch named after 003-shared'
+fx_origin "$ride_root" fixture || exit 1
+
+it 'a close-only PR named after the distributed record refuses'
+git -C "$ride_root" rm -q "$ride_record" && mkdir -p "$ride_root/.prdkit/history/log" &&
+    printf -- '- 2026-01-05 003-shared: Shared delivery — complete\n' > "$ride_root/$ride_log" &&
+    git -C "$ride_root" add -A && git -C "$ride_root" commit -qm 'close 003-shared' || exit 1
+ride_pr acme/root 22 "$(git -C "$ride_root" rev-parse HEAD)" 003-shared "$ride_carrier_base" && ride_approve acme/root 22 || exit 1
+ride_gate acme/root "$ride_root" 22 003-shared
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" "$ride_record is a distributed record (**Delivery**: cross-repo); its close rides along with a PR for another change"
+
+it 'only an exact single-parent deletion and log pair rides along (generated shapes against the oracle)'
+ride_shape() { # shape: build the carrier head for one close shape from the reviewed carrier
+    local tree
+    git -C "$ride_root" checkout -q -B ride-shape "$ride_reviewed" || return 1
+    mkdir -p "$ride_root/.prdkit/history/log"
+    case "$1" in
+        exact|extra|nolog|badlog|folded|merged)
+            git -C "$ride_root" rm -q "$ride_record" || return 1 ;;
+        split)
+            git -C "$ride_root" rm -q "$ride_record" && git -C "$ride_root" commit -qm 'delete the record' || return 1 ;;
+        edited)
+            sed 's/^- \[ \] (P2) T001/- [x] (P2) T001/' "$ride_root/$ride_record" > "$ride_root/record.new" &&
+                mv "$ride_root/record.new" "$ride_root/$ride_record" &&
+                git -C "$ride_root" commit -qam 'tick the record' && git -C "$ride_root" rm -q "$ride_record" || return 1 ;;
+    esac
+    case "$1" in
+        badlog) printf -- '- closed 003-shared\n' > "$ride_root/$ride_log" ;;
+        folded) printf -- '- 2026-01-05 003-shared: Shared delivery — complete\n' >> "$ride_root/.prdkit/history/log.md" ;;
+        nolog) ;;
+        *) printf -- '- 2026-01-05 003-shared: Shared delivery — complete\n' > "$ride_root/$ride_log" ;;
+    esac
+    [ "$1" != extra ] || printf 'more root code\n' >> "$ride_root/implementation.txt"
+    git -C "$ride_root" add -A || return 1
+    if [ "$1" = merged ]; then
+        tree="$(git -C "$ride_root" write-tree)" &&
+            git -C "$ride_root" reset -q --hard "$ride_reviewed" && printf 'side\n' > "$ride_root/side.txt" &&
+            git -C "$ride_root" add side.txt && git -C "$ride_root" commit -qm side &&
+            git -C "$ride_root" reset -q --hard "$(git -C "$ride_root" commit-tree "$tree" -p "$ride_reviewed" -p HEAD -m 'merge the close')"
+    else
+        git -C "$ride_root" commit -qm "close shape $1"
+    fi
+}
+ride_oracle() { # shape: the expected gate problem, or pass
+    case "$1" in
+        exact) echo pass ;;
+        split|edited) echo 'expected exactly one branch commit that deletes' ;;
+        merged) echo 'must have exactly one parent' ;;
+        folded) echo 'the PR cannot also edit .prdkit/history/log.md' ;;
+        badlog) echo "must hold one line, '- <date> 003-shared: <what changed>'" ;;
+        *) echo 'must hold exactly the deletion of the unchanged' ;;
+    esac
+}
+for shape in exact extra nolog badlog folded split edited merged; do
+    ride_shape "$shape" || exit 1
+    expected="$(ride_oracle "$shape")"
+    if [ "$expected" = pass ]; then
+        ride_at "$(git -C "$ride_root" rev-parse HEAD)" || exit 1
+        ride_gate acme/root "$ride_root" 18 004-next
+        assert_eq 0 "$STATUS" "$shape: $OUTPUT"
+    else
+        ride_refuses "$(git -C "$ride_root" rev-parse HEAD)" "$shape" "$expected"
+    fi
+done
+it 'a pre-close record that differs from the trusted default refuses'
+git -C "$ride_root" checkout -q -B canon-edit origin/product/canon &&
+    printf '\nA later note.\n' >> "$ride_root/$ride_record" &&
+    git -C "$ride_root" commit -qam 'edit the shared record on the default' &&
+    git --git-dir="$ride_root_git" fetch -q "$ride_root" +canon-edit:refs/heads/product/canon &&
+    git -C "$ride_root" fetch -q origin || exit 1
+ride_refuses "$ride_closed" 'a stale pre-close record' "$ride_record differs from the trusted default copy; update the branch first"
+git --git-dir="$ride_root_git" update-ref refs/heads/product/canon "$ride_carrier_base" &&
+    git -C "$ride_root" fetch -q origin || exit 1
+
+it 'only an unedited owner drop naming the PR and a listed task is evidence (generated shapes against the oracle)'
+ride_drop_oracle() { # author type app edited url line: the record's expected readiness state
+    [ "$5" = right ] || { echo unavailable; return; }
+    [ "$1" = 1003 ] && [ "$2" = User ] && [ "$3" = none ] && [ "$4" = no ] || { echo not-ready; return; }
+    case "$6" in
+        'Drops: acme/root:19 T002'|'Drops: ACME/Root:19 T002') echo ready ;;
+        'Drops: acme/root:19 T009') echo unavailable ;;
+        *) echo not-ready ;;
+    esac
+}
+ride_drop() { # author type app edited url line: PR 19's one comment
+    jq -n --argjson author "$1" --arg type "$2" --arg app "$3" --arg edited "$4" --arg url "$5" --arg line "$6" '
+        [{id:5001, body:("Not needed after all.\n" + $line),
+          issue_url:("https://api.github.com/repos/" + (if $url == "right" then "acme/root" else "acme/app" end) + "/issues/19"),
+          user:{id:$author, login:("user-" + ($author|tostring)), type:$type},
+          created_at:"2026-01-03T00:00:00Z",
+          updated_at:(if $edited == "yes" then "2026-01-03T00:05:00Z" else "2026-01-03T00:00:00Z" end),
+          performed_via_github_app:(if $app == "none" then null else {id:9} end)}]' > "$ride_comments"
+}
+fx_origin "$ride_root" github && git -C "$ride_root" checkout -q -B 004-next "$ride_reviewed" || exit 1
+ride_shapes=0
+for author in 1003 1004; do for type in User Bot; do for app in none app; do for edited in no yes; do
+    for line in 'Drops: acme/root:19 T002' 'Drops: acme/root:19 T009'; do
+        printf '%s|%s|%s|%s|right|%s\n' "$author" "$type" "$app" "$edited" "$line"
+    done
+done; done; done; done > "$GH_STUB_DIR/ride-drop-shapes"
+for line in 'Drops: ACME/Root:19 T002' 'Drops: acme/root:20 T002' ' Drops: acme/root:19 T002' \
+    'Drops: acme/root:19 T002 later' 'Drops: acme/root:19 T2' 'drops: acme/root:19 T002'; do
+    printf '1003|User|none|no|right|%s\n' "$line"
+done >> "$GH_STUB_DIR/ride-drop-shapes"
+printf '%s\n' '1003|User|none|no|wrong|Drops: acme/root:19 T002' '1004|Bot|app|yes|wrong|Drops: acme/root:19 T002' \
+    >> "$GH_STUB_DIR/ride-drop-shapes"
+while IFS='|' read -r author type app edited url line; do
+    ride_drop "$author" "$type" "$app" "$edited" "$url" "$line" || exit 1
+    run ride_diag status.sh --resolve-linked --json
+    assert_eq "$(ride_drop_oracle "$author" "$type" "$app" "$edited" "$url" "$line")" \
+        "$(jq -r '.multi_repo.closes[0].state' <<< "$OUTPUT")" "$author $type $app $edited $url [$line]"
+    ride_shapes=$((ride_shapes + 1))
+done < "$GH_STUB_DIR/ride-drop-shapes"
+assert_eq 40 "$ride_shapes"
+ride_drop 1003 User none no right 'Drops: acme/root:19 T002' &&
+    jq '. + [.[0] + {id:5002}]' "$ride_comments" > "$ride_comments.next" && mv "$ride_comments.next" "$ride_comments" || exit 1
+run ride_diag status.sh --resolve-linked --json
+assert_eq unavailable "$(jq -r '.multi_repo.closes[0].state' <<< "$OUTPUT")" 'two owner drops of one task conflict'
+jq -n '[range(100) | {id:(6000 + .)}]' > "$ride_comments" || exit 1
+run ride_diag status.sh --resolve-linked
+assert_contains "$OUTPUT" 'ride-along close 003-shared: ready-to-close state unknown/unavailable (acme/root#19: more comments than one page; drop evidence is incomplete)'
+run ride_diag doctor.sh --resolve-linked --strict
+assert_contains "$OUTPUT" '  info: ride-along close 003-shared: ready-to-close state unknown/unavailable' \
+    'an unavailable ride-along row is information, never a finding'
+cp "$GH_STUB_DIR/ride-comments.json" "$ride_comments" && fx_origin "$ride_root" fixture || exit 1
+it 'the all-PR launcher accepts the ride-along close; a merge-queue member refuses it with a stable code'
+ride_trusted="$GH_STUB_DIR/ride-trusted"
+cp "$PK_ROOT/scripts/merge_queue.py" "$GH_STUB_DIR/merge_queue.py" || exit 1
+mkdir "$ride_trusted" && cp "$ride_bin/gh" "$ride_trusted/gh" && ln -s "$(command -v python3)" "$ride_trusted/python3" || exit 1
+# shellcheck disable=SC2016 # Write fixture script with literal positional arguments.
+{
+    printf '#!/bin/bash\n'
+    printf '%s\n' 'args=(); for arg in "$@"; do case "$arg" in'
+    printf 'https://github.com/acme/root.git) arg=%q ;;\n' "$ride_root_git"
+    printf '%s\n' 'esac; args+=("$arg"); done'
+    printf 'exec %q -c protocol.file.allow=always "${args[@]}"\n' "$(command -v git)"
+} > "$ride_trusted/git"
+chmod +x "$ride_trusted/git"
+ride_launcher="$GH_STUB_DIR/ride-launcher"
+sed "s|^PATH=.*|PATH=$ride_trusted:/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin|" \
+    "$PK_ROOT/scripts/check-pr-review.sh" > "$ride_launcher" || exit 1
+ride_id="$(cat "$fixtures/acme/root/id")" && ride_event="$GH_STUB_DIR/ride-event.json" || exit 1
+ride_at "$ride_closed" &&
+    git --git-dir="$ride_root_git" fetch -q "$ride_root" "+004-next:refs/pull/18/head" &&
+    jq --slurpfile record "$fixtures/acme/root/pulls/18.json" --argjson id "$ride_id" -n \
+        '{action:"synchronize",number:18,repository:{id:$id,full_name:"acme/root"},pull_request:$record[0]}' > "$ride_event" || exit 1
+run env -i GH_TOKEN=receiving-token PRDKIT_CROSS_REPO_READ_TOKEN=fixture-token GITHUB_EVENT_NAME=pull_request \
+    GITHUB_REPOSITORY=acme/root GITHUB_REPOSITORY_ID="$ride_id" /bin/bash "$ride_launcher" \
+    --repository acme/root --event "$ride_event" --policy-ref product/canon
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq '003-shared 004-next' "$(jq -r '[.native.multi_repo.closes[0].change,.native.change] | join(" ")' <<< "$OUTPUT")"
+ride_queue_ref=refs/heads/gh-readonly-queue/product/canon/pr-18-abcd
+ride_group="$(git -C "$ride_root" commit-tree "$ride_closed^{tree}" -p "$ride_carrier_base" -p "$ride_closed" -m 'queue merge')" &&
+    git -C "$ride_root" update-ref "$ride_queue_ref" "$ride_group" &&
+    git --git-dir="$ride_root_git" fetch -q "$ride_root" "$ride_queue_ref:$ride_queue_ref" || exit 1
+jq '. + {node_id:"pr-acme-root-18",merged:false,draft:false}' "$fixtures/acme/root/pulls/18.json" > "$GH_STUB_DIR/ride-member.json" &&
+    mv "$GH_STUB_DIR/ride-member.json" "$fixtures/acme/root/pulls/18.json" &&
+    fx_queue_snapshot acme/root product/canon before 18 || exit 1
+jq -n --arg ref "$ride_queue_ref" --arg g "$ride_group" --arg base "$ride_carrier_base" --argjson id "$ride_id" '
+    {action:"checks_requested",repository:{id:$id,full_name:"acme/root"},
+     merge_group:{base_ref:"refs/heads/product/canon",base_sha:$base,head_ref:$ref,head_sha:$g}}' > "$ride_event" || exit 1
+run env -i GH_TOKEN=receiving-token PRDKIT_CROSS_REPO_READ_TOKEN=fixture-token GITHUB_EVENT_NAME=merge_group \
+    GITHUB_REPOSITORY=acme/root GITHUB_REPOSITORY_ID="$ride_id" GITHUB_SHA="$ride_group" GITHUB_REF="$ride_queue_ref" \
+    /bin/bash "$ride_launcher" --repository acme/root --event "$ride_event" --policy-ref product/canon
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_eq 'native ride-along-close' "$(tail -n 1 <<< "$OUTPUT" | jq -r '.error | "\(.stage) \(.code)"')"
+
+it 'a linked repository closes its own distributed record on its next PR, at the record tier'
+ride_app_main="$(git -C "$ride_app" rev-parse origin/main)" || exit 1
+git -C "$ride_app" checkout -q -B 005-app-shared "$ride_app_main" && mkdir -p "$ride_app/specs/changes" &&
+    printf '# Change: App-owned delivery\n\n%s\n\n## Tasks\n\n%s\n%s\n\n## State\n\n**Step**: specified\n' \
+        '**Opened**: 2026-01-01 · **Tier**: T3 · **Parts**: P1, P2 · **Delivery**: cross-repo · **Lenses**: none' \
+        '- [ ] (P2) T001 Deliver the app part — PR: https://github.com/acme/app/pull/30' \
+        '- [ ] (P1) T002 Deliver the root part — PR: https://github.com/acme/root/pull/32' \
+        > "$ride_app/specs/changes/005-app-shared.md" &&
+    printf 'app-owned code\n' > "$ride_app/implementation.txt" &&
+    git -C "$ride_app" add -A && git -C "$ride_app" commit -qm 'app-owned record and code' &&
+    git --git-dir="$ride_app_git" fetch -q "$ride_app" +005-app-shared:refs/heads/main &&
+    git -C "$ride_app" fetch -q origin || exit 1
+ride_pr acme/app 30 "$(git -C "$ride_app" rev-parse HEAD)" 005-app-shared "$ride_app_main" &&
+    ride_terminal acme/app 30 merged &&
+    ride_pr acme/root 32 2222222222222222222222222222222222222222 app-follow-up "$ride_carrier_base" &&
+    ride_terminal acme/root 32 merged || exit 1
+fx_origin "$ride_app" github || exit 1
+ride_app_diag() ( cd "$ride_app" && PATH="$ride_bin:$PATH" PRDKIT_CROSS_REPO_READ_TOKEN=fixture-token bash ".prdkit/scripts/bash/$1" "${@:2}" )
+run ride_app_diag status.sh --resolve-linked
+assert_contains "$OUTPUT" 'ride-along close 005-app-shared: ready to close — include in the next PR (acme/app#30 merged, acme/root#32 merged)'
+ride_app_base="$(git -C "$ride_app" rev-parse origin/main)"
+git -C "$ride_app" checkout -q -b 006-app-next "$ride_app_base" &&
+    printf '# Change: App next\n\n**Tier**: T1 · **Parts**: P2\n\n## State\n\n**Step**: review\n' \
+        > "$ride_app/specs/changes/006-app-next.md" &&
+    printf 'next app code\n' > "$ride_app/implementation.txt" &&
+    git -C "$ride_app" add -A && git -C "$ride_app" commit -qm 'next app change' || exit 1
+ride_pr acme/app 33 "$(git -C "$ride_app" rev-parse HEAD)" 006-app-next "$ride_app_base" && ride_approve acme/app 33 || exit 1
+run ride_app_diag close-change.sh --ride-along --pr https://github.com/acme/app/pull/33 \
+    --date 2026-01-06 005-app-shared 'App-owned delivery — complete'
+assert_eq 0 "$STATUS" "$OUTPUT"
+fx_origin "$ride_app" fixture || exit 1
+ride_app_closed="$(git -C "$ride_app" rev-parse HEAD)"
+ride_pr acme/app 33 "$ride_app_closed" 006-app-next "$ride_app_base" && ride_approve acme/app 33 || exit 1
+ride_gate acme/app "$ride_app" 33 006-app-next
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'The record claims T1, but its floor is T3, from ride-along close 005-app-shared' 'the closed record raises the floor'
+assert_contains "$OUTPUT" 'T3 also requires a review-owner APPROVED review on the exact PR head'
+sed 's/\*\*Tier\*\*: T1/**Tier**: T3/' "$ride_app/specs/changes/006-app-next.md" > "$ride_app/record.new" &&
+    mv "$ride_app/record.new" "$ride_app/specs/changes/006-app-next.md" &&
+    git -C "$ride_app" commit -qam 'claim the closed record tier' || exit 1
+ride_app_closed="$(git -C "$ride_app" rev-parse HEAD)"
+ride_pr acme/app 33 "$ride_app_closed" 006-app-next "$ride_app_base" && ride_approve acme/app 33 || exit 1
+ride_in acme/app fx_owner_review 33 APPROVED "$ride_app_closed" || exit 1
+ride_gate acme/app "$ride_app" 33 006-app-next
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq 'linked 005-app-shared T3 T3' "$(jq -r '[.multi_repo.mode,.multi_repo.closes[0].change,.multi_repo.closes[0].tier,.review_path_policy.effective_tier] | join(" ")' <<< "$OUTPUT")"
+it 'the closed record requires its lenses on the carrier'
+git -C "$ride_app" checkout -q -B 007-app-lensed origin/main &&
+    printf '# Change: Lensed delivery\n\n%s\n\n## Tasks\n\n%s\n\n## State\n\n**Step**: specified\n' \
+        '**Opened**: 2026-01-01 · **Tier**: T1 · **Parts**: P2 · **Delivery**: cross-repo · **Lenses**: security' \
+        '- [ ] (P2) T001 Deliver the lensed part — PR: https://github.com/acme/app/pull/30' \
+        > "$ride_app/specs/changes/007-app-lensed.md" &&
+    git -C "$ride_app" add -A && git -C "$ride_app" commit -qm 'lensed record' &&
+    git --git-dir="$ride_app_git" fetch -q "$ride_app" +007-app-lensed:refs/heads/main &&
+    git -C "$ride_app" fetch -q origin || exit 1
+ride_app_base="$(git -C "$ride_app" rev-parse origin/main)"
+git -C "$ride_app" checkout -q -b 008-app-carrier "$ride_app_base" &&
+    printf '# Change: App carrier\n\n**Tier**: T1 · **Parts**: P2\n\n## State\n\n**Step**: review\n' \
+        > "$ride_app/specs/changes/008-app-carrier.md" &&
+    printf 'carrier app code\n' > "$ride_app/implementation.txt" &&
+    git -C "$ride_app" add -A && git -C "$ride_app" commit -qm 'app carrier' &&
+    git -C "$ride_app" rm -q specs/changes/007-app-lensed.md && mkdir -p "$ride_app/.prdkit/history/log" &&
+    printf -- '- 2026-01-07 007-app-lensed: Lensed delivery — complete\n' > "$ride_app/.prdkit/history/log/007-app-lensed.md" &&
+    git -C "$ride_app" add -A && git -C "$ride_app" commit -qm 'close 007-app-lensed' || exit 1
+ride_pr acme/app 34 "$(git -C "$ride_app" rev-parse HEAD)" 008-app-carrier "$ride_app_base" && ride_approve acme/app 34 || exit 1
+ride_gate acme/app "$ride_app" 34 008-app-carrier
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" "a ride-along closed record requires lens 'security'"
+assert_eq '[{"kind":"close","detail":"a ride-along closed record requires it"}]' \
+    "$(jq -c '.review_path_policy.required_lenses[] | select(.lens == "security") | .reasons' <<< "$OUTPUT")"
 finish
