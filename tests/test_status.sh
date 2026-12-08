@@ -810,4 +810,96 @@ else
     _ok "tree-filtered clone unavailable here; skipped"
 fi
 
+it "every spec reader skips what Markdown renders as an example, and reads parts only from Parts tables"
+# Generated cases: each form wraps one payload line that is hidden or live by its family's rule,
+# the subset workflows/spec.md states (checked against a CommonMark/GFM renderer when written).
+EX="$(make_inited_project)"; track_tmp "$EX"; mkdir -p "$EX/specs/changes"
+hidden_forms="backtick tilde inner-fence tilde-info list-fence indent-blank indent-heading indent-tab"
+hidden_forms="$hidden_forms block-comment inline-comment after-close after-table"
+# A comment opened after prose and not closed on its line is literal, so what follows stays live.
+live_forms="list-text paragraph-text code-span escaped tick-info trailing-closer longer-closer"
+live_forms="$live_forms prose-open heading-open prose-comment"
+# shellcheck disable=SC2016 # Markdown examples are literal text
+example_case() { # form payload: lines that follow a heading
+    case "$1" in indent-heading) ;; *) printf '\n' ;; esac
+    case "$1" in
+        backtick) printf '```\n%s\n```\n' "$2" ;;
+        tilde) printf '~~~\n%s\n~~~\n' "$2" ;;
+        inner-fence) printf '````md\n```\n%s\n```\n````\n' "$2" ;;
+        tilde-info) printf '~~~ text\n%s\n~~~\n' "$2" ;;
+        list-fence) printf -- '- example:\n\n  ```\n  %s\n  ```\n' "$2" ;;
+        indent-blank) printf 'Example:\n\n    %s\n' "$2" ;;
+        indent-heading) printf '    %s\n' "$2" ;;
+        indent-tab) printf 'Example:\n\n\t%s\n' "$2" ;;
+        block-comment) printf '<!--\n%s\n-->\n' "$2" ;;
+        prose-comment) printf 'Prose <!-- note\nand %s\n-->\n' "$2" ;;
+        inline-comment) printf 'Prose <!-- %s --> end.\n' "$2" ;;
+        after-table) printf '| a | b |\n|---|---|\n| c | d |\n    %s\n' "$2" ;;
+        list-text) printf -- '- item\n\n    %s\n' "$2" ;;
+        paragraph-text) printf 'Prose\n    %s\n' "$2" ;;
+        after-close) printf '<!-- note --> %s\n' "$2" ;;
+        prose-open) printf 'Guidance lines start with <!-- and are ignored.\n\n%s\n' "$2" ;;
+        heading-open) printf '### Notes <!-- keep sorted\n\n%s\n' "$2" ;;
+        code-span) printf 'Use `<!--` then %s\n' "$2" ;;
+        escaped) printf 'Use \\<!-- then %s\n' "$2" ;;
+        tick-info) printf '```a`b\n%s\n' "$2" ;;
+        trailing-closer) printf '```\nx\n``` not\n```\n%s\n' "$2" ;;
+        longer-closer) printf '~~~\nx\n~~~~\n%s\n' "$2" ;;
+    esac
+    printf '\n'
+}
+n=10; want_planned=" 199-case"; want_items=" R-99"
+{
+    printf '# Demo — product\n\n'
+    for form in $hidden_forms $live_forms; do
+        printf '## Case %s\n' "$n"
+        example_case "$form" "- **R-$n Case $n** (hypothesis, planned: 1$n-case): text."
+        case " $live_forms " in *" $form "*)
+            want_planned="$want_planned 1$n-case"
+            # A bullet item starts its line; mid-line payloads are planned markers only.
+            case "$form" in code-span|escaped|prose-comment) ;; *) want_items="$want_items R-$n" ;; esac ;;
+        esac
+        n=$((n + 1))
+    done
+    # Part rows count only in a table that a Part header starts, as GFM draws tables, except that a
+    # Part header directly under another table still starts its own (legacy layout).
+    printf '## Tables\n\n| Part | Kind | Maturity |\n|---|---|---|\n| P1 Live | app | hypothesis |\n'
+    printf '<!-- the comment ends the table -->\n| P2 After comment | app | hypothesis |\n\n'
+    printf '| Release | Compatibility |\n|---|---|\n| P3.2 stable | supported |\n| P9.1.1.1 deep | old |\n\n'
+    printf '| Release | Compatibility |\n|---|---|\n| x | y |\n| Part | Kind | Maturity |\n|---|---|---|\n| P4 Adjacent | app | hypothesis |\n| P8 No closing pipe | app | hypothesis\n\n'
+    printf '| Part | Kind | Maturity |\n---|---|---\n| P5 Live | app | hypothesis |\n\n| P6 After blank | app | hypothesis |\n\n'
+    # A table row is one line, so a comment it opens and does not close is literal.
+    printf '| Topic | Notes |\n|---|---|\n| First | <!-- open |\n| P9 Data | text |\n\n- **R-99 After table** (hypothesis, planned: 199-case): text.\n\n'
+    printf '~~~\n| Part | Kind | Maturity |\n|---|---|---|\n| P7 Fenced | app | hypothesis |\n~~~\n'
+} > "$EX/specs/product.md"
+printf '# Change: Example\n\n**Opened**: 2026-10-10 · **Parts**: P1 P2 P3.2 P4 P5 P6 P7 · **Tier**: T1 · **Parent**: none\n\n## State\n\n**Step**: building\n' > "$EX/specs/changes/001-example.md"
+words() { tr ' ' '\n' | sed '/^$/d' | sort -u | tr '\n' ' '; }
+run bash -c 'cd "$1" && source .prdkit/scripts/bash/common.sh && source .prdkit/scripts/bash/spec-lib.sh && spec_planned_changes .' _ "$EX"
+assert_eq "$(words <<< "$want_planned")" "$(words <<< "$OUTPUT")" "planned markers: exactly the live cases"
+run bash -c 'cd "$1" && bash .prdkit/scripts/bash/status.sh --json' _ "$EX"
+assert_eq "$(words <<< "P1 P4 P5 P8$want_items")" "$(jq -r '[.items[].id] | join(" ")' <<< "$OUTPUT" | words)" "status items and parts: exactly the live ones"
+run bash -c 'cd "$1" && bash .prdkit/scripts/bash/bounds.sh 001-example' _ "$EX"
+assert_contains "$OUTPUT" "Not in the parts table, so not in scope: P2 P3.2 P6 P7" "bounds scopes only Parts-table rows"
+run bash -c 'cd "$1" && bash .prdkit/scripts/bash/doctor.sh' _ "$EX"
+assert_contains "$OUTPUT" "Planned for no open change ($(words <<< "$want_planned" | wc -w | tr -d ' ')):" "doctor counts only the live planned markers"
+assert_not_contains "$OUTPUT" "P9.1.1.1" "doctor: an ID-shaped first cell of another table is no part"
+for form in $hidden_forms; do
+    { printf '# Change: Example\n\n## State\n'; example_case "$form" '### Outcome checkpoint'; printf '**Outcome**: x\n'; } > "$EX/progress.md"
+    run bash -c 'source "$1/.prdkit/scripts/bash/common.sh" && source "$1/.prdkit/scripts/bash/spec-lib.sh" && spec_change_progress "$1/progress.md"' _ "$EX"
+    assert_eq "0:" "$STATUS:$OUTPUT" "an Outcome checkpoint heading in a $form example opens no checkpoint"
+done
+
+# A fence or line-start comment left open hides the rest of the file, so doctor names its opener.
+# shellcheck disable=SC2016 # Markdown examples are literal text
+for open_form in list-fence comment; do
+    case "$open_form" in
+        list-fence) printf -- '# Demo — product\n\n## Notes\n\n- A record looks like this:\n\n  ````md\n  **Outcome**: x\n  ```\n\n## Requirements\n\n- **R-01 Export** (hypothesis, planned: 099-export): text.\n' ;;
+        comment) printf -- '# Demo — product\n\n## Notes\n\n<!-- drafting notes\n\n## Requirements\n\n- **R-01 Export** (hypothesis, planned: 099-export): text.\n' ;;
+    esac > "$EX/specs/product.md"
+    run bash -c 'cd "$1" && bash .prdkit/scripts/bash/doctor.sh --strict' _ "$EX"
+    assert_eq 1 "$STATUS" "doctor fails on a $open_form left open"
+    case "$open_form" in list-fence) at=7 ;; comment) at=5 ;; esac
+    assert_contains "$OUTPUT" "Unclosed example at specs/product.md:$at:" "doctor names the $open_form opener"
+done
+
 finish

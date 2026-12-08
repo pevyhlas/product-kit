@@ -41,7 +41,10 @@ SPEC_PART_AWK='
         s = substr(s, 1, RLENGTH - 1)
         return spec_part_candidate(s) ? s : ""
     }
+    # A part row continues a table whose first line is a Part header (spec_skip tracks tables).
+    function spec_part_table() { return spec_table_row && spec_part_header(spec_table) }
     function spec_part_row(s,   id) {
+        if (!spec_part_table()) return ""
         id = spec_part_row_candidate(s)
         return spec_part_id(id) ? id : ""
     }
@@ -229,12 +232,78 @@ SPEC_CHANGE_TAG_AWK="$SPEC_METADATA_SKIP_AWK $SPEC_HEADER_AWK"'function change_w
     return metadata_header(line)
 }'
 
-# Lines inside HTML comments and code fences are format notes, never content.
-SPEC_SKIP_AWK='function spec_skip(line) {
-    if (fence) { if (line ~ /^[[:space:]]*```/) fence = 0; return 1 }
-    if (line ~ /^[[:space:]]*```/) { fence = 1; return 1 }
-    if (comment) { if (index(line, "-->")) comment = 0; return 1 }
-    if (line ~ /^[[:space:]]*<!--/) { if (!index(line, "-->")) comment = 1; return 1 }
+# What Markdown renders as an example is never content: fenced and indented code, and HTML
+# comments. spec_skip returns 1 for a hidden line and strips a comment closed on its own line
+# from a live $0; it also tracks tables for part rows. spec_open is the line that opened a fence
+# or comment still open. workflows/spec.md states the supported Markdown subset.
+# shellcheck disable=SC2016 # awk expressions are literal
+SPEC_SKIP_AWK='function spec_hidden() { spec_para = spec_blank = 0; spec_table = ""; return 1 }
+function spec_skip(line,    t, rest, visible, pos, size, token, ending) {
+    if (FILENAME != spec_file || FNR < spec_fnr) {
+        fence = comment = spec_code = spec_list = spec_para = spec_blank = 0; spec_table = ""; spec_file = FILENAME
+    }
+    spec_fnr = FNR; spec_table_row = 0
+    if (fence) {
+        t = line; sub(/^[ \t]+/, "", t)
+        if (index(t, fence) == 1) {
+            if (substr(fence, 1, 1) == "~") sub(/^~+/, "", t); else sub(/^`+/, "", t)
+            if (t !~ /[^ \t]/) fence = ""
+        }
+        return spec_hidden()
+    }
+    if (!comment) {
+        if (spec_code && (line !~ /[^ \t]/ || line ~ /^(    | ? ? ?\t)/)) return spec_hidden()
+        spec_code = 0
+        if (line !~ /[^ \t]/) { spec_para = 0; spec_blank = 1; spec_table = ""; return 0 }
+        if (line ~ /^ ? ? ?([-+*]|[0-9]+[.)])([ \t]|$)/) spec_list = 1
+        else if (line ~ /^[^ \t]/ && (spec_blank || line ~ /^(#+([ \t]|$)|```|~~~|<!--)/)) spec_list = 0
+        if (!spec_list && !spec_para && line ~ /^(    | ? ? ?\t)/) { spec_code = 1; return spec_hidden() }
+        t = line; sub(/^[ \t]+/, "", t)
+        if (match(t, /^(```+|~~~+)/) && (substr(t, 1, 1) == "~" || !index(substr(t, RLENGTH + 1), "`"))) {
+            fence = substr(t, 1, RLENGTH); spec_open = FNR; return spec_hidden()
+        }
+        if (index(t, "<!--") == 1) { comment = 1; spec_open = FNR; line = substr(t, 5) }
+    }
+    # A comment that starts a line hides each line through the first one with "-->".
+    if (comment) {
+        if (index(line, "-->")) comment = 0
+        return spec_hidden()
+    }
+    rest = line
+    # After prose, a comment hides text only up to a "-->" on the same line; an opener without
+    # one, in a code span or escaped stays literal.
+    while (index(rest, "<!--") && match(rest, /\\[\\`<]|`+|<!--/)) {
+        pos = RSTART; size = RLENGTH; token = substr(rest, pos, size)
+        if (token == "<!--") {
+            visible = visible substr(rest, 1, pos - 1)
+            rest = substr(rest, pos + size)
+            if (!(ending = index(rest, "-->"))) { visible = visible "<!--"; continue }
+            rest = substr(rest, ending + 3)
+            continue
+        }
+        ending = pos + size - 1
+        if (substr(token, 1, 1) == "`") {
+            t = substr(rest, ending + 1); pos = ending
+            while (match(t, /`+/)) {
+                pos += RSTART + RLENGTH - 1
+                if (RLENGTH == size) { ending = pos; break }
+                t = substr(t, RSTART + RLENGTH)
+            }
+        }
+        visible = visible substr(rest, 1, ending)
+        rest = substr(rest, ending + 1)
+    }
+    visible = visible rest
+    if (visible !~ /[^ \t]/) return spec_hidden()
+    if (visible != $0) $0 = visible
+    spec_blank = 0
+    # A table runs while lines start with a pipe or, after its header, contain one. A Part header
+    # starts its own table even directly under another (a legacy layout GFM would merge).
+    if (visible ~ /^[ \t]*\|/ || (spec_table != "" && index(visible, "|"))) {
+        spec_para = 0
+        if (spec_table == "" || visible ~ /^\|[ \t]*[Pp]art[ \t]*\|/) spec_table = visible; else spec_table_row = 1
+    }
+    else { spec_table = ""; spec_para = (visible !~ /^ ? ? ?#+([ \t]|$)/) }
     return 0
 }'
 
@@ -1649,8 +1718,8 @@ spec_parts_projection() { # architecture file -> kind, source line, candidate, v
         { if (spec_skip($0)) next }
         /^(#|##)[[:space:]]/ { parts = ($0 ~ /^##[ \t]+Parts[ \t]*$/); table = 0 }
         /^##[ \t]+Parts[ \t]*$/ { printf "section\037%d\n", NR; next }
-        spec_part_header($0) { emit(parts ? "header" : "outside", ""); table = parts; next }
-        table && /^[ \t]*\|/ { emit("row", spec_part_row_candidate($0)); next }
+        spec_part_header($0) && !spec_table_row { emit(parts ? "header" : "outside", ""); table = parts; next }
+        table && spec_table_row { emit("row", spec_part_row_candidate($0)); next }
         { table = 0 }
         (candidate = spec_part_row_candidate($0)) != "" && parts { emit("detached", candidate) }
         END { if (NR != expected) exit 1 }
@@ -1806,7 +1875,7 @@ spec_lifecycle() { # root
     if [ ! -f "$1/$file" ]; then printf 'order\037%s\ncustom\0370\n' "$SPEC_STAGE_DEFAULT"; return 0; fi
     verify_lf_file "$1/$file" || return 1
     expected="$(wc -l < "$1/$file")" || return 1
-    LC_ALL=C awk -v source="$file" -v single="$single" -v default_order="$SPEC_STAGE_DEFAULT" -v expected="$expected" "$SPEC_STAGE_AWK"'
+    LC_ALL=C awk -v source="$file" -v single="$single" -v default_order="$SPEC_STAGE_DEFAULT" -v expected="$expected" "$SPEC_SKIP_AWK $SPEC_STAGE_AWK"'
         function problem(s) { print "error\037Lifecycle: " source " " s }
         function field(name,   t, mark) {
             mark = "**" name "**:"
@@ -1823,21 +1892,9 @@ spec_lifecycle() { # root
         }
         BEGIN { active = !single; present = !single; stage_order = default_order }
         {
-            line = $0; sub(/\r$/, "", line)
-            # Ignore HTML comments and fenced examples (both fence kinds, with closing length).
-            t = line; sub(/^ */, "", t)
-            if (fence != "") {
-                if (substr(t, 1, 1) == fence) {
-                    closing = t
-                    if (fence == "`") gsub(/`/, "", closing); else gsub(/~/, "", closing)
-                    if (closing ~ /^[[:space:]]*$/ && length(t) - length(closing) >= fence_len) fence = ""
-                }
-                next
-            }
-            if (comment) { if (index(line, "-->")) comment = 0; next }
-            if (line ~ /^[[:space:]]*<!--/) { if (!index(line, "-->")) comment = 1; next }
-            if (match(t, /^```+|^~~~+/)) { fence = substr(t, 1, 1); fence_len = RLENGTH; next }
-            if (line ~ /^    |^\t/) next
+            sub(/\r$/, "")
+            if (spec_skip($0)) next
+            line = $0
             if (single && tolower(stage_trim(line)) == "## lifecycle") {
                 if (present++) problem("has more than one Lifecycle section")
                 active = 1; next

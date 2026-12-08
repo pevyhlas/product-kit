@@ -11,6 +11,8 @@ change by change.
 
 ## [Unreleased]
 
+## [3.8.0] — 2026-12-08 — external spec carrier and Markdown-faithful spec readers
+
 ### Added
 
 - Linked spec gates accept an external carrier: a receiving PR whose description has one
@@ -60,6 +62,22 @@ change by change.
   head now reports that head as its `blocking[].commit` instead of `unknown`. The text line for a
   moved approval given on the head now says it counts on no commit instead of on the head (#302);
   `reviews_repointed` is unchanged.
+- Status, doctor, bounds, lifecycle and the change readers now share one scanner that skips what
+  Markdown renders as an example: tilde and indented fences, indented code outside lists, HTML
+  comments that start a line, a comment that closes on the line of prose that opens it, and fence
+  lines that only look like a closer because text follows the markers (#314). Doctor reports a
+  fence or line-start comment that never closes, with its opening line, since it hides the rest of
+  the file. Part rows count only in a table headed by `| Part |` (#295): an ID-shaped first cell
+  of another table, a row after a blank or comment line, or a row in a fenced example no longer
+  defines a part, and doctor's depth check ignores other tables. Items, planned markers and parts
+  inside such examples drop out of status counts, doctor findings and bounds scope, so `--strict`
+  results can change; JSON shapes are unchanged. Keep a blank line before the parts table and its
+  rows contiguous. Lines the old readers wrongly hid are now read: text indented under a list item
+  (including `lifecycle.md` fields, which can now report Now or Next declared twice), a backtick
+  line whose info text has a backtick, and lines after a fence that a trailing-text line did not
+  close. Status counts and doctor or lifecycle errors can therefore also rise; rerun
+  `doctor.sh --strict` after upgrading and fix or fence such lines. `workflows/spec.md` states the
+  supported subset.
 
 ## [3.7.1] — 2026-12-07 — decision readiness and numbering warnings
 
