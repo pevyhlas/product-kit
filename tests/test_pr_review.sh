@@ -519,11 +519,10 @@ assert_contains "$OUTPUT" 'has no'
 it 'numbered branch selects its exact carrier, not a prefix-stripped ID'
 bindings "$HEAD_SHA" 001-carrier; launch
 assert_eq 0 "$STATUS" "$OUTPUT"
-bindings "$HEAD_SHA" 999-absent; launch
-assert_eq 1 "$STATUS"
-assert_eq complete "$(jq -r .launcher "$FIX/stdout")" 'missing carrier completed native evaluation'
-assert_eq 1 "$(jq .native_exit "$FIX/stdout")" 'missing carrier is a native refusal, not a transport failure'
-assert_eq 999-absent "$(printf '%s' "$OUTPUT" | jq -r .native.change)"
+bindings "$HEAD_SHA" 001-carrier-closeout; launch
+assert_eq 0 "$STATUS" "$OUTPUT $(cat "$FIX/stderr")"
+assert_eq 001-carrier "$(printf '%s' "$OUTPUT" | jq -r .native.change)" \
+    'a numbered branch without its own record gates the record the PR introduces'
 bindings "$HEAD_SHA" feat/001-carrier; launch
 assert_eq 0 "$STATUS" "$OUTPUT"
 assert_eq 001-carrier "$(printf '%s' "$OUTPUT" | jq -r .native.change)"
@@ -1024,7 +1023,7 @@ select_at "$(git rev-parse HEAD)" "$target_tip"
 assert_eq '0:001-existing' "$STATUS:$OUTPUT" 'uses Step from the fork even when target has since changed it'
 head_branch=999-exact
 select_at "$(git rev-parse HEAD)" "$target_tip"
-assert_eq '0:999-exact' "$STATUS:$OUTPUT" 'exact numbered branch precedes fallback'
+assert_eq '0:001-existing' "$STATUS:$OUTPUT" 'a numbered branch without its own record selects like any branch'
 head_branch=001-existing/task
 git checkout -q "$fork" -- specs/changes/001-existing.md
 git commit -qm 'restore original record'
@@ -1056,6 +1055,57 @@ printf 'Implementation progress\n' >> specs/changes/001-existing.md
 git add specs/changes/001-existing.md; git commit -qm 'edit one record, change only the mode of the other'
 select_at "$(git rev-parse HEAD)" "$second_fork"
 assert_eq '0:001-existing' "$STATUS:$OUTPUT" 'a mode-only change does not make a real edit ambiguous'
+
+it 'a change-ID branch selects its own record only when that record exists'
+# Each head is scored as the numbered branch and as a non-ID branch with the same diff: without a
+# branch-named record at H or S, or added in S..H, the branch name changes nothing.
+branch_case() { # expected-for-050-followup expected-for-feat/closeout message
+    local h
+    h="$(git rev-parse HEAD)"
+    head_branch=050-followup; select_at "$h" "$fork"
+    assert_eq "$1" "$STATUS:$OUTPUT" "$3 (numbered branch)"
+    head_branch=feat/closeout; select_at "$h" "$fork"
+    assert_eq "$2" "$STATUS:$OUTPUT" "$3 (non-ID branch)"
+}
+git checkout -q --detach "$fork"
+printf 'Follow-up progress\n' >> specs/changes/001-existing.md
+git commit -qam 'follow-up edits the specified record'
+branch_case '0:001-existing' '0:001-existing' 'no branch-named record: the only modified specified record'
+git checkout -q --detach "$fork"
+printf '# New record\n' > specs/changes/002-new.md
+git add -A; git commit -qm 'introduce one record'
+branch_case '0:002-new' '0:002-new' 'no branch-named record: the only introduced record'
+git checkout -q --detach "$fork"
+printf 'notes\n' > notes.txt
+git add -A; git commit -qm 'no record touched'
+branch_case '1:' '1:' 'no branch-named record and no candidate refuses'
+git checkout -q --detach "$fork"
+printf '# New record\n' > specs/changes/002-new.md
+printf '# Another record\n' > specs/changes/003-new.md
+git add -A; git commit -qm 'introduce two records'
+branch_case '1:' '1:' 'no branch-named record and several candidates refuses'
+git checkout -q --detach "$fork"
+printf '# Own\n' > specs/changes/050-followup.md
+printf '# New record\n' > specs/changes/002-new.md
+git add -A; git commit -qm 'own record and another'
+branch_case '0:050-followup' '1:' 'a branch-named record at H keeps exact-branch precedence'
+git checkout -q --detach "$fork"
+printf '# Own\n' > specs/changes/050-followup.md
+git add -A; git commit -qm 'own record merged at the fork'
+fork_with_own="$(git rev-parse HEAD)"
+git rm -q specs/changes/050-followup.md
+printf '# New record\n' > specs/changes/002-new.md
+git add -A; git commit -qm 'close the merged record and introduce another'
+h="$(git rev-parse HEAD)"
+head_branch=050-followup; select_at "$h" "$fork_with_own"
+assert_eq '0:050-followup' "$STATUS:$OUTPUT" 'a branch-named record deleted on the branch (at S only) stays selected'
+git checkout -q --detach "$fork"
+printf '# Own\n' > specs/changes/050-followup.md
+printf '# New record\n' > specs/changes/002-new.md
+git add -A; git commit -qm 'own record and a follow-up record'
+git rm -q specs/changes/050-followup.md; git commit -qm 'close own record on the branch'
+branch_case '0:050-followup' '1:' 'a branch-named record added and closed in S..H stays selected'
+head_branch=feat/carrier
 
 # Restore host control and short bounds only in disposable instrumentation.
 it 'timeouts kill owned descendant groups and cleanup before emitting the result'

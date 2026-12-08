@@ -22,6 +22,15 @@ change by change.
   requires approvals on the final head from every role. A merge queue member with a ride-along
   close refuses (`native ride-along-close`).
 
+### Fixed
+
+- The PR review gate no longer refuses a PR whose head branch is shaped like a change ID (for
+  example `042-feature-closeout` for follow-up work on `042-feature`) when no record of that
+  name is at the head or the merge base and the branch never added one. It now selects the
+  record from the PR's diff, exactly as for a branch with any other name, and still refuses
+  when the diff introduces or modifies no record, or several. A branch whose record exists,
+  including one closed on the branch, is selected as before.
+
 ## [3.8.0] — 2026-12-08 — external spec carrier and Markdown-faithful spec readers
 
 ### Added

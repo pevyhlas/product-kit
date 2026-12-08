@@ -798,8 +798,10 @@ for a version 2 map then refuses.
 The navigation parser is required even for the launcher's early policy-ref parsing; it is not
 loaded from adjacent candidate or workspace files. Native `spec_trusted_refs` at P must
 approve the actual target's origin ref; a non-origin/unresolved mapping cannot alias another SHA
-into trust. Unique merge base S stays distinct from T and P. An exact numbered branch selects its
-ID, even when closed. Otherwise, a single ID introduced by the union of net additions
+into trust. Unique merge base S stays distinct from T and P. A branch named exactly a change ID
+selects that ID when its record is at H or S or S..H adds it, so closing it on the branch keeps
+it selected. Without such a record the name grants nothing, as for any other branch name.
+Otherwise, a single ID introduced by the union of net additions
 and **complete** S..H history (side branches and merge-created additions included), minus IDs
 present at S, is selected. If neither rule selects an ID, the net diff must modify exactly one
 existing open change record, and that record must have `**Step**: specified` at S. Deletions,
