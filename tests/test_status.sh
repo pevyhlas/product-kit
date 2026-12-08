@@ -844,7 +844,7 @@ example_case() { # form payload: lines that follow a heading
     esac
     printf '\n'
 }
-n=10; want_planned=""; want_items=""
+n=10; want_planned=" 199-case"; want_items=" R-99"
 {
     printf '# Demo — product\n\n'
     for form in $hidden_forms $live_forms; do
@@ -857,12 +857,15 @@ n=10; want_planned=""; want_items=""
         esac
         n=$((n + 1))
     done
-    # Part rows count only in a table that a Part header starts, as GFM draws tables.
+    # Part rows count only in a table that a Part header starts, as GFM draws tables, except that a
+    # Part header directly under another table still starts its own (legacy layout).
     printf '## Tables\n\n| Part | Kind | Maturity |\n|---|---|---|\n| P1 Live | app | hypothesis |\n'
     printf '<!-- the comment ends the table -->\n| P2 After comment | app | hypothesis |\n\n'
     printf '| Release | Compatibility |\n|---|---|\n| P3.2 stable | supported |\n| P9.1.1.1 deep | old |\n\n'
-    printf '| Release | Compatibility |\n|---|---|\n| x | y |\n| Part | Kind | Maturity |\n|---|---|---|\n| P4 Adjacent | app | hypothesis |\n\n'
-    printf '| Part | Kind | Maturity |\n|---|---|---|\n| P5 Live | app | hypothesis |\n\n| P6 After blank | app | hypothesis |\n\n'
+    printf '| Release | Compatibility |\n|---|---|\n| x | y |\n| Part | Kind | Maturity |\n|---|---|---|\n| P4 Adjacent | app | hypothesis |\n| P8 No closing pipe | app | hypothesis\n\n'
+    printf '| Part | Kind | Maturity |\n---|---|---\n| P5 Live | app | hypothesis |\n\n| P6 After blank | app | hypothesis |\n\n'
+    # A table row is one line, so a comment it opens and does not close is literal.
+    printf '| Topic | Notes |\n|---|---|\n| First | <!-- open |\n| P9 Data | text |\n\n- **R-99 After table** (hypothesis, planned: 199-case): text.\n\n'
     printf '~~~\n| Part | Kind | Maturity |\n|---|---|---|\n| P7 Fenced | app | hypothesis |\n~~~\n'
 } > "$EX/specs/product.md"
 printf '# Change: Example\n\n**Opened**: 2026-10-10 · **Parts**: P1 P2 P3.2 P4 P5 P6 P7 · **Tier**: T1 · **Parent**: none\n\n## State\n\n**Step**: building\n' > "$EX/specs/changes/001-example.md"
@@ -870,9 +873,9 @@ words() { tr ' ' '\n' | sed '/^$/d' | sort -u | tr '\n' ' '; }
 run bash -c 'cd "$1" && source .prdkit/scripts/bash/common.sh && source .prdkit/scripts/bash/spec-lib.sh && spec_planned_changes .' _ "$EX"
 assert_eq "$(words <<< "$want_planned")" "$(words <<< "$OUTPUT")" "planned markers: exactly the live cases"
 run bash -c 'cd "$1" && bash .prdkit/scripts/bash/status.sh --json' _ "$EX"
-assert_eq "$(words <<< "P1 P5$want_items")" "$(jq -r '[.items[].id] | join(" ")' <<< "$OUTPUT" | words)" "status items and parts: exactly the live ones"
+assert_eq "$(words <<< "P1 P4 P5 P8$want_items")" "$(jq -r '[.items[].id] | join(" ")' <<< "$OUTPUT" | words)" "status items and parts: exactly the live ones"
 run bash -c 'cd "$1" && bash .prdkit/scripts/bash/bounds.sh 001-example' _ "$EX"
-assert_contains "$OUTPUT" "Not in the parts table, so not in scope: P2 P3.2 P4 P6 P7" "bounds scopes only Parts-table rows"
+assert_contains "$OUTPUT" "Not in the parts table, so not in scope: P2 P3.2 P6 P7" "bounds scopes only Parts-table rows"
 run bash -c 'cd "$1" && bash .prdkit/scripts/bash/doctor.sh' _ "$EX"
 assert_contains "$OUTPUT" "Planned for no open change ($(words <<< "$want_planned" | wc -w | tr -d ' ')):" "doctor counts only the live planned markers"
 assert_not_contains "$OUTPUT" "P9.1.1.1" "doctor: an ID-shaped first cell of another table is no part"

@@ -280,7 +280,11 @@ function spec_skip(line,    t, rest, visible, pos, size, token, ending) {
         if (token == "<!--") {
             visible = visible substr(rest, 1, pos - 1)
             rest = substr(rest, pos + size)
-            if (!(ending = index(rest, "-->"))) { comment = 1; rest = ""; break }
+            if (!(ending = index(rest, "-->"))) {
+                # A table row is one line, so an opener it does not close is literal text.
+                if (line ~ /^[ \t]*\|/) { visible = visible "<!--"; continue }
+                comment = 1; rest = ""; break
+            }
             rest = substr(rest, ending + 3)
             continue
         }
@@ -300,7 +304,12 @@ function spec_skip(line,    t, rest, visible, pos, size, token, ending) {
     if (visible !~ /[^ \t]/) return spec_hidden()
     if (visible != $0) $0 = visible
     spec_blank = 0
-    if (visible ~ /^[ \t]*\|/) { spec_para = 0; if (spec_table == "") spec_table = visible; else spec_table_row = 1 }
+    # A table runs while lines start with a pipe or, after its header, contain one. A Part header
+    # starts its own table even directly under another (a legacy layout GFM would merge).
+    if (visible ~ /^[ \t]*\|/ || (spec_table != "" && index(visible, "|"))) {
+        spec_para = 0
+        if (spec_table == "" || visible ~ /^\|[ \t]*[Pp]art[ \t]*\|/) spec_table = visible; else spec_table_row = 1
+    }
     else { spec_table = ""; spec_para = (visible !~ /^ ? ? ?#+([ \t]|$)/) }
     return 0
 }'

@@ -166,12 +166,15 @@ text Markdown renders as content, within this subset:
   line, or at a column-zero heading, fence or `<!--`.
 - An HTML comment runs from `<!--` to the next `-->` and hides every line it touches. Opened after
   prose, outside a code span, it hides the rest of that line and every line through its closer.
-- A table is a run of consecutive lines that start with `|`; its first line is the header. Part
-  rows count only in a table whose header's first cell is `Part`, so put a blank line before the
-  parts table, a leading pipe on every row, and no comment or blank line between rows.
+  In a table row, an opener the row does not close is literal text.
+- A table starts at a line that begins with `|` (its header) and runs through the following lines
+  that begin with or contain `|`. Part rows count only in a table whose header's first cell is
+  `Part`; such a header starts its own table even directly under another. Put a blank line before
+  the parts table, a leading pipe on every row, and no comment or blank line between rows.
 
-Outside this subset (block quotes, code spans across lines, lazy continuation lines), the readers
-apply these rules as written, which can differ from the rendered page.
+Outside this subset (block quotes, code spans across lines, lazy continuation lines, a comment
+opened after prose that its paragraph does not close), the readers apply these rules as written,
+which can differ from the rendered page.
 
 ## Levels
 
