@@ -783,12 +783,20 @@ esac
 }
 
 select_carrier() {
-    local start path id bases introduced_count modified="" blob tasks
+    local start path id bases introduced_count modified="" blob tasks named="" at
     bases="$(git -C "$objects" merge-base --all "$target" "$head")" || return 1
     sha "$bases" || return 1 # exactly one complete merge base; embedded newline is invalid
     start="$bases"
     if [ -n "$topology" ]; then printf '%s\n' "$start" > "$root/selected-start" || return 1; fi
-    if is_change_id "$head_branch"; then printf '%s\n' "$head_branch"; return 0; fi
+    # A change-ID branch selects its own record when that record is at H or S, or S..H adds it
+    # (closed on the branch). Without one the name grants nothing: select as for any branch.
+    if is_change_id "$head_branch"; then
+        named="specs/changes/$head_branch.md"
+        for at in "$head" "$start"; do
+            capture_file "$root/named" git -C "$objects" ls-tree -z --name-only "$at" -- "$named" || return 1
+            if [ -s "$root/named" ]; then printf '%s\n' "$head_branch"; return 0; fi
+        done
+    fi
     # Capability failure is fatal. --full-history includes side branches; combined diffs include
     # merge-created additions, but not imports from a parent. NUL paths never enter line parsing.
     capture_file "$root/net" git -C "$objects" diff --no-renames --no-ext-diff --no-textconv --diff-filter=A \
@@ -806,6 +814,7 @@ select_carrier() {
     done < "$root/baseline"
     cat "$root/net" "$root/history" > "$root/additions" || return 1
     while IFS= read -r -d '' path; do
+        if [ -n "$named" ] && [ "$path" = "$named" ]; then printf '%s\n' "$head_branch"; return 0; fi
         case "$path" in specs/changes/*.md)
             id="${path#specs/changes/}"; id="${id%.md}"
             if is_change_id "$id" && ! grep -qxF "$id" "$root/existing"; then

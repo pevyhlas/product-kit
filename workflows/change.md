@@ -118,9 +118,9 @@ still open: no close commit or log entry. Review the delta at the level it edits
 delivery in the implementing PRs.
 
 Each implementing PR uses the same record and deletes only the task lines it delivers (or
-records an authorized drop as above). On a branch that is not named for a change ID, the
-launcher can select this record when it is the only existing change record the PR modifies
-and it was `specified` at the merge base. Keep Step `specified` while delivery remains. The last PR
+records an authorized drop as above). Unless the branch is named for a change ID with its own
+record, the launcher can select this record when it is the only existing change record the PR
+modifies and it was `specified` at the merge base. Keep Step `specified` while delivery remains. The last PR
 removes the remaining tasks, reconciles the markers and [closes the change](review.md#closing).
 An open checkbox line anywhere in the record, including in a comment or code example, blocks
 closing until removed. Moving into or out of `specified` is a reviewed edit.
