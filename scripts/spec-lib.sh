@@ -2390,8 +2390,9 @@ spec_changes() { # root
 # already projected by record_signals. Link and feature select only their own rows.
 # Readiness takes the same projected input and emits each section boundary, naming only
 # Intent and Spec edits, for doctor's decision-readiness advice.
-# Scope emits the explicit field values for topology validation.
-spec_change_metadata() { # file [tags|status|create|scope|decision|decision-visible|readiness|link|feature]
+# Scope emits the explicit field values for topology validation. Carrier adds the Delivery and
+# Lenses fields and each task row's text after its part, for an external carrier record.
+spec_change_metadata() { # file [tags|status|create|scope|carrier|decision|decision-visible|readiness|link|feature]
     local file="$1" expected rows mode="${2:-}" kind label line projection=false
     verify_lf_file "$file" || return 1
     expected="$(wc -l < "$file")" || return 1
@@ -2427,20 +2428,23 @@ spec_change_metadata() { # file [tags|status|create|scope|decision|decision-visi
             next
         }
         !section { metadata_header($0); next }
-        (mode == "" || mode == "status") && tasks && change_task($0) {
+        (mode == "" || mode == "status" || mode == "carrier") && tasks && change_task($0) {
             change_task_fields($0, scoped, task)
-            print "task\037" task["part"] "\037" (task["checked"] ? 1 : 0) "\037" NR "\037" task["issue"]
+            body = task["body"]; gsub(/\037/, " ", body)
+            print "task\037" task["part"] "\037" (task["checked"] ? 1 : 0) "\037" NR "\037" task["issue"] \
+                (mode == "carrier" ? "\037" body : "")
         }
         END {
             if (NR != expected) exit 1
             if (projection == "true" && mode !~ /^(link|readiness)$/) decision_status(specified_tasks())
             if (mode ~ /^(decision|decision-visible|readiness|feature|link)$/) exit
             if (mode == "status" && (open = specified_tasks()) != "-") print "specified\037" open
-            n = split(mode == "create" ? "Tags" : "Parts Journeys Tags", labels, " ")
+            n = split(mode == "create" ? "Tags" : mode == "carrier" ? "Parts Journeys Delivery Lenses Tags" : \
+                "Parts Journeys Tags", labels, " ")
             for (i = 1; i <= n; i++) {
                 label = labels[i]
                 if (fields[label] > 1) print "duplicate\037" label "\037" field_line[label]
-                else if (mode == "scope" && label != "Tags" && fields[label] == 1)
+                else if ((mode == "scope" || mode == "carrier") && label != "Tags" && fields[label] == 1)
                     print "scope\037" label "\037" header[label]
             }
             value = header["Tags"]; tags = tag_list(value)
@@ -2452,7 +2456,7 @@ spec_change_metadata() { # file [tags|status|create|scope|decision|decision-visi
             [ -z "$rows" ] || printf '%s\n' "$rows"
             return $? ;;
     esac
-    if [ -n "$mode" ] && [ "$mode" != scope ]; then
+    if [ -n "$mode" ] && [ "$mode" != scope ] && [ "$mode" != carrier ]; then
         while IFS="$SPEC_SEP" read -r kind label line; do
             if [ "$kind" = duplicate ]; then
                 printf '%s:%s: Duplicate %s field\n' "$file" "$line" "$label" >&2; return 1

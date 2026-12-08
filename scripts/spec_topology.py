@@ -30,6 +30,14 @@ LOCATOR = re.compile(r"`(specs/parts/[A-Za-z0-9][A-Za-z0-9._-]*\.md)`")
 COMPONENT = re.compile(rf"{PARTS}/[^/]+/[^/]+\.md")
 DIVIDER = re.compile(r":?-{1,}:?")
 SLUG = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9._-]{1,100}")
+CHANGES = "specs/changes"
+HISTORY = ".prdkit/history/log"
+# An external carrier: one unindented whole line in the receiving PR's live body.
+RESERVED = re.compile(r"[ \t]*Change:")
+CHANGE_LINE = re.compile(r"Change: ([^\s:]+):([1-9][0-9]*)")
+CARRIER = re.compile(r"([^\s:]+):([1-9][0-9]*)")
+CARRIER_TASK = re.compile(r"(T[0-9]{3})[ \t]+\S.* — PR: https://github\.com/([^/\s]+/[^/\s]+)/pull/([1-9][0-9]*)")
+LENS = re.compile(r"[a-z0-9][a-z0-9_.-]*")
 
 
 def slug(value):
@@ -129,15 +137,53 @@ class Local:
         return name if slug(name) else ""
 
 
-def root_manifest(work, data):
-    path = write_file(work, "remote-manifest", data)
-    result = portable(
+def manifest_selector(work, data, name):
+    """The committed spec-root of a GitHub installation, or a refusal."""
+    path = write_file(work, name, data)
+    return portable(
         'source "$1/common.sh"; source "$1/manifest-host-lib.sh"; '
         'host="$(install_manifest_host "$2")"; [ "$host" = github ]; install_manifest_spec_root "$2" "$host"',
         path,
     )
-    if result != b"self\n":
+
+
+def root_manifest(work, data):
+    if manifest_selector(work, data, "remote-manifest") != b"self\n":
         raise Unavailable("The configured root must commit spec-root: self and select GitHub.")
+
+
+def carrier_line(pr_path, repo, number, head):
+    """Read the external carrier line from a PR record bound to repo, number and head."""
+    with open(pr_path, "rb") as source:
+        data = source.read(transport.SPEC_BYTES + 1)
+    if len(data) > transport.SPEC_BYTES:
+        return "invalid", "The pull request record exceeds the text budget."
+    try:
+        pr = json.loads(data)
+    except ValueError:
+        return "invalid", "The pull request record is not JSON."
+    base = pr.get("base") if isinstance(pr, dict) else None
+    name = base.get("repo", {}).get("full_name") if isinstance(base, dict) and isinstance(base.get("repo"), dict) else None
+    head_sha = pr.get("head", {}).get("sha") if isinstance(pr, dict) and isinstance(pr.get("head"), dict) else None
+    if (type(pr.get("number") if isinstance(pr, dict) else None) is not int or str(pr["number"]) != number
+            or not isinstance(name, str) or name.lower() != repo.lower() or head_sha != head):
+        return "invalid", f"The pull request record does not bind to {repo} #{number} at {head}."
+    body = pr.get("body")
+    if body is None:
+        body = ""
+    if not isinstance(body, str):
+        return "invalid", "The pull request body is not text."
+    # GitHub stores web edits with CRLF line ends; one CR before LF is not part of a line.
+    lines = [line.removesuffix("\r") for line in body.split("\n")]
+    reserved = [line for line in lines if RESERVED.match(line)]
+    if not reserved:
+        return "none", ""
+    if len(reserved) > 1:
+        return "invalid", "The pull request body has more than one Change: line."
+    match = CHANGE_LINE.fullmatch(reserved[0])
+    if not match or not slug(match[1]):
+        return "invalid", "Malformed Change: line: expected exactly Change: org/repo:N."
+    return "external", f"{match[1]}:{match[2]}"
 
 
 def table(material, receiving, root, architecture=None):
@@ -407,13 +453,107 @@ def stage_owned(work, material, local, rev, parts, receiving, touched):
     return needed
 
 
-def snapshots(work, repo, selector, receiving, policy_ref, policy, start, head, record, change):
+def carrier_record(work, api, carrier, number, receiving, root, parts):
+    """Resolve an external carrier at its repository's pinned default branch."""
+    source, wanted = CARRIER.fullmatch(carrier).groups()
+    owners = {owner.lower() for owner, _ in parts.values()} | {root.lower()}
+    if source.lower() not in owners:
+        raise Unavailable(f"External carrier {carrier}: {source} is not in the trusted spec topology.")
+    snapshot = api.bind(source)
+    source = snapshot["repository"]
+    expected = "self" if source.lower() == root.lower() else root.lower()
+    configured = text(manifest_selector(work, api.blob(snapshot, MANIFEST), "carrier-manifest"))
+    if configured.removesuffix("\n").lower() != expected:
+        raise Unavailable(f"External carrier {carrier}: {source} does not commit the same spec topology.")
+    tree = api.tree(snapshot)
+
+    def numbered(prefix):
+        found = []
+        for path in tree:
+            name = path[len(prefix) + 1:]
+            digits = re.match(r"[0-9]*", name)[0]
+            if path.startswith(prefix + "/") and "/" not in name and digits and digits.lstrip("0") == wanted:
+                found.append(path)
+        return found
+
+    found = numbered(CHANGES)
+    if not found:
+        state = "is closed" if numbered(HISTORY) else "has no record"
+        raise Unavailable(f"External carrier {carrier} {state} on the {source} default branch.")
+    path = found[0]
+    change = path[len(CHANGES) + 1:].removesuffix(".md")
+    if len(found) != 1 or not path.endswith(".md") or tree[path].get("type") != "blob":
+        raise Unavailable(f"External carrier {carrier}: expected one regular change record in {source}.")
+    try:
+        portable('source "$1/common.sh"; is_change_id "$2"', change)
+    except Unavailable:
+        raise Unavailable(f"External carrier {carrier}: {path} is not a change record name.") from None
+    data = api.blob(snapshot, path)
+    record = write_file(work, "carrier-record", data)
+    reader = 'source "$1/common.sh"; source "$1/spec-lib.sh"; source "$1/review-policy-lib.sh"; '
+    tiers = text(portable(reader + 'record_tiers < "$2"', record)).split("\n")[:-1]
+    if len(tiers) != 1 or not re.fullmatch(r"T[0-3]", tiers[0]):
+        raise Unavailable(f"External carrier {carrier}: expected exactly one **Tier**: T0–T3.")
+    if text(portable(reader + 'spec_specified_tasks "$2"', record)) == "-\n":
+        raise Unavailable(f"External carrier {carrier}: the record is not an active specified record.")
+    rows = text(portable(reader + 'spec_change_metadata "$2" carrier', record)).split("\n")[:-1]
+    fields, tasks = {}, []
+    for row in rows:
+        kind, *values = row.split(SEP)
+        if kind == "duplicate":
+            raise Unavailable(f"External carrier {carrier}: duplicate {values[0]} field.")
+        if kind == "scope":
+            fields[values[0]] = values[1]
+        elif kind == "task":
+            tasks.append(values)
+    if fields.get("Delivery") != "cross-repo":
+        raise Unavailable(f"External carrier {carrier}: expected **Delivery**: cross-repo.")
+    lenses = fields.get("Lenses")
+    names = [] if lenses == "none" else [name.strip() for name in (lenses or "").split(",")]
+    if lenses is None or not all(LENS.fullmatch(name) for name in names) or len(set(names)) != len(names):
+        raise Unavailable(f"External carrier {carrier}: expected **Lenses**: none or unique lens names.")
+    if "Parts" not in fields:
+        raise Unavailable(f"External carrier {carrier}: expected a **Parts** field.")
+    declared = set(re.split(r"[\s,]+", fields["Parts"].strip()))
+    keys, mine, numbers = set(), [], set()
+    for part, checked, line, issue, body in tasks:
+        match = CARRIER_TASK.fullmatch(body)
+        if not match or not slug(match[2]) or match[1] in keys:
+            raise Unavailable(f"{source}:{path}:{line}: expected a unique task key and a receiving PR locator.")
+        keys.add(match[1])
+        if match[2].lower() != receiving.lower():
+            continue
+        numbers.add(match[3])
+        if (checked != "0" or issue or part not in declared or part not in parts
+                or parts[part][0].lower() != receiving.lower()):
+            raise Unavailable(f"{source}:{path}:{line}: a receiving task must be open and name a part of "
+                              f"the record's Parts allocated to {receiving}.")
+        mine.append((match[1], part))
+    if numbers != {number}:
+        raise Unavailable(f"External carrier {carrier}: its tasks for {receiving} must name this PR, #{number}.")
+    evidence = {
+        "locator": carrier, "source": snapshot, "record": path, "blob": tree[path]["sha"],
+        "tier": tiers[0], "lenses": names,
+        "receiving": {"repository": receiving, "pr": int(number),
+                      "tasks": [key for key, _ in mine], "parts": sorted({part for _, part in mine})},
+    }
+    write_file(work, "carrier-tier", (tiers[0] + "\n").encode("ascii"))
+    write_file(work, "carrier-lenses", "".join(name + "\n" for name in names).encode("ascii"))
+    return record, evidence
+
+
+def snapshots(work, repo, selector, receiving, policy_ref, policy, start, head, record, change, carrier="", number=""):
     api = Github(work)
     local = Local(repo, api.budget)
     if not receiving:
         receiving = local.repository()
     if not slug(receiving):
         raise Unavailable("Cannot establish the receiving GitHub repository identity.")
+    if carrier and (not CARRIER.fullmatch(carrier) or not slug(carrier.rsplit(":", 1)[0])
+                    or not re.fullmatch(r"[1-9][0-9]*", number)):
+        raise Unavailable(f"Malformed external carrier {carrier}.")
+    if carrier and carrier.rsplit(":", 1)[0].lower() == receiving.lower():
+        raise Unavailable(f"External carrier {carrier} names the receiving repository; use its local record.")
     root = receiving if selector == "self" else selector
     if selector != "self" and root.lower() == receiving.lower():
         raise Unavailable("A linked repository cannot name itself as the spec root.")
@@ -454,6 +594,10 @@ def snapshots(work, repo, selector, receiving, policy_ref, policy, start, head, 
         new_rows = new_material / "checked-parts"
     else:
         new_parts, new_rows = old_parts, old_rows
+    external = None
+    if carrier:
+        record, external = carrier_record(work, api, carrier, number, receiving, root, old_parts)
+        change = carrier
     prior = stage_owned(work / "prior", old_material, local, start, old_parts, receiving, changed)
     current = stage_owned(work / "current", new_material, local, head, new_parts, receiving, changed)
     scope = checked_scope(record, prior | current, (old_material, old_parts, old_rows), (new_material, new_parts, new_rows))
@@ -480,6 +624,8 @@ def snapshots(work, repo, selector, receiving, policy_ref, policy, start, head, 
             if any(part in parts and parts[part][0].lower() == receiving.lower() for parts in (new_parts, old_parts))
         ),
     }
+    if external:
+        evidence["carrier"] = external
     return evidence, api
 
 
@@ -630,6 +776,10 @@ def publish(work, payload):
         root = evidence["root"]
         owned = ", ".join(evidence["owned_scope"]) or ("all bounds" if not evidence["scope"] else "no owned parts")
         summary = f"Spec root: {root['repository']} {root['ref']} at {root['sha']}; owned scope: {owned}."
+        if carrier := evidence.get("carrier"):
+            source = carrier["source"]
+            summary += (f" External carrier {carrier['locator']}: {source['repository']}:{carrier['record']}"
+                        f" at {source['sha']}; receiving tasks: {', '.join(carrier['receiving']['tasks'])}.")
     elif "message" in evidence:
         summary = evidence["message"]
     else:
@@ -642,6 +792,13 @@ def publish(work, payload):
 
 def main(argv):
     op, work, *args = argv
+    if op == "selector":
+        try:
+            kind, detail = carrier_line(work, *args)
+        except (OSError, ValueError, UnicodeError, TypeError, AttributeError):
+            kind, detail = "invalid", "Cannot read the pull request record."
+        print(f"{kind} {detail}".rstrip())
+        return 0
     work = Path(work)
     os.umask(0o077)
     try:

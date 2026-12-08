@@ -762,6 +762,19 @@ Use a fresh required-workflow run before merge. A standalone preview with a read
 can inspect remote canon; it still cannot grant host approval. Text names the root
 repository, ref, commit and owned scope; opted-in JSON reports `multi_repo` evidence.
 
+An external carrier is selected only by one unindented `Change: org/repo:N` line in the
+receiving PR's live description; other lines starting `Change:` refuse. Run the gate with
+`--pr <receiving PR URL> org/repo:N` (host `github`, `review-path-policy` active). The record
+must be the single `specs/changes/` record with that number at the source repository's
+pinned default branch, `specified`, `**Delivery**: cross-repo`, with open tasks naming this PR
+on parts allocated here. Its tier and lenses add to local obligations; this repository's path,
+L0 and layer floors still apply (with `review-layer-floors: on`, an L1 edit raises T3 and an L2
+edit below T3 refuses as `link-required`, since a carrier cannot link a decision). Source PR
+reviews and checks grant nothing. The PR then may not add or edit local records or history, and the
+description is reread before a pass. `multi_repo.carrier` reports the source commit, record
+and receiving tasks. A merge queue member with a `Change:` line refuses as
+`select external-carrier`; a local record with one refuses as `select competing-carrier`.
+
 The exact native gate/helper closure is extracted as regular blobs from P's installed
 `.prdkit/scripts/bash/`, not from H or the old merge base: `check-review.sh`, `common.sh`,
 `spec-lib.sh`, its required `spec-navigation-lib.sh`, the `review-policy-lib.sh` and

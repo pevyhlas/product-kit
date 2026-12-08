@@ -51,7 +51,16 @@ if [ -n "${PRDKIT_CLOSE_EXPECT_HOST:-}" ] && [ "$PRDKIT_CLOSE_EXPECT_HOST" != "$
     exit 2
 fi
 [ -n "$id" ] || id="$(git -C "$root" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
-is_change_id "$id" || { echo "Expected a change id such as 004-export-csv (got: ${id:-none}); pass it explicitly" >&2; exit 2; }
+# An external carrier org/repo:N names a specified record in another repository of the topology.
+external=false
+if [[ "$id" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:[1-9][0-9]*$ ]]; then
+    external=true
+    if [ "$host" != github ] || ! $online; then
+        echo "An external carrier ($id) needs host: github and --pr <the receiving PR URL>" >&2; exit 2
+    fi
+else
+    is_change_id "$id" || { echo "Expected a change id such as 004-export-csv (got: ${id:-none}); pass it explicitly" >&2; exit 2; }
+fi
 if [ "$host" = none ]; then
     spec_objects_local "$root" || { echo 'Local Git cannot read missing objects offline; make the required objects available locally.' >&2; exit 2; }
     export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""
@@ -148,7 +157,7 @@ lenses=""; areas='[]'; reviews_fetched=false
 owner_evidence=""; rejected_owner_commits='[]'; repointed='[]'
 publisher_approval=""; reviews_carried='[]'; close_parent=""
 owner_policy_change=""; path_checks=""; path_policy=""
-declared_tier=""; floor=""; floor_at=""; floor_kind=""; legacy_known=false
+declared_tier=""; floor=""; floor_at=""; floor_kind=""; legacy_known=false; carrier_declared=""
 topology=""; topology_evidence=""; topology_summary=""; topology_status=""; topology_invalid=false
 if [ -n "$policy_at" ]; then
     if ! topology="$(install_spec_root_at "$root" "$policy_at" 2>&1)"; then
@@ -158,6 +167,11 @@ if [ -n "$policy_at" ]; then
         install_spec_root_host_error
         exit 2
     fi
+fi
+
+# Without a committed spec-root, an external carrier is not a change id, as before.
+if $external && [ -z "$topology" ] && ! $topology_invalid; then
+    echo "Expected a change id such as 004-export-csv (got: $id); pass it explicitly" >&2; exit 2
 fi
 
 read_topology_result() {
@@ -181,11 +195,44 @@ run_topology() {
         2> "$work/topology-error" && read_topology_result
 }
 
-evaluate_topology() {
-    local receiving="" policy_ref="${trusted_default#refs/remotes/origin/}"
-    if ! { [ -f "$SCRIPT_DIR/spec_topology.py" ] && [ -f "$SCRIPT_DIR/multi_repo_github.py" ] &&
+topology_runtime() {
+    [ -f "$SCRIPT_DIR/spec_topology.py" ] && [ -f "$SCRIPT_DIR/multi_repo_github.py" ] &&
         [ -f "$SCRIPT_DIR/bounds.sh" ] && command -v python3 >/dev/null &&
-        python3 -I -B -X utf8 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; }; then
+        python3 -I -B -X utf8 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null
+}
+
+# The receiving PR's live body selects the carrier: none, external <org/repo:N> or invalid <why>.
+# It is read with the receiving credential and bound to the same repository, PR number and head.
+# shellcheck disable=SC2154 # review_repo and review_number are set by github_review_bind_pr.
+carrier_selector() {
+    (exec gh api --hostname github.com "repos/$review_repo/pulls/$review_number") > "$work/live-pr" 2>/dev/null &&
+        python3 -I -B -X utf8 "$SCRIPT_DIR/spec_topology.py" selector "$work/live-pr" \
+            "$review_repo" "$review_number" "$head" 2>/dev/null
+}
+
+check_carrier_selector() { # [first selector result to recheck against]
+    local declared
+    declared="$(carrier_selector)" || declared=""
+    if [ "$#" -gt 0 ]; then
+        [ "$declared" = "$1" ] ||
+            problems+=("The PR body's Change: line changed while checking $head; rerun the review check.")
+        return 0
+    fi
+    carrier_declared="$declared"
+    case "$declared" in
+        none) if $external; then problems+=("The PR body does not declare Change: $id; add that line to the receiving PR body."); fi ;;
+        "external $id") $external || problems+=("The PR body declares an external carrier (Change: $id) but $id is a local record; keep one carrier per PR.") ;;
+        external\ *)
+            if $external; then problems+=("The PR body declares ${declared#external } but the check names $id; check the declared carrier.")
+            else problems+=("The PR body declares an external carrier (Change: ${declared#external }), which competes with the local record $id; keep one carrier per PR."); fi ;;
+        invalid\ *) problems+=("${declared#invalid }") ;;
+        *) problems+=("Cannot read the live PR body to select its carrier.") ;;
+    esac
+}
+
+evaluate_topology() {
+    local receiving="" policy_ref="${trusted_default#refs/remotes/origin/}" carrier="" carrier_pr=""
+    if ! topology_runtime; then
         problems+=("Cannot evaluate spec topology: upgrade the trusted Product-Kit installation and use Python 3.11 or newer.")
     elif [ -z "$start" ] || [ "$start" = "$head" ]; then
         problems+=("Cannot evaluate spec topology without a bound change range.")
@@ -193,8 +240,9 @@ evaluate_topology() {
         problems+=("Cannot evaluate spec topology without a bound receiving PR.")
     else
         if $online; then receiving="$review_repo"; fi
+        if $external; then carrier="$id"; carrier_pr="$review_number"; fi
         if ! run_topology evaluate "$root" "$topology" "$receiving" "refs/heads/$policy_ref" \
-            "$policy_at" "$start" "$head" "$work/selected-record" "$id"; then
+            "$policy_at" "$start" "$head" "$work/selected-record" "$id" "$carrier" "$carrier_pr"; then
             problems+=("Cannot read a complete spec topology result for $head.")
         fi
     fi
@@ -264,8 +312,12 @@ elif $online; then
         if ! review_read_fields path "$root" "$policy_at" "$work" < "$work/path-section" ||
             ! github_review_bind_pr "$pr_url" "$work" "$head" "${base_canonical#refs/remotes/origin/}"; then
             problems+=("$RC_ERROR"); pr_head=""
+        elif topology_runtime; then check_carrier_selector
         fi
     fi
+fi
+if $external && [ "$path_route" != active ]; then
+    problems+=("External carrier $id needs a review-path-policy in the trusted configuration, so the receiving PR's own path obligations apply.")
 fi
 record_history_available=false
 record_history_clean=false
@@ -491,6 +543,19 @@ check_decision_delivery() {
         esac
     fi
 }
+# The receiver's layer floors bind an external carrier as they bind a local record without an
+# **Implements** link (a carrier cannot link a local decision): an L1 edit raises T3, and an L2 edit
+# at T0-T2 refuses as link-required with a T3 floor.
+external_layer_floors() {
+    local layer_link_path=""
+    case "$tier" in T0|T1|T2) ;; *) return 0 ;; esac
+    [ "$layer_floors" = on ] && [ -n "$start" ] && [ "$start" != "$head" ] || return 0
+    if ! layer_changes; then
+        decision_refuse proof-unavailable "Cannot read the layer diff for $id at $head"
+    elif [ -n "$layer_link_path" ]; then
+        decision_refuse link-required "$(LC_ALL=C printf '%q' "$layer_link_path"): external carrier $id cannot link a decision; claim **Tier**: T3 in its source record for a deviation"
+    fi
+}
 # T0 is docs only: every changed path outside the record and closing metadata must be a regular,
 # non-executable file under a path the trusted config lists in review-t0-paths (literal paths;
 # a trailing / names a directory), and never the kit's policy, another change record or the L0/L1
@@ -511,6 +576,32 @@ metadata_mode_problems() { # rev -> the record or log path when it is there but 
         entry="$(GIT_NO_REPLACE_OBJECTS=1 git -C "$root" ls-tree "$1" -- "$file")" || return 1
         case "$entry" in ""|"100644 blob "*) ;; *) printf '%s\n' "$file" ;; esac
     done
+}
+# Until the cross-repo close exists, a committed distributed record (**Delivery**: cross-repo)
+# keeps its file and its delivery markup: deleting either would orphan its receiving tasks.
+protect_distributed_records() {
+    local file at
+    if ! git -C "$root" diff --name-only -z --no-renames --ignore-submodules=none "$start" "$head" -- specs/changes \
+        > "$work/distributed-paths" 2>/dev/null; then
+        problems+=("Cannot read the change's record paths; make the required objects available locally"); return 0
+    fi
+    while IFS= read -r -d '' file; do
+        case "$file" in specs/changes/*/*) continue ;; specs/changes/*.md) ;; *) continue ;; esac
+        for at in "$start" "$head"; do
+            if ! GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 git -C "$root" cat-file blob "$at:$file" > "$work/distributed-$at" 2>/dev/null; then
+                [ "$at" = "$head" ] || continue 2
+                : > "$work/distributed-$at"
+            fi
+            if ! LC_ALL=C grep -q 'Delivery' "$work/distributed-$at"; then
+                [ "$at" = "$head" ] || continue 2
+            elif ! spec_change_metadata "$work/distributed-$at" carrier > "$work/distributed-rows" 2>/dev/null; then
+                problems+=("Cannot read the delivery markup of $file at ${at:0:12}"); continue 2
+            elif LC_ALL=C grep -qx "scope${SPEC_SEP}Delivery${SPEC_SEP}cross-repo" "$work/distributed-rows"; then
+                continue
+            elif [ "$at" = "$start" ]; then continue 2; fi
+            problems+=("$file is a distributed record (**Delivery**: cross-repo); keep the file and its delivery markup until the cross-repo close")
+        done
+    done < "$work/distributed-paths"
 }
 review_raw_diff() { # Git diff command, then options/revisions/pathspecs
     local command="$1"; shift
@@ -582,14 +673,16 @@ if [ "$host" = none ]; then
         problems+=("Cannot read the history log at $head; make the required objects available locally")
     fi
 fi
-last=""; before_selected="${#problems[@]}"
-if GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 git -C "$root" cat-file -e "$head:$path" 2>/dev/null; then
+last=""; before_selected="${#problems[@]}"; record_read=false
+if $external; then :
+elif GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 git -C "$root" cat-file -e "$head:$path" 2>/dev/null; then
     record_at="$head"
 elif last="$(GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 git -C "$root" log -1 --format=%H "$head" -- "$path" 2>/dev/null)" &&
     [ -n "$last" ] && GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 git -C "$root" cat-file -e "$last^:$path" 2>/dev/null; then
     record_at="$last^"
 fi
-if [ -z "$record_at" ]; then
+if $external; then :
+elif [ -z "$record_at" ]; then
     hint=" (a shallow clone needs the branch history)"
     problems+=("No change record $path at $head or in its history$hint")
 elif ! GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 git -C "$root" cat-file blob "$record_at:$path" > "$work/selected-record" ||
@@ -636,6 +729,10 @@ else
     declared_tier="$tier"
     selected_checks_ok=false
     if [ "${#problems[@]}" -eq "$before_selected" ]; then selected_checks_ok=true; fi
+    record_read=true
+fi
+# An external carrier's tier comes from its verified source record; the receiving PR's own floors still apply.
+if $external || $record_read; then
     # Use the same pinned import commit as the history scan for the effective tier and path checks.
     if [ "$path_route" = active ]; then
         bases=""
@@ -652,16 +749,32 @@ else
             start="$bases"
         fi
     fi
+    if $external && [ -n "$start" ] && [ "$start" != "$head" ]; then
+        if ! touched="$(changed_since "$start" specs/changes .prdkit/history/log .prdkit/history/log.md)"; then
+            problems+=("Cannot read the change's record paths; make the required objects available locally")
+        elif [ -n "$touched" ]; then
+            problems+=("External carrier $id competes with local record changes ($touched); keep one carrier per PR")
+        fi
+    fi
     if [ -n "$topology" ] && [ "${#problems[@]}" -eq 0 ]; then evaluate_topology; fi
-    if ! $topology_invalid && { [ -z "$topology" ] || [ "$topology_status" = verified ]; }; then
+    if $external && [ "$topology_status" = verified ]; then
+        if IFS= read -r tier < "$work/carrier-tier" && [[ "$tier" =~ ^T[0-3]$ ]]; then declared_tier="$tier"
+        else tier=""; problems+=("Cannot read the external carrier's verified tier."); fi
+    fi
+    if [ -n "$topology" ] && [ -n "$start" ] && [ "$start" != "$head" ] && ! $external; then
+        protect_distributed_records
+    fi
+    if ! $external && ! $topology_invalid && { [ -z "$topology" ] || [ "$topology_status" = verified ]; }; then
         check_decision_delivery
+    elif $external && [ "$topology_status" = verified ]; then
+        external_layer_floors
     fi
     # A branch may raise its tier, never lower it. Check touched records at the trusted default,
     # import base, change start and branch revisions. An L0 edit (specs/product.md, specs/product/) is T3.
     before_floors="${#problems[@]}"
-    trusted_floors "$path"
+    $external || trusted_floors "$path"
     if [ -n "$start" ]; then
-        if $record_history_available; then
+        if $record_history_available && ! $external; then
             # Keep the carrier's full history: it can follow a target-side version through a merge
             # even when the branch-side inventory does not select that path in the merge diff.
             if ! GIT_ALLOW_PROTOCOL="" _spec_history_git "$root" rev-list --full-history "$start..$head" -- "$path" > "$work/carrier-commits" ||
@@ -833,6 +946,7 @@ if [ "$topology_status" = verified ] && [ "${#problems[@]}" -eq 0 ] && ! run_top
     problems+=("Cannot rebind the spec topology for $head.")
     topology_status=unavailable
 fi
+if [ -n "$carrier_declared" ] && [ "${#problems[@]}" -eq 0 ]; then check_carrier_selector "$carrier_declared"; fi
 if [ "$decision_status" = verified ] && [ -n "$topology" ] && [ "$topology_status" != verified ]; then
     decision_status=""
     tier=T3

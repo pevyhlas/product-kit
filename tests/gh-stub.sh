@@ -3,6 +3,7 @@
 # See use_gh_stub and fx_* in lib.sh. Routes may be replaced by files under routes/.
 # Each repos/<owner>/<repo> directory has its own routes; without repos/, owner/repo uses the top level.
 # Contents reads return raw bytes from repo.git and append repo, ref and path to file-reads.
+# A pulls/N.next.json snapshot replaces pulls/N.json after pulls/N.keep reads (a live PR edit).
 set -euo pipefail
 : "${GH_STUB_DIR:?use_gh_stub must select a fixture directory}"
 printf '%s\n' "$*" >> "$GH_STUB_DIR/requests"
@@ -329,7 +330,14 @@ case "$route" in
         esac
         printf '%s\t%s\t%s\n' "$repo" "$ref" "$path" >> "$GH_STUB_DIR/file-reads"
         git --git-dir="$fixture/repo.git" show --end-of-options "$ref:$path" ;;
-    pulls/[0-9]*) emit < "$fixture/$route.json" ;;
+    pulls/[0-9]*)
+        # With pulls/N.next.json, the first pulls/N.keep reads see pulls/N.json and later reads the next one.
+        if [ -f "$fixture/$route.next.json" ]; then
+            served=0; [ ! -f "$fixture/$route.served" ] || served="$(cat "$fixture/$route.served")"
+            served=$((served + 1)); printf '%s\n' "$served" > "$fixture/$route.served"
+            if [ "$served" -gt "$(cat "$fixture/$route.keep")" ]; then emit < "$fixture/$route.next.json"; exit; fi
+        fi
+        emit < "$fixture/$route.json" ;;
     activity\?ref=*\&per_page=100)
         # Push activity of a head ref: each matching PR's pushes, or its head pushed before any review.
         $paginate && $slurp && [ "$hostname" = github.com ] || exit 2
