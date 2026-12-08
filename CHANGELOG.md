@@ -11,6 +11,8 @@ change by change.
 
 ## [Unreleased]
 
+## [3.8.0] — 2026-12-08 — external spec carrier and Markdown-faithful spec readers
+
 ### Added
 
 - Linked spec gates accept an external carrier: a receiving PR whose description has one
