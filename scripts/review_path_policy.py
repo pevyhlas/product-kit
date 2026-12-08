@@ -151,7 +151,7 @@ def binding_errors(paths, tiers, mapping, line, report):
                           f"{CONFIG} line {line}: {loc}: lens {lens!r} has no eligible review-lenses mapping")
 
 
-def evaluate(paths, tiers, inventory, declared, legacy_floor, legacy_source, mapping, line, report):
+def evaluate(paths, tiers, inventory, declared, legacy_floor, legacy_source, mapping, line, report, carrier=()):
     floor = legacy_floor or "T0"
     sources = [legacy_source] if legacy_floor else []
     reasons = {}
@@ -191,6 +191,13 @@ def evaluate(paths, tiers, inventory, declared, legacy_floor, legacy_source, map
             report["status"] = "invalid"
             add_error(report, "unmapped-lens", "review-lenses",
                       f"{CONFIG} line {line}: T3 requires a review-lenses mapping for design")
+    # An external carrier's lenses are a minimum the receiving PR meets with its own approvals.
+    for lens in carrier:
+        required.setdefault(lens, []).append(dict(kind="carrier", detail="the external carrier record requires it"))
+        if lens not in mapping:
+            report["status"] = "invalid"
+            add_error(report, "unmapped-lens", "review-lenses",
+                      f"{CONFIG} line {line}: the external carrier requires lens {lens!r}, which has no review-lenses mapping")
     report["required_lenses"] = [
         dict(lens=lens, reasons=rows, state="not-checked", approval=None)
         for lens, rows in sorted(required.items())
@@ -247,8 +254,10 @@ def obligations(root, target, start, head, declared, floor, floor_kind, floor_de
                   f"{CONFIG} line {line}: cannot determine the declared tier and legacy floor")
         return report, mapping
     floor_detail = floor_detail.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
+    carrier = work / "carrier-lenses"
+    carrier = carrier.read_text(encoding="ascii").splitlines() if carrier.is_file() else ()
     evaluate(paths, tiers, inventory, declared, floor, dict(kind=floor_kind, detail=floor_detail),
-             mapping, line, report)
+             mapping, line, report, carrier)
     return report, mapping
 
 

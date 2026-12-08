@@ -842,14 +842,37 @@ select_carrier() {
     [ "$tasks" != - ] || return 1
     printf '%s\n' "$modified"
 }
+# With a spec topology, one unindented `Change: org/repo:N` line in the bound PR body selects an
+# external carrier. The trusted reader parses the body already read with the receiving credential.
+carrier_declaration() { # before|after; sets declared to none or external <org/repo:N>
+    declared=none
+    [ -n "$topology" ] || return 0
+    # Without Python 3.11+ the native topology gate refuses and names the runtime it needs.
+    bounded 60 "$root/$1.python" "$root/$1.python.err" python3 -I -B \
+        -c 'import sys; sys.exit(sys.version_info < (3, 11))' || return 0
+    bounded 60 "$root/$1.carrier" "$root/$1.carrier.err" python3 -I -B -X utf8 \
+        "$root/trusted/spec_topology.py" selector "$root/$1.pr" "$repository" "$pr" "$head" ||
+        refuse select carrier-declaration
+    declared="$(cat "$root/$1.carrier")"
+    case "$declared" in none|external\ *) ;; *) refuse select carrier-declaration ;; esac
+}
 select_pr() {
 phase=select
-bounded 120 "$root/selected" "$root/select.err" /bin/bash --noprofile --norc -euc \
+carrier_declaration before
+if bounded 120 "$root/selected" "$root/select.err" /bin/bash --noprofile --norc -euc \
     "$(declare -f select_carrier capture_file sha is_change_id)"$'\n'\
 'objects="$1"; root="$2"; target="$3"; head="$4"; head_branch="$5"; topology="$6"; set -o pipefail; select_carrier' \
-    _ "$objects" "$root" "$target" "$head" "$head_branch" "$topology" || refuse select assignment
+    _ "$objects" "$root" "$target" "$head" "$head_branch" "$topology"; then
+    [ "$declared" = none ] || refuse select competing-carrier
+elif [ "$declared" = none ] || [ -n "$bounded_limit" ]; then refuse select assignment
+else
+    # No local record carries this PR; the merge base still binds the receiving range.
+    [ -s "$root/selected-start" ] || refuse select assignment
+    printf '%s\n' "${declared#external }" > "$root/selected"
+fi
 selected="$(cat "$root/selected")"
-is_change_id "$selected" || refuse select assignment
+if [ "$declared" = none ]; then is_change_id "$selected" || refuse select assignment
+else [ "$selected" = "${declared#external }" ] || refuse select assignment; fi
 }
 
 native_arguments() {
@@ -930,7 +953,7 @@ if [ "$native_exit" -eq 0 ]; then
                 .state=="satisfied" and
                 (.reasons|type=="array" and length>0) and
                 all(.reasons[]; (.kind=="path" and path_reason) or
-                    (.kind=="tier" and .tier==$tier) or
+                    (.kind=="tier" and .tier==$tier) or (.kind=="carrier" and (.detail|type=="string")) or
                     (.kind=="builtin-tier" and .tier=="T3" and $tier=="T3" and $lens=="design")) and
                 ($a.review|type=="string" and test("^[1-9][0-9]*\\z")) and
                 ($a.given_on|oid) and
@@ -945,10 +968,17 @@ if [ "$native_exit" -eq 0 ]; then
     if [ -n "$topology" ]; then
         start="$(cat "$root/selected-start")" || refuse native inconsistent-result
         sha "$start" || refuse native inconsistent-result
+        carrier="${declared:-none}"; carrier="${carrier#none}"
         jq -e --arg selector "$topology" --arg repo "$repository" --arg p "$policy" --arg ref "$policy_source" \
-            --argjson local_id "$GITHUB_REPOSITORY_ID" --arg h "$head" --arg s "$start" '
+            --argjson local_id "$GITHUB_REPOSITORY_ID" --arg h "$head" --arg s "$start" \
+            --arg carrier "${carrier#external }" --argjson pr "$pr" '
             .multi_repo |
             .status == "verified" and
+            (if $carrier == "" then has("carrier") | not
+             else .carrier.locator == $carrier and .carrier.receiving.repository == $repo and
+                .carrier.receiving.pr == $pr and (.carrier.tier | IN("T0","T1","T2","T3")) and
+                (.carrier.source.sha | type == "string" and test("^[0-9a-f]{40}\\z"))
+             end) and
             .local == {repository:$repo, head:$h, start:$s} and
             (.bounds | (.baseline | type == "string" and startswith("Bounds for ")) and
                         (.candidate | type == "string" and startswith("Bounds for "))) and
@@ -1000,6 +1030,12 @@ case "$action" in
     select)
         target="$1"; head="$2"; head_branch="$3"; topology="$4"; root="$5"
         source "$objects/../trusted/common.sh"
+        if [ -n "$topology" ]; then
+            # External carriers are not queue members yet: refuse any Change: declaration.
+            declared="$(python3 -I -B -X utf8 "$objects/../trusted/spec_topology.py" selector \
+                "$6" "$repository" "$7" "$head")" || refuse select assignment
+            [ "$declared" = none ] || refuse select external-carrier
+        fi
         select_carrier ;;
     native|validate)
         canonical="$1"; head="$2"; pr="$3"; selected="$4"; topology="$5"; shift 5
@@ -1047,6 +1083,9 @@ native_pr
 phase=binding
 read_bindings after
 cmp -s "$root/before.binding" "$root/after.binding" || refuse binding context-moved
+before_declared="$declared"
+carrier_declaration after
+[ "$declared" = "$before_declared" ] || refuse binding context-moved
 transport=complete; status=1
 [ "$native_exit" -ne 0 ] || status=0
 exit "$status"

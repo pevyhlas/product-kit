@@ -11,6 +11,17 @@ change by change.
 
 ## [Unreleased]
 
+### Added
+
+- Linked spec gates accept an external carrier: a receiving PR whose description has one
+  `Change: org/repo:N` line is checked against that repository's pinned, `specified`
+  `**Delivery**: cross-repo` record, whose open tasks must name the PR on parts allocated to the
+  receiving repository; the record's tier and lenses add to local obligations and its source
+  reviews grant no credit. Breaking for opted-in linked repositories only: other lines starting
+  `Change:` in a PR description now refuse, a merge queue member with a `Change:` line refuses
+  (`select external-carrier`), and a local change may no longer delete a committed cross-repo
+  record or drop its `**Delivery**: cross-repo` markup.
+
 ## [3.7.1] — 2026-12-07 — decision readiness and numbering warnings
 
 ### Added
