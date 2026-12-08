@@ -323,7 +323,7 @@ rows="$(
         awk -v file="$file" "$SPEC_SKIP_AWK $SPEC_PART_AWK"'
             BEGIN { bullet = "^[[:space:]]*[-*][[:space:]]+\\*\\*" }
             { if (spec_skip($0)) next }
-            (id = spec_part_row_candidate($0)) != "" && !spec_part_id(id) {
+            spec_part_table() && (id = spec_part_row_candidate($0)) != "" && !spec_part_id(id) {
                 print "depth\037" file ":" NR ": " spec_part_depth_error(id)
             }
             $0 ~ (bullet "(" part_candidate_re "[.])?[JRQCDNBI]-") &&

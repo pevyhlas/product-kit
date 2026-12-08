@@ -155,6 +155,24 @@ validates it and the focused scanner sees it outside literal examples. Raw Git d
 the integrity and review artifacts; use them for link changes, source review and revision evidence.
 A projection is neither a replacement specification nor a hash/review input.
 
+**Examples the other spec readers skip:** status, doctor, bounds and the change readers count only
+text Markdown renders as content, within this subset:
+
+- A fence is three or more backticks or tildes at any indentation; a backtick fence's info text has
+  no backtick. Its closer uses the same character, at least as many markers, and only trailing
+  spaces. An unclosed fence runs to the end of the file.
+- A line indented four spaces or a tab is code unless it continues a paragraph or sits in a list.
+  A list starts at a `-`, `+`, `*`, `1.` or `1)` item and ends at a column-zero line after a blank
+  line, or at a column-zero heading, fence or `<!--`.
+- An HTML comment runs from `<!--` to the next `-->` and hides every line it touches. Opened after
+  prose, outside a code span, it hides the rest of that line and every line through its closer.
+- A table is a run of consecutive lines that start with `|`; its first line is the header. Part
+  rows count only in a table whose header's first cell is `Part`, so put a blank line before the
+  parts table, a leading pipe on every row, and no comment or blank line between rows.
+
+Outside this subset (block quotes, code spans across lines, lazy continuation lines), the readers
+apply these rules as written, which can differ from the rendered page.
+
 ## Levels
 
 | Level | Answers | Never contains |

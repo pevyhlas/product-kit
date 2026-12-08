@@ -31,6 +31,15 @@ change by change.
   head now reports that head as its `blocking[].commit` instead of `unknown`. The text line for a
   moved approval given on the head now says it counts on no commit instead of on the head (#302);
   `reviews_repointed` is unchanged.
+- Status, doctor, bounds and the change readers now share one scanner that skips what Markdown
+  renders as an example: tilde and indented fences, indented code outside lists, HTML comments,
+  including one opened after prose, and fences whose closer has trailing text (#314). Part rows
+  count only in a table headed by `| Part |` (#295): an ID-shaped first cell of another table, a
+  row after a blank or comment line, and a parts table placed directly under another table no
+  longer define parts, and doctor's depth check ignores other tables. Items, planned markers and
+  parts inside such examples drop out of status counts, doctor findings and bounds scope, so
+  `--strict` results can change; JSON shapes are unchanged. Keep a blank line before the parts
+  table and its rows contiguous. `workflows/spec.md` states the supported subset.
 
 ## [3.7.1] — 2026-12-07 — decision readiness and numbering warnings
 
