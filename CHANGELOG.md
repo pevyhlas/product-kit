@@ -11,6 +11,17 @@ change by change.
 
 ## [Unreleased]
 
+### Added
+
+- A distributed (`**Delivery**: cross-repo`) record closes riding along with the next PR for
+  another change in its repository: `doctor.sh`/`status.sh --resolve-linked` show
+  `ready to close — include in the next PR` once every PR its tasks name is merged or closed
+  unmerged with an owner's `Drops: org/repo:N T003` comment, and `close-change.sh --ride-along`
+  adds the close to the carrier branch. The gate rechecks that evidence, accepts only one
+  single-parent deletion-and-log commit, applies the closed record's tier and lenses, and
+  requires approvals on the final head from every role. A merge queue member with a ride-along
+  close refuses (`native ride-along-close`).
+
 ## [3.8.0] — 2026-12-08 — external spec carrier and Markdown-faithful spec readers
 
 ### Added
@@ -20,14 +31,6 @@ change by change.
   `**Delivery**: cross-repo` record, whose open tasks must name the PR on parts allocated to the
   receiving repository; the record's tier and lenses add to local obligations, the receiving
   repository's own path, tier and layer floors still apply, and source reviews grant no credit.
-- A distributed (`**Delivery**: cross-repo`) record closes riding along with the next PR for
-  another change in its repository: `doctor.sh`/`status.sh --resolve-linked` show
-  `ready to close — include in the next PR` once every PR its tasks name is merged or closed
-  unmerged with an owner's `Drops: org/repo:N T003` comment, and `close-change.sh --ride-along`
-  adds the close to the carrier branch. The gate rechecks that evidence, accepts only one
-  single-parent deletion-and-log commit, applies the closed record's tier and lenses, and
-  requires approvals on the final head from every role. A merge queue member with a ride-along
-  close refuses (`native ride-along-close`).
 
 ### Changed (breaking)
 
@@ -39,7 +42,7 @@ change by change.
   (`select external-carrier`); deliver an external carrier through the PR review gate
   (`check-pr-review.sh` or `check-review.sh --pr`) and merge it outside the queue. A local change
   can no longer delete a committed `**Delivery**: cross-repo` record or drop that markup; keep
-  the record until its ride-along close, or have the owner remove it in a PR reviewed outside
+  the record until cross-repo close lands, or have the owner remove it in a PR reviewed outside
   this gate. Repositories without `spec-root` see no change.
 
 ### Fixed
