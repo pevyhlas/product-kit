@@ -767,8 +767,10 @@ receiving PR's live description; other lines starting `Change:` refuse. Run the 
 `--pr <receiving PR URL> org/repo:N` (host `github`, `review-path-policy` active). The record
 must be the single `specs/changes/` record with that number at the source repository's
 pinned default branch, `specified`, `**Delivery**: cross-repo`, with open tasks naming this PR
-on parts allocated here. Its tier and lenses add to local obligations; source PR reviews and
-checks grant nothing. The PR then may not add or edit local records or history, and the
+on parts allocated here. Its tier and lenses add to local obligations; this repository's path,
+L0 and layer floors still apply (with `review-layer-floors: on`, an L1 edit raises T3 and an L2
+edit below T3 refuses as `link-required`, since a carrier cannot link a decision). Source PR
+reviews and checks grant nothing. The PR then may not add or edit local records or history, and the
 description is reread before a pass. `multi_repo.carrier` reports the source commit, record
 and receiving tasks. A merge queue member with a `Change:` line refuses as
 `select external-carrier`; a local record with one refuses as `select competing-carrier`.

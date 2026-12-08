@@ -628,6 +628,118 @@ git -C "$worker" update-ref refs/remotes/origin/main "$worker_base" &&
 source_state missing || exit 1
 assert_eq "$canon_sha" "$(git --git-dir="$root_git" rev-parse refs/heads/product/canon)"
 
+it "an external carrier keeps the receiver's layer floors (linked L2 edit, root L1 edit)"
+saved_base="$worker_base"; saved_head="$worker_head"; saved_change="$change"
+linked_git="$fixtures/kit/linked/repo.git"
+git -C "$worker" checkout -q -b floors-base "$worker_base" &&
+    printf '%s\n' '- review-layer-floors: on' >> "$worker/.prdkit/memory/config.md" &&
+    git -C "$worker" commit -qam 'turn on layer floors' || exit 1
+worker_base="$(git -C "$worker" rev-parse HEAD)"
+git -C "$worker" update-ref refs/remotes/origin/main "$worker_base" &&
+    git --git-dir="$linked_git" fetch -q "$worker" +floors-base:refs/heads/main || exit 1
+for carrier_kind in external local; do
+    git -C "$worker" checkout -q -B "floors-$carrier_kind" "$worker_base" || exit 1
+    if [ "$carrier_kind" = local ]; then
+        mkdir -p "$worker/specs/changes" &&
+            printf '# Change: Local\n\n**Tier**: T1 · **Parts**: P2\n\n## State\n\n**Step**: review\n' \
+                > "$worker/specs/changes/008-local.md" || exit 1
+    fi
+    printf 'floor code\n' > "$worker/implementation.txt"
+    printf '\nFloor part details.\n' >> "$worker/specs/parts/part-2.md"
+    git -C "$worker" add -A && git -C "$worker" commit -qm "L2 edit under a $carrier_kind carrier" || exit 1
+    worker_head="$(git -C "$worker" rev-parse HEAD)"; change="floors-$carrier_kind"
+    locator=kit/canon:3; body='Change: kit/canon:3'
+    if [ "$carrier_kind" = local ]; then locator=008-local; body='Delivers the linked part.'; fi
+    source_state specified && declare_carrier "$body" || exit 1
+    run carrier_gate "$locator"
+    assert_eq 1 "$STATUS" "$carrier_kind L2 edit at T1: $OUTPUT"
+    assert_eq 'T3 refused link-required' "$(jq -r '[.tier,.decision_delivery.status,.decision_delivery.reason] | join(" ")' \
+        <<< "$OUTPUT")" "$carrier_kind L2 edit at T1"
+    assert_contains "$(jq -r '.problems[]' <<< "$OUTPUT")" 'Decision delivery refused (link-required): specs/parts/part-2.md' \
+        "$carrier_kind L2 edit at T1"
+done
+source_state specified "$(carrier_format "${carrier_header/Tier\*\*: T1/Tier**: T3}")" || exit 1
+git -C "$worker" checkout -q floors-external && worker_head="$(git -C "$worker" rev-parse HEAD)" || exit 1
+change=floors-external; declare_carrier 'Change: kit/canon:3' || exit 1
+run carrier_gate kit/canon:3
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_eq 'T3 null' "$(jq -r '[.tier,(.decision_delivery|tostring)] | join(" ")' <<< "$OUTPUT")" \
+    'a T3 source record is the deviation path for an L2 edit'
+assert_contains "$OUTPUT" 'T3 also requires a review-owner APPROVED review'
+source_state missing || exit 1
+
+root_bin="$GH_STUB_DIR/root-bin"
+mkdir "$root_bin" || exit 1
+{
+    printf '#!/bin/bash\nexport GH_STUB_DIR=%q\n' "$GH_STUB_DIR"
+    # shellcheck disable=SC2016 # Literal variables in the fixture transport script.
+    printf '%s\n' 'if [ -n "${PRDKIT_CROSS_REPO_READ_TOKEN:-}" ]; then exit 71; fi'
+    # shellcheck disable=SC2016
+    printf '%s\n' 'if [[ "$*" == *" repos/kit/linked"* ]]; then
+    [[ "$*" == *"--hostname github.com"* ]] || exit 72
+    [ "${GH_TOKEN:-}" = fixture-token ] || exit 72
+elif [ "${GH_TOKEN:-}" = fixture-token ]; then
+    exit 73
+fi'
+    printf 'exec %q "$@"\n' "$GH_STUB_DIR/bin/gh"
+} > "$root_bin/gh"
+chmod +x "$root_bin/gh"
+git -C "$worker" checkout -q floors-base && mkdir -p "$worker/specs/changes" || exit 1
+printf '# Change: Root carrier\n\n%s\n\n## Tasks\n\n%s\n\n## State\n\n**Step**: specified\n' \
+    '**Opened**: 2026-01-01 · **Tier**: T1 · **Parts**: P1 · **Delivery**: cross-repo · **Lenses**: none' \
+    '- [ ] (P1) T001 Deliver the root part — PR: https://github.com/kit/canon/pull/17' \
+    > "$worker/specs/changes/003-root-carrier.md"
+git -C "$worker" add -A && git -C "$worker" commit -qm 'cross-repo record for the root' &&
+    git --git-dir="$linked_git" fetch -q "$worker" +floors-base:refs/heads/main || exit 1
+git -C "$canon" checkout -q -- specs/architecture.md &&
+    git -C "$canon" checkout -q -b floors-root "$canon_sha" &&
+    printf '%s\n' '- review-layer-floors: on' >> "$canon/.prdkit/memory/config.md" &&
+    git -C "$canon" commit -qam 'turn on layer floors' || exit 1
+root_base="$(git -C "$canon" rev-parse HEAD)"
+git --git-dir="$root_git" fetch -q "$canon" +floors-root:refs/heads/product/canon &&
+    git -C "$canon" update-ref refs/remotes/origin/product/canon "$root_base" || exit 1
+root_gate() { # locator PR body
+    local publisher="$GH_STUB_DIR/publisher.json"
+    local GH_STUB_DIR="$fixtures/kit/canon"
+    cp "$publisher" "$GH_STUB_DIR/publisher.json"
+    fx_pr "$pr" "$root_head" "$(jq -cn --arg branch "$change" --arg base "$root_base" --arg body "$2" \
+        '{head:{ref:$branch,repo:{id:41,full_name:"kit/canon"}},base:{ref:"product/canon",sha:$base,repo:{id:41,full_name:"kit/canon"}},body:$body}')"
+    printf '[]\n' > "$GH_STUB_DIR/reviews/$pr.json"
+    printf '{}\n' > "$GH_STUB_DIR/check-suites/$root_head.json"
+    fx_review "$pr" 'review fixture' '{"state":"APPROVED"}' &&
+        fx_check_run "$root_head" "canon-$root_head" 321 100 'Review fixture' COMPLETED SUCCESS || return 1
+    run env PATH="$root_bin:$PATH" PRDKIT_CROSS_REPO_READ_TOKEN=fixture-token \
+        bash "$canon/.prdkit/scripts/bash/check-review.sh" --repo "$canon" --pr "https://github.com/kit/canon/pull/$pr" --json "$1"
+}
+for carrier_kind in external local; do
+    git -C "$canon" checkout -q -B "root-$carrier_kind" "$root_base" || exit 1
+    if [ "$carrier_kind" = local ]; then
+        mkdir -p "$canon/specs/changes" &&
+            printf '# Change: Local\n\n**Tier**: T1 · **Parts**: P1\n\n## State\n\n**Step**: review\n' \
+                > "$canon/specs/changes/005-local.md" || exit 1
+    fi
+    printf '\n## Notes\n\nRevised architecture prose.\n' >> "$canon/specs/architecture.md"
+    printf 'root code\n' > "$canon/implementation.txt"
+    git -C "$canon" add -A && git -C "$canon" commit -qm "L1 edit under a $carrier_kind carrier" || exit 1
+    root_head="$(git -C "$canon" rev-parse HEAD)"; change="root-$carrier_kind"
+    if [ "$carrier_kind" = external ]; then root_gate kit/linked:3 'Change: kit/linked:3' || exit 1
+    else root_gate 005-local 'Delivers the root part.' || exit 1; fi
+    assert_eq 1 "$STATUS" "$carrier_kind L1 edit at T1: $OUTPUT"
+    assert_eq 'T3 root' "$(jq -r '[.tier,.multi_repo.mode] | join(" ")' <<< "$OUTPUT")" "$carrier_kind L1 edit at T1"
+    assert_contains "$(jq -r '.problems[]' <<< "$OUTPUT")" 'its floor is T3, from its L1 edit (specs/architecture.md)' \
+        "$carrier_kind L1 edit at T1"
+done
+git -C "$canon" checkout -q product/canon &&
+    git --git-dir="$root_git" update-ref refs/heads/product/canon "$canon_sha" &&
+    git -C "$canon" update-ref refs/remotes/origin/product/canon "$canon_sha" &&
+    git --git-dir="$linked_git" update-ref refs/heads/main "$saved_base" &&
+    git -C "$worker" update-ref refs/remotes/origin/main "$saved_base" &&
+    git -C "$worker" checkout -q "$local_change" || exit 1
+printf 'uncommitted and deliberately invalid\n' > "$canon/specs/architecture.md"
+worker_base="$saved_base"; worker_head="$saved_head"; change="$saved_change"; unset pr_body
+seed_review kit/canon '{"state":"CHANGES_REQUESTED"}' FAILURE &&
+    seed_review kit/linked '{"state":"APPROVED"}' SUCCESS || exit 1
+
 it 'topology refuses unsafe canon and malformed ownership without falling back'
 git -C "$canon" show "$canon_sha:specs/architecture.md" > "$canon/specs/architecture.md"
 for invalid in not-member chained self-linked duplicate-column duplicate-locator mode utf8 nul cr no-lf; do

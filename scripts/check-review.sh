@@ -543,6 +543,19 @@ check_decision_delivery() {
         esac
     fi
 }
+# The receiver's layer floors bind an external carrier as they bind a local record without an
+# **Implements** link (a carrier cannot link a local decision): an L1 edit raises T3, and an L2 edit
+# at T0-T2 refuses as link-required with a T3 floor.
+external_layer_floors() {
+    local layer_link_path=""
+    case "$tier" in T0|T1|T2) ;; *) return 0 ;; esac
+    [ "$layer_floors" = on ] && [ -n "$start" ] && [ "$start" != "$head" ] || return 0
+    if ! layer_changes; then
+        decision_refuse proof-unavailable "Cannot read the layer diff for $id at $head"
+    elif [ -n "$layer_link_path" ]; then
+        decision_refuse link-required "$(LC_ALL=C printf '%q' "$layer_link_path"): external carrier $id cannot link a decision; claim **Tier**: T3 in its source record for a deviation"
+    fi
+}
 # T0 is docs only: every changed path outside the record and closing metadata must be a regular,
 # non-executable file under a path the trusted config lists in review-t0-paths (literal paths;
 # a trailing / names a directory), and never the kit's policy, another change record or the L0/L1
@@ -753,6 +766,8 @@ if $external || $record_read; then
     fi
     if ! $external && ! $topology_invalid && { [ -z "$topology" ] || [ "$topology_status" = verified ]; }; then
         check_decision_delivery
+    elif $external && [ "$topology_status" = verified ]; then
+        external_layer_floors
     fi
     # A branch may raise its tier, never lower it. Check touched records at the trusted default,
     # import base, change start and branch revisions. An L0 edit (specs/product.md, specs/product/) is T3.

@@ -16,11 +16,21 @@ change by change.
 - Linked spec gates accept an external carrier: a receiving PR whose description has one
   `Change: org/repo:N` line is checked against that repository's pinned, `specified`
   `**Delivery**: cross-repo` record, whose open tasks must name the PR on parts allocated to the
-  receiving repository; the record's tier and lenses add to local obligations and its source
-  reviews grant no credit. Breaking for opted-in linked repositories only: other lines starting
-  `Change:` in a PR description now refuse, a merge queue member with a `Change:` line refuses
-  (`select external-carrier`), and a local change may no longer delete a committed cross-repo
-  record or drop its `**Delivery**: cross-repo` markup.
+  receiving repository; the record's tier and lenses add to local obligations, the receiving
+  repository's own path, tier and layer floors still apply, and source reviews grant no credit.
+
+### Changed (breaking)
+
+- Repositories with a committed `spec-root` (opted-in linked repositories) reserve PR
+  description lines starting `Change:` (after optional spaces or tabs). Any such line that is
+  not exactly one valid `Change: org/repo:N` declaration now fails the review gate. To adopt,
+  reword or remove those lines in open PR descriptions, for example as `Changes:` or inside a
+  sentence. A merge queue member whose description has a `Change:` line now refuses
+  (`select external-carrier`); deliver an external carrier through the PR review gate
+  (`check-pr-review.sh` or `check-review.sh --pr`) and merge it outside the queue. A local change
+  can no longer delete a committed `**Delivery**: cross-repo` record or drop that markup; keep
+  the record until cross-repo close lands, or have the owner remove it in a PR reviewed outside
+  this gate. Repositories without `spec-root` see no change.
 
 ### Fixed
 
