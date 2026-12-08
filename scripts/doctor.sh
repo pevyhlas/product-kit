@@ -329,11 +329,13 @@ rows="$(
             $0 ~ (bullet "(" part_candidate_re "[.])?[JRQCDNBI]-") &&
                 $0 !~ (bullet item_prefix_re "-[0-9][0-9]+[[:space:]*]") { print "id\037" file ":" NR }
             /^#[[:space:]]+J-/ && !/^#[[:space:]]+J-[0-9][0-9]+[[:space:]]/ { print "id\037" file ":" NR }
-            /^##?#?[[:space:]]+D-/ && !/^##?#?[[:space:]]+D-[0-9][0-9]+[[:space:]]/ { print "id\037" file ":" NR }' "$root/$file" || exit 1
+            /^##?#?[[:space:]]+D-/ && !/^##?#?[[:space:]]+D-[0-9][0-9]+[[:space:]]/ { print "id\037" file ":" NR }
+            END { if (fence || comment) print "unclosed\037" file ":" spec_open "\037" (fence ? fence " fence" : "<!-- comment") }' "$root/$file" || exit 1
     done <<< "$listed")"
-while IFS="$SEP" read -r kind where; do
+while IFS="$SEP" read -r kind where opener; do
     case "$kind" in
         depth) findings+=("$where") ;;
+        unclosed) findings+=("Unclosed example at $where: the $opener never closes, so spec readers skip the rest of the file; close it (spec.md, Examples the other spec readers skip)") ;;
         id) findings+=("Malformed ID at $where: IDs are J-, R-, Q-, C-, N-, D- or <part>.B-/<part>.I- with two or more digits") ;;
     esac
 done <<< "$rows"

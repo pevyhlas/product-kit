@@ -155,26 +155,28 @@ validates it and the focused scanner sees it outside literal examples. Raw Git d
 the integrity and review artifacts; use them for link changes, source review and revision evidence.
 A projection is neither a replacement specification nor a hash/review input.
 
-**Examples the other spec readers skip:** status, doctor, bounds and the change readers count only
-text Markdown renders as content, within this subset:
+**Examples the other spec readers skip:** `--section` and `--index` use the grammar above; status,
+doctor, bounds, lifecycle and the change readers share one scanner and count only text Markdown
+renders as content, within this subset (change-record State fields and config keep their own rule,
+where inline `<!--` is field text):
 
 - A fence is three or more backticks or tildes at any indentation; a backtick fence's info text has
   no backtick. Its closer uses the same character, at least as many markers, and only trailing
-  spaces. An unclosed fence runs to the end of the file.
+  spaces. A fence left open hides the rest of the file, so doctor reports it with its opening line.
 - A line indented four spaces or a tab is code unless it continues a paragraph or sits in a list.
   A list starts at a `-`, `+`, `*`, `1.` or `1)` item and ends at a column-zero line after a blank
   line, or at a column-zero heading, fence or `<!--`.
-- An HTML comment runs from `<!--` to the next `-->` and hides every line it touches. Opened after
-  prose, outside a code span, it hides the rest of that line and every line through its closer.
-  In a table row, an opener the row does not close is literal text.
+- A line that starts with `<!--` opens a comment that hides every line through the first `-->`;
+  doctor reports one left open. After prose, outside a code span, a comment hides text only up to
+  a `-->` on the same line; an opener without one is literal text.
 - A table starts at a line that begins with `|` (its header) and runs through the following lines
   that begin with or contain `|`. Part rows count only in a table whose header's first cell is
   `Part`; such a header starts its own table even directly under another. Put a blank line before
   the parts table, a leading pipe on every row, and no comment or blank line between rows.
 
 Outside this subset (block quotes, code spans across lines, lazy continuation lines, a comment
-opened after prose that its paragraph does not close), the readers apply these rules as written,
-which can differ from the rendered page.
+opened after prose that closes on a later line, a fence a list item ends), the readers apply these
+rules as written, which can differ from the rendered page.
 
 ## Levels
 

@@ -233,9 +233,9 @@ SPEC_CHANGE_TAG_AWK="$SPEC_METADATA_SKIP_AWK $SPEC_HEADER_AWK"'function change_w
 }'
 
 # What Markdown renders as an example is never content: fenced and indented code, and HTML
-# comments, including one opened after prose. spec_skip returns 1 for a hidden line and strips
-# a comment that opens after prose from a live $0; it also tracks tables for part rows.
-# workflows/spec.md states the supported Markdown subset.
+# comments. spec_skip returns 1 for a hidden line and strips a comment closed on its own line
+# from a live $0; it also tracks tables for part rows. spec_open is the line that opened a fence
+# or comment still open. workflows/spec.md states the supported Markdown subset.
 # shellcheck disable=SC2016 # awk expressions are literal
 SPEC_SKIP_AWK='function spec_hidden() { spec_para = spec_blank = 0; spec_table = ""; return 1 }
 function spec_skip(line,    t, rest, visible, pos, size, token, ending) {
@@ -260,31 +260,24 @@ function spec_skip(line,    t, rest, visible, pos, size, token, ending) {
         if (!spec_list && !spec_para && line ~ /^(    | ? ? ?\t)/) { spec_code = 1; return spec_hidden() }
         t = line; sub(/^[ \t]+/, "", t)
         if (match(t, /^(```+|~~~+)/) && (substr(t, 1, 1) == "~" || !index(substr(t, RLENGTH + 1), "`"))) {
-            fence = substr(t, 1, RLENGTH); return spec_hidden()
+            fence = substr(t, 1, RLENGTH); spec_open = FNR; return spec_hidden()
         }
-        if (index(t, "<!--") == 1) { comment = 1; line = substr(t, 5) }
+        if (index(t, "<!--") == 1) { comment = 1; spec_open = FNR; line = substr(t, 5) }
     }
-    # A comment that starts a line or spans lines hides each line it touches; the last opener decides.
+    # A comment that starts a line hides each line through the first one with "-->".
     if (comment) {
-        while ((pos = index(line, "-->"))) {
-            line = substr(line, pos + 3); comment = 0
-            if (!(pos = index(line, "<!--"))) break
-            line = substr(line, pos + 4); comment = 1
-        }
+        if (index(line, "-->")) comment = 0
         return spec_hidden()
     }
     rest = line
-    # After prose, code spans and escaped openers stay literal; a comment runs to the next "-->".
+    # After prose, a comment hides text only up to a "-->" on the same line; an opener without
+    # one, in a code span or escaped stays literal.
     while (index(rest, "<!--") && match(rest, /\\[\\`<]|`+|<!--/)) {
         pos = RSTART; size = RLENGTH; token = substr(rest, pos, size)
         if (token == "<!--") {
             visible = visible substr(rest, 1, pos - 1)
             rest = substr(rest, pos + size)
-            if (!(ending = index(rest, "-->"))) {
-                # A table row is one line, so an opener it does not close is literal text.
-                if (line ~ /^[ \t]*\|/) { visible = visible "<!--"; continue }
-                comment = 1; rest = ""; break
-            }
+            if (!(ending = index(rest, "-->"))) { visible = visible "<!--"; continue }
             rest = substr(rest, ending + 3)
             continue
         }

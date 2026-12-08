@@ -815,8 +815,10 @@ it "every spec reader skips what Markdown renders as an example, and reads parts
 # the subset workflows/spec.md states (checked against a CommonMark/GFM renderer when written).
 EX="$(make_inited_project)"; track_tmp "$EX"; mkdir -p "$EX/specs/changes"
 hidden_forms="backtick tilde inner-fence tilde-info list-fence indent-blank indent-heading indent-tab"
-hidden_forms="$hidden_forms block-comment prose-comment inline-comment after-close after-table"
+hidden_forms="$hidden_forms block-comment inline-comment after-close after-table"
+# A comment opened after prose and not closed on its line is literal, so what follows stays live.
 live_forms="list-text paragraph-text code-span escaped tick-info trailing-closer longer-closer"
+live_forms="$live_forms prose-open heading-open prose-comment"
 # shellcheck disable=SC2016 # Markdown examples are literal text
 example_case() { # form payload: lines that follow a heading
     case "$1" in indent-heading) ;; *) printf '\n' ;; esac
@@ -836,6 +838,8 @@ example_case() { # form payload: lines that follow a heading
         list-text) printf -- '- item\n\n    %s\n' "$2" ;;
         paragraph-text) printf 'Prose\n    %s\n' "$2" ;;
         after-close) printf '<!-- note --> %s\n' "$2" ;;
+        prose-open) printf 'Guidance lines start with <!-- and are ignored.\n\n%s\n' "$2" ;;
+        heading-open) printf '### Notes <!-- keep sorted\n\n%s\n' "$2" ;;
         code-span) printf 'Use `<!--` then %s\n' "$2" ;;
         escaped) printf 'Use \\<!-- then %s\n' "$2" ;;
         tick-info) printf '```a`b\n%s\n' "$2" ;;
@@ -853,7 +857,7 @@ n=10; want_planned=" 199-case"; want_items=" R-99"
         case " $live_forms " in *" $form "*)
             want_planned="$want_planned 1$n-case"
             # A bullet item starts its line; mid-line payloads are planned markers only.
-            case "$form" in code-span|escaped) ;; *) want_items="$want_items R-$n" ;; esac ;;
+            case "$form" in code-span|escaped|prose-comment) ;; *) want_items="$want_items R-$n" ;; esac ;;
         esac
         n=$((n + 1))
     done
@@ -883,6 +887,19 @@ for form in $hidden_forms; do
     { printf '# Change: Example\n\n## State\n'; example_case "$form" '### Outcome checkpoint'; printf '**Outcome**: x\n'; } > "$EX/progress.md"
     run bash -c 'source "$1/.prdkit/scripts/bash/common.sh" && source "$1/.prdkit/scripts/bash/spec-lib.sh" && spec_change_progress "$1/progress.md"' _ "$EX"
     assert_eq "0:" "$STATUS:$OUTPUT" "an Outcome checkpoint heading in a $form example opens no checkpoint"
+done
+
+# A fence or line-start comment left open hides the rest of the file, so doctor names its opener.
+# shellcheck disable=SC2016 # Markdown examples are literal text
+for open_form in list-fence comment; do
+    case "$open_form" in
+        list-fence) printf -- '# Demo — product\n\n## Notes\n\n- A record looks like this:\n\n  ````md\n  **Outcome**: x\n  ```\n\n## Requirements\n\n- **R-01 Export** (hypothesis, planned: 099-export): text.\n' ;;
+        comment) printf -- '# Demo — product\n\n## Notes\n\n<!-- drafting notes\n\n## Requirements\n\n- **R-01 Export** (hypothesis, planned: 099-export): text.\n' ;;
+    esac > "$EX/specs/product.md"
+    run bash -c 'cd "$1" && bash .prdkit/scripts/bash/doctor.sh --strict' _ "$EX"
+    assert_eq 1 "$STATUS" "doctor fails on a $open_form left open"
+    case "$open_form" in list-fence) at=7 ;; comment) at=5 ;; esac
+    assert_contains "$OUTPUT" "Unclosed example at specs/product.md:$at:" "doctor names the $open_form opener"
 done
 
 finish
