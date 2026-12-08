@@ -11,6 +11,17 @@ change by change.
 
 ## [Unreleased]
 
+### Fixed
+
+- The review gate again lets a review that GitHub moved to a later commit, given while the PR head
+  was the branch tip, withdraw that account's head approval when it is not an approval (#340): a
+  later comment, change request or dismissed approval binds to the head, and only a moved
+  approval counts on no commit. A PR that passed only because such a later review was ignored now
+  fails with exit 1; the account must approve the head again. A moved change request given on the
+  head now reports that head as its `blocking[].commit` instead of `unknown`. The text line for a
+  moved approval given on the head now says it counts on no commit instead of on the head (#302);
+  `reviews_repointed` is unchanged.
+
 ## [3.7.1] — 2026-12-07 — decision readiness and numbering warnings
 
 ### Added

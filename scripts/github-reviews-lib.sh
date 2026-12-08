@@ -118,7 +118,8 @@ github_review_fetch() { # URL private-work expected-head expected-base
 # and then reports the new head as the review's commit. Server-side push activity on the head ref
 # shows when each commit arrived: a review reported on a commit that arrived only after the review
 # was submitted was moved there, and was given on the tip the ref had at submission (or on an
-# unknown commit when the activity does not show one). Do not rebind a moved review to the PR head.
+# unknown commit when the activity does not show one). Do not rebind a moved approval to the PR head;
+# a moved non-approval still binds there and clears that account's earlier head approval.
 github_review_bind_pushes() { # private work directory and PR head
     local work="$1" head="$2" submitted repo ref encoded bound
     repointed='[]'
@@ -164,7 +165,8 @@ github_review_bind_pushes() { # private work directory and PR head
         # existing binding for exact-head and owner decisions; require the tip for carry.
         def bind:
             tip(.submittedAt) as $tip |
-            (if moved then .commit.oid = (if $tip==$head then "unknown" else $tip end) else . end) |
+            (if moved then .commit.oid = (if $tip==$head and .state=="APPROVED" then "unknown" else $tip end)
+             else . end) |
             (if $mode=="diff-carry" and .state=="APPROVED" then
                 .publisher_origin = (if .commit.oid!=$head and $tip!="unknown" and $tip==.commit.oid and
                     carry_chain(.submittedAt) then $tip else null end)
@@ -174,7 +176,7 @@ github_review_bind_pushes() { # private work directory and PR head
         {pages: ($reviews | map(.reviews.nodes |= map(bind))),
          repointed: [$reviews[].reviews.nodes[] | select(moved) |
             {review:(.fullDatabaseId|tostring), reviewer:.author.databaseId, reported:.commit.oid,
-             given_on:tip(.submittedAt)}]}' "$work/pages")" || return 1
+             given_on:tip(.submittedAt), bound:(bind|.commit.oid)}]}' "$work/pages")" || return 1
     jq -c '.pages[]' <<< "$bound" > "$work/pages" || return 1
     repointed="$(jq -c .repointed <<< "$bound")" || return 1
 }

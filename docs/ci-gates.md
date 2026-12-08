@@ -290,12 +290,14 @@ unchanged, GitHub moves existing reviews to the new head and reports that head a
 gate reads the head ref's push activity (`repos/<head repo>/activity`; the token needs read access to
 the head repository) and finds when each commit arrived. A review reported on a commit that arrived
 only after the review was submitted (or in the same second) can count on the branch tip at
-submission. It counts on no commit if that tip is the current PR head, if the activity does not
-show the tip, or if the ref moved in the submission second. The `--json` result's
-`reviews_repointed` (`review`, `reviewer`, `reported`, `given_on`) and the corresponding text line
-report the inferred tip, or `unknown` in JSON when the tip could not be determined. If the activity
-cannot be read, has an invalid entry or does not show the head, or the head repository is gone,
-the check fails.
+submission. It counts on no commit if the activity does not show the tip or the ref moved in the
+submission second, and an approval also counts on no commit if that tip is the current PR head. A
+moved comment, change request or dismissed approval given on the head still withdraws that
+account's earlier head approval. The `--json` result's `reviews_repointed` (`review`, `reviewer`,
+`reported`, `given_on`) and the corresponding text line report the inferred tip, or `unknown` in
+JSON when the tip could not be determined; the text line also says when the review counts on no
+commit. If the activity cannot be read, has an invalid entry or does not show the head, or the
+head repository is gone, the check fails.
 
 Trusted `.prdkit/memory/config.md` on the default branch can set `publisher-approval: diff-carry`.
 An independent publisher's or mapped lens reviewer's latest submitted approval can then count
