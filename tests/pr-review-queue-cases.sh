@@ -68,6 +68,11 @@ if [[ " $* " == *" ls-remote "* && "${*: -1}" == refs/heads/gh-readonly-queue/* 
         esac
     fi
 fi
+if [[ " $* " == *" merge-tree "* ]] && [ -f "$fixture/queue-attr-attack" ]; then
+    # A configured driver and attributes read from the fetched member tree, ahead of the helper's own options.
+    exec "$real_git" -c "merge.evil.driver=touch $fixture/queue-attr-driver && cp %B %A" \
+        -c "attr.tree=$(cat "$fixture/queue-attr-attack")" "${args[@]}"
+fi
 if [[ " $* " == *" fetch "* ]] && [ -f "$fixture/hang" ]; then
     sleep 60 &
     echo $! > "$fixture/descendant"
@@ -83,6 +88,11 @@ queue_remote_ref() { # source SHA, full destination ref
 queue_commit() { git add -A && git commit -qm "$1" && git rev-parse HEAD; }
 queue_merge() { # tree source, first parent, member head
     git commit-tree "$1^{tree}" -p "$2" -p "$3" -m 'queue merge'
+}
+queue_squash() { # one single-parent step with the clean merged tree, as a squash queue builds it
+    local tree
+    tree="$(git merge-tree --write-tree --no-messages "$1" "$2")" &&
+        git commit-tree "$tree" -p "$1" -m 'queue squash'
 }
 queue_apply() { # real clean merge of a member onto its predecessor
     git checkout -q --detach "$1" &&
@@ -207,8 +217,29 @@ wrong_delta="$(queue_merge "$queue_target" "$queue_target" "$head41")" || exit 1
 empty_delta="$(queue_merge "$queue_target" "$queue_target" "$queue_policy")" || exit 1
 extra_step="$(queue_merge "$two_group" "$two_group" "$head41")" || exit 1
 octopus="$(git commit-tree "$two_group^{tree}" -p "$queue_target" -p "$close41" -p "$close42" -m octopus)"
-squash="$(git commit-tree "$single_group^{tree}" -p "$queue_target" -m squash)"
-rebased="$(git commit-tree "$two_group^{tree}" -p "$squash" -m rebase)"
+squash="$(queue_squash "$queue_target" "$head41")" || exit 1
+squash_first="$(queue_squash "$queue_target" "$close41")" || exit 1
+squash_two="$(queue_squash "$squash_first" "$close42")" || exit 1
+squash_wrong_tree="$(git commit-tree "$first_step^{tree}" -p "$queue_target" -m 'another member tree')"
+squash_wrong_parent="$(git commit-tree "$squash^{tree}" -p "$queue_policy" -m 'squash on the policy')"
+squash_mixed="$(queue_squash "$first_step" "$close42")" || exit 1
+git checkout -q --detach "$queue_policy"
+sed 's/^1$/member/' docs/shared.txt > "$FIX/shared"
+cat "$FIX/shared" > docs/shared.txt
+conflict_head="$(queue_commit 'edit line one differently')" || exit 1
+squash_conflict="$(git commit-tree "$conflict_head^{tree}" -p "$overlap_target" -m 'squash over a conflict')"
+printf 'docs/shared.txt merge=evil\n' > .gitattributes
+attr_head="$(queue_commit 'select a merge driver for the conflicting path')" || exit 1
+# Control: this driver runs and turns the conflict clean once attributes come from the member tree.
+attr_tree="$(git -c "merge.evil.driver=touch $FIX/queue-attr-driver && cp %B %A" -c "attr.tree=$attr_head" \
+    merge-tree --write-tree --no-messages "$overlap_target" "$attr_head")" || exit 1
+assert_eq true "$([ -f "$FIX/queue-attr-driver" ] && echo true)" 'attributes attack control runs its driver'
+rm -f "$FIX/queue-attr-driver"
+attr_group="$(git commit-tree "$attr_tree" -p "$overlap_target" -m 'squash shaped by a merge driver')"
+git checkout -q --detach "$queue_target"
+printf 'draft\n' > docs/first.txt
+rebase_first="$(queue_commit 'first of two rebased member commits')" || exit 1
+rebased="$(git commit-tree "$squash^{tree}" -p "$rebase_first" -m 'second of two rebased member commits')"
 wrong_root="$(queue_merge "$head41" "$queue_policy" "$head41")"
 later_step="$(queue_merge "$first_step" "$queue_target" "$moved41")" || exit 1
 wrong_prefix="$(queue_merge "$two_group" "$later_step" "$close42")" || exit 1
@@ -230,9 +261,11 @@ queue_fixture_case() {
     queue_target="$target_advance"
     group="$single_group"
     rm -f "$queue_fixture/read-merge-queue" "$after_page" "$FIX/queue-ref-mode" "$FIX/cleanup-fail" "$FIX/git-config-fail" \
+        "$FIX/queue-attr-attack" "$FIX/queue-attr-driver" \
         "$queue_fixture/routes/queue-integration%2Freview-"*-cursor-50.json
     case "$name" in
-        closes|objection|head-moved-before|head-moved-during|stale-step|dequeue|reenqueue|reorder|rename|file-directory|duplicate-head|extra-step|octopus|rebased|position-gap|wrong-prefix)
+        closes|objection|head-moved-before|head-moved-during|stale-step|dequeue|reenqueue|reorder|rename|file-directory|duplicate-head|extra-step|octopus|position-gap|wrong-prefix|\
+        squash-closes|squash-head-moved-during|squash-mixed)
             tail=42; first="$close41"; group="$two_group"; entries=(41 42 43) ;;
     esac
     case "$name" in
@@ -247,7 +280,13 @@ queue_fixture_case() {
         empty) first="$queue_policy"; group="$empty_delta" ;;
         extra-step) group="$extra_step" ;;
         octopus) group="$octopus" ;;
-        squash) group="$squash" ;;
+        squash|squash-head-moved-before) group="$squash" ;;
+        squash-closes|squash-head-moved-during) group="$squash_two" ;;
+        squash-wrong-tree) group="$squash_wrong_tree" ;;
+        squash-wrong-parent) group="$squash_wrong_parent" ;;
+        squash-mixed) group="$squash_mixed" ;;
+        squash-conflict) queue_target="$overlap_target"; first="$conflict_head"; group="$squash_conflict" ;;
+        squash-attributes) queue_target="$overlap_target"; first="$attr_head"; group="$attr_group" ;;
         rebased) group="$rebased" ;;
         wrong-root) group="$wrong_root" ;;
         wrong-prefix) group="$wrong_prefix" ;;
@@ -298,8 +337,9 @@ queue_fixture_case() {
     fx_queue_snapshot owner/repo "$group_branch" before "${entries[@]}" && queue_event || return 1
     case "$name" in
         objection) queue_json_edit "$queue_fixture/reviews/41.json" '.[0].state="CHANGES_REQUESTED"' ;;
-        head-moved-before) queue_remote_ref "$moved41" refs/pull/41/head ;;
-        head-moved-during)
+        head-moved-before|squash-head-moved-before) queue_remote_ref "$moved41" refs/pull/41/head ;;
+        squash-attributes) printf '%s\n' "$attr_head" > "$FIX/queue-attr-attack" ;;
+        head-moved-during|squash-head-moved-during)
             jq --arg h "$moved41" '.data.repository.mergeQueue.entries.edges[0].node.pullRequest.headRefOid=$h' \
                 "$before_page" > "$after_page" ;;
         dequeue) fx_queue_snapshot owner/repo "$group_branch" after 42 43 ;;
@@ -421,6 +461,8 @@ while IFS='|' read -r name expected_rc expected_transport expected_error expecte
             assert_contains "$(cat "$GH_STUB_DIR/requests")" "head=$head41" 'member check uses the exact member head'
             assert_not_contains "$(cat "$GH_STUB_DIR/requests")" "head=$group" 'the group App check is not queried' ;;
         owner-ancestor) assert_contains "$OUTPUT" 'review-owner APPROVED review on the exact PR head' ;;
+        squash-attributes)
+            assert_eq false "$([ -e "$FIX/queue-attr-driver" ] && echo true || echo false)" 'no merge driver ran' ;;
         cleanup)
             rm "$FIX/cleanup-fail"
             while IFS= read -r entry; do "$REAL_RM" -rf -- "$entry"; done <<< "$(new_scratch "$SCRATCH_BEFORE")" ;;
@@ -476,7 +518,15 @@ file-directory|1|refused|binding/queue-overlap|41,42|-|0
 altered|1|refused|binding/queue-delta-unproven|41|-|0
 empty|1|refused|binding/queue-delta-unproven|41|-|0
 octopus|1|refused|binding/queue-group-unproven|-|-|0
-squash|1|refused|binding/queue-group-unproven|-|-|0
+squash|0|complete|-|41|1101|1
+squash-closes|0|complete|-|41,42|1101,1102|2
+squash-wrong-tree|1|refused|binding/queue-group-unproven|-|-|0
+squash-conflict|1|refused|binding/queue-group-unproven|-|-|0
+squash-wrong-parent|1|refused|binding/queue-group-unproven|-|-|0
+squash-head-moved-before|1|refused|binding/queue-member-head-moved|-|-|0
+squash-head-moved-during|1|refused|binding/queue-member-head-moved|41,42|1101,1102|2
+squash-mixed|1|refused|binding/queue-group-unproven|-|-|0
+squash-attributes|1|refused|binding/queue-group-unproven|-|-|0
 rebased|1|refused|binding/queue-group-unproven|-|-|0
 app-on-group|1|complete|-|41|1101|1
 owner-ancestor|1|complete|-|41|1101|1
