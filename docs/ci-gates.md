@@ -876,10 +876,17 @@ exact refs; a same-name status check does not substitute for W.
 
 A group result is reported on the synthetic commit. The launcher proves an ordered prefix of
 the live queue against Git, evaluates each PR on its own exact head against the live target
-and protected policy, and rechecks the binding before returning. It accepts only the merge
-representation with one two-parent step per member and an event base equal to the live target.
-The proof is limited to eight members and 100 live entries over two pages. Keep member-head
-checks on PR events and run required integration checks on the group SHA too.
+and protected policy, and rechecks the binding before returning. It accepts one step per
+member and an event base equal to the live target. The proof is limited to eight members and
+100 live entries over two pages. Keep member-head checks on PR events and run required
+integration checks on the group SHA too.
+
+Use the `MERGE` or `SQUASH` merge method. A `MERGE` step has two parents, the previous step and
+the member's queued head. A `SQUASH` step has one parent, the previous step, and must carry
+exactly the tree of a clean `git merge-tree --write-tree` of that head onto it (Git 2.38 or
+later); merge drivers and other attributes from the fetched trees are ignored. A group mixing
+the two shapes, a conflicting or different tree, and a `REBASE` queue that writes several commits
+for one member refuse `queue-group-unproven`.
 
 An unchanged head can retain exact-head approvals when the group applies the identical net
 delta. Edits to the same file or an ancestor path, or drift in protected context, refuse reuse.

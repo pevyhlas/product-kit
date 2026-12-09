@@ -27,6 +27,7 @@ HEAD_MOVED = "queue-member-head-moved"
 LEFT = "queue-member-left"
 CONTEXT = "queue-member-context"
 DELTA = "queue-delta-unproven"
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 QUEUE_QUERY = """
 query ProductKitMergeQueue($owner: String!, $name: String!, $branch: String!,
@@ -144,6 +145,7 @@ class QueueRun:
         self.group = None
         self.env = os.environ.copy()
         self.cross_repo_token = self.env.pop("PRDKIT_CROSS_REPO_READ_TOKEN", "")
+        self.env.pop("GIT_ATTR_SOURCE", None)  # It would outrank the empty attr.tree below.
 
     def command(self, *args, cap=120, env=None, interrupted_capture=None):
         """Bound both pipes without a separate process group or silent truncation."""
@@ -466,22 +468,42 @@ class QueueRun:
                  code="incomplete", stage="fetch")
 
     def prove(self, members, target, entries):
-        # The event base is evidence, never the stopping point for the walk.
+        # The event base is evidence, never the stopping point for the walk. A MERGE queue
+        # builds one two-parent step per member, a SQUASH queue one single-parent step; a
+        # group uses one method. REBASE steps with several commits per member fail the count.
         current = self.head
         backward = []
         while current != target and len(backward) < MEMBERS:
             raw = self.git("rev-list", "--parents", "--max-count=1", current, code=UNPROVEN)
             ids = raw.decode("ascii").split()
-            require(len(ids) == 3 and ids[0] == current and all(map(oid, ids)), UNPROVEN)
-            backward.append((current, ids[2]))
+            require(len(ids) in (2, 3) and ids[0] == current and all(map(oid, ids)), UNPROVEN)
+            backward.append((current, ids[1], ids[2] if len(ids) == 3 else None))
             current = ids[1]
         require(current == target and len(backward) == len(members) and self.event_base == target, UNPROVEN)
         ordered = list(reversed(backward))
+        require(len({parent is None for *_, parent in ordered}) == 1, UNPROVEN)
+        if ordered[0][2] is None:
+            for member, (step, predecessor, _) in zip(members, ordered):
+                require(self.squashed(predecessor, member.entry.head) ==
+                        self.git("rev-parse", "--verify", f"{step}^{{tree}}", code=UNPROVEN), UNPROVEN)
+            return [replace(member, step=step) for member, (step, _, _) in zip(members, ordered)]
         heads = {entry.head: i for i, entry in enumerate(entries)}
-        require(len({parent for _, parent in ordered}) == len(ordered)
-                and all(heads.get(parent, i) == i for i, (_, parent) in enumerate(ordered)), UNPROVEN)
-        require(all(member.entry.head == parent for member, (_, parent) in zip(members, ordered)), HEAD_MOVED)
-        return [replace(member, step=step) for member, (step, _) in zip(members, ordered)]
+        require(len({parent for *_, parent in ordered}) == len(ordered)
+                and all(heads.get(parent, i) == i for i, (*_, parent) in enumerate(ordered)), UNPROVEN)
+        require(all(member.entry.head == parent for member, (*_, parent) in zip(members, ordered)), HEAD_MOVED)
+        return [replace(member, step=step) for member, (step, _, _) in zip(members, ordered)]
+
+    def squashed(self, predecessor, head):
+        """The tree of a clean merge of a fetched member head onto its predecessor (Git 2.38+).
+
+        Attributes never come from a fetched tree, the store or the caller: no merge driver,
+        renormalization filter or union merge may run or shape the result.
+        """
+        require(not (self.objects / ".git/info/attributes").exists(), UNPROVEN)
+        raw = self.git("-c", "core.attributesFile=/dev/null", "-c", f"attr.tree={EMPTY_TREE}",
+                       "merge-tree", "--write-tree", "--no-messages", predecessor, head, code=UNPROVEN)
+        require(re.fullmatch(rb"[0-9a-f]{40}\n", raw) is not None, UNPROVEN)
+        return raw
 
     def delta(self, start, end):
         raw = self.git("diff-tree", "-r", "--no-commit-id", "--raw", "--no-abbrev",

@@ -30,6 +30,12 @@ change by change.
   record from the PR's diff, exactly as for a branch with any other name, and still refuses
   when the diff introduces or modifies no record, or several. A branch whose record exists,
   including one closed on the branch, is selected as before.
+- The merge-queue gate binds groups from a squash merge queue (`merge_method: SQUASH`, which
+  required linear history forces). It refused every such group with `queue-group-unproven`, so
+  nothing could merge through such a queue. Each single-parent step must have the previous step
+  as its parent and exactly the tree of a clean merge of the member's queued head onto it; a
+  conflicting merge, another tree, a group mixing squash and merge steps, or a rebase queue's
+  several commits for one member still refuse. The squash proof needs Git 2.38 or later.
 
 ## [3.8.0] — 2026-12-08 — external spec carrier and Markdown-faithful spec readers
 
