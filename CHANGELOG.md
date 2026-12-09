@@ -11,6 +11,8 @@ change by change.
 
 ## [Unreleased]
 
+## [3.8.1] — 2026-12-09 — ride-along close, squash merge queues and change-ID branches
+
 ### Added
 
 - A distributed (`**Delivery**: cross-repo`) record closes riding along with the next PR for
