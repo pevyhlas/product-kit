@@ -75,7 +75,7 @@ if [ -n "$repo" ]; then
         echo '--repo is not a Git checkout' >&2; exit 2;
     }
     [ "$(CDPATH='' cd "$repo" && pwd -P)" = "$root" ] || {
-        echo '--repo must name the physical consumer root, not a nested or aliased directory' >&2; exit 2;
+        echo '--repo must name the consumer root, not a nested directory' >&2; exit 2;
     }
 else
     root="$(get_repo_root)"
@@ -97,8 +97,10 @@ if $require_source; then
     result=fail; proof=failed
     if [ "${#findings[@]}" -eq 0 ]; then result=pass; proof=verified; fi
     if $json; then
-        printf '{"result":"%s","checks":1,"source_verification":"%s","source_revision":"%s","consumer_revision":"%s","scope":"installation","findings":%s}\n' \
+        IFS=' ' read -r -a proof_harnesses <<< "$INSTALL_SOURCE_HARNESSES"
+        printf '{"result":"%s","checks":1,"source_verification":"%s","source_revision":"%s","consumer_revision":"%s","scope":"installation","host":"%s","harnesses":%s,"mode":"%s","findings":%s}\n' \
             "$result" "$proof" "$INSTALL_SOURCE_REVISION" "$INSTALL_CONSUMER_REVISION" \
+            "$INSTALL_SOURCE_HOST" "$(json_array ${proof_harnesses[@]+"${proof_harnesses[@]}"})" "$INSTALL_SOURCE_MODE" \
             "$(json_array ${findings[@]+"${findings[@]}"})"
     else
         for finding in ${findings[@]+"${findings[@]}"}; do printf '✗ %s\n' "$finding"; done

@@ -36,9 +36,9 @@ The Product-Kit source repository is a kit source repository, not an ordinary in
 continues to refuse that target. Maintainers can still exercise the consumer contract from a
 trusted checkout P with `scripts/maintainer/self-host.sh probe`: P creates a disposable consumer C,
 commits candidate H as C's `.product-kit` gitlink, runs H's documented installer, and uses P's
-`check-adoption.sh --repo C --head <C-sha> --require-source` for the verdict. The H-installed
-checker is evidence, never the authority for this probe. See [self-development](self-hosting.md)
-for revisions, credential boundaries, control/probe repository roles and activation follow-up.
+`check-adoption.sh --repo C --head <C-sha> --require-source` for the verdict. H's installed
+checker is never executed for the verdict. This compatibility probe runs an already-under-review
+candidate as the maintainer; it is not a sandbox. See [self-development](self-hosting.md).
 
 ## Review onboarding
 
@@ -263,7 +263,8 @@ the new source. Kit-owned paths outside the pinned mapping are rejected. Explici
 does not silently rewrite or ignore them.
 
 Only exit **0** with `source_verification:"verified"` establishes this source proof.
-JSON also reports `scope:"installation"`, `source_revision` and `consumer_revision`.
+JSON also reports `scope:"installation"`, `source_revision`, `consumer_revision`, and the parsed
+installation profile (`host`, `harnesses` as an array, and `mode`).
 Failure reports `source_verification:"failed"` with findings. This establishes byte/mode/link
 equality to the committed pin, **not** source provenance, publisher trust, review eligibility,
 release approval or permission to merge. Execute the checker and its libraries from a trusted

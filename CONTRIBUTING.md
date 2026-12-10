@@ -44,7 +44,7 @@ points small, operational contracts explicit, and examples generic.
 - `scripts/`: deterministic helpers and the installer mapping. `scripts/maintainer/` holds
   kit-only tooling that the installer never ships to consumers.
 
-The kit's own development records are kept in the private control repository, not in this source tree. Product-Kit changes may be linked to a control record and must still earn their own source CI, reviews and release decision. For a clean candidate H, use the maintainer self-development probe described in [docs/self-hosting.md](docs/self-hosting.md): a disposable consumer C installs H, then the trusted base P verifies C without executing H's installed checker for the verdict. The probe does not install a duplicate `.prdkit` tree into this source repository and does not activate a new host gate.
+The kit's own development records are kept in the private control repository, not in this source tree. Product-Kit changes may be linked to a control record and must still earn their own source CI, reviews and release decision. The [maintainer self-development probe](docs/self-hosting.md) runs an already-under-review candidate's installer as the maintainer in a disposable consumer. The verdict uses the trusted checkout's verifier and never executes the candidate's installed checker. This is a compatibility check, not a sandbox or a new host gate.
 
 Rules the tests enforce:
 

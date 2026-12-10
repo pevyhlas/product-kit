@@ -4,11 +4,13 @@ Product-Kit develops itself through an ordinary consumer probe rather than insta
 
 The maintainer-only probe separates three revisions:
 
-- **P — trusted Product-Kit**: the protected checkout that supplies `scripts/maintainer/self-host.sh` and the adoption verifier.
+- **P — trusted Product-Kit**: the maintainer checkout that supplies `scripts/maintainer/self-host.sh` and the adoption verifier.
 - **H — candidate implementation**: one clean Product-Kit commit containing the installer, workflows, templates, scripts, and tests proposed by a PR.
 - **C — consumer probe**: a disposable ordinary consumer that commits H as `.product-kit`, runs H's installer, and commits the resulting installation.
 
-P verifies C against H. It never runs C's installed `check-adoption.sh` for the result. This protects the verdict from a candidate that changes or replaces its own checker.
+P verifies C against H. H's installed `check-adoption.sh` is never executed for the verdict.
+
+**Not a sandbox.** This is a local compatibility probe for a candidate already under review. H's installer runs as the maintainer and can access files writable by that account, including P and the verdict files. Future isolation would run H in a separate CI job and pass C to a trusted verifier job as Git objects (for example, in a bundle).
 
 ## Run a probe
 
@@ -26,10 +28,10 @@ bash scripts/maintainer/self-host.sh probe \
 
 The implementation checkout must:
 
-- be the physical Git root, not a nested or aliased directory;
+- name the Git checkout root rather than a nested directory;
 - be clean, including untracked files;
 - have `HEAD` equal to the supplied full 40-hex commit;
-- retain the Product-Kit source layout;
+- retain the Product-Kit source layout, with `scripts/init.sh` committed as a regular file;
 - contain no committed `.prdkit/` installation.
 
 The consumer path must not exist. An omitted `--consumer` creates and removes a temporary consumer after the probe. `--keep` retains a generated temporary consumer; an explicit `--consumer` is always retained for evidence and recovery.
@@ -39,8 +41,8 @@ The consumer path must not exist. An omitted `--consumer` creates and removes a 
 The probe proves that:
 
 1. C commits H as an exact `.product-kit` gitlink.
-2. H's documented `init.sh` creates a normal consumer installation in C.
-3. P's committed-source adoption verifier can prove every installed file came from that exact H.
+2. H's `init.sh` creates a consumer installation with the requested host and harnesses in copy mode.
+3. P's committed-source adoption verifier checks kit-owned files and the managed AGENTS section against H. Project-owned templates and memory are checked for presence and type.
 4. H's own installed adoption checker was not executed to obtain the verdict.
 5. The source candidate remains source-only; it gains no duplicate `.prdkit` installation.
 
@@ -52,11 +54,9 @@ The probe does not prove that:
 - a consumer-specific build, deployment, or runtime works;
 - a missing host read or authorization is green.
 
-## Trust and credential boundary
+## Local execution
 
-Candidate installation code is untrusted implementation evidence. It runs in a private HOME and TMPDIR with an allowlisted environment and no inherited GitHub token, but it is still code. Do not run a probe from an unreviewed, hostile candidate on a machine that is trusted to hold secrets or host-policy credentials.
-
-The P verifier runs separately with the same sanitized runtime inputs. It reads committed C and H objects and does not fetch. A lost or ambiguous host operation is not part of this probe and must not be repaired by replaying a privileged action.
+The installer, launcher Git commands and P verifier use an allowlisted environment with temporary `HOME` and `TMPDIR`; they do not inherit token or SSH-agent variables or user/system Git configuration. Launcher Git commands disable hooks, fsmonitor and credential helpers and use empty templates for init and clone. P reads committed C and H objects without fetching.
 
 ## Control and probe repositories
 

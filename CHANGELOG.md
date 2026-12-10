@@ -13,7 +13,7 @@ change by change.
 
 ### Added
 
-- Maintainer self-development probes can install a clean Product-Kit candidate H into a disposable ordinary consumer C and verify the committed installation with the trusted checkout P, without installing a duplicate `.prdkit` tree into the Product-Kit source repository or executing H's installed checker for the verdict. The trusted adoption checker also accepts an explicit `--repo <consumer-root>` for this P/H/C use case. See `docs/self-hosting.md`.
+- The maintainer self-development probe runs an already-under-review candidate installer as the maintainer in a disposable consumer. The trusted checkout verifies the committed pin and installation profile without executing the candidate's installed checker for the verdict. This compatibility probe is not a sandbox. The adoption checker accepts `--repo <consumer-root>` and includes the installation profile in its strict JSON result. See `docs/self-hosting.md`.
 
 ## [3.8.1] — 2026-12-09 — ride-along close, squash merge queues and change-ID branches
 
