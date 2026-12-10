@@ -64,6 +64,26 @@ repository can edit its owned parts and keeps its own record and closing history
 product or architecture edits in the root before the linked change relies on them. Interpret
 references to a part or its `Code:` paths in the owning repository.
 
+One record can carry work into other repositories. Land it at its own repository's default
+branch with `**Step**: specified`, `**Delivery**: cross-repo`, `**Lenses**: none` or
+comma-separated review lenses, and a task per receiving outcome that names the receiving pull
+request: `- [ ] (P2) T003 <outcome> — PR: https://github.com/org/repo/pull/42`. Each task's part
+is in the record's `**Parts**` and allocated to the receiving repository. The receiving PR
+carries no local record; its description has one unindented line `Change: org/repo:N`, where
+`N` is the record number without leading zeroes. Its gate reads the pinned record, takes the
+record's tier and lenses as a minimum, and still needs this repository's own approvals. Keep
+a committed cross-repo record and its delivery markup until the cross-repo close.
+
+The record is ready to close once every PR its tasks name is merged, or closed unmerged with an
+unedited comment by a numeric `review-owner` of the record's repository holding one
+`Drops: org/repo:N T003` line per task of that PR. In the record's repository,
+`doctor.sh --resolve-linked` and `status.sh --resolve-linked` show `ready to close — include in
+the next PR` with that evidence (information, never a finding). The close rides along with the
+next PR for another change there: after that PR's head passes, run
+`close-change.sh --ride-along --pr <url> <record-id> "<log text>"` on its branch, push, and get
+fresh approvals on the final head from every role ([review.md](review.md#closing)). Never close
+it on a branch or PR named after the record.
+
 ## Generated tracking navigation
 
 Keep a short record ID near its source item, on a separate `Tracking:` line (below a heading,
@@ -154,6 +174,29 @@ Section output keeps the original line numbers and omits a footer only when lega
 validates it and the focused scanner sees it outside literal examples. Raw Git diffs/blobs remain
 the integrity and review artifacts; use them for link changes, source review and revision evidence.
 A projection is neither a replacement specification nor a hash/review input.
+
+**Examples the other spec readers skip:** `--section` and `--index` use the grammar above; status,
+doctor, bounds, lifecycle and the change readers share one scanner and count only text Markdown
+renders as content, within this subset (change-record State fields and config keep their own rule,
+where inline `<!--` is field text):
+
+- A fence is three or more backticks or tildes at any indentation; a backtick fence's info text has
+  no backtick. Its closer uses the same character, at least as many markers, and only trailing
+  spaces. A fence left open hides the rest of the file, so doctor reports it with its opening line.
+- A line indented four spaces or a tab is code unless it continues a paragraph or sits in a list.
+  A list starts at a `-`, `+`, `*`, `1.` or `1)` item and ends at a column-zero line after a blank
+  line, or at a column-zero heading, fence or `<!--`.
+- A line that starts with `<!--` opens a comment that hides every line through the first `-->`;
+  doctor reports one left open. After prose, outside a code span, a comment hides text only up to
+  a `-->` on the same line; an opener without one is literal text.
+- A table starts at a line that begins with `|` (its header) and runs through the following lines
+  that begin with or contain `|`. Part rows count only in a table whose header's first cell is
+  `Part`; such a header starts its own table even directly under another. Put a blank line before
+  the parts table, a leading pipe on every row, and no comment or blank line between rows.
+
+Outside this subset (block quotes, code spans across lines, lazy continuation lines, a comment
+opened after prose that closes on a later line, a fence a list item ends), the readers apply these
+rules as written, which can differ from the rendered page.
 
 ## Levels
 

@@ -39,7 +39,7 @@ while [ "$#" -gt 0 ]; do
 done
 root="$(get_repo_root)"; findings=(); advisories=(); information=()
 host="$(install_manifest_host "$root/.prdkit/.manifest" 2>&1)" || host=invalid
-topology_json=""; topology_text=""; topology_status=""; topology_parts=""
+topology_json=""; topology_text=""; topology_status=""; topology_parts=""; topology_closes=""
 topology_repository=""; topology_allocated_ids=""; topology_local_parts=""
 if ! topology="$(install_manifest_spec_root "$root/.prdkit/.manifest" "$host" 2>&1)"; then
     findings+=("$topology"); topology=""
@@ -49,6 +49,8 @@ elif [ -n "$topology" ] && ! diagnostic_topology "$root" "$topology" "$resolve_l
     topology_status=unavailable
 fi
 if [ "$topology_status" = unavailable ]; then findings+=("$topology_text"); fi
+# A distributed record's close state is information, never a finding, even under --strict.
+while IFS= read -r row; do [ -z "$row" ] || information+=("ride-along close $row"); done <<< "$topology_closes"
 close_scope='this PR'; close_details='keep details in the PR'
 if [ "$host" = none ]; then
     close_scope='this change'; close_details='keep details in the change evidence'
@@ -323,17 +325,19 @@ rows="$(
         awk -v file="$file" "$SPEC_SKIP_AWK $SPEC_PART_AWK"'
             BEGIN { bullet = "^[[:space:]]*[-*][[:space:]]+\\*\\*" }
             { if (spec_skip($0)) next }
-            (id = spec_part_row_candidate($0)) != "" && !spec_part_id(id) {
+            spec_part_table() && (id = spec_part_row_candidate($0)) != "" && !spec_part_id(id) {
                 print "depth\037" file ":" NR ": " spec_part_depth_error(id)
             }
             $0 ~ (bullet "(" part_candidate_re "[.])?[JRQCDNBI]-") &&
                 $0 !~ (bullet item_prefix_re "-[0-9][0-9]+[[:space:]*]") { print "id\037" file ":" NR }
             /^#[[:space:]]+J-/ && !/^#[[:space:]]+J-[0-9][0-9]+[[:space:]]/ { print "id\037" file ":" NR }
-            /^##?#?[[:space:]]+D-/ && !/^##?#?[[:space:]]+D-[0-9][0-9]+[[:space:]]/ { print "id\037" file ":" NR }' "$root/$file" || exit 1
+            /^##?#?[[:space:]]+D-/ && !/^##?#?[[:space:]]+D-[0-9][0-9]+[[:space:]]/ { print "id\037" file ":" NR }
+            END { if (fence || comment) print "unclosed\037" file ":" spec_open "\037" (fence ? fence " fence" : "<!-- comment") }' "$root/$file" || exit 1
     done <<< "$listed")"
-while IFS="$SEP" read -r kind where; do
+while IFS="$SEP" read -r kind where opener; do
     case "$kind" in
         depth) findings+=("$where") ;;
+        unclosed) findings+=("Unclosed example at $where: the $opener never closes, so spec readers skip the rest of the file; close it (spec.md, Examples the other spec readers skip)") ;;
         id) findings+=("Malformed ID at $where: IDs are J-, R-, Q-, C-, N-, D- or <part>.B-/<part>.I- with two or more digits") ;;
     esac
 done <<< "$rows"

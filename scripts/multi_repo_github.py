@@ -103,7 +103,7 @@ class GitHub:
         self.trees = {}
         self.blobs = {}
 
-    def read(self, repo, route="", *, raw=False):
+    def read(self, repo, route="", *, raw=False, array=False):
         token = os.environ.get("PRDKIT_CROSS_REPO_READ_TOKEN")
         if not token:
             raise Unavailable("Set PRDKIT_CROSS_REPO_READ_TOKEN in the trusted invocation.")
@@ -138,7 +138,7 @@ class GitHub:
             value = json.loads(data.decode("utf-8"), object_pairs_hook=unique_object)
         except (ValueError, RecursionError) as exc:
             raise Unavailable(f"{repo}: malformed GitHub metadata.") from exc
-        if not isinstance(value, dict):
+        if not isinstance(value, list if array else dict):
             raise Unavailable(f"{repo}: malformed GitHub metadata.")
         return value
 

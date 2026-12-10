@@ -11,6 +11,10 @@ change by change.
 
 ## [Unreleased]
 
+### Added
+
+- The maintainer self-development probe runs an already-under-review candidate installer as the maintainer in a disposable consumer. The trusted checkout verifies the committed pin and installation profile without executing the candidate's installed checker for the verdict. This compatibility probe is not a sandbox. The adoption checker accepts `--repo <consumer-root>` and includes the installation profile in its strict JSON result. See `docs/self-hosting.md`.
+
 ### Fixed
 
 - The awk byte-safety scan in `tests/test_script_safety.sh` no longer grows without end on a
@@ -19,6 +23,94 @@ change by change.
   past 100 substitutions into one program, and scans the rest. The empty-result assertions also
   check the scan's exit status, so a crashed scan fails the suite. Kit tests only; nothing
   installed changes.
+
+## [3.8.1] — 2026-12-09 — ride-along close, squash merge queues and change-ID branches
+
+### Added
+
+- A distributed (`**Delivery**: cross-repo`) record closes riding along with the next PR for
+  another change in its repository: `doctor.sh`/`status.sh --resolve-linked` show
+  `ready to close — include in the next PR` once every PR its tasks name is merged or closed
+  unmerged with an owner's `Drops: org/repo:N T003` comment, and `close-change.sh --ride-along`
+  adds the close to the carrier branch. The gate rechecks that evidence, accepts only one
+  single-parent deletion-and-log commit, applies the closed record's tier and lenses, and
+  requires approvals on the final head from every role. A merge queue member with a ride-along
+  close refuses (`native ride-along-close`).
+
+### Fixed
+
+- The PR review gate no longer refuses a PR whose head branch is shaped like a change ID (for
+  example `042-feature-closeout` for follow-up work on `042-feature`) when no record of that
+  name is at the head or the merge base and the branch never added one. It now selects the
+  record from the PR's diff, exactly as for a branch with any other name, and still refuses
+  when the diff introduces or modifies no record, or several. A branch whose record exists,
+  including one closed on the branch, is selected as before.
+- The merge-queue gate binds groups from a squash merge queue (`merge_method: SQUASH`, which
+  required linear history forces). It refused every such group with `queue-group-unproven`, so
+  nothing could merge through such a queue. Each single-parent step must have the previous step
+  as its parent and exactly the tree of a clean merge of the member's queued head onto it; a
+  conflicting merge, another tree, a group mixing squash and merge steps, or a rebase queue's
+  several commits for one member still refuse. The squash proof needs Git 2.38 or later.
+
+## [3.8.0] — 2026-12-08 — external spec carrier and Markdown-faithful spec readers
+
+### Added
+
+- Linked spec gates accept an external carrier: a receiving PR whose description has one
+  `Change: org/repo:N` line is checked against that repository's pinned, `specified`
+  `**Delivery**: cross-repo` record, whose open tasks must name the PR on parts allocated to the
+  receiving repository; the record's tier and lenses add to local obligations, the receiving
+  repository's own path, tier and layer floors still apply, and source reviews grant no credit.
+
+### Changed (breaking)
+
+- Repositories with a committed `spec-root` (opted-in linked repositories) reserve PR
+  description lines starting `Change:` (after optional spaces or tabs). Any such line that is
+  not exactly one valid `Change: org/repo:N` declaration now fails the review gate. To adopt,
+  reword or remove those lines in open PR descriptions, for example as `Changes:` or inside a
+  sentence. A merge queue member whose description has a `Change:` line now refuses
+  (`select external-carrier`); deliver an external carrier through the PR review gate
+  (`check-pr-review.sh` or `check-review.sh --pr`) and merge it outside the queue. A local change
+  can no longer delete a committed `**Delivery**: cross-repo` record or drop that markup; keep
+  the record until cross-repo close lands, or have the owner remove it in a PR reviewed outside
+  this gate. Repositories without `spec-root` see no change.
+
+### Fixed
+
+- Review packages capture `.prdkit/memory/config.md` only through its `## Configuration`
+  section, so a default install's inline obligations use about 8.8 KiB of the 16 KiB cap
+  instead of all but 44 bytes. Text after that section, such as the per-key documentation and
+  any prose an adopter added there, is no longer inlined; the full file stays at `policy_at`.
+  The whole file is still captured when that section is absent or invalid, or when the
+  adoption gate or doctor would read configuration rows after it. The config's policy row in
+  `context-manifest.tsv` now ends at the section's last line, and a package that overflowed only
+  because of that text lists `obligations.md` as a default read instead of requiring full
+  context. No configuration row is dropped and no input that built before fails now. A test
+  keeps 25% of the cap free for the installed policy (#331; patch-level fix).
+- The review gate again lets a review that GitHub moved to a later commit, given while the PR head
+  was the branch tip, withdraw that account's head approval when it is not an approval (#340): a
+  later comment, change request or dismissed approval binds to the head, and only a moved
+  approval counts on no commit. A PR that passed only because such a later review was ignored now
+  fails with exit 1; the account must approve the head again. A moved change request given on the
+  head now reports that head as its `blocking[].commit` instead of `unknown`. The text line for a
+  moved approval given on the head now says it counts on no commit instead of on the head (#302);
+  `reviews_repointed` is unchanged.
+- Status, doctor, bounds, lifecycle and the change readers now share one scanner that skips what
+  Markdown renders as an example: tilde and indented fences, indented code outside lists, HTML
+  comments that start a line, a comment that closes on the line of prose that opens it, and fence
+  lines that only look like a closer because text follows the markers (#314). Doctor reports a
+  fence or line-start comment that never closes, with its opening line, since it hides the rest of
+  the file. Part rows count only in a table headed by `| Part |` (#295): an ID-shaped first cell
+  of another table, a row after a blank or comment line, or a row in a fenced example no longer
+  defines a part, and doctor's depth check ignores other tables. Items, planned markers and parts
+  inside such examples drop out of status counts, doctor findings and bounds scope, so `--strict`
+  results can change; JSON shapes are unchanged. Keep a blank line before the parts table and its
+  rows contiguous. Lines the old readers wrongly hid are now read: text indented under a list item
+  (including `lifecycle.md` fields, which can now report Now or Next declared twice), a backtick
+  line whose info text has a backtick, and lines after a fence that a trailing-text line did not
+  close. Status counts and doctor or lifecycle errors can therefore also rise; rerun
+  `doctor.sh --strict` after upgrading and fix or fence such lines. `workflows/spec.md` states the
+  supported subset.
 
 ## [3.7.1] — 2026-12-07 — decision readiness and numbering warnings
 

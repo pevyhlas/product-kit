@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify the independently bound spec for a Product-Kit topology."""
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -30,6 +31,18 @@ LOCATOR = re.compile(r"`(specs/parts/[A-Za-z0-9][A-Za-z0-9._-]*\.md)`")
 COMPONENT = re.compile(rf"{PARTS}/[^/]+/[^/]+\.md")
 DIVIDER = re.compile(r":?-{1,}:?")
 SLUG = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9._-]{1,100}")
+CHANGES = "specs/changes"
+HISTORY = ".prdkit/history/log"
+# An external carrier: one unindented whole line in the receiving PR's live body.
+RESERVED = re.compile(r"[ \t]*Change:")
+CHANGE_LINE = re.compile(r"Change: ([^\s:]+):([1-9][0-9]*)")
+CARRIER = re.compile(r"([^\s:]+):([1-9][0-9]*)")
+CARRIER_TASK = re.compile(r"(T[0-9]{3})[ \t]+\S.* — PR: https://github\.com/([^/\s]+/[^/\s]+)/pull/([1-9][0-9]*)")
+LENS = re.compile(r"[a-z0-9][a-z0-9_.-]*")
+# An owner's drop of one task: one whole line in a host-authenticated comment on the closed, unmerged PR.
+DROPS = re.compile(r"Drops: ([^\s:]+):([1-9][0-9]*) (T[0-9]{3})")
+COMMENTS = 100
+CHANGE_ID = re.compile(r"[0-9]{3,}-[a-z0-9]+(?:-[a-z0-9]+)*")
 
 
 def slug(value):
@@ -129,15 +142,53 @@ class Local:
         return name if slug(name) else ""
 
 
-def root_manifest(work, data):
-    path = write_file(work, "remote-manifest", data)
-    result = portable(
+def manifest_selector(work, data, name):
+    """The committed spec-root of a GitHub installation, or a refusal."""
+    path = write_file(work, name, data)
+    return portable(
         'source "$1/common.sh"; source "$1/manifest-host-lib.sh"; '
         'host="$(install_manifest_host "$2")"; [ "$host" = github ]; install_manifest_spec_root "$2" "$host"',
         path,
     )
-    if result != b"self\n":
+
+
+def root_manifest(work, data):
+    if manifest_selector(work, data, "remote-manifest") != b"self\n":
         raise Unavailable("The configured root must commit spec-root: self and select GitHub.")
+
+
+def carrier_line(pr_path, repo, number, head):
+    """Read the external carrier line from a PR record bound to repo, number and head."""
+    with open(pr_path, "rb") as source:
+        data = source.read(transport.SPEC_BYTES + 1)
+    if len(data) > transport.SPEC_BYTES:
+        return "invalid", "The pull request record exceeds the text budget."
+    try:
+        pr = json.loads(data)
+    except ValueError:
+        return "invalid", "The pull request record is not JSON."
+    base = pr.get("base") if isinstance(pr, dict) else None
+    name = base.get("repo", {}).get("full_name") if isinstance(base, dict) and isinstance(base.get("repo"), dict) else None
+    head_sha = pr.get("head", {}).get("sha") if isinstance(pr, dict) and isinstance(pr.get("head"), dict) else None
+    if (type(pr.get("number") if isinstance(pr, dict) else None) is not int or str(pr["number"]) != number
+            or not isinstance(name, str) or name.lower() != repo.lower() or head_sha != head):
+        return "invalid", f"The pull request record does not bind to {repo} #{number} at {head}."
+    body = pr.get("body")
+    if body is None:
+        body = ""
+    if not isinstance(body, str):
+        return "invalid", "The pull request body is not text."
+    # GitHub stores web edits with CRLF line ends; one CR before LF is not part of a line.
+    lines = [line.removesuffix("\r") for line in body.split("\n")]
+    reserved = [line for line in lines if RESERVED.match(line)]
+    if not reserved:
+        return "none", ""
+    if len(reserved) > 1:
+        return "invalid", "The pull request body has more than one Change: line."
+    match = CHANGE_LINE.fullmatch(reserved[0])
+    if not match or not slug(match[1]):
+        return "invalid", "Malformed Change: line: expected exactly Change: org/repo:N."
+    return "external", f"{match[1]}:{match[2]}"
 
 
 def table(material, receiving, root, architecture=None):
@@ -407,13 +458,326 @@ def stage_owned(work, material, local, rev, parts, receiving, touched):
     return needed
 
 
-def snapshots(work, repo, selector, receiving, policy_ref, policy, start, head, record, change):
+READER = 'source "$1/common.sh"; source "$1/spec-lib.sh"; source "$1/review-policy-lib.sh"; '
+
+
+def read_distributed(record, label, where, declared=None, visit=None):
+    """Check one distributed record with the shared readers: tier, specified state, metadata and tasks.
+
+    Returns (tier, lenses, tasks) where each task is (key, part, checked, line, issue, repo, pr).
+    visit(task) runs right after each task's own locator check, so receiver checks keep their order.
+    """
+    tiers = text(portable(READER + 'record_tiers < "$2"', record)).split("\n")[:-1]
+    if len(tiers) != 1 or not re.fullmatch(r"T[0-3]", tiers[0]):
+        raise Unavailable(f"{label}: expected exactly one **Tier**: T0–T3.")
+    if text(portable(READER + 'spec_specified_tasks "$2"', record)) == "-\n":
+        raise Unavailable(f"{label}: the record is not an active specified record.")
+    rows = text(portable(READER + 'spec_change_metadata "$2" carrier', record)).split("\n")[:-1]
+    fields, rows_of_tasks = {}, []
+    for row in rows:
+        kind, *values = row.split(SEP)
+        if kind == "duplicate":
+            raise Unavailable(f"{label}: duplicate {values[0]} field.")
+        if kind == "scope":
+            fields[values[0]] = values[1]
+        elif kind == "task":
+            rows_of_tasks.append(values)
+    if fields.get("Delivery") != "cross-repo":
+        raise Unavailable(f"{label}: expected **Delivery**: cross-repo.")
+    lenses = fields.get("Lenses")
+    names = [] if lenses == "none" else [name.strip() for name in (lenses or "").split(",")]
+    if lenses is None or not all(LENS.fullmatch(name) for name in names) or len(set(names)) != len(names):
+        raise Unavailable(f"{label}: expected **Lenses**: none or unique lens names.")
+    if "Parts" not in fields:
+        raise Unavailable(f"{label}: expected a **Parts** field.")
+    if declared is not None:
+        declared.update(re.split(r"[\s,]+", fields["Parts"].strip()))
+    keys, tasks = set(), []
+    for part, checked, line, issue, body in rows_of_tasks:
+        match = CARRIER_TASK.fullmatch(body)
+        if not match or not slug(match[2]) or match[1] in keys:
+            raise Unavailable(f"{where}:{line}: expected a unique task key and a receiving PR locator.")
+        keys.add(match[1])
+        task = (match[1], part, checked, line, issue, match[2], match[3])
+        if visit:
+            visit(*task)
+        tasks.append(task)
+    return tiers[0], names, tasks
+
+
+def carrier_record(work, api, carrier, number, receiving, root, parts):
+    """Resolve an external carrier at its repository's pinned default branch."""
+    source, wanted = CARRIER.fullmatch(carrier).groups()
+    owners = {owner.lower() for owner, _ in parts.values()} | {root.lower()}
+    if source.lower() not in owners:
+        raise Unavailable(f"External carrier {carrier}: {source} is not in the trusted spec topology.")
+    snapshot = api.bind(source)
+    source = snapshot["repository"]
+    expected = "self" if source.lower() == root.lower() else root.lower()
+    configured = text(manifest_selector(work, api.blob(snapshot, MANIFEST), "carrier-manifest"))
+    if configured.removesuffix("\n").lower() != expected:
+        raise Unavailable(f"External carrier {carrier}: {source} does not commit the same spec topology.")
+    tree = api.tree(snapshot)
+
+    def numbered(prefix):
+        found = []
+        for path in tree:
+            name = path[len(prefix) + 1:]
+            digits = re.match(r"[0-9]*", name)[0]
+            if path.startswith(prefix + "/") and "/" not in name and digits and digits.lstrip("0") == wanted:
+                found.append(path)
+        return found
+
+    found = numbered(CHANGES)
+    if not found:
+        state = "is closed" if numbered(HISTORY) else "has no record"
+        raise Unavailable(f"External carrier {carrier} {state} on the {source} default branch.")
+    path = found[0]
+    change = path[len(CHANGES) + 1:].removesuffix(".md")
+    if len(found) != 1 or not path.endswith(".md") or tree[path].get("type") != "blob":
+        raise Unavailable(f"External carrier {carrier}: expected one regular change record in {source}.")
+    try:
+        portable('source "$1/common.sh"; is_change_id "$2"', change)
+    except Unavailable:
+        raise Unavailable(f"External carrier {carrier}: {path} is not a change record name.") from None
+    data = api.blob(snapshot, path)
+    record = write_file(work, "carrier-record", data)
+    mine, numbers, declared = [], set(), set()
+
+    def receiving_task(key, part, checked, line, issue, repo, pr):
+        if repo.lower() != receiving.lower():
+            return
+        numbers.add(pr)
+        if (checked != "0" or issue or part not in declared or part not in parts
+                or parts[part][0].lower() != receiving.lower()):
+            raise Unavailable(f"{source}:{path}:{line}: a receiving task must be open and name a part of "
+                              f"the record's Parts allocated to {receiving}.")
+        mine.append((key, part))
+
+    tier, names, _ = read_distributed(record, f"External carrier {carrier}", f"{source}:{path}",
+                                      declared, receiving_task)
+    if numbers != {number}:
+        raise Unavailable(f"External carrier {carrier}: its tasks for {receiving} must name this PR, #{number}.")
+    evidence = {
+        "locator": carrier, "source": snapshot, "record": path, "blob": tree[path]["sha"],
+        "tier": tier, "lenses": names,
+        "receiving": {"repository": receiving, "pr": int(number),
+                      "tasks": [key for key, _ in mine], "parts": sorted({part for _, part in mine})},
+    }
+    write_file(work, "carrier-tier", (tier + "\n").encode("ascii"))
+    write_file(work, "carrier-lenses", "".join(name + "\n" for name in names).encode("ascii"))
+    return record, evidence
+
+
+def owners(repo, rev, work):
+    """Numeric review-owner IDs from the record repository's trusted policy at rev."""
+    scratch = work / "close-owners"
+    scratch.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        raw = text(portable(
+            READER + 'review_path_config "$2" "$3" "$4" && '
+            'review_read_fields path "$2" "$3" "$4" < "$4/path-section" && '
+            '! grep -q "^review-owner" "$4/path-issuers" && printf "%s\\n" "$REVIEW_OWNERS"',
+            repo, rev, scratch,
+        ))
+    except Unavailable:
+        raw = ""
+    ids = raw.removesuffix("\n")
+    if not re.fullmatch(r"[1-9][0-9]*(,[1-9][0-9]*)*", ids):
+        raise Unavailable("A dropped task needs a numeric review-owner in the record repository's trusted policy.")
+    return set(ids.split(","))
+
+
+def pull_state(pr, repository, identity, number):
+    """Classify one pull request read: merged, closed (unmerged) or open; anything else is unavailable."""
+    base = pr.get("base")
+    repo = base.get("repo") if isinstance(base, dict) else None
+    if (type(pr.get("number")) is not int or pr["number"] != number or not isinstance(repo, dict)
+            or repo.get("id") != identity or not isinstance(repo.get("full_name"), str)
+            or repo["full_name"].lower() != repository.lower()):
+        raise Unavailable(f"{repository}#{number}: the pull request does not bind to the repository.")
+    state, merged, merged_at = pr.get("state"), pr.get("merged"), pr.get("merged_at")
+    if state == "closed" and merged is True and isinstance(merged_at, str) and merged_at:
+        return "merged", merged_at
+    if state in ("closed", "open") and merged is False and merged_at is None:
+        return state, None
+    raise Unavailable(f"{repository}#{number}: inconsistent merge state.")
+
+
+def owner_comment(comment, repository, number, owner_ids):
+    """The comment's (id, author id, body) when an owner wrote it unedited on this PR, else None."""
+    user = comment.get("user") if isinstance(comment, dict) else None
+    if (not isinstance(user, dict) or type(comment.get("id")) is not int or comment["id"] < 1
+            or not isinstance(comment.get("body"), str)
+            or not isinstance(comment.get("issue_url"), str)
+            or not comment["issue_url"].lower().endswith(f"/repos/{repository.lower()}/issues/{number}")):
+        raise Unavailable(f"{repository}#{number}: malformed pull request comment.")
+    author = user.get("id")
+    if (user.get("type") != "User" or type(author) is not int or str(author) not in owner_ids
+            or comment.get("performed_via_github_app") is not None
+            or not isinstance(comment.get("created_at"), str) or comment.get("updated_at") != comment["created_at"]):
+        return None
+    return comment["id"], author, comment["body"]
+
+
+def body_digest(body):
+    return hashlib.sha256(body.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def drops(api, repository, number, tasks, owner_ids):
+    """Each task's single owner drop line on a closed, unmerged PR, or unavailable."""
+    comments = api.read(repository, f"/issues/{number}/comments?per_page={COMMENTS}", array=True)
+    if len(comments) >= COMMENTS:
+        raise Unavailable(f"{repository}#{number}: more comments than one page; drop evidence is incomplete.")
+    found = {}
+    for comment in comments:
+        owned = owner_comment(comment, repository, number, owner_ids)
+        if not owned:
+            continue
+        for line in owned[2].split("\n"):
+            match = DROPS.fullmatch(line.removesuffix("\r"))
+            if not match or match[1].lower() != repository.lower() or match[2] != str(number):
+                continue
+            if match[3] not in tasks or match[3] in found:
+                raise Unavailable(f"{repository}#{number}: conflicting drop evidence for {match[3]}.")
+            found[match[3]] = {"task": match[3], "comment": owned[0], "author": owned[1],
+                               "sha256": body_digest(owned[2])}
+    if set(found) != set(tasks):
+        missing = ", ".join(sorted(set(tasks) - set(found)))
+        return None, f"{repository}#{number} is closed unmerged without an owner's Drops: line for {missing}"
+    return [found[task] for task in tasks], ""
+
+
+def readiness(api, tasks, owner_ids, participants=None):
+    """Terminal state of every listed PR: (ready, PR evidence, pending reasons)."""
+    grouped = {}
+    for key, _, _, _, _, repo, number in tasks:
+        grouped.setdefault((repo.lower(), int(number)), (repo, []))[1].append(key)
+    prs, pending = [], []
+    for (folded, number), (repo, keys) in sorted(grouped.items()):
+        if participants is not None and folded not in participants:
+            raise Unavailable(f"{repo}#{number}: the repository is not in the trusted spec topology.")
+        snapshot = api.bind(repo)
+        repository = snapshot["repository"]
+        state, merged_at = pull_state(api.read(repository, f"/pulls/{number}"), repository, snapshot["id"], number)
+        evidence = {"repository": repository, "id": snapshot["id"], "pr": number, "tasks": keys}
+        if state == "merged":
+            evidence.update(state="merged", merged_at=merged_at)
+        elif state == "open":
+            pending.append(f"{repository}#{number} is open")
+            continue
+        else:
+            if callable(owner_ids):
+                owner_ids = owner_ids()
+            dropped, why = drops(api, repository, number, keys, owner_ids)
+            if dropped is None:
+                pending.append(why)
+                continue
+            evidence.update(state="dropped", drops=dropped)
+        prs.append(evidence)
+    return not pending, prs, pending
+
+
+def recheck_readiness(api, prs):
+    """Re-read every terminal observation; a moved PR or comment is unavailable."""
+    for pr in prs:
+        repository, number = pr["repository"], pr["pr"]
+        state, merged_at = pull_state(api.read(repository, f"/pulls/{number}"), repository, pr["id"], number)
+        if state != {"dropped": "closed"}.get(pr["state"], pr["state"]) or merged_at != pr.get("merged_at"):
+            raise Unavailable(f"{repository}#{number}: the pull request state moved.")
+        for drop in pr.get("drops", ()):
+            comment = api.read(repository, f"/issues/comments/{drop['comment']}")
+            owned = owner_comment(comment, repository, number, {str(drop["author"])})
+            if (not owned or owned[0] != drop["comment"] or owned[1] != drop["author"]
+                    or body_digest(owned[2]) != drop["sha256"]):
+                raise Unavailable(f"{repository}#{number}: drop evidence comment {drop['comment']} moved.")
+
+
+def close_text(prs):
+    def one(pr):
+        if pr["state"] == "merged":
+            return f"{pr['repository']}#{pr['pr']} merged"
+        return f"{pr['repository']}#{pr['pr']} dropped {', '.join(d['task'] for d in pr['drops'])}"
+    return ", ".join(one(pr) for pr in prs)
+
+
+def ride_along(work, api, local, repo, receiving, change, start, head, policy, changed, head_tree, participants):
+    """Validate each ancillary close of a distributed record in this PR; never the carrier itself."""
+    closes = []
+    for path in sorted(changed):
+        name = path[len(CHANGES) + 1:].removesuffix(".md")
+        if (not path.startswith(CHANGES + "/") or "/" in name or not path.endswith(".md")
+                or not CHANGE_ID.fullmatch(name) or name == change or path in head_tree):
+            continue
+        start_entry = local.tree(start).get(path)
+        if not start_entry or start_entry[:2] != ("100644", "blob"):
+            continue
+        if b"Delivery" not in local.blob(start, path):
+            continue
+        record = write_file(work, f"close-{len(closes)}-start", local.blob(start, path))
+        rows = text(portable(READER + 'spec_change_metadata "$2" carrier', record)).split("\n")[:-1]
+        if f"scope{SEP}Delivery{SEP}cross-repo" not in rows:
+            continue
+        label = f"Ride-along close {name}"
+        log = f"{HISTORY}/{name}.md"
+        if ".prdkit/history/log.md" in changed:
+            raise Unavailable(f"{label}: a ride-along close adds {log}; the PR cannot also edit .prdkit/history/log.md.")
+        commits = local.git("rev-list", "--full-history", f"{start}..{head}", "--", path, log).decode("ascii").split()
+        if len(commits) != 1:
+            raise Unavailable(f"{label}: expected exactly one branch commit that deletes {path} and adds {log}, "
+                              "and no other branch edit to either path.")
+        commit = commits[0]
+        parents = local.git("rev-list", "--parents", "-n", "1", commit).decode("ascii").split()
+        if len(parents) != 2:
+            raise Unavailable(f"{label}: the close commit {commit[:12]} must have exactly one parent.")
+        raw = nul_records(local.git("diff-tree", "-r", "-z", "--raw", "--no-abbrev", "--no-renames",
+                                    "--ignore-submodules=none", parents[1], commit))
+        entries = dict(zip(raw[1::2], raw[0::2]))
+        zero = "0" * 40
+        record_blob = start_entry[2]
+        log_meta = entries.get(log, "").split(" ")
+        if (len(raw) != 4 or entries.get(path) != f":100644 000000 {record_blob} {zero} D"
+                or len(log_meta) != 5 or log_meta[:3] != [":000000", "100644", zero] or log_meta[4] != "A"):
+            raise Unavailable(f"{label}: the close commit {commit[:12]} must hold exactly the deletion of the "
+                              f"unchanged {path} and the addition of a regular {log}.")
+        log_blob = log_meta[3]
+        at_head = local.git("ls-tree", "--full-tree", head, "--", log).decode("utf-8")
+        at_start = local.git("ls-tree", "--full-tree", start, "--", log).decode("utf-8")
+        if at_head != f"100644 blob {log_blob}\t{log}\n" or at_start:
+            raise Unavailable(f"{label}: {log} at the head must be the new entry from the close commit.")
+        if local.tree(policy).get(path) != start_entry:
+            raise Unavailable(f"{label}: {path} differs from the trusted default copy; update the branch first.")
+        entry = write_file(work, f"close-{len(closes)}-log", local.git("cat-file", "blob", log_blob, cap=4096))
+        try:
+            portable(READER + 'spec_log_entry_valid "$2" "$3"', entry, name)
+        except Unavailable:
+            raise Unavailable(f"{label}: {log} must hold one line, '- <date> {name}: <what changed>'.") from None
+        tier, lenses, tasks = read_distributed(record, label, f"{receiving}:{path}")
+        ready, prs, pending = readiness(api, tasks, lambda: owners(repo, policy, work), participants)
+        if not ready:
+            raise Unavailable(f"{label}: not ready to close: {'; '.join(pending)}.")
+        closes.append({"change": name, "record": path, "blob": record_blob, "commit": commit,
+                       "log": log_blob, "tier": tier, "lenses": lenses, "prs": prs})
+    if closes:
+        write_file(work, "topology-closes", "".join(c["change"] + "\n" for c in closes).encode("ascii"))
+        write_file(work, "close-tiers", "".join(f"{c['change']} {c['tier']}\n" for c in closes).encode("ascii"))
+        write_file(work, "close-lenses", "".join(
+            lens + "\n" for lens in sorted({lens for c in closes for lens in c["lenses"]})).encode("ascii"))
+    return closes
+
+
+def snapshots(work, repo, selector, receiving, policy_ref, policy, start, head, record, change, carrier="", number=""):
     api = Github(work)
     local = Local(repo, api.budget)
     if not receiving:
         receiving = local.repository()
     if not slug(receiving):
         raise Unavailable("Cannot establish the receiving GitHub repository identity.")
+    if carrier and (not CARRIER.fullmatch(carrier) or not slug(carrier.rsplit(":", 1)[0])
+                    or not re.fullmatch(r"[1-9][0-9]*", number)):
+        raise Unavailable(f"Malformed external carrier {carrier}.")
+    if carrier and carrier.rsplit(":", 1)[0].lower() == receiving.lower():
+        raise Unavailable(f"External carrier {carrier} names the receiving repository; use its local record.")
     root = receiving if selector == "self" else selector
     if selector != "self" and root.lower() == receiving.lower():
         raise Unavailable("A linked repository cannot name itself as the spec root.")
@@ -454,6 +818,15 @@ def snapshots(work, repo, selector, receiving, policy_ref, policy, start, head, 
         new_rows = new_material / "checked-parts"
     else:
         new_parts, new_rows = old_parts, old_rows
+    external = None
+    if carrier:
+        record, external = carrier_record(work, api, carrier, number, receiving, root, old_parts)
+        change = carrier
+    closes = []
+    if not external:
+        participants = {root.lower()} | {owner.lower() for owner, _ in old_parts.values()}
+        closes = ride_along(work, api, local, repo, receiving, change, start, head, policy, changed, head_tree,
+                            participants)
     prior = stage_owned(work / "prior", old_material, local, start, old_parts, receiving, changed)
     current = stage_owned(work / "current", new_material, local, head, new_parts, receiving, changed)
     scope = checked_scope(record, prior | current, (old_material, old_parts, old_rows), (new_material, new_parts, new_rows))
@@ -480,6 +853,10 @@ def snapshots(work, repo, selector, receiving, policy_ref, policy, start, head, 
             if any(part in parts and parts[part][0].lower() == receiving.lower() for parts in (new_parts, old_parts))
         ),
     }
+    if external:
+        evidence["carrier"] = external
+    if closes:
+        evidence["closes"] = closes
     return evidence, api
 
 
@@ -531,7 +908,60 @@ def read_bounds(work, repo, selector, change, record):
     return {"status": "verified", "mode": "root", "configured_root": selector}
 
 
-def diagnostic(work, repo, selector, live):
+def close_rows(work, api, local, live, receiving, root, parts, only=""):
+    """Distributed specified records on the trusted default and whether each is ready to close."""
+    try:
+        default = local.git("rev-parse", "--verify", "-q", "refs/remotes/origin/HEAD^{commit}").decode("ascii").strip()
+    except Unavailable:
+        return []
+    rows = []
+    for path in sorted(local.tree(default)):
+        name = path[len(CHANGES) + 1:].removesuffix(".md")
+        if (not path.startswith(CHANGES + "/") or "/" in name or not path.endswith(".md")
+                or (only and name != only) or local.tree(default)[path][:2] != ("100644", "blob")):
+            continue
+        data = local.blob(default, path)
+        if b"Delivery" not in data:
+            continue
+        record = write_file(work, f"close-row-{len(rows)}", data)
+        try:
+            listed = text(portable(READER + 'spec_change_metadata "$2" carrier', record)).split("\n")[:-1]
+        except Unavailable:
+            listed = []
+        if f"scope{SEP}Delivery{SEP}cross-repo" not in listed:
+            continue
+        row = {"change": name, "record": path, "state": "unavailable", "prs": []}
+        rows.append(row)
+        try:
+            _, _, tasks = read_distributed(record, f"{name}", f"{path}")
+            if not live:
+                row["state"] = "not-checked"
+                continue
+            snapshot = api.bind(receiving)
+            if snapshot["sha"] != default:
+                raise Unavailable(f"origin/HEAD is not {snapshot['repository']} {snapshot['ref']}; fetch first")
+            participants = {root.lower()} | {owner.lower() for owner, _ in parts.values()}
+            ready, prs, pending = readiness(api, tasks, lambda: owners(local.repo, default, work), participants)
+            row["prs"] = prs
+            row["state"] = "ready" if ready else "not-ready"
+            if pending:
+                row["pending"] = pending
+        except Unavailable as exc:
+            row["message"] = str(exc).rstrip(".")
+    return rows
+
+
+def close_row_text(row):
+    if row["state"] == "not-checked":
+        return f"{row['change']}: distributed record; terminal state not checked (use --resolve-linked)"
+    if row["state"] == "ready":
+        return f"{row['change']}: ready to close — include in the next PR ({close_text(row['prs'])})"
+    if row["state"] == "not-ready":
+        return f"{row['change']}: not ready to close ({'; '.join(row['pending'])})"
+    return f"{row['change']}: ready-to-close state unknown/unavailable ({row.get('message', 'unreadable')})"
+
+
+def diagnostic(work, repo, selector, live, only=""):
     api = Github(work)
     local = Local(repo, api.budget)
     receiving = local.repository()
@@ -605,9 +1035,13 @@ def diagnostic(work, repo, selector, live):
             if live:
                 raise Unavailable(f"{receiving}:{path}: main part file is not allocated to this repository.")
             result["parts"].append({"id": part, "repository": receiving or None, "path": path, "state": "locally observed"})
+    closes = close_rows(work, api, local, live, receiving, root, parts, only)
+    if closes:
+        result["closes"] = closes
     if live:
         graph(work / "verified-parts", parts, verified, receiving, local, head, api)
         api.rebind(api.snapshots.values())
+    write_file(work, "topology-closes", "".join(close_row_text(row) + "\n" for row in closes).encode("utf-8"))
     write_file(work, "topology-repository", (receiving + "\n").encode("ascii"))
     write_file(work, "topology-allocated-ids", (" ".join(parts) + "\n").encode("ascii"))
     write_file(work, "topology-local-parts", "".join(
@@ -630,6 +1064,12 @@ def publish(work, payload):
         root = evidence["root"]
         owned = ", ".join(evidence["owned_scope"]) or ("all bounds" if not evidence["scope"] else "no owned parts")
         summary = f"Spec root: {root['repository']} {root['ref']} at {root['sha']}; owned scope: {owned}."
+        if carrier := evidence.get("carrier"):
+            source = carrier["source"]
+            summary += (f" External carrier {carrier['locator']}: {source['repository']}:{carrier['record']}"
+                        f" at {source['sha']}; receiving tasks: {', '.join(carrier['receiving']['tasks'])}.")
+        for close in evidence.get("closes", ()):
+            summary += f" Ride-along close {close['change']}: {close_text(close['prs'])}."
     elif "message" in evidence:
         summary = evidence["message"]
     else:
@@ -642,6 +1082,13 @@ def publish(work, payload):
 
 def main(argv):
     op, work, *args = argv
+    if op == "selector":
+        try:
+            kind, detail = carrier_line(work, *args)
+        except (OSError, ValueError, UnicodeError, TypeError, AttributeError):
+            kind, detail = "invalid", "Cannot read the pull request record."
+        print(f"{kind} {detail}".rstrip())
+        return 0
     work = Path(work)
     os.umask(0o077)
     try:
@@ -650,11 +1097,23 @@ def main(argv):
             publish(work, {"evidence": evidence, "requests": api.requests, "bindings": list(api.snapshots.values())})
         elif op == "finish":
             prepared = json.loads((work / "topology-result").read_text(encoding="ascii"))
-            Github(work, prepared["requests"]).rebind(prepared["bindings"])
+            api = Github(work, prepared["requests"])
+            for close in prepared["evidence"].get("closes", ()):
+                recheck_readiness(api, close["prs"])
+            api.rebind(prepared["bindings"])
             publish(work, {"evidence": prepared["evidence"]})
         elif op == "diagnostic":
             repo, selector, live = args
             publish(work, {"evidence": diagnostic(work, repo, selector, live == "true")})
+        elif op == "readiness":
+            repo, selector, change = args
+            result = diagnostic(work, repo, selector, True, change)
+            rows = result.get("closes", [])
+            if len(rows) != 1 or rows[0]["state"] != "ready":
+                reason = close_row_text(rows[0]) if len(rows) == 1 else (
+                    f"{change}: no distributed record on the trusted default")
+                raise Unavailable(reason + ".")
+            publish(work, {"evidence": {"status": "verified", "message": close_row_text(rows[0]) + "."}})
         elif op == "bounds":
             publish(work, {"evidence": read_bounds(work, *args)})
         else:

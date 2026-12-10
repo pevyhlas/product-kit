@@ -138,9 +138,40 @@ use_gh_stub() { # [fixture directory]
 
 # The first repository is the root; the rest are linked test repositories.
 # Each uses the same record ID, a bare origin under repos/ and a checkout under clones/.
+# The default fixture record; its one %s is the record's step.
+FX_RECORD_FORMAT='# Change: Example\n\n**Opened**: 2026-01-01 · **Tier**: T1 · **Parent**: none\n\n## State\n\n**Step**: %s\n'
+
+fx_record_state() { # work-tree state [record [printf format]]: commit one record state on the current branch
+    local tree="$1" state="$2" record="${3:-specs/changes/001-example.md}" format="${4:-$FX_RECORD_FORMAT}"
+    local step branch="" id history
+    id="${record##*/}"; id="${id%.md}"; history=".prdkit/history/log/$id.md"
+    case "$state" in
+        open) step=building ;;
+        specified) step=specified ;;
+        closed) step=review ;;
+        branch-only) step=specified; branch="$(git -C "$tree" symbolic-ref --short HEAD)" || return 1 ;;
+        missing) return 0 ;;
+        *) echo "Invalid fixture record state: $state" >&2; return 1 ;;
+    esac
+    # A branch-only record is committed on topic/spec and never reaches the current branch.
+    if [ -n "$branch" ]; then git -C "$tree" checkout -qb topic/spec || return 1; fi
+    # shellcheck disable=SC2059 # The caller supplies the record format.
+    mkdir -p "$tree/${record%/*}" &&
+        printf "$format" "$step" > "$tree/$record" &&
+        git -C "$tree" add -- "$record" &&
+        git -C "$tree" commit -qm 'prepare record' || return 1
+    if [ "$state" = closed ]; then
+        mkdir -p "$tree/${history%/*}" &&
+            printf -- '- 2026-01-02 %s: Example\n' "$id" > "$tree/$history" &&
+            git -C "$tree" rm -q -- "$record" &&
+            git -C "$tree" add -- "$history" &&
+            git -C "$tree" commit -qm 'close record' || return 1
+    fi
+    if [ -n "$branch" ]; then git -C "$tree" checkout -q "$branch" || return 1; fi
+}
+
 fx_repo_set() { # [--topology] owner/root=state [owner/linked=state ...]; call use_gh_stub first
-    local entry repo state seed fixture checkout step topology=false root="" selector id=40 part default=main allocation
-    local record=specs/changes/001-example.md history=.prdkit/history/log/001-example.md
+    local entry repo state seed fixture checkout topology=false root="" selector id=40 part default=main allocation
     if [ "${1:-}" = --topology ]; then topology=true; shift; fi
     [ "$#" -gt 0 ] && [ -n "${GH_STUB_DIR:-}" ] || return 1
     for entry in "$@"; do
@@ -150,10 +181,7 @@ fx_repo_set() { # [--topology] owner/root=state [owner/linked=state ...]; call u
             return 1
         fi
         case "$state" in
-            open) step=building ;;
-            specified) step=specified ;;
-            closed) step=review ;;
-            missing) step= ;;
+            open|specified|closed|branch-only|missing) ;;
             *) echo "Invalid fixture record state: $state" >&2; return 1 ;;
         esac
         fixture="$GH_STUB_DIR/repos/$repo"
@@ -195,28 +223,22 @@ fx_repo_set() { # [--topology] owner/root=state [owner/linked=state ...]; call u
         fi
         git -C "$seed" branch -M "$default" &&
             git -C "$seed" add -A &&
-            git -C "$seed" commit -qm installed || return 1
-        if [ -n "$step" ]; then
-            mkdir -p "$seed/${record%/*}" &&
-                printf '# Change: Example\n\n**Opened**: 2026-01-01 · **Tier**: T1 · **Parent**: none\n\n## State\n\n**Step**: %s\n' \
-                    "$step" > "$seed/$record" &&
-                git -C "$seed" add -- "$record" &&
-                git -C "$seed" commit -qm 'prepare record' || return 1
-        fi
-        if [ "$state" = closed ]; then
-            mkdir -p "$seed/${history%/*}" &&
-                printf '%s\n' '- 2026-01-02 001-example: Example' > "$seed/$history" &&
-                git -C "$seed" rm -q -- "$record" &&
-                git -C "$seed" add -- "$history" &&
-                git -C "$seed" commit -qm 'close record' || return 1
-        fi
+            git -C "$seed" commit -qm installed &&
+            fx_record_state "$seed" "$state" || return 1
         mkdir -p "$fixture" "${checkout%/*}" &&
             { ! $topology || printf '%s\n' "$id" > "$fixture/id"; } &&
             git clone -q --bare "$seed" "$fixture/repo.git" &&
             git clone -q "$fixture/repo.git" "$checkout" &&
             git -C "$checkout" config user.email t@example.com &&
-            git -C "$checkout" config user.name test || return 1
+            git -C "$checkout" config user.name test &&
+            git -C "$checkout" config local.fixture-origin "$fixture/repo.git" &&
+            git -C "$checkout" config local.github-origin "https://github.com/$repo.git" || return 1
     done
+}
+
+fx_origin() { # checkout github|fixture: origin is the host URL (live diagnostics) or the local bare repository
+    local url
+    url="$(git -C "$1" config "local.$2-origin")" && git -C "$1" config remote.origin.url "$url"
 }
 
 fx_pr() { # number head [JSON overrides, including head/base/author]
@@ -273,6 +295,23 @@ fx_review() { # PR body [GraphQL review JSON overrides]
                body:$body,state:"COMMENTED",submittedAt:"2026-01-02T00:00:00Z",lastEditedAt:null,editor:null,
                author:$author[0],commit:{oid:$pr[0].head.sha}} * $overrides)]' "$GH_STUB_DIR/reviews/$1.json" > "$next" &&
         mv "$next" "$GH_STUB_DIR/reviews/$1.json"
+}
+
+fx_comment() { # PR author-id body [REST issue comment JSON overrides]; appends to comments/PR.json
+    local file="$GH_STUB_DIR/comments/$1.json" overrides="${4:-}" repo=owner/repo next_id
+    [ -n "$overrides" ] || overrides='{}'
+    case "$GH_STUB_DIR" in */repos/*/*) repo="${GH_STUB_DIR#*/repos/}" ;; esac
+    mkdir -p "$GH_STUB_DIR/comments" || return 1
+    [ -f "$file" ] || printf '[]\n' > "$file"
+    next_id="$(jq -n '[inputs[].id] | (max // 5000) + 1' "$GH_STUB_DIR"/comments/*.json)" || return 1
+    jq --argjson id "$next_id" --argjson number "$1" --argjson author "$2" --arg body "$3" \
+        --arg repo "$repo" --argjson overrides "$overrides" '
+        . + [({id:$id,body:$body,
+               issue_url:("https://api.github.com/repos/"+$repo+"/issues/"+($number|tostring)),
+               user:{id:$author,login:("user-"+($author|tostring)),type:"User"},
+               created_at:"2026-01-03T00:00:00Z",updated_at:"2026-01-03T00:00:00Z",
+               performed_via_github_app:null} * $overrides)]' "$file" > "$file.next" &&
+        mv "$file.next" "$file"
 }
 
 fx_owner_review() { # PR APPROVED|CHANGES_REQUESTED|DISMISSED commit [overrides]

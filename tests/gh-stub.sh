@@ -3,6 +3,9 @@
 # See use_gh_stub and fx_* in lib.sh. Routes may be replaced by files under routes/.
 # Each repos/<owner>/<repo> directory has its own routes; without repos/, owner/repo uses the top level.
 # Contents reads return raw bytes from repo.git and append repo, ref and path to file-reads.
+# A pulls/N.next.json snapshot replaces pulls/N.json after pulls/N.keep reads (a live PR edit).
+# comments/N.json holds PR N's issue comments; issues/comments/ID finds one across them
+# (comments/edited/ID.json is that comment edited after the list read).
 set -euo pipefail
 : "${GH_STUB_DIR:?use_gh_stub must select a fixture directory}"
 printf '%s\n' "$*" >> "$GH_STUB_DIR/requests"
@@ -329,7 +332,14 @@ case "$route" in
         esac
         printf '%s\t%s\t%s\n' "$repo" "$ref" "$path" >> "$GH_STUB_DIR/file-reads"
         git --git-dir="$fixture/repo.git" show --end-of-options "$ref:$path" ;;
-    pulls/[0-9]*) emit < "$fixture/$route.json" ;;
+    pulls/[0-9]*)
+        # With pulls/N.next.json, the first pulls/N.keep reads see pulls/N.json and later reads the next one.
+        if [ -f "$fixture/$route.next.json" ]; then
+            served=0; [ ! -f "$fixture/$route.served" ] || served="$(cat "$fixture/$route.served")"
+            served=$((served + 1)); printf '%s\n' "$served" > "$fixture/$route.served"
+            if [ "$served" -gt "$(cat "$fixture/$route.keep")" ]; then emit < "$fixture/$route.next.json"; exit; fi
+        fi
+        emit < "$fixture/$route.json" ;;
     activity\?ref=*\&per_page=100)
         # Push activity of a head ref: each matching PR's pushes, or its head pushed before any review.
         $paginate && $slurp && [ "$hostname" = github.com ] || exit 2
@@ -340,5 +350,17 @@ case "$route" in
              (.pushes // [{after:.head.sha, timestamp:"2026-01-01T00:00:00Z"}])[] |
              {activity_type:"push", ref:$name, before:("0" * 40)} + .] |
              to_entries | map(.value + {id:(.key + 1)}) | reverse | [.]' "$fixture"/pulls/*.json | emit ;;
+    issues/[0-9]*/comments\?per_page=100)
+        # A PR's issue comments: comments/N.json (an array, written by fx_comment) or none.
+        comments="${alias_route#issues/}"; comments="$fixture/comments/${comments%/comments}.json"
+        if [ -f "$comments" ]; then emit < "$comments"; else printf '[]\n' | emit; fi ;;
+    issues/comments/[0-9]*)
+        # comments/edited/ID.json, when present, is the comment as edited after the list read.
+        comment="${route#issues/comments/}"
+        [[ "$comment" =~ ^[1-9][0-9]*$ ]] || exit 1
+        if [ -f "$fixture/comments/edited/$comment.json" ]; then emit < "$fixture/comments/edited/$comment.json"; exit; fi
+        jq -n --argjson id "$comment" '[inputs[] | select(.id == $id)] |
+            if length == 1 then .[0] else error("gh stub: no comment \($id)") end' \
+            "$fixture"/comments/*.json | emit ;;
     *) echo "gh stub: no fixture route $route" >&2; exit 1 ;;
 esac

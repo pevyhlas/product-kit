@@ -30,6 +30,16 @@ adapter from the manifest at its trusted policy commit and refuses `host: none`.
 PR binding requires `authority: host`; a direct `check-review.sh` reads the local installation's
 manifest. After switching modes, review the workflow registration separately.
 
+## Product-Kit self-development probe
+
+The Product-Kit source repository is a kit source repository, not an ordinary installed consumer, so `init.sh`
+continues to refuse that target. Maintainers can still exercise the consumer contract from a
+trusted checkout P with `scripts/maintainer/self-host.sh probe`: P creates a disposable consumer C,
+commits candidate H as C's `.product-kit` gitlink, runs H's documented installer, and uses P's
+`check-adoption.sh --repo C --head <C-sha> --require-source` for the verdict. H's installed
+checker is never executed for the verdict. This compatibility probe runs an already-under-review
+candidate as the maintainer; it is not a sandbox. See [self-development](self-hosting.md).
+
 ## Review onboarding
 
 The optional installed `review-onboarding.sh` (Python 3.11+, standard library only) renders
@@ -253,7 +263,8 @@ the new source. Kit-owned paths outside the pinned mapping are rejected. Explici
 does not silently rewrite or ignore them.
 
 Only exit **0** with `source_verification:"verified"` establishes this source proof.
-JSON also reports `scope:"installation"`, `source_revision` and `consumer_revision`.
+JSON also reports `scope:"installation"`, `source_revision`, `consumer_revision`, and the parsed
+installation profile (`host`, `harnesses` as an array, and `mode`).
 Failure reports `source_verification:"failed"` with findings. This establishes byte/mode/link
 equality to the committed pin, **not** source provenance, publisher trust, review eligibility,
 release approval or permission to merge. Execute the checker and its libraries from a trusted
@@ -290,12 +301,14 @@ unchanged, GitHub moves existing reviews to the new head and reports that head a
 gate reads the head ref's push activity (`repos/<head repo>/activity`; the token needs read access to
 the head repository) and finds when each commit arrived. A review reported on a commit that arrived
 only after the review was submitted (or in the same second) can count on the branch tip at
-submission. It counts on no commit if that tip is the current PR head, if the activity does not
-show the tip, or if the ref moved in the submission second. The `--json` result's
-`reviews_repointed` (`review`, `reviewer`, `reported`, `given_on`) and the corresponding text line
-report the inferred tip, or `unknown` in JSON when the tip could not be determined. If the activity
-cannot be read, has an invalid entry or does not show the head, or the head repository is gone,
-the check fails.
+submission. It counts on no commit if the activity does not show the tip or the ref moved in the
+submission second, and an approval also counts on no commit if that tip is the current PR head. A
+moved comment, change request or dismissed approval given on the head still withdraws that
+account's earlier head approval. The `--json` result's `reviews_repointed` (`review`, `reviewer`,
+`reported`, `given_on`) and the corresponding text line report the inferred tip, or `unknown` in
+JSON when the tip could not be determined; the text line also says when the review counts on no
+commit. If the activity cannot be read, has an invalid entry or does not show the head, or the
+head repository is gone, the check fails.
 
 Trusted `.prdkit/memory/config.md` on the default branch can set `publisher-approval: diff-carry`.
 An independent publisher's or mapped lens reviewer's latest submitted approval can then count
@@ -760,6 +773,31 @@ Use a fresh required-workflow run before merge. A standalone preview with a read
 can inspect remote canon; it still cannot grant host approval. Text names the root
 repository, ref, commit and owned scope; opted-in JSON reports `multi_repo` evidence.
 
+An external carrier is selected only by one unindented `Change: org/repo:N` line in the
+receiving PR's live description; other lines starting `Change:` refuse. Run the gate with
+`--pr <receiving PR URL> org/repo:N` (host `github`, `review-path-policy` active). The record
+must be the single `specs/changes/` record with that number at the source repository's
+pinned default branch, `specified`, `**Delivery**: cross-repo`, with open tasks naming this PR
+on parts allocated here. Its tier and lenses add to local obligations; this repository's path,
+L0 and layer floors still apply (with `review-layer-floors: on`, an L1 edit raises T3 and an L2
+edit below T3 refuses as `link-required`, since a carrier cannot link a decision). Source PR
+reviews and checks grant nothing. The PR then may not add or edit local records or history, and the
+description is reread before a pass. `multi_repo.carrier` reports the source commit, record
+and receiving tasks. A merge queue member with a `Change:` line refuses as
+`select external-carrier`; a local record with one refuses as `select competing-carrier`.
+
+A distributed record closes by riding along with the next PR for another change in its own
+repository (`close-change.sh --ride-along --pr <url> <record-id> "<log text>"` on that PR's
+branch). The gate accepts the close only when one single-parent commit deletes the record,
+unchanged from the trusted default copy, and adds its one-line `.prdkit/history/log/<id>.md`,
+the PR also has its own change, and every PR the record's tasks name is merged or closed
+unmerged with an unedited `Drops: org/repo:N T003` comment by a numeric `review-owner` of the
+record's repository. Each PR state and drop comment is read again before a pass. The closed
+record's tier raises the floor and its lenses are required, and every role approves the final
+head: no carry and no close parent. A branch or PR named after the record cannot close it.
+`multi_repo.closes` reports each close's commit, tier, lenses and PR evidence. A merge queue
+member with a ride-along close refuses as `native ride-along-close`; merge it outside the queue.
+
 The exact native gate/helper closure is extracted as regular blobs from P's installed
 `.prdkit/scripts/bash/`, not from H or the old merge base: `check-review.sh`, `common.sh`,
 `spec-lib.sh`, its required `spec-navigation-lib.sh`, the `review-policy-lib.sh` and
@@ -771,8 +809,10 @@ for a version 2 map then refuses.
 The navigation parser is required even for the launcher's early policy-ref parsing; it is not
 loaded from adjacent candidate or workspace files. Native `spec_trusted_refs` at P must
 approve the actual target's origin ref; a non-origin/unresolved mapping cannot alias another SHA
-into trust. Unique merge base S stays distinct from T and P. An exact numbered branch selects its
-ID, even when closed. Otherwise, a single ID introduced by the union of net additions
+into trust. Unique merge base S stays distinct from T and P. A branch named exactly a change ID
+selects that ID when its record is at H or S or S..H adds it, so closing it on the branch keeps
+it selected. Without such a record the name grants nothing, as for any other branch name.
+Otherwise, a single ID introduced by the union of net additions
 and **complete** S..H history (side branches and merge-created additions included), minus IDs
 present at S, is selected. If neither rule selects an ID, the net diff must modify exactly one
 existing open change record, and that record must have `**Step**: specified` at S. Deletions,
@@ -847,10 +887,17 @@ exact refs; a same-name status check does not substitute for W.
 
 A group result is reported on the synthetic commit. The launcher proves an ordered prefix of
 the live queue against Git, evaluates each PR on its own exact head against the live target
-and protected policy, and rechecks the binding before returning. It accepts only the merge
-representation with one two-parent step per member and an event base equal to the live target.
-The proof is limited to eight members and 100 live entries over two pages. Keep member-head
-checks on PR events and run required integration checks on the group SHA too.
+and protected policy, and rechecks the binding before returning. It accepts one step per
+member and an event base equal to the live target. The proof is limited to eight members and
+100 live entries over two pages. Keep member-head checks on PR events and run required
+integration checks on the group SHA too.
+
+Use the `MERGE` or `SQUASH` merge method. A `MERGE` step has two parents, the previous step and
+the member's queued head. A `SQUASH` step has one parent, the previous step, and must carry
+exactly the tree of a clean `git merge-tree --write-tree` of that head onto it (Git 2.38 or
+later); merge drivers and other attributes from the fetched trees are ignored. A group mixing
+the two shapes, a conflicting or different tree, and a `REBASE` queue that writes several commits
+for one member refuse `queue-group-unproven`.
 
 An unchanged head can retain exact-head approvals when the group applies the identical net
 delta. Edits to the same file or an ancestor path, or drift in protected context, refuse reuse.
