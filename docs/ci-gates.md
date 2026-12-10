@@ -32,7 +32,7 @@ manifest. After switching modes, review the workflow registration separately.
 
 ## Product-Kit self-development probe
 
-`pevyhlas/product-kit` is a kit source repository, not an ordinary installed consumer, so `init.sh`
+The Product-Kit source repository is a kit source repository, not an ordinary installed consumer, so `init.sh`
 continues to refuse that target. Maintainers can still exercise the consumer contract from a
 trusted checkout P with `scripts/maintainer/self-host.sh probe`: P creates a disposable consumer C,
 commits candidate H as C's `.product-kit` gitlink, runs H's documented installer, and uses P's

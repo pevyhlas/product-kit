@@ -94,7 +94,7 @@ mkdir -m 700 "$home" "$tmp" || exit 2
 git -C "$consumer" init -q -b main || exit 2
 git -C "$consumer" config user.name 'Product-Kit self-host probe' || exit 2
 git -C "$consumer" config user.email 'product-kit-self-host@localhost' || exit 2
-GIT_ALLOW_PROTOCOL=file git -C "$consumer" submodule add -q "$implementation" .product-kit || exit 2
+GIT_ALLOW_PROTOCOL='file' git -C "$consumer" submodule add -q "$implementation" .product-kit || exit 2
 git -C "$consumer/.product-kit" checkout -q --detach "$implementation_head" || exit 2
 git -C "$consumer" add .gitmodules .product-kit || exit 2
 git -C "$consumer" commit -qm "Pin Product-Kit candidate $implementation_head" || exit 2

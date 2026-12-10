@@ -62,11 +62,11 @@ The P verifier runs separately with the same sanitized runtime inputs. It reads 
 
 Recommended development roles are:
 
-- `pevyhlas/product-kit-control`: private Product-Kit product intent, policy, bounded changes, owner questions, and closure records;
-- `pevyhlas/product-kit`: public source, source CI, independent review, and release;
-- `pevyhlas/product-kit-probe`: private ordinary-consumer canary and upgrade evidence.
+- a private control repository: Product-Kit product intent, policy, bounded changes, owner questions, and closure records;
+- the public Product-Kit source repository: source CI, independent review, and release;
+- a private consumer probe repository: ordinary-consumer canary and upgrade evidence.
 
-A control record may add tier/lens obligations to a source PR, but source approvals, checks, release authority, and merge authority remain local to `pevyhlas/product-kit`. A probe result is compatibility evidence, never source approval.
+A control record may add tier/lens obligations to a source PR, but source approvals, checks, release authority, and merge authority remain local to the source repository. A probe result is compatibility evidence, never source approval.
 
 ## Future activation work
 
