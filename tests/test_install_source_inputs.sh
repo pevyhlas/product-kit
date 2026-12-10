@@ -34,6 +34,30 @@ for revision in '' HEAD; do
     assert_eq 'Unable to build installation mapping: templates/config-template.md' "$OUTPUT" 'partial seed mapping stops proof'
 done
 
+it 'a malformed pinned source tree record fails strict proof with both findings'
+mkdir "$_SCRATCH_CWD/source-tree-shim" || exit 1
+cat > "$_SCRATCH_CWD/source-tree-shim/git" <<'SH'
+#!/usr/bin/env bash
+if [ "$#" -eq 5 ] && [ "$1" = -C ] && [ "$2" = "$SOURCE_TREE_REPO" ] &&
+    [ "$3" = ls-tree ] && [ "$4" = -r ] && [ "$5" = "$SOURCE_TREE_PIN" ]; then
+    "$REAL_GIT" "$@" && printf 'malformed record\n'
+else
+    exec "$REAL_GIT" "$@"
+fi
+SH
+chmod +x "$_SCRATCH_CWD/source-tree-shim/git" || exit 1
+for lane in worktree committed; do
+    args=(); [ "$lane" != committed ] || args=(--head HEAD)
+    run env PATH="$_SCRATCH_CWD/source-tree-shim:$PATH" REAL_GIT="$(command -v git)" \
+        SOURCE_TREE_REPO="$KIT" SOURCE_TREE_PIN="$KIT_PIN" \
+        bash "$CHECKER" --require-source --json ${args[@]+"${args[@]}"}
+    assert_eq 1 "$STATUS" "$lane strict exit status"
+    run jq -e '.result == "fail" and .source_verification == "failed" and .findings == [
+        "Pinned-source installation proof did not complete", "Malformed pinned source tree entry"
+    ]' <<< "$OUTPUT"
+    assert_eq 0 "$STATUS" "$lane strict JSON findings: $OUTPUT"
+done
+
 it 'an explicit empty head does not select worktree proof'
 fixture_check --head ''
 assert_eq 2 "$STATUS" 'explicit empty revision is a usage error'

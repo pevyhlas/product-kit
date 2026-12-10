@@ -27,6 +27,16 @@ assert_file "$C/.prdkit/.manifest" 'ordinary install is complete'
 assert_eq '' "$(git -C "$C" status --porcelain=v1 --untracked-files=all)" 'consumer remains clean after strict proof'
 assert_eq '' "$(git -C "$H" ls-tree "$H_SHA" -- .prdkit)" 'candidate H stays source-only'
 
+it 'a fresh clone of the retained consumer can recover exact H using local Git config'
+(
+    cd "$FIXTURES" &&
+        GIT_ALLOW_PROTOCOL='file' git clone -- "$C" recovered-consumer &&
+        cd recovered-consumer &&
+        git config --local submodule..product-kit.url "$H" &&
+        GIT_ALLOW_PROTOCOL='file' git submodule update --init -- .product-kit
+) || exit 1
+assert_eq "$H_SHA" "$(git -C "$FIXTURES/recovered-consumer/.product-kit" rev-parse HEAD)" 'documented recovery checks out exact H'
+
 it 'candidate-installed checker cannot supply the trusted verdict'
 H2="$FIXTURES/modified-implementation"
 git clone -q --no-local "$H" "$H2" || exit 1
@@ -51,6 +61,16 @@ assert_eq 0 "$STATUS" "a second probe verifies the normalized request: $OUTPUT"
 run jq -er 'select(.adoption.host == "none" and .adoption.harnesses == ["codex", "agents"]) | .consumer_root' <<< "$OUTPUT"
 assert_eq 0 "$STATUS" "the committed profile includes the implied agents harness: $OUTPUT"
 assert_eq '' "$(find "$FIXTURES" -maxdepth 1 -name 'prdkit-self-host*' -print)" 'temporary consumer and scratch are removed by default'
+
+it 'local probe prints trusted adoption findings to stderr'
+cp "$H2/scripts/init.sh" "$FIXTURES/init.orig" || exit 1
+cat >> "$H2/scripts/init.sh" <<'EOF'
+printf '\n# installed copy drift\n' >> "$TARGET/.prdkit/scripts/bash/check-adoption.sh"
+EOF
+git -C "$H2" add scripts/init.sh && git -C "$H2" commit -qm 'change an installed copy' || exit 1
+H2_SHA="$(git -C "$H2" rev-parse HEAD)" || exit 1
+assert_contains "$(bash "$TOOL" probe --implementation "$H2" --head "$H2_SHA" --json 2>&1 >/dev/null)" \
+    'Installed content differs from pinned source: .prdkit/scripts/bash/check-adoption.sh'
 
 it 'preflight refuses tracked and untracked dirt'
 BAD_C="$FIXTURES/refused-consumer"
@@ -82,7 +102,6 @@ assert_eq 2 "$STATUS" 'existing consumer path is a usage refusal'
 assert_contains "$OUTPUT" '--consumer must name a nonexistent path' 'existing path is diagnosed'
 
 it 'probe refuses a valid installation that omits a requested harness'
-cp "$H2/scripts/init.sh" "$FIXTURES/init.orig" || exit 1
 sed 's/^            HARNESS_RAW=.*/            HARNESS_RAW=",claude"/' \
     "$FIXTURES/init.orig" > "$H2/scripts/init.sh" || exit 1
 git -C "$H2" add scripts/init.sh && git -C "$H2" commit -qm 'ignore requested harnesses' || exit 1

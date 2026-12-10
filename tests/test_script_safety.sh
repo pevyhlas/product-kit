@@ -922,10 +922,11 @@ if [ -f "$residue_data" ] && [ ! -x "$residue_data" ] &&
 else
     _no 'template residue catalog is non-executable generated data'
 fi
-# The Python generator is kit-only; test_init verifies it is not installed.
+# The maintainer Python tools are kit-only.
 while IFS= read -r -d '' file; do scripts+=("$file"); done < <(
     cd "$PK_ROOT" && find scripts -type f ! -path scripts/agents-section.md ! -path scripts/outcome-checkpoint.md \
         ! -path scripts/template-residue.tsv ! -path scripts/maintainer/generate-template-residue.py \
+        ! -path scripts/maintainer/source_probe.py \
         ! -path scripts/pr-facts.py ! -path scripts/facts.py ! -path scripts/review_checks.py \
         ! -path scripts/review_check_map.py ! -path scripts/review_path_policy.py \
         ! -path scripts/review_onboarding.py ! -path scripts/review_onboarding_github.py \

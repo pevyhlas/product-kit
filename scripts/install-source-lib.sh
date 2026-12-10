@@ -132,6 +132,23 @@ install_resolve_path() { # root revision-or-empty path scratch
     printf '%s\n' "$dir"
 }
 
+install_source_mapping() { # committed ls-tree listing, harnesses, options, host, mapping file
+    local entry src count checked=0
+    verify_lf_file "$1" || { echo 'Incomplete pinned source tree: expected non-empty LF-terminated records'; return 1; }
+    count="$(wc -l < "$1")" || { echo 'Cannot count pinned source tree records'; return 1; }
+    : > "$5" || { echo 'Unable to build installation mapping'; return 1; }
+    while IFS=$'\t' read -r entry src; do
+        checked=$((checked + 1))
+        if [ -z "$entry" ] || [ -z "$src" ]; then echo 'Malformed pinned source tree entry'; return 1; fi
+        # Only flat kit directories are installable. Quoted/unusual Git paths are never operands.
+        [[ "$src" =~ ^(commands|scripts|templates|workflows)/[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || continue
+        install_file_targets "$src" "$2" "$3" "$4" "$entry"$'\t'"$src"$'\t' >> "$5" ||
+            { echo "Unable to build installation mapping: $src"; return 1; }
+    done < "$1"
+    [ "$count" -eq "$checked" ] ||
+        { echo "Incomplete pinned source tree: expected $count lines, checked $checked"; return 1; }
+}
+
 install_source_verify() { # consumer-root consumer-revision-or-empty scratch
     local root="$1" head="$2" work="$3" source pin restriction manifest_hash repo entry
     local version manifest_version harnesses options host spec_root mode src dest oid smode expected actual line hash path n parent count checked
@@ -271,20 +288,7 @@ install_source_verify() { # consumer-root consumer-revision-or-empty scratch
     case "$mode" in copy|symlink) ;; *) echo "Unknown manifest command mode: $mode"; return ;; esac
     # shellcheck disable=SC2034
     INSTALL_SOURCE_HOST="$host" INSTALL_SOURCE_HARNESSES="$harnesses" INSTALL_SOURCE_MODE="$mode"
-    verify_lf_file "$work/source-tree" || { echo 'Incomplete pinned source tree: expected non-empty LF-terminated records'; return; }
-    count="$(wc -l < "$work/source-tree")" || return 1
-    checked=0
-    : > "$work/mapping" || { echo 'Unable to build installation mapping'; return; }
-    while IFS=$'\t' read -r entry src; do
-        checked=$((checked + 1))
-        if [ -z "$entry" ] || [ -z "$src" ]; then echo 'Malformed pinned source tree entry'; continue; fi
-        # Only flat kit directories are installable. Quoted/unusual Git paths are never operands.
-        [[ "$src" =~ ^(commands|scripts|templates|workflows)/[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || continue
-        install_file_targets "$src" "$harnesses" "$options" "$host" "$entry"$'\t'"$src"$'\t' >> "$work/mapping" || {
-            echo "Unable to build installation mapping: $src"; return
-        }
-    done < "$work/source-tree"
-    [ "$count" -eq "$checked" ] || { echo "Incomplete pinned source tree: expected $count lines, checked $checked"; return; }
+    install_source_mapping "$work/source-tree" "$harnesses" "$options" "$host" "$work/mapping" || return 1
     verify_lf_file "$work/mapping" || { echo 'Pinned source provides no complete installation mapping'; return; }
     count="$(wc -l < "$work/mapping")" || return 1
     checked=0

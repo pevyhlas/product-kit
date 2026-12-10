@@ -13,10 +13,13 @@ change by change.
 
 ### Added
 
+- The maintainer probe can hand off a fresh install as a bounded Git bundle. The trusted verifier checks the history, exact source pin and install inventory without checking out the bundled tree. See `docs/self-hosting.md`.
 - The maintainer self-development probe runs an already-under-review candidate installer as the maintainer in a disposable consumer. The trusted checkout verifies the committed pin and installation profile without executing the candidate's installed checker for the verdict. This compatibility probe is not a sandbox. The adoption checker accepts `--repo <consumer-root>` and includes the installation profile in its strict JSON result. See `docs/self-hosting.md`.
 
 ### Fixed
 
+- The maintainer probe can verify installation evidence on macOS, where Darwin can reject a memory cap before Git starts. Verifier limit failures now name the limit and the underlying error.
+- The local maintainer probe reports bounded adoption diagnostics when the trusted checker rejects an install. `docs/self-hosting.md` explains how to recover the pinned source from a retained consumer using a local Git config override.
 - The awk byte-safety scan in `tests/test_script_safety.sh` no longer grows without end on a
   shell variable that refers to itself, such as `R="$R x"` spliced into an awk program, which
   could exhaust a CI runner (#296). It reports the variable at the line that closes the cycle, or
