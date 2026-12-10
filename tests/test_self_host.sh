@@ -42,12 +42,13 @@ C2="$(mktemp -d)"; rmdir "$C2" || exit 1
 run bash "$TOOL" probe --implementation "$H2" --head "$H2_SHA" --consumer "$C2" --json
 assert_eq 0 "$STATUS" "candidate checker probe still uses P: $OUTPUT"
 assert_eq '' "$([ -e "$H2/candidate-checker-ran" ] && echo executed)" 'candidate checker is never executed for the verdict'
-run bash "$TOOL" probe --implementation "$H2" --head "$H2_SHA" --consumer "$(mktemp -u)" --json
+C3="$(mktemp -d)"; rmdir "$C3" || exit 1
+run bash "$TOOL" probe --implementation "$H2" --head "$H2_SHA" --consumer "$C3" --json
 assert_eq 0 "$STATUS" 'a second clean probe is independent of candidate checker state'
 
 it 'preflight refuses dirty, malformed and aliased candidate roots'
 printf '\ndirty\n' >> "$H/README.md"
-BAD_C="$(mktemp -u)"
+BAD_C="$(mktemp -d)"; rmdir "$BAD_C" || exit 1
 run bash "$TOOL" probe --implementation "$H" --head "$H_SHA" --consumer "$BAD_C" --json
 assert_eq 2 "$STATUS" 'dirty implementation is a usage refusal'
 assert_contains "$OUTPUT" 'must be clean' 'dirty diagnosis names the cause'
