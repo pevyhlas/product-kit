@@ -36,20 +36,25 @@ class Refusal(Exception):
         self.status = status
 
 
-def verifier_limits():
+def verifier_limits(error_fd):
     # The pack preflight bounds the evidence itself; also bound Git and its
     # descendants (including fsck, local source fetch and the adoption checker).
-    # macOS reserves large address ranges even for small programs. Limit its
-    # data allocations instead of counting those reservations against the cap.
-    memory_limit = resource.RLIMIT_DATA if sys.platform == "darwin" else resource.RLIMIT_AS
-    for limit, ceiling in (
-        (memory_limit, 1024 * 1024 * 1024),
-        (resource.RLIMIT_FSIZE, 2 * MAX_EXPANDED),
-        (resource.RLIMIT_CPU, 120),
-    ):
-        _, hard = resource.getrlimit(limit)
-        ceiling = min(ceiling, hard) if hard != resource.RLIM_INFINITY else ceiling
-        resource.setrlimit(limit, (ceiling, ceiling))
+    limits = {"RLIMIT_FSIZE": 2 * MAX_EXPANDED, "RLIMIT_CPU": 120}
+    # Darwin's DATA and AS limits can reject the cap against the inherited
+    # Python VM map before exec, even when the new program would fit.
+    if sys.platform != "darwin":
+        limits["RLIMIT_AS"] = 1024 * 1024 * 1024
+    for name, ceiling in limits.items():
+        limit = getattr(resource, name)
+        try:
+            _, hard = resource.getrlimit(limit)
+            ceiling = min(ceiling, hard) if hard != resource.RLIM_INFINITY else ceiling
+            resource.setrlimit(limit, (ceiling, ceiling))
+        except (OSError, ValueError) as exc:
+            # Popen reports only a generic preexec_fn error to the parent.
+            detail = f"{name}: {type(exc).__name__}: {exc}"
+            os.write(error_fd, detail.encode(errors="replace")[:1024])
+            raise
 
 
 class Probe:
@@ -87,14 +92,23 @@ class Probe:
 
     def run(self, *command, error, status=1, cwd=None, stdin=None, stdout=None, diagnostic=None):
         with tempfile.TemporaryFile(dir=self.work) as output, tempfile.TemporaryFile(dir=self.work) as errors:
-            with subprocess.Popen(
-                command, cwd=cwd or self.work, env=self.env,
-                stdin=stdin if stdin is not None else subprocess.DEVNULL,
-                stdout=stdout if stdout is not None else output,
-                stderr=errors if diagnostic == "stderr" else subprocess.DEVNULL,
-                start_new_session=True,
-                preexec_fn=verifier_limits if self.verifying else None,
-            ) as child:
+            error_fd = errors.fileno()
+            try:
+                child = subprocess.Popen(
+                    command, cwd=cwd or self.work, env=self.env,
+                    stdin=stdin if stdin is not None else subprocess.DEVNULL,
+                    stdout=stdout if stdout is not None else output,
+                    stderr=errors if diagnostic == "stderr" else subprocess.DEVNULL,
+                    start_new_session=True,
+                    preexec_fn=(lambda: verifier_limits(error_fd)) if self.verifying else None,
+                )
+            except subprocess.SubprocessError:
+                errors.seek(0)
+                detail = errors.read(1024).decode(errors="replace")
+                if detail:
+                    raise Refusal(f"Source probe could not set verifier limit {detail}") from None
+                raise
+            with child:
                 try:
                     child.wait(timeout=self.remaining())
                 except (Refusal, subprocess.TimeoutExpired, KeyboardInterrupt):

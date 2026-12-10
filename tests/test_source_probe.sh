@@ -53,6 +53,45 @@ amend_bundle() {
     git -C "$C" checkout -q --detach "$C_SHA" || exit 1
 }
 
+it 'apply verifier subprocess limits and diagnose setup failures'
+run python3 -I - "$PROBE" "$FIXTURES" <<'PY'
+import json
+from pathlib import Path
+import resource
+import runpy
+import sys
+from unittest.mock import patch
+
+tool = runpy.run_path(sys.argv[1])
+work = Path(sys.argv[2]) / "limits"
+work.mkdir()
+probe = tool["Probe"](work, verifying=True)
+ceilings = {"RLIMIT_FSIZE": 128 * 1024 * 1024, "RLIMIT_CPU": 120}
+if sys.platform != "darwin":
+    ceilings["RLIMIT_AS"] = 1024 * 1024 * 1024
+read_limits = """
+import json, resource, sys
+print(json.dumps([resource.getrlimit(getattr(resource, name)) for name in sys.argv[1:]]))
+"""
+actual = json.loads(probe.run(sys.executable, "-I", "-c", read_limits, *ceilings,
+                              error="Could not read child limits"))
+expected = []
+for name, ceiling in ceilings.items():
+    _, hard = resource.getrlimit(getattr(resource, name))
+    cap = min(ceiling, hard) if hard != resource.RLIM_INFINITY else ceiling
+    expected.append([cap, cap])
+assert actual == expected, (actual, expected)
+
+with patch.object(resource, "setrlimit", side_effect=ValueError("test limit refused")):
+    try:
+        probe.run("/bin/true", error="Verifier command failed")
+    except tool["Refusal"] as exc:
+        assert "RLIMIT_FSIZE: ValueError: test limit refused" in str(exc), exc
+    else:
+        raise AssertionError("Verifier ran despite failed limit setup")
+PY
+assert_eq 0 "$STATUS" "verifier limits are inherited and a setup error is reported: $OUTPUT"
+
 it 'independent production and verification bind exact H, C and profile'
 run python3 -I "$PROBE" produce --implementation "$H" --head "$H_SHA" --consumer "$C" --bundle "$GOOD"
 assert_eq 0 "$STATUS" "produce succeeds: $OUTPUT" || finish

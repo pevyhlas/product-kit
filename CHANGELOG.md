@@ -18,6 +18,7 @@ change by change.
 
 ### Fixed
 
+- The maintainer probe can verify installation evidence on macOS, where Darwin can reject a memory cap before Git starts. Verifier limit failures now name the limit and the underlying error.
 - The local maintainer probe reports bounded adoption diagnostics when the trusted checker rejects an install. `docs/self-hosting.md` explains how to recover the pinned source from a retained consumer using a local Git config override.
 - The awk byte-safety scan in `tests/test_script_safety.sh` no longer grows without end on a
   shell variable that refers to itself, such as `R="$R x"` spliced into an awk program, which
