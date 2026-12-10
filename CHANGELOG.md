@@ -11,6 +11,10 @@ change by change.
 
 ## [Unreleased]
 
+### Added
+
+- Maintainer self-development probes can install a clean Product-Kit candidate H into a disposable ordinary consumer C and verify the committed installation with the trusted checkout P, without installing a duplicate `.prdkit` tree into the Product-Kit source repository or executing H's installed checker for the verdict. The trusted adoption checker also accepts an explicit `--repo <consumer-root>` for this P/H/C use case. See `docs/self-hosting.md`.
+
 ## [3.8.1] — 2026-12-09 — ride-along close, squash merge queues and change-ID branches
 
 ### Added

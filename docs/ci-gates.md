@@ -30,6 +30,16 @@ adapter from the manifest at its trusted policy commit and refuses `host: none`.
 PR binding requires `authority: host`; a direct `check-review.sh` reads the local installation's
 manifest. After switching modes, review the workflow registration separately.
 
+## Product-Kit self-development probe
+
+`pevyhlas/product-kit` is a kit source repository, not an ordinary installed consumer, so `init.sh`
+continues to refuse that target. Maintainers can still exercise the consumer contract from a
+trusted checkout P with `scripts/maintainer/self-host.sh probe`: P creates a disposable consumer C,
+commits candidate H as C's `.product-kit` gitlink, runs H's documented installer, and uses P's
+`check-adoption.sh --repo C --head <C-sha> --require-source` for the verdict. The H-installed
+checker is evidence, never the authority for this probe. See [self-development](self-hosting.md)
+for revisions, credential boundaries, control/probe repository roles and activation follow-up.
+
 ## Review onboarding
 
 The optional installed `review-onboarding.sh` (Python 3.11+, standard library only) renders
