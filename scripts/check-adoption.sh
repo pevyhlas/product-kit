@@ -24,7 +24,9 @@
 #
 # --require-source selects strict installation proof instead of the source-less
 # manifest/tier-map lane below. --head REV implies it and reads committed consumer
-# objects only. Neither lane fetches, installs, edits policy or authorizes review.
+# objects only. --repo PATH runs this trusted checker against an explicit physical
+# consumer root, for maintainer P/H/C probes; it never selects checker code from H.
+# Neither lane fetches, installs, edits policy or authorizes review.
 # Exit 0: all checks in the selected lane pass; 1: findings; 2: usage error.
 #
 # Invariants:
