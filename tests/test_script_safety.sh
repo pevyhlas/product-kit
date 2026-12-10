@@ -223,8 +223,11 @@ assert_eq "$refs_before" "$(git -C "$PROJ" show-ref)" 'caller refs remain untouc
 # (eval, awk -f, "$AWK", wrapper functions, backticks, a program built at run time such as
 # prog=$(cat <<'EOF' ... EOF); awk "$prog") and can flag what is safe. A file that ends inside a
 # quote, a $( ), a ( ) or a here-document was not read to the end, and is reported as
-# "file:EOF: scan lost track". A line that ends in the comment "# awk-bytes-ok: <reason>" is left
-# out of the scan: nothing it assigns is tainted and no regex on it is checked. Give the reason.
+# "file:EOF: scan lost track". A shell variable whose value refers to itself, directly or through
+# other variables, is not expanded again, nor is any variable past the 100th substitution into one
+# program: the scan reports "file:line: shell variable NAME ..." at that reference instead. A line
+# that ends in the comment "# awk-bytes-ok: <reason>" is left out of the scan: nothing it assigns is
+# tainted and no regex on it is checked. Give the reason.
 # The macOS job runs the suites under macOS awk and is the behavioural backstop.
 regex_on_substr() { # file... -> "file:line: text" for each offending line
     awk -v inventory="${SCRIPT_COMMAND_INVENTORY:-0}" '
@@ -439,9 +442,18 @@ regex_on_substr() { # file... -> "file:line: text" for each offending line
         # Each piece of a program line keeps its own source: the file and line it came from.
         function seg(k, l, f, ln,   n) { n = ++SN[k, l]; SC[k, l, n] = length(PLINE[k, l]) + 1; SF[k, l, n] = f; SL[k, l, n] = ln }
         function loc(k, l, col,   n) { for (n = SN[k, l]; n > 1 && SC[k, l, n] > col; n--) ; return SF[k, l, n] SUBSEP SL[k, l, n] }
-        function pvar(k, name, f,   p, v) {   # a shell variable: its value in file f, else where it is last set
+        function pvar(k, name, f, ln,   p, v, w) {   # a shell variable: its value in file f, else where it is last set
             v = ((f SUBSEP name) in VN) ? f SUBSEP name : GV[name]
-            if (VN[v] > 0) for (p = 1; p <= VN[v]; p++) ppiece(k, VT[v, p], VX[v, p], VF[v], VL[v, p])
+            # A value that refers to itself, or a program past 100 substitutions, would grow without end.
+            if (!PACT[v] && ++PVN[k] <= 100) {
+                PACT[v] = 1
+                if (VN[v] > 0) for (p = 1; p <= VN[v]; p++) ppiece(k, VT[v, p], VX[v, p], VF[v], VL[v, p])
+                PACT[v] = 0; return
+            }
+            if (PACT[v] || PVN[k] == 101) {
+                w = f SUBSEP ln; HMSG[w] = "shell variable " name (PACT[v] ? " refers to itself" : " is past 100 substitutions in one awk program")
+                if (!(w in HIT)) { HIT[w] = 1; HORD[++NHIT] = w }
+            }
         }
         function ppiece(k, type, raw, f, ln,   out, i, c, d, j, name, nl) {
             if (type == "L" || type == "S") { ptext(k, raw, f, ln); return }
@@ -456,7 +468,7 @@ regex_on_substr() { # file... -> "file:line: text" for each offending line
                     else if (isids(d)) { for (j = i + 1; j <= length(raw) && isidc(substr(raw, j, 1)); j++) name = name substr(raw, j, 1); i = j - 1 }
                     else if (isdig(d)) { i++; continue }
                     else { out = out c; continue }
-                    ptext(k, out, f, nl); nl += gsubcount(out); out = ""; pvar(k, name, f); continue
+                    ptext(k, out, f, nl); nl += gsubcount(out); out = ""; pvar(k, name, f, nl); continue
                 }
                 out = out c
             }
@@ -749,7 +761,7 @@ regex_on_substr() { # file... -> "file:line: text" for each offending line
             for (v in VN) if (VN[v] > 0) {
                 s = ""; for (p = 1; p <= VN[v]; p++) s = s VX[v, p]
                 split(v, vv, SUBSEP)
-                if (index(s, "function ")) { NP++; PLN[NP] = 0; pvar(NP, vv[2], vv[1]) }
+                if (index(s, "function ")) { NP++; PLN[NP] = 0; pvar(NP, vv[2], vv[1], VL[v, 1]) }
             }
             for (k = 1; k <= NP; k++) analyse(k)
             for (i = 1; i <= NHIT; i++) {   # in file and line order
@@ -758,7 +770,7 @@ regex_on_substr() { # file... -> "file:line: text" for each offending line
                     t = HORD[j]; HORD[j] = HORD[j - 1]; HORD[j - 1] = t; t = HF[j]; HF[j] = HF[j - 1]; HF[j - 1] = t; t = HL[j]; HL[j] = HL[j - 1]; HL[j - 1] = t
                 }
             }
-            for (i = 1; i <= NHIT; i++) { split(HORD[i], w, SUBSEP); print w[1] ":" w[2] ": " (w[2] == "EOF" ? "scan lost track" : RAW[w[1], w[2]]) }
+            for (i = 1; i <= NHIT; i++) { split(HORD[i], w, SUBSEP); print w[1] ":" w[2] ": " (w[2] == "EOF" ? "scan lost track" : (HORD[i] in HMSG) ? HMSG[HORD[i]] : RAW[w[1], w[2]]) }
         }
     ' "$@"
 }
@@ -825,9 +837,36 @@ awk '{ print }' <<'EOF'
 awk '{ if (substr($0, 1, 1) ~ /x/) n++ }'
 SH
 assert_eq "lost.sh:EOF: scan lost track" "$(cd "$SCAN" && regex_on_substr lost.sh clean.sh)" "a file the scan cannot read to its end fails the scan"
-assert_eq "" "$(cd "$SCAN" && regex_on_substr clean.sh)" "comparisons, index(), measured cuts, comments, strings, other programs, here-documents and justified lines pass"
+# An empty result counts only when the scan itself exited 0: a scan that crashes prints nothing.
+assert_eq "exit 0" "$(cd "$SCAN" && regex_on_substr clean.sh; echo "exit $?")" "comparisons, index(), measured cuts, comments, strings, other programs, here-documents and justified lines pass"
+# Cycles of one to three variables, plain and braced, and doubling chains on either side of the
+# 100-substitution bound. A cycle is reported where it closes, and the program is still scanned.
+# The CPU limit turns a scan that grows without end into a failure instead of a lost runner.
+BOUND="$SCAN/bound"; mkdir "$BOUND"; bound_files=(); expected=""
+for n in 1 2 3; do
+    for form in plain brace; do
+        f="cycle-$n-$form.sh"; bound_files+=("$f")
+        for ((i = 1; i <= n; i++)); do
+            j=$((i % n + 1)); ref="\$R$j"; [ "$form" = brace ] && ref="\${R$j}"
+            printf 'R%d="%s x"\n' "$i" "$ref"
+        done > "$BOUND/$f"
+        printf '%s\n' "awk \"\$R1\"' { if (substr(\$0, 1, 1) ~ /x/) n++ }'" >> "$BOUND/$f"
+        expected+="$f:$n: shell variable R1 refers to itself"$'\n'"$f:$((n + 1)): $(tail -n 1 "$BOUND/$f")"$'\n'
+    done
+done
+for d in 4 5 6 7; do
+    f="fan-$d.sh"; bound_files+=("$f")
+    # shellcheck disable=SC2016 # Literal variables in the fixture script.
+    { echo 'V0=x'; for ((i = 1; i <= d; i++)); do printf 'V%d="$V%d$V%d"\n' "$i" $((i - 1)) $((i - 1)); done
+      printf 'awk "{ s = \\"$V%d\\" }"\n' "$d"; } > "$BOUND/$f"
+    # The chain takes 2^(d+1) - 1 substitutions; past 100 the scan reports it once.
+    if [ $((2 ** (d + 1) - 1)) -gt 100 ]; then expected+="$f: past"$'\n'; fi
+done
+assert_eq "${expected}exit 0" "$( (cd "$BOUND" && ulimit -t 60 && regex_on_substr "${bound_files[@]}"; echo "exit $?") \
+    | sed 's/^\(fan-[0-9]*\.sh\):[0-9]*: shell variable V[0-9]* is past 100 substitutions in one awk program$/\1: past/')" \
+    "a variable that refers to itself, or past 100 substitutions into one program, is reported, not grown"
 scripts=(); while IFS= read -r f; do scripts+=("$f"); done < <(cd "$PK_ROOT" && find scripts -type f -name '*.sh' | sort)
-assert_eq "" "$(cd "$PK_ROOT" && regex_on_substr "${scripts[@]}")" "every script under scripts/ passes the scan"
+assert_eq "exit 0" "$(cd "$PK_ROOT" && regex_on_substr "${scripts[@]}"; echo "exit $?")" "every script under scripts/ passes the scan"
 
 it "kit scripts use the approved runtime allowlist"
 # A new runtime needs a justified, owner-approved change to this allowlist.
@@ -892,7 +931,7 @@ while IFS= read -r -d '' file; do scripts+=("$file"); done < <(
         ! -path scripts/review_onboarding.py ! -path scripts/review_onboarding_github.py \
         ! -path scripts/record_signals.py ! -path scripts/spec_topology.py ! -path scripts/multi_repo_github.py \
         ! -path scripts/merge_queue.py -print0)
-assert_eq "" "$(cd "$PK_ROOT" && runtime_check "${scripts[@]}")" "every script beneath scripts/ stays within the runtime allowlist"
+assert_eq "exit 0" "$(cd "$PK_ROOT" && runtime_check "${scripts[@]}"; echo "exit $?")" "every script beneath scripts/ stays within the runtime allowlist"
 
 it "status, doctor and bounds read arrows, dashes and accents beside IDs, links and names"
 MB="$(make_inited_project)"; track_tmp "$MB"
