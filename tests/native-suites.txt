@@ -17,6 +17,7 @@ test_accepted_change_benchmark.sh
 test_diagnostics_inventory.sh
 test_adoption_state.sh
 test_consumer_smoke.sh
+test_self_host.sh
 test_script_safety.sh
 test_bounds.sh
 test_lifecycle.sh

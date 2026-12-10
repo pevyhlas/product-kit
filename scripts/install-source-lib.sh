@@ -139,6 +139,9 @@ install_source_verify() { # consumer-root consumer-revision-or-empty scratch
     # shellcheck disable=SC2034
     INSTALL_SOURCE_REVISION=''
     INSTALL_CONSUMER_REVISION=''
+    INSTALL_SOURCE_HOST=''
+    INSTALL_SOURCE_HARNESSES=''
+    INSTALL_SOURCE_MODE=''
     # Refuse partial-clone reads on Git versions that cannot suppress lazy fetching.
     spec_objects_local "$root" || { echo 'Source proof unavailable: consumer Git cannot guarantee local-only object reads'; return; }
     INSTALL_CONSUMER_REVISION="$(install_object_git -C "$root" rev-parse --verify "${head:-HEAD}^{commit}" 2>/dev/null)" ||
@@ -266,6 +269,8 @@ install_source_verify() { # consumer-root consumer-revision-or-empty scratch
     mode="$(install_manifest_value "$work/manifest" mode)" ||
         { echo 'Manifest must record exactly one command mode'; return; }
     case "$mode" in copy|symlink) ;; *) echo "Unknown manifest command mode: $mode"; return ;; esac
+    # shellcheck disable=SC2034
+    INSTALL_SOURCE_HOST="$host" INSTALL_SOURCE_HARNESSES="$harnesses" INSTALL_SOURCE_MODE="$mode"
     verify_lf_file "$work/source-tree" || { echo 'Incomplete pinned source tree: expected non-empty LF-terminated records'; return; }
     count="$(wc -l < "$work/source-tree")" || return 1
     checked=0

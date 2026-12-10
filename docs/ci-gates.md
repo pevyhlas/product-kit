@@ -30,6 +30,16 @@ adapter from the manifest at its trusted policy commit and refuses `host: none`.
 PR binding requires `authority: host`; a direct `check-review.sh` reads the local installation's
 manifest. After switching modes, review the workflow registration separately.
 
+## Product-Kit self-development probe
+
+The Product-Kit source repository is a kit source repository, not an ordinary installed consumer, so `init.sh`
+continues to refuse that target. Maintainers can still exercise the consumer contract from a
+trusted checkout P with `scripts/maintainer/self-host.sh probe`: P creates a disposable consumer C,
+commits candidate H as C's `.product-kit` gitlink, runs H's documented installer, and uses P's
+`check-adoption.sh --repo C --head <C-sha> --require-source` for the verdict. H's installed
+checker is never executed for the verdict. This compatibility probe runs an already-under-review
+candidate as the maintainer; it is not a sandbox. See [self-development](self-hosting.md).
+
 ## Review onboarding
 
 The optional installed `review-onboarding.sh` (Python 3.11+, standard library only) renders
@@ -253,7 +263,8 @@ the new source. Kit-owned paths outside the pinned mapping are rejected. Explici
 does not silently rewrite or ignore them.
 
 Only exit **0** with `source_verification:"verified"` establishes this source proof.
-JSON also reports `scope:"installation"`, `source_revision` and `consumer_revision`.
+JSON also reports `scope:"installation"`, `source_revision`, `consumer_revision`, and the parsed
+installation profile (`host`, `harnesses` as an array, and `mode`).
 Failure reports `source_verification:"failed"` with findings. This establishes byte/mode/link
 equality to the committed pin, **not** source provenance, publisher trust, review eligibility,
 release approval or permission to merge. Execute the checker and its libraries from a trusted

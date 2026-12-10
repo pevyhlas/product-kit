@@ -24,7 +24,9 @@
 #
 # --require-source selects strict installation proof instead of the source-less
 # manifest/tier-map lane below. --head REV implies it and reads committed consumer
-# objects only. Neither lane fetches, installs, edits policy or authorizes review.
+# objects only. --repo PATH runs this trusted checker against an explicit physical
+# consumer root, for maintainer P/H/C probes; it never selects checker code from H.
+# Neither lane fetches, installs, edits policy or authorizes review.
 # Exit 0: all checks in the selected lane pass; 1: findings; 2: usage error.
 #
 # Invariants:
@@ -48,6 +50,7 @@ source "$SCRIPT_DIR/install-source-lib.sh"
 json=false
 require_source=false
 head=''
+repo=''
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --json) json=true ;;
@@ -56,13 +59,27 @@ while [ "$#" -gt 0 ]; do
             shift
             [ -n "${1:-}" ] || { echo '--head requires a committed revision' >&2; exit 2; }
             head="$1"; require_source=true ;;
-        --help|-h) echo 'Usage: check-adoption.sh [--json] [--require-source] [--head <commit>]'; exit 0 ;;
+        --repo)
+            shift
+            [ -n "${1:-}" ] || { echo '--repo requires a consumer repository' >&2; exit 2; }
+            [ -z "$repo" ] || { echo '--repo may be assigned once' >&2; exit 2; }
+            repo="$1" ;;
+        --help|-h) echo 'Usage: check-adoption.sh [--json] [--require-source] [--head <commit>] [--repo <consumer-root>]'; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 2 ;;
     esac
     shift
 done
 
-root="$(get_repo_root)"
+if [ -n "$repo" ]; then
+    root="$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" || {
+        echo '--repo is not a Git checkout' >&2; exit 2;
+    }
+    [ "$(CDPATH='' cd "$repo" && pwd -P)" = "$root" ] || {
+        echo '--repo must name the consumer root, not a nested directory' >&2; exit 2;
+    }
+else
+    root="$(get_repo_root)"
+fi
 require_consumer_root "$root" check-adoption.sh
 
 # Strict installation proof is a separate evidence lane from manifest-copy integrity.
@@ -80,8 +97,10 @@ if $require_source; then
     result=fail; proof=failed
     if [ "${#findings[@]}" -eq 0 ]; then result=pass; proof=verified; fi
     if $json; then
-        printf '{"result":"%s","checks":1,"source_verification":"%s","source_revision":"%s","consumer_revision":"%s","scope":"installation","findings":%s}\n' \
+        IFS=' ' read -r -a proof_harnesses <<< "$INSTALL_SOURCE_HARNESSES"
+        printf '{"result":"%s","checks":1,"source_verification":"%s","source_revision":"%s","consumer_revision":"%s","scope":"installation","host":"%s","harnesses":%s,"mode":"%s","findings":%s}\n' \
             "$result" "$proof" "$INSTALL_SOURCE_REVISION" "$INSTALL_CONSUMER_REVISION" \
+            "$INSTALL_SOURCE_HOST" "$(json_array ${proof_harnesses[@]+"${proof_harnesses[@]}"})" "$INSTALL_SOURCE_MODE" \
             "$(json_array ${findings[@]+"${findings[@]}"})"
     else
         for finding in ${findings[@]+"${findings[@]}"}; do printf '✗ %s\n' "$finding"; done
