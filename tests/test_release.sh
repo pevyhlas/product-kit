@@ -315,8 +315,19 @@ assert_eq 2 "$(grep -cxE '        env:' "$WF" || true)" "and only in the two scr
 # The token never goes to disk or into later steps: no gh auth login or setup-git, no git
 # credential configuration or token URLs, nothing exported through GITHUB_ENV, no secrets, and
 # GH_TOKEN only in the two script steps' own env (no workflow- or job-level env).
+self_host="$PK_ROOT/scripts/maintainer/self-host.sh"
+release_token_files=("$WF")
+for maintainer_script in "$PK_ROOT"/scripts/maintainer/*.sh; do
+    # Self-host holds no token and disables credential helpers.
+    [ "$maintainer_script" = "$self_host" ] && continue
+    release_token_files+=("$maintainer_script")
+done
 assert_eq "" "$(grep -nE 'gh auth|credential\.|credential-|extraheader|netrc|x-access-token|GITHUB_ENV|git config|git -c |secrets\.' \
-    "$WF" "$PK_ROOT"/scripts/maintainer/*.sh || true)" "no token written to disk or exported"
+    "${release_token_files[@]}" || true)" "no token written to disk or exported"
+run grep -nE 'GH_TOKEN|GITHUB_TOKEN|gh auth|extraheader|netrc|x-access-token|GITHUB_ENV|secrets\.' "$self_host"
+assert_eq 1 "$STATUS" "self-host has no token references"
+assert_eq "        -c credential.helper= \"\$@\"" "$(grep -F 'credential' "$self_host" || true)" \
+    "self-host only disables credential helpers"
 # shellcheck disable=SC2016 # '${{' is the literal GitHub expression marker, not a shell expansion
 assert_eq 2 "$(grep -cxF '          GH_TOKEN: ${{ github.token }}' "$WF" || true)" "GH_TOKEN in exactly the two script steps"
 assert_eq 2 "$(grep -c 'GH_TOKEN' "$WF" || true)" "GH_TOKEN nowhere else"
