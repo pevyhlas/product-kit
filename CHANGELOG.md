@@ -18,6 +18,7 @@ change by change.
 
 ### Fixed
 
+- The local maintainer probe reports bounded adoption diagnostics when the trusted checker rejects an install. `docs/self-hosting.md` explains how to recover the pinned source from a retained consumer using a local Git config override.
 - The awk byte-safety scan in `tests/test_script_safety.sh` no longer grows without end on a
   shell variable that refers to itself, such as `R="$R x"` spliced into an awk program, which
   could exhaust a CI runner (#296). It reports the variable at the line that closes the cycle, or

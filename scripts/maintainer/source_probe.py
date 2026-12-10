@@ -85,13 +85,13 @@ class Probe:
             raise Refusal("Source probe timed out")
         return remaining
 
-    def run(self, *command, error, status=1, cwd=None, stdin=None, stdout=None, diagnostic=False):
+    def run(self, *command, error, status=1, cwd=None, stdin=None, stdout=None, diagnostic=None):
         with tempfile.TemporaryFile(dir=self.work) as output, tempfile.TemporaryFile(dir=self.work) as errors:
             with subprocess.Popen(
                 command, cwd=cwd or self.work, env=self.env,
                 stdin=stdin if stdin is not None else subprocess.DEVNULL,
                 stdout=stdout if stdout is not None else output,
-                stderr=errors if diagnostic else subprocess.DEVNULL,
+                stderr=errors if diagnostic == "stderr" else subprocess.DEVNULL,
                 start_new_session=True,
                 preexec_fn=verifier_limits if self.verifying else None,
             ) as child:
@@ -105,8 +105,11 @@ class Probe:
                     raise Refusal("Source probe interrupted or timed out") from None
                 if child.returncode != 0:
                     if diagnostic:
-                        errors.seek(0)
-                        sys.stderr.write(errors.read(8192).decode(errors="replace"))
+                        stream = output if diagnostic == "stdout" else errors
+                        stream.seek(0)
+                        excerpt = stream.read(8192).decode(errors="replace")
+                        if excerpt:
+                            print(excerpt.removesuffix("\n"), file=sys.stderr)
                     raise Refusal(error, status)
             output.seek(0)
             result = output.read(MAX_OUTPUT + 1)
@@ -173,7 +176,7 @@ def produce(probe, args, bundle, temporary_parent=None):
 
     probe.run("/bin/bash", "--noprofile", "--norc", "scripts/init.sh",
               "--target", consumer, "--copy", "--host", args.host, "--harness", args.harness,
-              cwd=source, error="Candidate init.sh failed", diagnostic=True)
+              cwd=source, error="Candidate init.sh failed", diagnostic="stderr")
     if not (consumer / ".prdkit" / ".manifest").is_file():
         raise Refusal("Candidate installer produced no complete consumer layout")
     probe.git(consumer, "add", "-A")
@@ -391,7 +394,8 @@ def verify(probe, bundle, source_repo, args, harnesses):
     source_shape(probe, source, args.head, 1)
     result = probe.run("/bin/bash", "--noprofile", "--norc", ROOT / "scripts" / "check-adoption.sh",
                        "--repo", consumer, "--head", c, "--require-source", "--json",
-                       error="Trusted P rejected the candidate installation evidence")
+                       error="Trusted P rejected the candidate installation evidence",
+                       diagnostic="stdout" if args.phase == "probe" else None)
     adoption = json.loads(result)
     expected = {
         "result": "pass", "scope": "installation", "source_verification": "verified",

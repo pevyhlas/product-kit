@@ -36,6 +36,17 @@ The implementation checkout must:
 
 The consumer path must not exist. An omitted `--consumer` creates and removes a temporary consumer after the probe. `--keep` retains a generated temporary consumer; an explicit `--consumer` is always retained for evidence and recovery.
 
+To recover the exact H pinned by a retained consumer, clone the consumer and set the submodule URL in the clone's local Git config. Use an absolute path to the local Product-Kit checkout that supplies H:
+
+```bash
+GIT_ALLOW_PROTOCOL='file' git clone -- /path/to/retained/probe-consumer recovered-consumer
+cd recovered-consumer
+git config --local submodule..product-kit.url /path/to/product-kit-checkout
+GIT_ALLOW_PROTOCOL='file' git submodule update --init -- .product-kit
+```
+
+The committed `.gitmodules` keeps its inert URL; the override applies only to the recovery clone.
+
 ## What the probe proves
 
 The probe proves that:
