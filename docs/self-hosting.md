@@ -10,7 +10,7 @@ The maintainer-only probe separates three revisions:
 
 P verifies C against H. H's installed `check-adoption.sh` is never executed for the verdict.
 
-**Not a sandbox.** This is a local compatibility probe for a candidate already under review. H's installer runs as the maintainer and can access files writable by that account, including P and the verdict files. Future isolation would run H in a separate CI job and pass C to a trusted verifier job as Git objects (for example, in a bundle).
+**Not a sandbox.** This is a local compatibility probe for a candidate already under review. H's installer runs as the maintainer and can access files writable by that account, including P and the verdict files.
 
 ## Run a probe
 
@@ -54,9 +54,13 @@ The probe does not prove that:
 - a consumer-specific build, deployment, or runtime works;
 - a missing host read or authorization is green.
 
-## Local execution
+## Bundle handoff
 
-The installer, launcher Git commands and P verifier use an allowlisted environment with temporary `HOME` and `TMPDIR`; they do not inherit token or SSH-agent variables or user/system Git configuration. Launcher Git commands disable hooks, fsmonitor and credential helpers and use empty templates for init and clone. P reads committed C and H objects without fetching.
+The probe uses Python 3.11+ to run two phases. `source_probe.py produce` exports C as one self-contained Git bundle with a single consumer ref. `source_probe.py verify` bounds the bundle's size, expanded object data, object count and processing time. It checks the two-commit history, fixed `.gitmodules`, exact gitlink, and paths expected from a fresh install using P's installer mapping.
+
+The verifier imports C into a fresh Git repository without checking out its files. It supplies H from a separate local source repository and runs P's committed-source adoption checker. The local probe uses the supplied candidate checkout as its local source repository; callers running the phases separately must prepare H independently of the producer. Git runs with a temporary home, empty templates, disabled hooks, fsmonitor and credential helpers, and file-only transport. The verifier never follows C's submodule URL.
+
+The bundle carries installation evidence only. A separate sandbox and job boundary are needed to run an untrusted installer in CI.
 
 ## Control and probe repositories
 

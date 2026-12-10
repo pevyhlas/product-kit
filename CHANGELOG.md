@@ -13,6 +13,7 @@ change by change.
 
 ### Added
 
+- The maintainer probe can hand off a fresh install as a bounded Git bundle. The trusted verifier checks the history, exact source pin and install inventory without checking out the bundled tree. See `docs/self-hosting.md`.
 - The maintainer self-development probe runs an already-under-review candidate installer as the maintainer in a disposable consumer. The trusted checkout verifies the committed pin and installation profile without executing the candidate's installed checker for the verdict. This compatibility probe is not a sandbox. The adoption checker accepts `--repo <consumer-root>` and includes the installation profile in its strict JSON result. See `docs/self-hosting.md`.
 
 ## [3.8.1] — 2026-12-09 — ride-along close, squash merge queues and change-ID branches
