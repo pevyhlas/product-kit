@@ -7,6 +7,7 @@ cd "$PROJ" || exit 1
 printf '\n## Review registry\n| Identity | Role |\n|---|---|\n| integration | reviewer |\n' >> .prdkit/memory/agents.md
 review_policy "$PROJ"
 CHECK="$PROJ/.prdkit/scripts/bash/check-review.sh"
+CLOSE="$PROJ/.prdkit/scripts/bash/close-change.sh"
 mkdir -p specs/changes src
 cat > specs/changes/001-programme.md <<'EOF'
 # Change: programme
@@ -36,18 +37,19 @@ Final child carries the programme's integrated outcome, review concerns and owne
 **Step**: combined review
 EOF
 git add -A; git commit -qm 'child with inherited scope'
-# Parent disposition/deletion is substantive reviewed content, before final review.
-git rm -q specs/changes/001-programme.md
-mkdir -p .prdkit/history/log
-printf -- '- 2026-10-25 001-programme: integrated outcome — R-01 — delivered; runtime unverified — PR 1\n' > .prdkit/history/log/001-programme.md
-git add -A; git commit -qm 'prepare parent disposition for combined review'
 
 use_gh_stub
-approve_head
 pr=https://github.com/owner/repo/pull/7
-git rm -q specs/changes/002-final-child.md
-printf -- '- 2026-10-25 002-final-child: final implementation — R-01 — delivered; runtime unverified — PR 1\n' > .prdkit/history/log/002-final-child.md
-git add .prdkit/history/log; git commit -qm 'finalize carrier in same PR'
+
+it "the final child carries the parent disposition and then closes in its own PR"
+approve_head && fx_owner_review 7 APPROVED "$(git rev-parse HEAD)" || exit 1
+run bash "$CLOSE" --ride-along --pr "$pr" --date 2026-10-25 001-programme \
+    'integrated outcome — R-01 — delivered; runtime unverified — PR 1'
+assert_eq 0 "$STATUS" "the parent closes under the reviewed child: $OUTPUT"
+approve_head && fx_owner_review 7 APPROVED "$(git rev-parse HEAD)" || exit 1
+run bash "$CLOSE" --pr "$pr" --date 2026-10-25 002-final-child \
+    'final implementation — R-01 — delivered; runtime unverified — PR 1'
+assert_eq 0 "$STATUS" "the child closes after review of the parent disposition: $OUTPUT"
 
 it "one exact-head gate covers the child and already-reviewed parent deletion"
 review_head
