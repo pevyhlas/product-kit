@@ -27,6 +27,7 @@ CONFIG = ".prdkit/memory/config.md"
 MAP = ".prdkit/memory/review-checks.json"
 MANIFEST = ".prdkit/.manifest"
 DECLARATION = {"version": 1, "required_checks": {"CI / test": "app:12345"}}
+APP_MAP = {"version": 2, "checks": DECLARATION["required_checks"], "paths": {"src/**": ["CI / test"]}}
 OVERLAP = {"paths": [{"glob": "docs/**", "min_tier": "T1", "require": ["code"]},
                      {"glob": "**", "min_tier": "T3"}], "tiers": {"T3": ["design", "code"]}}
 DISJOINT = {"paths": [{"glob": "src/**", "min_tier": "T3", "require": ["design"]},
@@ -534,6 +535,133 @@ class AInstalled(unittest.TestCase):
         (self.project / ".git/objects" / blob[:2] / blob[2:]).unlink()
         self.evaluate("unreadable-opt-in")
 
+    def test_v2_offline_projection_and_refusals(self):
+        self.install("github")
+        self.write(CONFIG, self.policy(OVERLAP).replace(b"- publisher-approval: diff-carry\n", b""))
+        raw = (FIXTURES / "declaration-v2.json").read_bytes()
+        declaration = json.loads(raw)
+        # The documented writer and installed reader use the same literal byte oracle.
+        rendered = self.cmd(self.project, sys.executable, "-m", "json.tool", "--sort-keys", "--compact",
+                            input=json.dumps(declaration, indent=2, ensure_ascii=False).encode()).stdout
+        self.assertEqual(rendered, raw)
+        self.write(MAP, APP_MAP)
+
+        def rejected(*messages, args=("--require-v2",)):
+            report = self.evaluate("invalid-declaration", *args)
+            self.assertIsNone(report["plan"])
+            finding, = report["readback"]["findings"]
+            self.assertEqual(finding["source"], POLICY)
+            for message in messages:
+                self.assertIn(message, finding["message"])
+
+        rejected("No committed version", "github", "producers")
+        self.write(POLICY, DECLARATION)
+        self.pin()
+        legacy = self.evaluate("committed-only")["plan"]
+        rejected("Version 1", "github", "producers")
+        self.write(POLICY, raw)
+        self.pin()
+        report = self.evaluate("committed-only", "--require-v2")
+        plan = report["plan"]
+        github = plan["github"]
+        self.assertEqual(github, {
+            "repository": "example/project", "repository_id": 5000000000, "target": "refs/heads/main",
+            "rulesets": {"branch": 314, "recorded_review": 315}, "queue": None,
+            "recorded_review": dict(declaration["github"]["recorded_review"], source_repository="example/project"),
+        })
+        self.assertEqual(plan["producers"], {
+            "CI / test": {"job": "unit café", "source": "reviewed-delta", "subjects": ["group", "head"],
+                          "workflow": ".github/workflows/verify.yaml"},
+        })
+        self.assertEqual(plan["expected_bypass_actors"], [
+            {"actor_id": 12345, "actor_type": "Integration", "bypass_mode": "pull_request"},
+            {"actor_id": 22, "actor_type": "Team", "bypass_mode": "exempt"},
+            {"actor_id": None, "actor_type": "OrganizationAdmin", "bypass_mode": "always"},
+        ])
+        self.assertEqual(legacy["review_policy"]["publisher_approval"], "exact-head")
+        self.assertEqual(dict(plan, policy_sha=legacy["policy_sha"]), legacy | {
+            "github": github, "producers": plan["producers"], "expected_bypass_actors": plan["expected_bypass_actors"],
+        })
+        self.assertIn("GitHub protection policy:", self.evaluate("committed-only", text=True))
+        self.evaluate("v2-readback", "--readback", report["plan_sha256"])
+        self.evaluate("wrong-digest", "--readback", "a" * 64)
+
+        queued = deepcopy(declaration)
+        queue = {"method": "SQUASH", "strategy": "ALLGREEN", "max_members": 1}
+        queued["github"].update(queue=queue, expected_bypass_actors=[])
+        queued["github"]["recorded_review"]["source_repository"] = "Example/Workflow-Source"
+        self.write(POLICY, queued)
+        self.pin()
+        projected = self.evaluate("committed-only")["plan"]
+        self.assertEqual(projected["github"]["queue"], queue)
+        self.assertEqual(projected["github"]["recorded_review"]["source_repository"], "example/workflow-source")
+        self.assertEqual(projected["expected_bypass_actors"], [])
+
+        for path, replacement in (
+            (("version",), 3), (("version",), True), (("github",), None),
+            (("github", "repository"), "other/project"), (("github", "target"), "refs/heads/other"),
+            (("github", "repository_id"), "5000000000"), (("github", "rulesets", "branch"), True),
+            (("github", "recorded_review", "source_repository"), "other/.."),
+            (("github", "recorded_review", "path"), ".github/workflows/../verify.yml"),
+            *((("github", "recorded_review", "sha"), pin) for pin in
+              ("0" * 40, "f" * 40, "01" * 19, "AB12" * 10, "gh12" * 10, None)),
+            (("github", "expected_bypass_actors"), [{"actor_type": "Team", "actor_id": True, "bypass_mode": "always"}]),
+            (("github", "expected_bypass_actors"), [{"actor_type": "Team", "actor_id": 22, "bypass_mode": "unknown"}]),
+            (("github", "expected_bypass_actors"), declaration["github"]["expected_bypass_actors"] * 2),
+            (("github", "queue"), None), (("github", "queue", "method"), "squash"),
+            (("github", "queue", "strategy"), "unknown"), (("github", "queue", "max_members"), 0),
+            (("producers",), {"ci / TEST": declaration["producers"]["CI / test"]}),
+            (("producers", "CI / test"), declaration["producers"]["CI / test"] | {"app": 12345}),
+            (("producers", "CI / test", "subjects"), ["head", "head"]),
+            (("producers", "CI / test", "subjects"), ["candidate"]),
+            (("producers", "CI / test", "source"), "unknown"),
+        ):
+            with self.subTest(field=path, replacement=replacement):
+                invalid = deepcopy(queued)
+                field = invalid
+                for part in path[:-1]:
+                    field = field[part]
+                field[path[-1]] = replacement
+                self.write(POLICY, invalid)
+                self.pin()
+                if path == ("version",):
+                    rejected(f"Version {replacement!r}", "github", "producers")
+                else:
+                    rejected("Version 2")
+        self.write(POLICY, {"version": 2, "required_checks": DECLARATION["required_checks"]})
+        self.pin()
+        rejected("Version 2 is missing required fields: github, producers")
+        reordered = {"version": 2} | declaration
+        noncanonical = (raw[:-1], raw[:-1] + b"\r\n", raw.replace(b"\\u00e9", "é".encode()),
+                        (json.dumps(declaration, indent=2) + "\n").encode(),
+                        (json.dumps(reordered, separators=(",", ":")) + "\n").encode())
+        for spelling in noncanonical:
+            with self.subTest(spelling=spelling):
+                self.write(POLICY, spelling)
+                self.pin()
+                rejected("canonical JSON", args=())
+        self.write(POLICY, b'{"version":2,' + raw[1:])
+        self.pin()
+        rejected("duplicate JSON key", args=())
+
+        self.write(POLICY, raw)
+        self.write(MAP, {"src/**": ["CI / test"]})
+        self.pin()
+        rejected("review-checks.json version 2")
+
+    def test_local_does_not_require_hosted_projection(self):
+        self.install("none")
+        self.evaluate("opt-out", "--require-v2")
+        self.write(CONFIG, self.policy(None))
+        self.write(POLICY, DECLARATION)
+        self.pin()
+        self.evaluate("local", "--require-v2")
+        self.write(POLICY, dict(DECLARATION, version=2))
+        self.pin()
+        plan = self.evaluate("local", "--require-v2")["plan"]
+        self.assertNotIn("github", plan)
+        self.assertNotIn("producers", plan)
+
     def test_github_issuer_registry_and_unsupported_host(self):
         self.install("github")
         self.write(POLICY, DECLARATION)
@@ -559,6 +687,20 @@ class GitHubReadback(unittest.TestCase):
     def setUpClass(cls):
         sys.path.insert(0, str(ROOT / "scripts"))
         cls.addClassCleanup(sys.path.pop, 0)
+
+    def test_v2_parity_with_native_readers(self):
+        from review_checks import names_for_path, parse_map
+        from review_onboarding import onboarding_declaration
+        from review_onboarding_github import project_protection, ruleset_bypass
+
+        raw = (FIXTURES / "declaration-v2.json").read_bytes()
+        declaration, required = onboarding_declaration(raw, hosted=True, require_v2=True)
+        rules, apps = parse_map(compact(APP_MAP).encode())
+        projected = project_protection(declaration, "example/project", "main", apps)
+        self.assertEqual(list(projected["producers"]), names_for_path(rules, "src/main"))
+        self.assertEqual(required, apps)
+        self.assertEqual(projected["expected_bypass_actors"], ruleset_bypass(
+            declaration["github"]["expected_bypass_actors"], "fixture", "Organization"))
 
     def check_replay(self, name, responses, expected, calls):
         from review_onboarding import EXITS

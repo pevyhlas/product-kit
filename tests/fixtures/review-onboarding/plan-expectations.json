@@ -23,5 +23,6 @@
   "ineligible-lens": ["invalid", 2, ["trusted-policy"]],
   "invalid-issuers": ["invalid", 2, ["invalid-issuers"]],
   "invalid-check-map": ["invalid", 2, ["invalid-check-map"]],
-  "conflicting-check-binding": ["invalid", 2, ["conflicting-check-binding"]]
+  "conflicting-check-binding": ["invalid", 2, ["conflicting-check-binding"]],
+  "v2-readback": ["cannot-verify", 3, ["v2-readback-unavailable"]]
 }
