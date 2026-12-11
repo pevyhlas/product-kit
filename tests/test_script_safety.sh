@@ -922,11 +922,34 @@ if [ -f "$residue_data" ] && [ ! -x "$residue_data" ] &&
 else
     _no 'template residue catalog is non-executable generated data'
 fi
-# The maintainer Python tools are kit-only.
+# The maintainer Python tools are kit-only. Check the probe and its shadow
+# adapter as Python, rather than passing their bodies to the shell scanner.
+run python3 -IB - "$PK_ROOT/scripts/maintainer" <<'PY'
+import ast
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+for name, local in (("source_probe.py", set()), ("source_gate_shadow.py", {"source_probe"})):
+    source = (root / name).read_text(encoding="utf-8")
+    assert source.splitlines()[0] == "#!/usr/bin/env python3", name
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            modules = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            assert node.level == 0, (name, node.lineno)
+            modules = [node.module]
+        else:
+            continue
+        assert all(m.split(".")[0] in sys.stdlib_module_names | local for m in modules), (name, modules)
+PY
+assert_eq 0 "$STATUS" "source gate tools use the approved Python stdlib and trusted sibling only: $OUTPUT"
+run check_safety_headers "$PK_ROOT/scripts/maintainer/source_gate_shadow.py"
+assert_eq 0 "$STATUS" "shadow source gate declares its invariants and threat model: $OUTPUT"
 while IFS= read -r -d '' file; do scripts+=("$file"); done < <(
     cd "$PK_ROOT" && find scripts -type f ! -path scripts/agents-section.md ! -path scripts/outcome-checkpoint.md \
         ! -path scripts/template-residue.tsv ! -path scripts/maintainer/generate-template-residue.py \
-        ! -path scripts/maintainer/source_probe.py \
+        ! -path scripts/maintainer/source_probe.py ! -path scripts/maintainer/source_gate_shadow.py \
         ! -path scripts/pr-facts.py ! -path scripts/facts.py ! -path scripts/review_checks.py \
         ! -path scripts/review_check_map.py ! -path scripts/review_path_policy.py \
         ! -path scripts/review_onboarding.py ! -path scripts/review_onboarding_github.py \
