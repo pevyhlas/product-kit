@@ -449,7 +449,7 @@ decision_json_value() {
     if [ -n "$1" ]; then printf '"%s"' "$(json_escape "$1")"; else printf null; fi
 }
 
-decision_refs_bound() {
+review_refs_bound() {
     [ "$(_spec_history_git "$root" rev-parse --verify --quiet "$trusted_default^{commit}")" = "$policy_at" ] &&
         [ "$(_spec_history_git "$root" rev-parse --verify --quiet "$base_canonical^{commit}")" = "$import_base" ] &&
         [ "$(_spec_history_git "$root" rev-parse --verify --quiet "$head_ref^{commit}")" = "$head" ] &&
@@ -489,7 +489,7 @@ check_decision_delivery() {
         fi
     fi
     if ! $base_trusted || ! $record_history_available || [ -z "$start" ] || [ "$start" = "$head" ] ||
-        ! decision_refs_bound; then
+        ! review_refs_bound; then
         decision_refuse unbound-range "Cannot bind $path to a single trusted target range at $head; fetch complete history and recheck"
     elif ! $selected_checks_ok; then
         # A normal format or close refusal already explains why the carrier cannot be used.
@@ -634,6 +634,20 @@ ride_along_closes() {
         problems+=("A ride-along close needs a carrier PR with its own change apart from close metadata")
     fi
 }
+check_carrier_closes() {
+    local detail
+    if ! _spec_history_git "$root" log --full-history --format=%H --fixed-strings --regexp-ignore-case \
+        --grep='Prdkit-Close-Carrier:' "$start..$head" "^$policy_at" -- specs/changes > "$work/carrier-commits-to-check"; then
+        problems+=("Cannot read the carrier close history for $head")
+    elif [ -s "$work/carrier-commits-to-check" ]; then
+        if ! detail="$(python3 -I -B -X utf8 "$SCRIPT_DIR/spec_topology.py" carrier-closes "$work" \
+            "$root" "$policy_at" "$start" "$head" "$id" 2>&1)"; then
+            problems+=("${detail:-Cannot verify the carrier closes for $head}")
+        elif [ -n "$detail" ] && [ -s "$work/carrier-closes" ]; then
+            carrier_close_summary="$detail"
+        fi
+    fi
+}
 review_raw_diff() { # Git diff command, then options/revisions/pathspecs
     local command="$1"; shift
     LC_ALL=C GIT_NO_REPLACE_OBJECTS=1 git -C "$root" -c core.quotepath=true "$command" --raw --no-abbrev \
@@ -660,10 +674,16 @@ kit_policy_path() { # raw path; a quoted path cannot be classified safely
     case "$1" in .prdkit|.prdkit/*|.product-kit|.product-kit/*|\"*) return 0 ;; *) return 1 ;; esac
 }
 t0_violations() { # from to
-    local allowed raw meta file old new entry ok
+    local allowed raw meta file old new entry ok close from="$1" to="$2"
     allowed="$(t0_paths "$policy_at")"
-    raw="$(review_raw_diff diff "$1" "$2" -- . \
-        ":(top,literal,exclude)$path" ":(top,literal,exclude)$close_entry_path")" || return 1
+    set -- . ":(top,literal,exclude)$path" ":(top,literal,exclude)$close_entry_path"
+    if [ -n "${carrier_close_summary:-}" ]; then
+        while IFS= read -r close; do
+            set -- "$@" ":(top,literal,exclude)specs/changes/$close.md" \
+                ":(top,literal,exclude).prdkit/history/log/$close.md"
+        done < "$work/carrier-closes"
+    fi
+    raw="$(review_raw_diff diff "$from" "$to" -- "$@")" || return 1
     while IFS="$(printf '\t')" read -r meta file; do
         [ -n "$meta" ] || continue
         old="${meta%% *}"; old="${old#:}"; new="${meta#* }"; new="${new%% *}"
@@ -796,6 +816,9 @@ if $external || $record_read; then
         protect_distributed_records
     fi
     ride_along_closes
+    if [ "$host" = github ] && $base_trusted && [ -n "$start" ] && [ "$start" != "$head" ]; then
+        check_carrier_closes
+    fi
     if ! $external && ! $topology_invalid && { [ -z "$topology" ] || [ "$topology_status" = verified ]; }; then
         check_decision_delivery
     elif $external && [ "$topology_status" = verified ]; then
@@ -985,10 +1008,13 @@ if [ "$topology_status" = verified ] && [ "${#problems[@]}" -eq 0 ] && ! run_top
     topology_status=unavailable
 fi
 if [ -n "$carrier_declared" ] && [ "${#problems[@]}" -eq 0 ]; then check_carrier_selector "$carrier_declared"; fi
+if [ -n "${carrier_close_summary:-}" ] && ! review_refs_bound; then
+    problems+=("The bound target, policy or head moved while verifying the carrier close; recheck")
+fi
 if [ "$decision_status" = verified ] && [ -n "$topology" ] && [ "$topology_status" != verified ]; then
     decision_status=""
     tier=T3
-elif [ "$decision_status" = verified ] && ! decision_refs_bound; then
+elif [ "$decision_status" = verified ] && ! review_refs_bound; then
     decision_refuse unbound-range "The bound target, policy or head moved while verifying $path; recheck"
     tier=T3
 fi
@@ -1051,6 +1077,7 @@ else
 fi
 if ! $json; then
     if [ "$topology_status" = verified ]; then printf '%s\n' "$topology_summary"; fi
+    if [ -n "${carrier_close_summary:-}" ]; then printf '%s\n' "$carrier_close_summary"; fi
     if [ "$decision_status" = verified ]; then printf '%s\n' "$decision_text"; fi
     for warning in ${warnings[@]+"${warnings[@]}"}; do printf 'Warning: %s\n' "$warning"; done
     if $path_evaluated && [ -s "$work/path-policy.json" ]; then

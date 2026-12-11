@@ -10,10 +10,9 @@
 # Usage: close-change.sh [--pr <locator>] [--base <rev>] [--date YYYY-MM-DD] [-m <message>] <change-id> "<log text>"
 #        close-change.sh --ride-along --pr <url> [--date YYYY-MM-DD] [-m <message>] <record-id> "<log text>"
 #   In GitHub mode --pr is required. Local mode appends the reviewed commit to the row.
-#   --ride-along closes a distributed record (**Delivery**: cross-repo) of the trusted default
-#   inside the current branch's PR for another change: it needs spec-root, the record unchanged
-#   from the default copy, every listed PR merged or dropped (spec_topology.py readiness) and a
-#   passing check of the carrier change named by the branch.
+#   --ride-along closes an unchanged record from the trusted default inside the PR for
+#   the carrier change named by the current branch. A same-repo record must no longer be
+#   specified; a distributed record must be specified and every listed PR merged or dropped.
 #   <log text> follows "- <date> <id>: " on the entry: "<intent> — <IDs and parts> — <disposition> — <PR>".
 #   The entire row is at most 200 characters. Omit **Tags**: the helper appends valid header tags.
 #   The entry is its own file, .prdkit/history/log/<id>.md, so two branches that
@@ -49,7 +48,7 @@ while [ "$#" -gt 0 ]; do
             --ride-along) ride_along=true; shift; continue ;;
             --help|-h)
                 printf '%s\n' "$usage" \
-                    "--ride-along closes a distributed record that is ready to close inside the current branch's PR for another change." \
+                    "--ride-along closes a merged non-specified record or a ready distributed record in another change's PR." \
                     "Omit **Tags** from the description; the helper appends header tags." \
                     "Publishing the entry requires hard-link support in .prdkit/history/log/." \
                     "The closing commit uses the checkout's ambient Git identity." \
@@ -76,11 +75,10 @@ root="$(git rev-parse --show-toplevel 2>/dev/null)" || refuse "not inside a Git 
 host="$(install_manifest_writer_host "$root/.prdkit/.manifest")" || exit 2
 if [ "$host" = github ] && [ -z "$pr" ]; then echo "$github_usage" >&2; exit 2; fi
 carrier="$id"
+distributed=false; carrier_tip=""
 if $ride_along; then
-    [ "$host" = github ] || refuse "--ride-along needs host: github and a committed spec-root"
+    [ "$host" = github ] || refuse "--ride-along needs host: github"
     [ -z "$base" ] || refuse "--ride-along reads the trusted default; omit --base"
-    topology="$(install_manifest_spec_root "$root/.prdkit/.manifest")" || exit 2
-    [ -n "$topology" ] || refuse "--ride-along needs a committed spec-root (multi-repository spec mode)"
     carrier="$(git -C "$root" symbolic-ref --quiet --short HEAD 2>/dev/null)" || carrier=""
     is_change_id "$carrier" && [ "$carrier" != "$id" ] ||
         refuse "--ride-along runs on the branch of another change (the carrier); never on a branch named after $id"
@@ -191,12 +189,24 @@ if $ride_along; then
         refuse "could not check for $path on $default"
     [ "$existing" = "100644 blob $record_oid"$'\t'"$path" ] ||
         refuse "$path must be on $default and unchanged on this branch to ride along"
-    distributed="$(spec_change_metadata "$root/$path" carrier 2>/dev/null)" ||
+    delivery="$(spec_change_metadata "$root/$path" carrier 2>/dev/null)" ||
         refuse "cannot read the delivery markup of $path"
-    printf '%s\n' "$distributed" | LC_ALL=C grep -qx "scope${SPEC_SEP}Delivery${SPEC_SEP}cross-repo" ||
-        refuse "$path is not a distributed record (**Delivery**: cross-repo); close it with its own change"
-    ride_tasks="$(spec_specified_tasks "$root/$path")" && [ -n "$ride_tasks" ] && [ "$ride_tasks" != - ] ||
-        refuse "$path is not specified; only a specified distributed record rides along"
+    if LC_ALL=C grep -qx "scope${SPEC_SEP}Delivery${SPEC_SEP}cross-repo" <<< "$delivery"; then
+        distributed=true
+        topology="$(install_manifest_spec_root "$root/.prdkit/.manifest")" || exit 2
+        [ -n "$topology" ] || refuse "--ride-along needs a committed spec-root (multi-repository spec mode)"
+        ride_tasks="$(spec_specified_tasks "$root/$path")" && [ -n "$ride_tasks" ] && [ "$ride_tasks" != - ] ||
+            refuse "$path is not specified; only a specified distributed record rides along"
+    else
+        carrier_tip="$(git -C "$root" rev-parse --verify 'refs/remotes/origin/HEAD^{commit}')" ||
+            refuse "--ride-along needs the trusted default at origin/HEAD"
+        carrier_work="$(mktemp -d)" || refuse "cannot allocate carrier close scratch"
+        trap 'rm -rf "$carrier_work"' EXIT
+        python3 -I -B -X utf8 "$SCRIPT_DIR/spec_topology.py" carrier-preflight "$carrier_work" \
+            "$root" "$carrier_tip" "$reviewed" "$carrier" "$id" ||
+            refuse "cannot prepare a carrier close for $id"
+        rm -rf "$carrier_work"; trap - EXIT
+    fi
 elif [ -n "$default" ]; then
     existing="$(verify_lines git -C "$root" ls-tree "$default" -- ":(literal)$path")" ||
         refuse "could not check for $path on $default"
@@ -208,13 +218,13 @@ elif [ -n "$default" ]; then
             if [ "$host" = none ]; then
                 refuse "$path is already on ${binding%%$'\t'*}: close a previously integrated record as part of the next relevant change"
             fi
-            refuse "$path is already on $default: a change merged with its record closes inside the next relevant PR, before that PR's final review (review.md, Closing)"
+            refuse "$path is already on $default: a change merged with its record closes inside the next relevant PR, before that PR's final review (close-change.sh --ride-along; review.md, Closing)"
         fi
     fi
 fi
 open_tasks="$(spec_specified_tasks "$root/$path")" || refuse "could not check the Step and Tasks in $path at HEAD"
 # A distributed record's tasks close by their PRs' terminal state (readiness below), not checkboxes.
-if $ride_along; then open_tasks=0; fi
+if $distributed; then open_tasks=0; fi
 case "$open_tasks" in
     -|0) ;;
     *) refuse "$path is specified and still has open tasks: finish or delete its tasks, or change Step for an owner disposition, first" ;;
@@ -235,7 +245,7 @@ elif ! out="$(verify_lines check)" || [ -z "$out" ]; then
     printf '%s\n' "$out" >&2
     refuse "check-review.sh does not pass at HEAD; resolve its problems and meet the tier's approval minimum first"
 fi
-if $ride_along; then
+if $distributed; then
     # Every PR the record lists is merged, or closed unmerged with owner drops, now.
     ready_work="$(mktemp -d)" || refuse "cannot allocate readiness scratch"
     trap 'rm -rf "$ready_work"' EXIT
@@ -265,6 +275,11 @@ check_reviewed_inputs() {
         [ "$(install_manifest_writer_host "$root/.prdkit/.manifest")" = "$host" ] &&
             [ "$(spec_local_integration "$root" "$base")" = "$binding" ] ||
             refuse "the local integration policy or installation mode changed during review; rerun close"
+    fi
+    if [ -n "$carrier_tip" ]; then
+        [ "$(git -C "$root" rev-parse --verify 'refs/remotes/origin/HEAD^{commit}')" = "$carrier_tip" ] &&
+            [ "$(git -C "$root" symbolic-ref --quiet HEAD)" = "refs/heads/$carrier" ] ||
+            refuse "the trusted default or carrier branch moved during review; rerun close"
     fi
 }
 check_paths
@@ -296,7 +311,7 @@ publish_entry() (
         # disappear, but can never redirect the destination to its new parent.
         (
             cd -P "$root/.prdkit/history/log" && [ "$(pwd -P)" = "$root/.prdkit/history/log" ] || exit 1
-            if [ "$host" = none ]; then check_reviewed_inputs; fi
+            if [ "$host" = none ] || [ -n "$carrier_tip" ]; then check_reviewed_inputs; fi
             if ! ln "./$stage/$id.md" .; then
                 if [ -e "./$id.md" ] || [ -L "./$id.md" ]; then exit 3; fi
                 exit 4
@@ -324,6 +339,9 @@ check_reviewed_inputs
 git -C "$root" add -- "$entry"
 git -C "$root" rm -q -- "$path"
 commit_args=()
+if [ -n "$carrier_tip" ]; then
+    commit_args=(--trailer "Prdkit-Close-Carrier: $carrier $id" --only -- "$entry" "$path")
+fi
 if [ "$host" = none ]; then
     check_reviewed_head
     # Commit only the close paths even if another path was staged after preflight.
@@ -341,8 +359,12 @@ if [ "$host" = none ]; then
     printf 'Closed %s in %s (reviewed commit %s).\n' "$id" "$head" "$reviewed"
     exit 0
 fi
-if $ride_along; then
+if $distributed; then
     printf 'Closed %s in %s, riding along with %s. Push this commit and rerun check-review.sh for %s; a ride-along close needs fresh approvals on the final head from every role.\n' "$id" "$head" "$carrier" "$carrier"
+    exit 0
+fi
+if $ride_along; then
+    printf 'Closed %s in %s, carried by %s. Push this commit and rerun check-review.sh for %s on the final head.\n' "$id" "$head" "$carrier" "$carrier"
     exit 0
 fi
 printf 'Closed %s in %s. Push this commit and rerun check-review.sh before merging; obtain any fresh approvals it requires.\n' "$id" "$head"
