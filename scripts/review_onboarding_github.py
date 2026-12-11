@@ -11,8 +11,8 @@ import subprocess
 import time
 from urllib.parse import parse_qs, quote, urlsplit
 
-from review_check_map import positive_id, unique_object, valid_app_id, valid_name
-from review_onboarding import canonical
+from review_check_map import positive_id, require, unique_object, valid_app_id, valid_name
+from review_onboarding import OPT_IN, REPO, canonical
 from review_path_policy import invalid_constant
 
 
@@ -22,6 +22,10 @@ MAX_CALLS = 100
 MAX_BYTES = 4 * 1024 * 1024
 CLASSIC = "classic"
 NUMBERED_ACTORS = ("Integration", "RepositoryRole", "Team", "User")
+GITHUB_SHA = re.compile(r"[0-9a-f]{40}")
+QUEUE_METHODS = ("MERGE", "SQUASH", "REBASE")
+QUEUE_STRATEGIES = ("ALLGREEN", "HEADGREEN")
+QUEUE_MAX_MEMBERS = 100
 PR_FLAGS = ("dismiss_stale_reviews_on_push", "require_code_owner_review",
             "require_last_push_approval", "required_review_thread_resolution")
 NO_PARAMETERS = ("creation", "deletion", "non_fast_forward", "required_linear_history", "required_signatures")
@@ -263,7 +267,7 @@ def ruleset_bypass(rows, source, owner_type):
         kind, mode, actor_id = row["actor_type"], row["bypass_mode"], row.get("actor_id")
         identified = (
             (kind in NUMBERED_ACTORS and positive_id(actor_id))
-            or (kind == "OrganizationAdmin" and owner_type == "Organization"
+            or (kind == "OrganizationAdmin" and owner_type in (None, "Organization")
                 and (actor_id is None or type(actor_id) is int and actor_id >= 0))
             or (kind == "DeployKey" and "actor_id" in row and actor_id is None and mode != "pull_request")
         )
@@ -284,7 +288,7 @@ def app_workflows(params, source):
         evidence(fields(row, ("path", "repository_id"), ("ref", "sha")) and
                  valid_name(row["path"]) and positive_id(row["repository_id"]) and
                  ("ref" not in row or valid_name(row["ref"])) and
-                 ("sha" not in row or isinstance(row["sha"], str) and re.fullmatch(r"[a-f0-9]{40}", row["sha"])),
+                 ("sha" not in row or isinstance(row["sha"], str) and GITHUB_SHA.fullmatch(row["sha"])),
                  source, "Incomplete workflow file reference")
     return dict(params, workflows=sorted_rows(params["workflows"]))
 
@@ -314,13 +318,12 @@ def other_branch_rule(kind, params):
                     tool["security_alerts_threshold"] in ("none", "critical", "high_or_higher", "medium_or_higher", "all")
                     for tool in params["code_scanning_tools"]))
     if kind == "merge_queue":
-        limits = dict(check_response_timeout_minutes=360, max_entries_to_build=100, max_entries_to_merge=100,
+        limits = dict(check_response_timeout_minutes=360, max_entries_to_build=100, max_entries_to_merge=QUEUE_MAX_MEMBERS,
                       min_entries_to_merge=100, min_entries_to_merge_wait_minutes=360)
         return (fields(params, (*limits, "grouping_strategy", "merge_method")) and
                 all(count(params[key], maximum) for key, maximum in limits.items()) and
                 params["check_response_timeout_minutes"] > 0 and
-                params["grouping_strategy"] in ("ALLGREEN", "HEADGREEN") and
-                params["merge_method"] in ("MERGE", "SQUASH", "REBASE"))
+                params["grouping_strategy"] in QUEUE_STRATEGIES and params["merge_method"] in QUEUE_METHODS)
     return False
 
 
@@ -722,7 +725,73 @@ def inventory(plan, snapshot):
     return ("mismatch" if findings else "match"), sorted_rows(findings), observed
 
 
+def workflow_path(value):
+    return valid_name(value) and re.fullmatch(r"\.github/workflows/[^/\\]+\.ya?ml", value)
+
+
+def project_protection(declaration, repo, branch, bound_checks):
+    """Project committed GitHub expectations without consulting the host."""
+    github = declaration["github"]
+    keys = ("repository", "repository_id", "target", "rulesets", "recorded_review", "expected_bypass_actors")
+    require(fields(github, keys, ("queue",)), "github requires " + ", ".join(keys))
+    repository = github["repository"]
+    target = f"refs/heads/{branch}"
+    require(isinstance(repository, str) and re.fullmatch(REPO, repository)
+            and repository.lower() == repo and github["target"] == target,
+            "github.repository and github.target must match origin and the trusted policy branch")
+    require(positive_id(github["repository_id"]), "github.repository_id must be a positive integer")
+    rulesets = github["rulesets"]
+    require(fields(rulesets, ("branch", "recorded_review")) and all(map(positive_id, rulesets.values())),
+            "github.rulesets requires positive integer branch and recorded_review IDs")
+
+    review = github["recorded_review"]
+    require(fields(review, ("source_repository", "path", "sha")),
+            "github.recorded_review requires source_repository, path and sha")
+    source = review["source_repository"]
+    require(source == "self" or (isinstance(source, str) and re.fullmatch(REPO, source)
+                                 and source.split("/")[1] not in {".", ".."}),
+            "github.recorded_review.source_repository must be self or OWNER/NAME")
+    require(workflow_path(review["path"]), "github.recorded_review.path must name a GitHub workflow file")
+    pin = review["sha"]
+    require(isinstance(pin, str) and GITHUB_SHA.fullmatch(pin) and len(set(pin)) > 1,
+            "github.recorded_review.sha must be a non-sentinel 40-digit lowercase hex pin")
+    try:
+        actors = ruleset_bypass(github["expected_bypass_actors"], OPT_IN, owner_type=None)
+    except Unverifiable as exc:
+        raise ValueError(f"github.expected_bypass_actors: {exc}") from exc
+
+    queue = github.get("queue")
+    if "queue" in github:
+        require(fields(queue, ("method", "strategy", "max_members"))
+                and queue["method"] in QUEUE_METHODS and queue["strategy"] in QUEUE_STRATEGIES
+                and count(queue["max_members"], QUEUE_MAX_MEMBERS) and queue["max_members"] > 0,
+                f"github.queue requires a supported method, strategy and max_members (1–{QUEUE_MAX_MEMBERS})")
+
+    rows = declaration["producers"]
+    require(isinstance(rows, dict) and rows, "producers must be a nonempty object")
+    require(bound_checks is not None, "producers require App-bound checks in review-checks.json version 2")
+    producers = {}
+    for name, row in rows.items():
+        require(name in bound_checks, f"producers[{name!r}] must name an exact check in review-checks.json")
+        require(fields(row, ("workflow", "job", "subjects", "source"))
+                and workflow_path(row["workflow"]) and valid_name(row["job"]) and row["source"] == "reviewed-delta",
+                f"producers[{name!r}] requires a workflow, job, subjects and reviewed-delta source")
+        subjects = row["subjects"]
+        require(isinstance(subjects, list) and subjects
+                and all(subject in ("head", "group") for subject in subjects) and len(set(subjects)) == len(subjects),
+                f"producers[{name!r}].subjects requires distinct head or group values")
+        producers[name] = dict(row, subjects=sorted(subjects))
+
+    protection = {key: github[key] for key in ("repository_id", "rulesets")}
+    protection.update(repository=repo, target=target, queue=queue,
+                      recorded_review=dict(review, source_repository=repo if source == "self" else source.lower()))
+    return dict(github=protection, producers=producers, expected_bypass_actors=actors)
+
+
 def readback(plan, transport=None):
+    if "github" in plan:
+        return "cannot-verify", [dict(code="v2-readback-unavailable", source=OPT_IN,
+                                     message="Version 2 projects desired state; live comparison is unavailable.")], None
     if transport is None:
         executable = shutil.which("gh")
         if not executable:

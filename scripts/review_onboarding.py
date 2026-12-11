@@ -73,6 +73,8 @@ def options(argv):
     parser.add_argument("--policy-ref", metavar="BRANCH", required=True, action=Once)
     parser.add_argument("--repo", metavar="OWNER/NAME", action=Once)
     parser.add_argument("--readback", metavar="REVIEWED_PLAN_SHA256", action=Once)
+    parser.add_argument("--require-v2", action="store_true",
+                        help="require a committed v2 protection policy for GitHub")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     require(args.policy_ref and not args.policy_ref.startswith("refs/"),
@@ -180,18 +182,30 @@ class CommittedPolicy:
         return "github", ref, sha
 
 
-def check_inventory(raw):
+def onboarding_declaration(raw, *, hosted, require_v2):
     from review_check_map import parse_bindings, unique_object
     from review_path_policy import invalid_constant
 
     try:
         obj = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object, parse_constant=invalid_constant)
-        require(isinstance(obj, dict) and set(obj) == {"version", "required_checks"} and
-                type(obj["version"]) is int and obj["version"] == 1,
-                "invalid-declaration", "Expected only version (integer 1) and required_checks", OPT_IN)
-        require(isinstance(obj["required_checks"], dict) and obj["required_checks"],
+        version = obj.get("version") if isinstance(obj, dict) else None
+        if type(version) is int and version == 2:
+            if hosted:
+                missing = {"required_checks", "github", "producers"} - obj.keys()
+                require(not missing, "invalid-declaration",
+                        f"Version 2 is missing required fields: {', '.join(sorted(missing))}", OPT_IN)
+                require(set(obj) == {"version", "required_checks", "github", "producers"},
+                        "invalid-declaration", "Version 2 has unknown fields", OPT_IN)
+                require(raw == (canonical(obj) + "\n").encode("ascii"), "invalid-declaration",
+                        "Version 2 requires canonical JSON (sorted keys, compact, ASCII escapes, one final LF)", OPT_IN)
+        else:
+            require(not (hosted and require_v2), "invalid-declaration",
+                    f"Version {version!r} cannot supply the v2 fields github and producers; expected integer 2", OPT_IN)
+            require(type(version) is int and version == 1 and set(obj) == {"version", "required_checks"},
+                    "invalid-declaration", "Expected only version (integer 1) and required_checks", OPT_IN)
+        require(isinstance(obj.get("required_checks"), dict) and obj["required_checks"],
                 "invalid-declaration", "required_checks must be a nonempty object", OPT_IN)
-        return parse_bindings(obj["required_checks"])
+        return obj, parse_bindings(obj["required_checks"])
     except Invalid:
         raise
     except (ValueError, RecursionError) as exc:
@@ -273,15 +287,26 @@ def build_plan(reader, args):
     host, ref, sha = reader.select(args)
     raw = reader.blob(sha, OPT_IN)
     if raw is None:
+        require(host != "github" or not args.require_v2, "invalid-declaration",
+                "No committed version; v2 requires github and producers", OPT_IN)
         raise NotConfigured
     require(reader.host(sha) == host, "invalid-host",
             "Use the committed local branch without --repo for host: none, or the origin default branch for GitHub")
     repo = reader.repo(args.repo) if host == "github" else None
-    expected = check_inventory(raw)
-    return dict(host=host, repo=repo, branch=args.policy_ref, policy_ref=ref, policy_sha=sha,
+    declaration, expected = onboarding_declaration(raw, hosted=host == "github", require_v2=args.require_v2)
+    plan = dict(host=host, repo=repo, branch=args.policy_ref, policy_ref=ref, policy_sha=sha,
                 review_policy=review_policy(reader, sha, host),
                 conditional_checks=conditional_checks(reader, sha, expected),
                 required_checks=expected, require_pull_request=True, expected_bypass_actors=[])
+    if host == "github" and declaration["version"] == 2:
+        from review_onboarding_github import project_protection
+
+        checks = plan["conditional_checks"] or {}
+        try:
+            plan.update(project_protection(declaration, repo, args.policy_ref, checks.get("checks")))
+        except ValueError as exc:
+            raise Invalid("invalid-declaration", f"Version 2: {exc}", OPT_IN) from exc
+    return plan
 
 
 def result(plan, state, findings=(), observed=None):
@@ -337,7 +362,10 @@ def print_result(report, as_json):
         checks = plan["conditional_checks"]
         print(f"Path-conditional check policy: {canonical(checks) if checks is not None else 'absent'}")
         print(f"Expected unconditional GitHub status checks (App IDs): {canonical(plan['required_checks'])}")
-        print("Expected PR requirement: active; expected bypass actors: []")
+        if "github" in plan:
+            print(f"GitHub protection policy: {canonical(plan['github'])}")
+            print(f"Check producers: {canonical(plan['producers'])}")
+        print(f"Expected PR requirement: active; expected bypass actors: {canonical(plan['expected_bypass_actors'])}")
         print(f"Plan SHA-256: {report['plan_sha256']}")
     readback = report["readback"]
     if readback["observed"] is not None:

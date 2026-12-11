@@ -125,6 +125,64 @@ verify exact-head checks or approvals, CODEOWNERS coverage, or the registered wo
 identity. Keep the launcher registration and spoof checks in place. No verdict grants merge
 authority.
 
+### Project a GitHub protection policy (version 2)
+
+For hosted setup, the same committed file can also declare the repository, target, rulesets,
+registered review workflow, expected bypass actors, and check producers. The reader binds the
+repository and target to the origin and policy branch selected above. Here is an example in
+editable form:
+
+```json
+{
+  "version": 2,
+  "required_checks": {"Verification": "app:12345"},
+  "github": {
+    "repository": "OWNER/NAME",
+    "repository_id": 1001,
+    "target": "refs/heads/main",
+    "rulesets": {"branch": 2001, "recorded_review": 2002},
+    "recorded_review": {
+      "source_repository": "self",
+      "path": ".github/workflows/recorded-review.yml",
+      "sha": "0123456789abcdef0123456789abcdef01234567"
+    },
+    "expected_bypass_actors": []
+  },
+  "producers": {
+    "Verification": {
+      "workflow": ".github/workflows/verify.yml",
+      "job": "verify",
+      "subjects": ["head"],
+      "source": "reviewed-delta"
+    }
+  }
+}
+```
+
+Replace the example IDs and pin with the repository's values. `self` resolves to the protected
+repository; use `OWNER/NAME` for a separate workflow source. A pin is a full lowercase
+40-digit commit SHA; repeated-digit placeholders such as all zeros are invalid. An empty
+bypass array declares no bypass. When enabled, add `github.queue` with `method`, `strategy`
+and `max_members`, for example `{"method":"SQUASH","strategy":"ALLGREEN","max_members":1}`.
+Omitting it projects `queue: null`. Use `group` as a producer subject when the workflow also
+produces the check for merge groups. Each producer key refers to an exact check name in the
+[App-bound check map](review-packages.md#path-to-check-map).
+
+Write the declaration as sorted, compact JSON with ASCII escapes and one final LF:
+
+```bash
+python3 -m json.tool --sort-keys --compact review-onboarding.draft.json \
+  .prdkit/memory/review-onboarding.json
+bash .prdkit/scripts/bash/review-onboarding.sh --policy-ref main --repo OWNER/NAME --require-v2 --json
+```
+
+Run the reader after the declaration lands on the trusted policy ref. `--require-v2` makes
+missing and older GitHub declarations an error for callers that need the protection projection.
+The output includes `plan.github`, `plan.producers` and normalized `plan.expected_bypass_actors`.
+Projection works offline and does not check the existence of the pinned object or compare live
+settings. `--readback` returns `cannot-verify` for a v2 plan. Version 1 readback and `host: none`
+onboarding continue to work without hosted projection fields.
+
 ## PR and CI evidence
 
 ```bash
