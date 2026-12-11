@@ -12,6 +12,7 @@ test_cleanup_change.sh                     14   47
 test_close_change.sh                       20   71
 test_consumer_smoke.sh                      36   90
 test_self_host.sh                            8   20
+test_source_gate_shadow.sh                   -    -
 test_source_probe.sh                         -    -
 test_context_budget.sh                      3    8
 test_delivery_checkpoint.sh                 1    3

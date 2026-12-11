@@ -18,6 +18,7 @@ test_diagnostics_inventory.sh
 test_adoption_state.sh
 test_consumer_smoke.sh
 test_self_host.sh
+test_source_gate_shadow.sh
 test_source_probe.sh
 test_script_safety.sh
 test_bounds.sh
