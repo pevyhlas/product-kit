@@ -286,6 +286,9 @@ GitHub Actions workflow run count once, using the latest attempt. Same-named job
 attempt or duplicates without verified retry evidence are ambiguous. Use job names unique
 within and across workflows, and protect workflow files with code owners or a ruleset.
 
+The [version 2 onboarding projection](ci-gates.md#project-a-github-protection-policy-version-2)
+uses these same check names to describe their producers. The App binding stays in the check map.
+
 Both formats use case-sensitive, repository-relative globs that match the entire path. `*`, `?`
 and `[abc]` match within one component; a whole `**` component matches zero or more components.
 Matching rules are combined with duplicates removed. The net diff includes deletions and both
