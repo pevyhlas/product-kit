@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Pre-shell constructor embedded by the direct required-workflow recipe."""
 
 import os
