@@ -34,6 +34,7 @@ assert_eq 1 "$(grep -c 'github\.token' "$WF")" 'only Bind receives a GitHub toke
 assert_contains "$(job bind)" 'SHADOW_READ_TOKEN:' 'token is scoped to the binding script'
 assert_contains "$(cat "$WF")" 'github.event.workflow_run.pull_requests[0].number' 'wake-up concurrency uses the PR number'
 assert_contains "$(cat "$WF")" "format('pr-{0}', inputs.pr)" 'dispatch uses the same PR group'
+assert_contains "$(job bind)" "if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'pull_request'" 'non-PR CI wakes skip instead of failing'
 for phase in bind install verify; do
     assert_contains "$(job "$phase")" 'runs-on: ubuntu-24.04' "$phase runs on a GitHub-hosted runner"
     assert_contains "$(job "$phase")" 'timeout-minutes:' "$phase has a timeout"
