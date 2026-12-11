@@ -280,6 +280,12 @@ record_tiers() { # stdin -> one line per **Tier** field; '?' for malformed, with
         }'
 }
 
+review_topology_runtime() { # installed helper directory
+    [ -f "$1/spec_topology.py" ] && [ -f "$1/multi_repo_github.py" ] &&
+        command -v python3 >/dev/null &&
+        python3 -I -B -X utf8 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null
+}
+
 review_is_record_path() {
     case "$1" in
         specs/changes/*/*) return 1 ;;
@@ -365,8 +371,8 @@ review_record_format() { # record file -> 0 current, 1 unreadable, 2 unsupported
 
 # Check the inherited carrier and all sides of records in the branch-side and
 # net diffs. Deleting, moving or merging away a branch edit cannot hide it.
-# Save touched paths and branch-side tiers for the caller. Return 0 for clean
-# history, 1 for unreadable history, or 2 with the first format diagnostic.
+# Save touched paths, branch-side tiers and ancillary deletions for the caller.
+# Return 0 for clean history, 1 for unreadable history, or 2 with the first format diagnostic.
 review_record_history() ( # root id base head work
     local root="$1" id="$2" base="$3" head="$4" work="$5" start entry meta blob expected checked=0
     local parents statuses modes blobs revisions revision shown net=false scope tiers tier problem="" format i
@@ -383,7 +389,8 @@ review_record_history() ( # root id base head work
     review_record_diff "$root" "$start" "$head" "$work" > "$work/record-diff" || return 1
     expected="$(verify_nul_count "$work/record-diff")" || return 1
     : > "$work/record-blobs" && : > "$work/record-paths" && : > "$work/record-versions" &&
-        : > "$work/record-blob-tiers" || return 1
+        : > "$work/record-blob-tiers" && : > "$work/ancillary-deletions" &&
+        : > "$work/ancillary-deletion-commits" || return 1
     revisions=("")
     while IFS= read -r -d '' meta; do
         checked=$((checked + 1))
@@ -429,6 +436,13 @@ review_record_history() ( # root id base head work
                 [ "$?" -eq 2 ] && continue
                 return 1
             }
+        fi
+        if [ "$statuses" = D ] && [ "$entry" != "specs/changes/$id.md" ]; then
+            if $net; then
+                printf '%s\0' "$entry" >> "$work/ancillary-deletions" || return 1
+            elif [ "$scope" = all ] && [ "${#revisions[@]}" -eq 2 ]; then
+                printf '%s\0' "${revisions[1]}" >> "$work/ancillary-deletion-commits" || return 1
+            fi
         fi
         printf '%s\0' "$entry" >> "$work/record-paths" || return 1
         shown="$(LC_ALL=C printf '%q' "$entry")" || return 1

@@ -303,11 +303,13 @@ ordinary linked fix changes, which inherit the failing outcome's attempts, limit
 ([protocol.md](protocol.md)); they never retroactively turn an unknown into a PASS or erase a
 known unmet obligation. Never reopen a completed transaction merely to clear working files. A
 non-specified, non-distributed record flagged as merged without closing closes in the next
-relevant PR, whose record is its review carrier. In GitHub mode, on the branch named for that
-carrier, run `.prdkit/scripts/bash/close-change.sh --ride-along --pr <url> <record-id> "<log text>"`
-after the carrier head passes and before final review. Leave the old record unchanged from the
-trusted default; put any remaining acceptance and disposition in the carrier. The helper adds
-the old record's per-ID log entry and deletes the record in one commit.
+relevant PR, whose record is its review carrier. Writing and verifying this same-repository close
+in GitHub mode requires Python 3.11 or newer. On the branch named for the carrier, run
+`.prdkit/scripts/bash/close-change.sh --ride-along --pr <url> <record-id> "<log text>"`
+after the carrier head passes at or above the old record's tier and before final review. Leave
+the old record unchanged from the trusted default; put any remaining acceptance and disposition
+in the carrier. The helper adds the old record's per-ID log entry and deletes the record in one
+commit. Clean default-branch syncs can follow it if they preserve both close paths.
 `check-review.sh --pr <url> <carrier-id>` verifies the close at the final head under the
 carrier's review requirements, including the closed record's tier floor. Never fabricate
 acceptance or open a cleanup-only PR. After merge

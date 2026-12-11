@@ -35,6 +35,7 @@ SCRIPT_DIR="$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/common.sh"
 source "$SCRIPT_DIR/spec-lib.sh"
 source "$SCRIPT_DIR/manifest-host-lib.sh"
+source "$SCRIPT_DIR/review-policy-lib.sh"
 usage="Usage: close-change.sh [--ride-along] [--pr <locator>] [--base <rev>] [--date YYYY-MM-DD] [-m <message>] <change-id> \"<log text>\" (whole row at most $SPEC_CLOSE_ROW_MAX characters; --pr required for GitHub)"
 github_usage="Usage: close-change.sh --pr <url> [--base <rev>] [--date YYYY-MM-DD] [-m <message>] <change-id> \"<intent> — <IDs and parts> — <disposition> — <PR>\" (whole row at most $SPEC_CLOSE_ROW_MAX characters)"
 base_args=(); base=""; pr=""; day=""; message=""; id=""; text=""; options=true; ride_along=false
@@ -117,7 +118,7 @@ while IFS= read -r index; do
         refuse "$id is already closed: its number is condensed in .prdkit/history/archive.md"
     fi
 done <<< "$working_index"$'\n'"$committed_indexes"
-git -C "$root" diff --quiet "$reviewed" -- "$path" ||
+GIT_OPTIONAL_LOCKS=0 git -C "$root" diff --quiet "$reviewed" -- "$path" ||
     refuse "$path has uncommitted edits: commit the record edits first; the check reads committed state"
 verify_lf_file "$root/$path" || refuse "invalid record $path: expected non-empty LF-terminated text"
 record_oid="$(verify_lines git -C "$root" rev-parse --verify "$reviewed:$path")" ||
@@ -198,6 +199,8 @@ if $ride_along; then
         ride_tasks="$(spec_specified_tasks "$root/$path")" && [ -n "$ride_tasks" ] && [ "$ride_tasks" != - ] ||
             refuse "$path is not specified; only a specified distributed record rides along"
     else
+        review_topology_runtime "$SCRIPT_DIR" ||
+            refuse "cannot prepare a carrier close: install or upgrade Product-Kit and use Python 3.11 or newer"
         carrier_tip="$(git -C "$root" rev-parse --verify 'refs/remotes/origin/HEAD^{commit}')" ||
             refuse "--ride-along needs the trusted default at origin/HEAD"
         carrier_work="$(mktemp -d)" || refuse "cannot allocate carrier close scratch"

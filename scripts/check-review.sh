@@ -196,9 +196,7 @@ run_topology() {
 }
 
 topology_runtime() {
-    [ -f "$SCRIPT_DIR/spec_topology.py" ] && [ -f "$SCRIPT_DIR/multi_repo_github.py" ] &&
-        [ -f "$SCRIPT_DIR/bounds.sh" ] && command -v python3 >/dev/null &&
-        python3 -I -B -X utf8 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null
+    [ -f "$SCRIPT_DIR/bounds.sh" ] && review_topology_runtime "$SCRIPT_DIR"
 }
 
 # The receiving PR's live body selects the carrier: none, external <org/repo:N> or invalid <why>.
@@ -636,14 +634,15 @@ ride_along_closes() {
 }
 check_carrier_closes() {
     local detail
-    if ! _spec_history_git "$root" log --full-history --format=%H --fixed-strings --regexp-ignore-case \
-        --grep='Prdkit-Close-Carrier:' "$start..$head" "^$policy_at" -- specs/changes > "$work/carrier-commits-to-check"; then
-        problems+=("Cannot read the carrier close history for $head")
-    elif [ -s "$work/carrier-commits-to-check" ]; then
-        if ! detail="$(python3 -I -B -X utf8 "$SCRIPT_DIR/spec_topology.py" carrier-closes "$work" \
-            "$root" "$policy_at" "$start" "$head" "$id" 2>&1)"; then
+    # The committed record diff supplies net deletions and any earlier deletion commits.
+    # The selected record's ordinary close is checked separately.
+    if [ -s "$work/ancillary-deletions" ] || [ -s "$work/ancillary-deletion-commits" ]; then
+        if ! review_topology_runtime "$SCRIPT_DIR"; then
+            problems+=("Cannot verify change record deletions: upgrade the trusted Product-Kit installation and use Python 3.11 or newer.")
+        elif ! detail="$(python3 -I -B -X utf8 "$SCRIPT_DIR/spec_topology.py" carrier-closes "$work" \
+            "$root" "$policy_at" "$start" "$head" "$id" "$topology_status" 2>&1)"; then
             problems+=("${detail:-Cannot verify the carrier closes for $head}")
-        elif [ -n "$detail" ] && [ -s "$work/carrier-closes" ]; then
+        elif [ -s "$work/carrier-closes" ]; then
             carrier_close_summary="$detail"
         fi
     fi
@@ -751,6 +750,11 @@ else
         ! GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 git -C "$root" cat-file blob "$last:$close_entry_path" > "$work/close-entry" ||
         ! spec_log_entry_valid "$work/close-entry" "$id"; then
         problems+=("$id was closed without .prdkit/history/log/$id.md at the closing commit; use the current per-change entry format from close-change.sh, not a direct edit to .prdkit/history/log.md")
+    elif [ "$host" = github ] && ! close_binding="$(_spec_history_git "$root" show -s \
+        --format='%(trailers:key=Prdkit-Close-Carrier,valueonly)' "$last")"; then
+        problems+=("Cannot read the close binding for $id at $last")
+    elif [ "$host" = github ] && [ -n "${close_binding:-}" ]; then
+        problems+=("$id was closed under a carrier binding; run the gate for its carrier")
     fi
     # Each log path must be a plain file. The per-change entry is exactly one line.
     while read -r log_mode log_type log_sha log_path; do
@@ -816,7 +820,7 @@ if $external || $record_read; then
         protect_distributed_records
     fi
     ride_along_closes
-    if [ "$host" = github ] && $base_trusted && [ -n "$start" ] && [ "$start" != "$head" ]; then
+    if [ "$host" = github ] && ! $external && $record_history_available && [ -n "$start" ] && [ "$start" != "$head" ]; then
         check_carrier_closes
     fi
     if ! $external && ! $topology_invalid && { [ -z "$topology" ] || [ "$topology_status" = verified ]; }; then
