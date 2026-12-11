@@ -1,7 +1,9 @@
 """Fixture coverage for the trusted shadow adapter; no GitHub calls."""
 
+import base64
 import copy
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -125,28 +127,100 @@ class BindTests(unittest.TestCase):
 
 
 class HandoffTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        path = Path(scratch.name)
+        self.work = Mock(work=path, deadline=0)
+        self.work.git.return_value = f"{P}\n".encode()
+        self.work.run.return_value = json.dumps({"consumer_revision": H})
+        self.data = b"bundle bytes"
+        self.digest = hashlib.sha256(self.data).hexdigest()
+        self.live = {"pr": 7, "p": P, "h": H}
+        claims = base64.urlsafe_b64encode(b'{"scp":"Actions.ExampleScope Actions.Results:run:verify-job"}')
+        self.token = f"header.{claims.decode().rstrip('=')}.signature"
+        self.env = {"SUBJECT": json.dumps({**self.live, "s": P, "run": 100, "attempt": 2}),
+                    "GITHUB_RUN_ID": "100", "GITHUB_RUN_ATTEMPT": "2",
+                    "GITHUB_STEP_SUMMARY": str(path / "summary"), "INSTALL_RESULT": "success",
+                    "ARTIFACT_ID": "456", "ARTIFACT_DIGEST": self.digest, "ARTIFACT_ATTEMPT": "2",
+                    "ACTIONS_RUNTIME_TOKEN": self.token, "ACTIONS_RESULTS_URL": "https://results.example/"}
+        self.artifact = {"workflow_run_backend_id": "run", "workflow_job_run_backend_id": "install-job",
+                         "database_id": "456", "name": "consumer-2.bundle", "size": str(len(self.data)),
+                         "digest": f"sha256:{self.digest}"}
+        self.url = "https://blob.example/bundle?signature=fixture"
+        self.opener = Mock()
+        self.opener.open.side_effect = self.response
+
+    def response(self, request, *, timeout):
+        self.assertEqual(timeout, 15)
+        if request == self.url:
+            response = io.BytesIO(self.data)
+            response.status = 200
+            response.read1 = Mock(wraps=response.read1)
+            self.read_chunk = response.read1
+            return response
+        self.assertEqual(request.get_header("Authorization"), f"Bearer {self.token}")
+        endpoint = "https://results.example/twirp/github.actions.results.api.v1.ArtifactService/"
+        if request.full_url == endpoint + "ListArtifacts":
+            self.assertEqual(json.loads(request.data),
+                             {"workflow_run_backend_id": "run", "workflow_job_run_backend_id": "verify-job",
+                              "id_filter": "456"})
+            return io.BytesIO(json.dumps({"artifacts": [self.artifact]}).encode())
+        self.assertEqual(request.full_url, endpoint + "GetSignedArtifactURL")
+        self.assertEqual(json.loads(request.data),
+                         {"workflow_run_backend_id": "run", "workflow_job_run_backend_id": "install-job",
+                          "name": "consumer-2.bundle"})
+        return io.BytesIO(json.dumps({"signed_url": self.url}).encode())
+
+    def verify(self, **changes):
+        verify = gate["verify"]
+        with patch("urllib.request.build_opener", return_value=self.opener), \
+                patch.dict(verify.__globals__, {"fetch_bound": Mock(),
+                                                "live_subject": Mock(return_value=self.live)}):
+            verify(self.work, {**self.env, **changes})
+
+    def test_valid_download_reaches_verifier(self):
+        self.verify()
+        self.assertEqual((self.work.work / "consumer.bundle").read_bytes(), self.data)
+        self.assertIn("Shadow source gate: PASS", Path(self.env["GITHUB_STEP_SUMMARY"]).read_text())
+
+    def test_refuse_oversized_report_before_requesting_signed_url(self):
+        self.artifact["size"] = str(gate["MAX_BUNDLE"] + 1)
+        with self.assertRaisesRegex(NoEvidence, "^artifact-reported-size$"):
+            self.verify()
+        self.assertEqual(self.opener.open.call_count, 1)
+        self.work.run.assert_not_called()
+        self.assertFalse((self.work.work / "consumer.bundle").exists())
+
+    def test_refuse_oversized_stream_despite_small_report(self):
+        self.data = b"x" * (gate["MAX_BUNDLE"] + 65536)
+        with self.assertRaisesRegex(NoEvidence, "^artifact-stream-size$"):
+            self.verify()
+        self.assertEqual(sum(log.args[0] for log in self.read_chunk.call_args_list), gate["MAX_BUNDLE"] + 1)
+        self.work.run.assert_not_called()
+        self.assertFalse((self.work.work / "consumer.bundle").exists())
+
     def test_receipt_requires_own_run_and_attempt_and_one_id(self):
-        with tempfile.TemporaryDirectory() as scratch:
-            path = Path(scratch) / "output"
-            work = Mock()
-            work.git.return_value = f"{P}\n".encode()
-            env = {"SUBJECT": json.dumps({"pr": 7, "p": P, "h": H, "s": P, "run": 100, "attempt": 2}),
-                   "GITHUB_RUN_ID": "100", "GITHUB_RUN_ATTEMPT": "2", "GITHUB_OUTPUT": str(path),
-                   "ARTIFACT_ID": "456", "ARTIFACT_DIGEST": "a" * 64, "ARTIFACT_ATTEMPT": "2"}
-            gate["receipt"](work, env)
-            self.assertEqual(path.read_text(), "artifact_id=456\nartifact_digest=" + "a" * 64 + "\n")
-            for key, value, reason in (
-                ("GITHUB_RUN_ID", "101", "stale-attempt"),
-                ("GITHUB_RUN_ATTEMPT", "3", "stale-attempt"),
-                ("ARTIFACT_ATTEMPT", "1", "stale-artifact-attempt"),
-                ("ARTIFACT_ID", "456,789", "invalid-number"),
-                ("ARTIFACT_DIGEST", "d" * 63, "invalid-digest"),
-            ):
-                with self.subTest(key=key):
-                    path.unlink(missing_ok=True)
-                    with self.assertRaisesRegex(NoEvidence, f"^{reason}$"):
-                        gate["receipt"](work, {**env, key: value})
-                    self.assertFalse(path.exists())
+        for key, value, reason in (
+            ("GITHUB_RUN_ID", "101", "stale-attempt"),
+            ("GITHUB_RUN_ATTEMPT", "3", "stale-attempt"),
+            ("ARTIFACT_ATTEMPT", "1", "stale-artifact-attempt"),
+            ("ARTIFACT_ID", "456,789", "invalid-number"),
+            ("ARTIFACT_DIGEST", "d" * 63, "invalid-digest"),
+        ):
+            with self.subTest(key=key):
+                with self.assertRaisesRegex(NoEvidence, f"^{reason}$"):
+                    self.verify(**{key: value})
+                self.opener.open.assert_not_called()
+
+    def test_metadata_must_match_exact_run_id_and_attempt_name(self):
+        for key, value in (("workflow_run_backend_id", "other-run"),
+                           ("database_id", "789"), ("name", "consumer-1.bundle")):
+            with self.subTest(key=key), patch.dict(self.artifact, {key: value}):
+                self.opener.reset_mock()
+                with self.assertRaisesRegex(NoEvidence, "^artifact-identity$"):
+                    self.verify()
+                self.assertEqual(self.opener.open.call_count, 1)
 
     def test_output_must_be_a_bounded_regular_file(self):
         with tempfile.TemporaryDirectory() as scratch:
@@ -199,23 +273,21 @@ printf 'candidate-output-marker\n' >&2
             data = gate["isolated_install"](work, source, h)
 
         summary = work.work / "summary"
-        download = work.work / "shadow-download"
-        download.mkdir()
-        (download / "consumer-1.bundle").write_bytes(data)
         live = {"pr": 7, "p": p, "h": h}
         env = {"RUNNER_TEMP": scratch, "GITHUB_STEP_SUMMARY": str(summary),
                "GITHUB_RUN_ID": "456", "GITHUB_RUN_ATTEMPT": "1", "INSTALL_RESULT": "success",
-               "DOWNLOAD_RESULT": "success", "ARTIFACT_DIGEST": hashlib.sha256(data).hexdigest(),
+               "ARTIFACT_DIGEST": hashlib.sha256(data).hexdigest(),
                "SUBJECT": json.dumps({**live, "run": 456, "attempt": 1, "s": p})}
         verify = gate["verify"]
         independent = acquire("verify.git")
-        with patch.dict(verify.__globals__, {"fetch_bound": Mock(return_value=independent),
-                                            "live_subject": Mock(return_value=live)}):
+        with patch.dict(verify.__globals__, {"download_bundle": Mock(return_value=data),
+                                             "fetch_bound": Mock(return_value=independent),
+                                             "live_subject": Mock(return_value=live)}):
             verify(work, env)
             assert "Shadow source gate: PASS" in summary.read_text()
             for changes, reason in (
                 ({"ARTIFACT_DIGEST": "0" * 64}, "artifact-digest-mismatch"),
-                ({"DOWNLOAD_RESULT": "failure"}, "artifact-unavailable"),
+                ({"INSTALL_RESULT": "failure"}, "install-unavailable"),
             ):
                 with unittest.TestCase().assertRaisesRegex(NoEvidence, f"^{reason}$"):
                     verify(work, {**env, **changes})

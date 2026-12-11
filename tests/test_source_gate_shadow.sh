@@ -50,16 +50,15 @@ assert_contains "$(job install)" 'source_gate_shadow.py" install' 'the host call
 assert_not_contains "$(job install)" 'scripts/init.sh' 'the workflow does not invoke H directly'
 assert_eq 1 "$(grep -c 'actions/upload-artifact@' "$WF")" 'only one upload'
 assert_contains "$(job install)" 'archive: false' 'the handoff contains one raw bundle'
-assert_eq 1 "$(grep -c 'actions/download-artifact@' "$WF")" 'only one download'
+assert_not_contains "$(job verify)" 'actions/download-artifact@' 'Verify does not use the unbounded downloader'
 # shellcheck disable=SC2016 # Literal GitHub Actions expressions.
-for line in 'artifact-ids: ${{ steps.receipt.outputs.artifact_id }}' \
+for line in 'ARTIFACT_ID: ${{ needs.install.outputs.artifact-id }}' \
     'ARTIFACT_ATTEMPT: ${{ needs.install.outputs.artifact-attempt }}' \
     'ARTIFACT_DIGEST: ${{ needs.install.outputs.artifact-digest }}' \
-    "if: steps.receipt.outcome == 'success'" 'skip-decompress: true' 'digest-mismatch: error'; do
-    assert_contains "$(job verify)" "$line" 'Verify binds the download to a validated receipt'
+    "await exec.exec('python3', ['-IB', gate, 'verify'])"; do
+    assert_contains "$(job verify)" "$line" 'the trusted adapter handles the exact Install receipt'
 done
-assert_eq '' "$(job verify | grep -E '^          (github-token|repository|run-id|pattern|name):' || true)" \
-    'the download cannot select a different run, repository or artifact name'
+assert_contains "$(job verify)" 'github-token: unused' 'the launcher is given no GitHub token'
 assert_eq '' "$(grep -nE 'GITHUB_ENV|GITHUB_PATH|actions/runs/.*/artifacts' "$GATE" || true)" \
     'no workflow environment-file writes or upstream artifact lookup'
 for arg in --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges \
@@ -68,7 +67,7 @@ for arg in --network=none --read-only --cap-drop=ALL --security-opt=no-new-privi
 done
 assert_contains "$(cat "$GATE")" 'work.git(repo, "-c", "http.followRedirects=false", "fetch"' 'fetch uses a fixed public origin'
 
-it 'bind, artifact receipt and bounded file fixtures'
+it 'bind, artifact receipt and bounded download fixtures'
 run python3 -IB "$TESTS_DIR/source-gate-shadow-fixtures.py" "$GATE"
 assert_eq 0 "$STATUS" "shadow fixtures: $OUTPUT"
 printf '%s\n' "$OUTPUT"

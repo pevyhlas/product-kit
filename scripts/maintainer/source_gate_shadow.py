@@ -9,7 +9,9 @@
 
 """Trusted GitHub entry and isolated bundle handoff for the shadow source gate."""
 
+import base64
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -19,6 +21,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -36,6 +39,7 @@ IMAGE = "docker.io/library/python@sha256:f481e1001ca552255d1ce3c39ecda716b6fd2e4
 SLOT = Path("/consumer.bundle")
 PROFILE = f"github / copy / {DEFAULT_HARNESSES}"
 MAX_JSON = 1024 * 1024
+ARTIFACT_SERVICE = "/twirp/github.actions.results.api.v1.ArtifactService/"
 
 
 class NoEvidence(Exception):
@@ -291,11 +295,59 @@ def install(work, env):
     output(env, bundle_path=target, attempt=subject["attempt"])
 
 
-def receipt(work, env):
-    subject = read_subject(env)
-    check_generation(work, subject, env)
-    require(number(env["ARTIFACT_ATTEMPT"]) == subject["attempt"], "stale-artifact-attempt")
-    output(env, artifact_id=number(env["ARTIFACT_ID"]), artifact_digest=digest(env["ARTIFACT_DIGEST"]))
+def download_bundle(env, attempt, artifact_digest):
+    require(number(env["ARTIFACT_ATTEMPT"]) == attempt, "stale-artifact-attempt")
+    artifact_id = number(env["ARTIFACT_ID"])
+    token = env["ACTIONS_RUNTIME_TOKEN"]
+    _, payload, _ = token.split(".")
+    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    # Use the runner token's backend IDs for routing; the service authenticates the token.
+    scope = re.search(r"(?:^| )Actions\.Results:([^ :]+):([^ :]+)(?: |$)", claims["scp"])
+    require(scope is not None, "artifact-scope")
+    run_backend, job_backend = scope.groups()
+    base = env["ACTIONS_RESULTS_URL"]
+    require(base.startswith("https://"), "artifact-url")
+    opener = urllib.request.build_opener(NoRedirect())
+
+    def api(method, **fields):
+        url = urllib.parse.urljoin(base, ARTIFACT_SERVICE + method)
+        request = urllib.request.Request(url, json.dumps(fields).encode(),
+                                         {"Content-Type": "application/json",
+                                          "Authorization": f"Bearer {token}"})
+        with opener.open(request, timeout=15) as response:
+            data = response.read(MAX_JSON + 1)
+        require(len(data) <= MAX_JSON, "artifact-response-size")
+        return json.loads(data)
+
+    try:
+        artifacts = api("ListArtifacts", workflow_run_backend_id=run_backend,
+                        workflow_job_run_backend_id=job_backend, id_filter=str(artifact_id))["artifacts"]
+        require(isinstance(artifacts, list) and len(artifacts) == 1, "artifact-unavailable")
+        artifact = artifacts[0]
+        name = f"consumer-{attempt}.bundle"
+        require(number(artifact["database_id"]) == artifact_id
+                and artifact["workflow_run_backend_id"] == run_backend
+                and artifact["name"] == name, "artifact-identity")
+        require(number(artifact["size"]) <= MAX_BUNDLE, "artifact-reported-size")
+        if artifact.get("digest"):
+            require(artifact["digest"] == f"sha256:{artifact_digest}", "artifact-digest-mismatch")
+
+        url = api("GetSignedArtifactURL", workflow_run_backend_id=run_backend,
+                  workflow_job_run_backend_id=artifact["workflow_job_run_backend_id"],
+                  name=name)["signed_url"]
+        require(isinstance(url, str) and url.startswith("https://"), "artifact-url")
+        data = bytearray()
+        # The signed URL needs no token. Read at most one byte past the cap,
+        # independently of the reported size.
+        with opener.open(url, timeout=15) as response:
+            require(response.status == 200, "artifact-unavailable")
+            while chunk := response.read1(min(65536, MAX_BUNDLE - len(data) + 1)):
+                require(len(data) + len(chunk) <= MAX_BUNDLE, "artifact-stream-size")
+                data.extend(chunk)
+        require(data, "bundle-size")
+        return data
+    except (OSError, http.client.HTTPException):
+        raise NoEvidence("artifact-unavailable") from None
 
 
 def summary(env, verdict, reason, subject=None, c=None, artifact_digest=None):
@@ -315,13 +367,8 @@ def verify(work, env):
         subject = read_subject(env)
         check_generation(work, subject, env)
         require(env["INSTALL_RESULT"] == "success", "install-unavailable")
-        if env["ARTIFACT_DIGEST"]:
-            artifact_digest = digest(env["ARTIFACT_DIGEST"])
-        require(env["DOWNLOAD_RESULT"] == "success", "artifact-unavailable")
-        require(artifact_digest is not None, "artifact-receipt")
-        files = list((Path(env["RUNNER_TEMP"]) / "shadow-download").iterdir())
-        require(len(files) == 1, "artifact-envelope")
-        data = bundle_bytes(files[0])
+        artifact_digest = digest(env["ARTIFACT_DIGEST"])
+        data = download_bundle(env, subject["attempt"], artifact_digest)
         require(hashlib.sha256(data).hexdigest() == artifact_digest, "artifact-digest-mismatch")
         bundle = work.work / "consumer.bundle"
         bundle.write_bytes(data)
@@ -358,7 +405,7 @@ def main():
         return
     with tempfile.TemporaryDirectory(prefix="prdkit-shadow.", dir=env["RUNNER_TEMP"]) as scratch:
         work = Probe(Path(scratch), verifying=True)
-        {"bind": bind, "install": install, "receipt": receipt, "verify": verify}[phase](work, env)
+        {"bind": bind, "install": install, "verify": verify}[phase](work, env)
 
 
 if __name__ == "__main__":
