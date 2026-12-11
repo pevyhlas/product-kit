@@ -76,8 +76,8 @@ The bundle carries installation evidence only. A separate sandbox and job bounda
 ## Shadow source gate
 
 The **Shadow source gate** workflow evaluates one open PR targeting `main`. A completed PR
-`CI` run is a wake-up regardless of conclusion. If GitHub supplies no unique PR association
-(which can happen for forks), dispatch the workflow from `main` with the PR number. An ambiguous,
+`CI` run is a wake-up regardless of conclusion; `CI` runs for pushes skip the workflow. If
+GitHub supplies no unique PR association (which can happen for forks), dispatch the workflow from `main` with the PR number. An ambiguous,
 moved or unavailable subject produces no evidence. Use a new dispatch or rerun **all** jobs:
 artifacts from earlier attempts cannot be reused.
 
