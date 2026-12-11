@@ -1,0 +1,24 @@
+# Render with scripts/review_workflow.py --render; see docs/ci-gates.md.
+name: Product-Kit required review
+
+on: pull_request
+permissions: {}
+
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Evaluate the bound pull request
+        env:
+          WORKFLOW_SOURCE: OWNER/PUBLIC-WORKFLOW-REPO
+          REVIEW_REPOSITORY: OWNER/REVIEWED-REPO
+          POLICY_BRANCH: main
+          LAUNCHER_BLOB: REPLACE_WITH_REVIEWED_GIT_BLOB_ID
+          READ_TOKEN: ${{ github.token }}
+        shell: /usr/bin/python3 -ISB {0}
+        run: |
+          raise SystemExit("HOLD: render the Product-Kit required review recipe first")

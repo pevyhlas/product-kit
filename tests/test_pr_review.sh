@@ -411,13 +411,17 @@ launch
 assert_eq refused "$(jq -r .launcher "$FIX/stdout")" 'review action cannot masquerade as a PR action'
 git checkout -q --detach "$HEAD_SHA"
 
+bind_fork_draft() {
+    jq '.head.repo.id=77|.head.repo.clone_url="https://untrusted.invalid/source"|.draft=true' \
+        "$GH_STUB_DIR/pulls/7.json" > "$FIX/pr"
+    mv "$FIX/pr" "$GH_STUB_DIR/pulls/7.json"
+    jq --slurpfile p "$GH_STUB_DIR/pulls/7.json" --arg action "$1" \
+        '.pull_request=$p[0]|.action=$action' "$FIX/event" > "$FIX/new-event"
+    mv "$FIX/new-event" "$FIX/event"
+}
 it 'forks and drafts use the base repository numeric PR ref, never candidate clone URLs'
 bindings "$HEAD_SHA"
-jq '.head.repo.id=77|.head.repo.clone_url="https://untrusted.invalid/source"|.draft=true' \
-    "$GH_STUB_DIR/pulls/7.json" > "$FIX/pr"
-mv "$FIX/pr" "$GH_STUB_DIR/pulls/7.json"
-jq --slurpfile p "$GH_STUB_DIR/pulls/7.json" '.pull_request=$p[0]|.action="converted_to_draft"' "$FIX/event" > "$FIX/new-event"
-mv "$FIX/new-event" "$FIX/event"
+bind_fork_draft converted_to_draft
 launch; assert_eq 0 "$STATUS" "$OUTPUT"
 bindings "$HEAD_SHA"
 
@@ -469,6 +473,12 @@ assert_eq "$POLICY" "$(printf '%s' "$OUTPUT" | jq -r .native.policy_at)"
 assert_eq "$POLICY" "$(printf '%s' "$OUTPUT" | jq -r .native.diagnostics.policy_at)"
 assert_eq refs/remotes/origin/policy/review "$(jq -r .native.diagnostics.policy_ref "$FIX/stdout")"
 assert_eq $'loaded\nloaded' "$(cat "$FIX/p-navigation")" 'both parser and native gate source navigation only from P'
+
+it 'the rendered required workflow runs its pinned launcher on a fork draft with separate policy and target'
+bind_fork_draft opened
+run python3 -ISB "$PK_ROOT/tests/pr-review-workflow-cases.py" "$PK_ROOT" "$FIX" "$HEAD_SHA" "$TARGET" "$POLICY"
+assert_eq 0 "$STATUS" "$OUTPUT"
+
 it 'malformed policy reports its source lines when checking an additional target'
 git checkout -q --detach "$BASE"
 printf '## Configuration\n' >> .prdkit/memory/config.md
