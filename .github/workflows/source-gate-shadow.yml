@@ -1,0 +1,123 @@
+name: Shadow source gate
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Open pull request number (dispatch from main)
+        type: number
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: >-
+    shadow-source-${{ (github.event_name == 'workflow_dispatch' && inputs.pr > 0 && format('pr-{0}', inputs.pr))
+      || (github.event.workflow_run.pull_requests[1] == null && github.event.workflow_run.pull_requests[0].number
+        && format('pr-{0}', github.event.workflow_run.pull_requests[0].number))
+      || format('run-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  bind:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      policy: ${{ steps.subject.outputs.policy }}
+      subject: ${{ steps.subject.outputs.subject }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: entry
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - name: Bind the live pull request and policy
+        id: subject
+        env:
+          SHADOW_READ_TOKEN: ${{ github.token }}
+        run: python3 -IB scripts/maintainer/source_gate_shadow.py bind
+      - name: Report unavailable entry
+        if: failure() && steps.entry.outcome == 'failure'
+        run: >-
+          printf '### Shadow source gate: REFUSED\n\n- Reason: no evidence (entry-unavailable)\n' >> "$GITHUB_STEP_SUMMARY"
+
+  install:
+    needs: bind
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions: {}
+    outputs:
+      artifact-id: ${{ steps.bundle.outputs.artifact-id }}
+      artifact-digest: ${{ steps.bundle.outputs.artifact-digest }}
+      artifact-attempt: ${{ steps.produce.outputs.attempt }}
+    steps:
+      - name: Check out bound policy anonymously
+        env:
+          BOUND_P: ${{ needs.bind.outputs.policy }}
+        run: |
+          env -i PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+            GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https \
+            git -c http.followRedirects=false clone -q --no-checkout --depth=1 --no-tags --branch main \
+            -- https://github.com/pevyhlas/product-kit.git "$RUNNER_TEMP/shadow-policy"
+          git -C "$RUNNER_TEMP/shadow-policy" -c core.hooksPath=/dev/null checkout -q --detach "$BOUND_P"
+      - name: Produce a bounded bundle inside the sandbox
+        id: produce
+        env:
+          SUBJECT: ${{ needs.bind.outputs.subject }}
+        run: python3 -IB "$RUNNER_TEMP/shadow-policy/scripts/maintainer/source_gate_shadow.py" install
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: bundle
+        with:
+          path: ${{ steps.produce.outputs.bundle_path }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 1
+
+  verify:
+    needs: [bind, install]
+    if: always() && !cancelled() && needs.bind.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions: {}
+    steps:
+      - name: Check out bound policy anonymously
+        id: policy
+        env:
+          BOUND_P: ${{ needs.bind.outputs.policy }}
+        run: |
+          env -i PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+            GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https \
+            git -c http.followRedirects=false clone -q --no-checkout --depth=1 --no-tags --branch main \
+            -- https://github.com/pevyhlas/product-kit.git "$RUNNER_TEMP/shadow-policy"
+          git -C "$RUNNER_TEMP/shadow-policy" -c core.hooksPath=/dev/null checkout -q --detach "$BOUND_P"
+      - name: Verify the consumer with bound policy
+        if: always() && !cancelled() && steps.policy.outcome == 'success'
+        # Node actions receive the job-scoped artifact runtime credentials; run steps do not.
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          SUBJECT: ${{ needs.bind.outputs.subject }}
+          INSTALL_RESULT: ${{ needs.install.result }}
+          ARTIFACT_ID: ${{ needs.install.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ needs.install.outputs.artifact-digest }}
+          ARTIFACT_ATTEMPT: ${{ needs.install.outputs.artifact-attempt }}
+        with:
+          # github-script requires this input; the script never uses its API client.
+          github-token: unused
+          script: |
+            const gate = process.env.RUNNER_TEMP + '/shadow-policy/scripts/maintainer/source_gate_shadow.py'
+            await exec.exec('python3', ['-IB', gate, 'verify'])
+      - name: Report unavailable policy
+        if: failure() && steps.policy.outcome == 'failure'
+        run: >-
+          printf '### Shadow source gate: REFUSED\n\n- Reason: policy-unavailable\n' >> "$GITHUB_STEP_SUMMARY"

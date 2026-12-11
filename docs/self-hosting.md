@@ -73,6 +73,33 @@ The verifier imports C into a fresh Git repository without checking out its file
 
 The bundle carries installation evidence only. A separate sandbox and job boundary are needed to run an untrusted installer in CI.
 
+## Shadow source gate
+
+The **Shadow source gate** workflow evaluates one open PR targeting `main`. A completed PR
+`CI` run is a wake-up regardless of conclusion. If GitHub supplies no unique PR association
+(which can happen for forks), dispatch the workflow from `main` with the PR number. An ambiguous,
+moved or unavailable subject produces no evidence. Use a new dispatch or rerun **all** jobs:
+artifacts from earlier attempts cannot be reused.
+
+The install job fetches the PR's exact head H anonymously and runs its ordinary installer as a
+non-root user in a network-disabled Docker container. The container has a read-only root and
+source, bounded scratch, CPU, memory, process count and output, and no runner credentials,
+command files or Docker socket. It uses the official `python:3.13-bookworm` Linux amd64 image
+manifest pinned to `sha256:f481e1001ca552255d1ce3c39ecda716b6fd2e4787e2f31ff01253a445dbbf3f`.
+Docker shares the runner kernel; this boundary depends on Docker and the hosted runner's
+isolation. It does not certify candidate code as safe.
+
+The install runner uploads one raw bundle after the container stops. A separate runner accepts
+only the install job's artifact ID and digest for that run attempt. It fetches H independently
+and uses the bound `main` revision P to verify the committed consumer C for the fixed GitHub
+copy profile (`claude,opencode,agents`). The summary records the revisions, artifact digest and
+verdict when available. A pass establishes compatibility for that installation and those
+revisions. GitHub refs can move after the final read.
+
+This workflow is shadow-only. Its run summary is advisory; it does not publish an authenticated
+result on the PR head or register a required check. Receiving-review authority and authenticated
+publication (stages 2–3) are separate, owner-activated work.
+
 ## Control and probe repositories
 
 Recommended development roles are:
