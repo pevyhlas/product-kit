@@ -1400,6 +1400,23 @@ ride_approve acme/root 18 || exit 1
 ride_gate acme/root "$ride_root" 18 004-next
 assert_eq 0 "$STATUS" "valid ride-along close: $OUTPUT"
 assert_eq '003-shared T1 merged,dropped' "$(jq -r '.multi_repo.closes[0] | [.change,.tier,([.prs[].state]|join(","))] | join(" ")' <<< "$OUTPUT")"
+
+it 'a distributed close retains its commit and terminal PR evidence after a default-branch sync'
+git -C "$ride_root" checkout -qb canon-sync "$ride_carrier_base" || exit 1
+printf 'Unrelated default change.\n' > "$ride_root/default-sync.txt"
+git -C "$ride_root" add default-sync.txt && git -C "$ride_root" commit -qm 'Unrelated default change' || exit 1
+ride_sync_base="$(git -C "$ride_root" rev-parse HEAD)"
+git --git-dir="$ride_root_git" fetch -q "$ride_root" canon-sync:refs/heads/product/canon &&
+    git -C "$ride_root" fetch -q origin && git -C "$ride_root" checkout -q 004-next &&
+    git -C "$ride_root" merge -q --no-ff -m 'Sync the default branch' origin/product/canon || exit 1
+ride_pr acme/root 18 "$(git -C "$ride_root" rev-parse HEAD)" 004-next "$ride_sync_base" &&
+    ride_approve acme/root 18 || exit 1
+ride_gate acme/root "$ride_root" 18 004-next
+assert_eq 0 "$STATUS" "valid distributed close after the sync: $OUTPUT"
+assert_eq "$ride_closed merged,dropped" "$(jq -r '.multi_repo.closes[0] | [.commit,([.prs[].state]|join(","))] | join(" ")' <<< "$OUTPUT")"
+git --git-dir="$ride_root_git" update-ref refs/heads/product/canon "$ride_carrier_base" &&
+    git -C "$ride_root" fetch -q origin || exit 1
+
 it 'a ride-along close refuses without verified terminal evidence; the carrier alone still passes'
 ride_record=specs/changes/003-shared.md; ride_log=.prdkit/history/log/003-shared.md
 ride_comments="$fixtures/acme/root/comments/19.json"

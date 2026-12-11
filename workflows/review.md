@@ -242,7 +242,7 @@ For a [spec-first change](change.md#spec-first-delivery-later), the spec-only PR
 at the level it edits and merges the `specified` record open, with no close commit or log
 entry. Later PRs review acceptance, tests and evidence for what each delivers. The last PR
 deletes the remaining task lines and closes the same record. Use a branch named exactly the
-change ID when closing it without a new review carrier. `close-change.sh` accepts an
+change ID when closing it without a new review carrier. Without `--ride-along`, `close-change.sh` accepts an
 already-merged record only when its committed default-branch copy is specified. If the
 current head still says `specified`, resolve all open task lines before closing. For an
 explicit owner disposition with remaining tasks, change Step in a reviewed edit and
@@ -302,8 +302,17 @@ acceptance or policy after review without reviewing the affected changes. Later 
 ordinary linked fix changes, which inherit the failing outcome's attempts, limits and holds
 ([protocol.md](protocol.md)); they never retroactively turn an unknown into a PASS or erase a
 known unmet obligation. Never reopen a completed transaction merely to clear working files. A
-non-specified change flagged as merged without closing closes in the next relevant PR, whose
-record is its review carrier; never fabricate acceptance or open a cleanup-only PR. After merge
+non-specified, non-distributed record flagged as merged without closing closes in the next
+relevant PR, whose record is its review carrier. Writing and verifying this same-repository close
+in GitHub mode requires Python 3.11 or newer. On the branch named for the carrier, run
+`.prdkit/scripts/bash/close-change.sh --ride-along --pr <url> <record-id> "<log text>"`
+after the carrier head passes at or above the old record's tier and before final review. Leave
+the old record unchanged from the trusted default; put any remaining acceptance and disposition
+in the carrier. The helper adds the old record's per-ID log entry and deletes the record in one
+commit. Clean default-branch syncs can follow it if they preserve both close paths.
+`check-review.sh --pr <url> <carrier-id>` verifies the close at the final head under the
+carrier's review requirements, including the closed record's tier floor. Never fabricate
+acceptance or open a cleanup-only PR. After merge
 run `.prdkit/scripts/bash/cleanup-change.sh <id>` from the main checkout; it keeps the worktree's
 evidence before moving the checkout and its Git registration into the reported quarantine.
 A clean worktree with supported submodules needs no `--force`. Inspect and recover any needed

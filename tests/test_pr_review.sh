@@ -516,6 +516,48 @@ bindings "$(git rev-parse HEAD)"; launch
 assert_eq 1 "$STATUS"
 assert_contains "$OUTPUT" 'has no'
 
+it 'trusted launcher verifies a carried close in a docs-only PR without spec-root'
+git checkout -q --detach "$BASE" || exit 1
+mkdir -p specs/changes
+printf '# Older\n**Tier**: T0\n\n## State\n**Step**: verification\n' > specs/changes/019-older.md
+git add specs/changes && git commit -qm 'Merge an older record open' && git branch -f main HEAD || exit 1
+mkdir -p docs
+printf 'guide\n' > docs/guide.md
+git show "$HEAD_SHA:specs/changes/001-carrier.md" > specs/changes/001-carrier.md
+git add docs specs && git commit -qm 'Document the next change' || exit 1
+git rm -q specs/changes/019-older.md && mkdir -p .prdkit/history/log || exit 1
+printf -- '- 2026-01-01 019-older: closed in the next PR\n' > .prdkit/history/log/019-older.md
+git add .prdkit/history/log && git commit -qm close --trailer 'Prdkit-Close-Carrier: 001-carrier 019-older' || exit 1
+bindings "$(git rev-parse HEAD)" 001-carrier; launch
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq 001-carrier "$(jq -r .native.change "$FIX/stdout")"
+git rm -q .prdkit/history/log/019-older.md && git commit --amend --no-edit -q || exit 1
+bindings "$(git rev-parse HEAD)" 001-carrier; launch
+assert_eq 1 "$STATUS" 'native verification must refuse a carried deletion without its log'
+assert_contains "$OUTPUT" 'must hold exactly the deletion'
+git branch -f main "$BASE" || exit 1
+
+it 'trusted launcher refuses an unbound ancillary deletion in an otherwise approved T1 PR'
+git checkout -q --detach "$BASE" || exit 1
+mkdir -p specs/changes
+printf '# Older\n**Tier**: T1\n\n## State\n**Step**: verification\n' > specs/changes/019-older.md
+git add specs/changes && git commit -qm 'Merge an older record open' && git branch -f main HEAD || exit 1
+printf '# Next\n**Tier**: T1\n\n## State\n**Step**: review\n' > specs/changes/001-carrier.md
+printf 'Implement the next change.\n' > implementation.txt
+git add implementation.txt specs/changes && git commit -qm 'Implement the next change' || exit 1
+bindings "$(git rev-parse HEAD)" 001-carrier; launch
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq T1 "$(jq -r .native.tier "$FIX/stdout")"
+git rm -q specs/changes/019-older.md && mkdir -p .prdkit/history/log || exit 1
+printf -- '- 2026-01-01 019-older: closed in the next PR\n' > .prdkit/history/log/019-older.md
+git add .prdkit/history/log && git commit -qm 'Delete another record without binding the close' || exit 1
+bindings "$(git rev-parse HEAD)" 001-carrier; launch
+assert_eq 1 "$STATUS" "an unrelated log row alone cannot prove this close"
+assert_eq complete "$(jq -r .launcher "$FIX/stdout")" "the trusted native checker ran"
+assert_eq T1 "$(jq -r .native.tier "$FIX/stdout")"
+assert_contains "$OUTPUT" 'deleted specs/changes/019-older.md without a carrier binding or a verified distributed close'
+git branch -f main "$BASE" || exit 1
+
 it 'numbered branch selects its exact carrier, not a prefix-stripped ID'
 bindings "$HEAD_SHA" 001-carrier; launch
 assert_eq 0 "$STATUS" "$OUTPUT"

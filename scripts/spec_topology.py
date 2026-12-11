@@ -701,6 +701,157 @@ def close_text(prs):
     return ", ".join(one(pr) for pr in prs)
 
 
+CLOSE_CARRIER = "Prdkit-Close-Carrier"
+
+
+def close_paths(name):
+    return f"{CHANGES}/{name}.md", f"{HISTORY}/{name}.md"
+
+
+def close_commit(work, local, start, head, name, record_blob, label):
+    """Prove that the unchanged record and its new log entry move in one isolated commit."""
+    path, log = close_paths(name)
+    paths = ("--", path, log)
+    span = f"{start}..{head}"
+    commits = local.git("rev-list", "--full-history", "--no-merges", span, *paths).decode("ascii").split()
+    if len(commits) != 1:
+        raise Unavailable(f"{label}: expected exactly one branch commit that deletes {path} and adds {log}; "
+                          "it must have exactly one parent, with no other branch edit to either path.")
+    commit = commits[0]
+    parents = local.git("rev-list", "--parents", "-n", "1", commit).decode("ascii").split()
+    if len(parents) != 2:
+        raise Unavailable(f"{label}: the close commit {commit[:12]} must have exactly one parent.")
+    raw = nul_records(local.git("diff-tree", "-r", "-z", "--raw", "--no-abbrev", "--no-renames",
+                                "--ignore-submodules=none", parents[1], commit))
+    entries = dict(zip(raw[1::2], raw[0::2]))
+    zero = "0" * len(record_blob)
+    log_meta = entries.get(log, "").split(" ")
+    if (len(raw) != 4 or entries.get(path) != f":100644 000000 {record_blob} {zero} D"
+            or len(log_meta) != 5 or log_meta[:3] != [":000000", "100644", zero] or log_meta[4] != "A"):
+        raise Unavailable(f"{label}: the close commit {commit[:12]} must hold exactly the deletion of the "
+                          f"unchanged {path} and the addition of a regular {log}.")
+    log_blob = log_meta[3]
+    if local.git("ls-tree", "--full-tree", start, "--", log):
+        raise Unavailable(f"{label}: {log} must be a new entry from the close commit.")
+    at_start = local.git("ls-tree", "--full-tree", "-z", start, *paths)
+    at_close = local.git("ls-tree", "--full-tree", "-z", commit, *paths)
+    if local.git("ls-tree", "--full-tree", "-z", head, *paths) != at_close:
+        raise Unavailable(f"{label}: {path} must stay absent and {log} must match the close commit at HEAD, "
+                          "with no other branch edit to either path.")
+    # A default-branch sync can appear in the path history even when it preserves the close.
+    # Compare both paths in each merge to the state for its side of the close, including
+    # merges since reverted at HEAD. Ancestry is computed without a path filter.
+    merges = local.git("rev-list", "--full-history", "--merges", span, *paths).decode("ascii").split()
+    if merges:
+        after = set(local.git("rev-list", "--ancestry-path", "--merges", f"{commit}..{head}").decode("ascii").split())
+        for merge in merges:
+            expected = at_close if merge in after else at_start
+            if local.git("ls-tree", "--full-tree", "-z", merge, *paths) != expected:
+                raise Unavailable(f"{label}: merge {merge[:12]} changes {path} or {log}; "
+                                  "no other branch edit to either path is allowed.")
+    entry = write_file(work, "checked-close-log", local.git("cat-file", "blob", log_blob, cap=4096))
+    try:
+        portable(READER + 'spec_log_entry_valid "$2" "$3"', entry, name)
+    except Unavailable:
+        raise Unavailable(f"{label}: {log} must hold one line, '- <date> {name}: <what changed>'.") from None
+    return commit, log_blob
+
+
+def same_repo_close_record(work, local, policy, start, name, label):
+    path, _ = close_paths(name)
+    baseline = local.tree(policy).get(path)
+    if not baseline or baseline[:2] != ("100644", "blob") or local.tree(start).get(path) != baseline:
+        raise Unavailable(f"{label}: {path} must be on the trusted default and unchanged on the carrier branch.")
+    record = write_file(work, "checked-close-record", local.blob(policy, path))
+    delivery = text(portable(READER + 'spec_change_metadata "$2" carrier', record)).split("\n")
+    if any(row.startswith(f"duplicate{SEP}Delivery{SEP}") for row in delivery):
+        raise Unavailable(f"{label}: {path} has duplicate Delivery fields; resolve them on the default branch.")
+    if f"scope{SEP}Delivery{SEP}cross-repo" in delivery:
+        raise Unavailable(f"{label}: distributed records need the cross-repo readiness check.")
+    if portable(READER + 'spec_specified_tasks "$2"', record) != b"-\n":
+        raise Unavailable(f"{label}: {path} is specified; close it through its own change.")
+    return baseline, record
+
+
+def carrier_range(local, start, head):
+    if not local.git("diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-textconv",
+                     "--ignore-submodules=none", start, head, "--", ".",
+                     ":(exclude)specs/changes", ":(exclude).prdkit/history"):
+        raise Unavailable("A carrier close needs a PR with its own change apart from records and history.")
+
+
+def carrier_preflight(work, repo, policy, head, carrier, name):
+    local = Local(repo, transport.SpecBudget())
+    bases = local.git("merge-base", "--all", policy, head).decode("ascii").split()
+    if len(bases) != 1 or local.git("rev-parse", "--is-shallow-repository") != b"false\n":
+        raise Unavailable("A carrier close needs one complete merge base with the trusted default.")
+    start = bases[0]
+    label = f"Carrier close {name}"
+    path, log = close_paths(name)
+    baseline, record = same_repo_close_record(work, local, policy, start, name, label)
+    carrier_path, _ = close_paths(carrier)
+    carrier_entry = local.tree(head).get(carrier_path)
+    if not carrier_entry or carrier_entry[:2] != ("100644", "blob"):
+        raise Unavailable(f"{label}: no open carrier record for {carrier} at HEAD.")
+    if local.tree(head).get(path) != baseline or local.git(
+            "rev-list", "--full-history", f"{start}..{head}", "--", path, log):
+        raise Unavailable(f"{label}: {path} and its history entry must have no edits on the carrier branch.")
+    carrier_range(local, start, head)
+    carrier_record = write_file(work, "checked-carrier-record", local.blob(head, carrier_path))
+    tier = text(portable(READER + 'record_tiers < "$2"', carrier_record)).removesuffix("\n")
+    if not re.fullmatch(r"T[0-3]", tier):
+        raise Unavailable(f"{label}: carrier {carrier} must name exactly one **Tier**: T0–T3.")
+    floor = portable(READER + 'record_tiers < "$2"', record).decode("ascii").removesuffix("\n")
+    # Match the review gate's conservative floor for unreadable tier markup on the default.
+    if not re.fullmatch(r"T[0-3]", floor):
+        floor = "T3"
+    if tier < floor:
+        raise Unavailable(f"{label}: the trusted record requires {floor}, but carrier {carrier} claims {tier}; "
+                          f"raise its tier to at least {floor} and review that head before closing.")
+
+
+def carrier_closes(work, repo, policy, start, head, carrier, topology_status):
+    local = Local(repo, transport.SpecBudget())
+    verified = work / "topology-closes"
+    distributed = set(text(verified.read_bytes()).splitlines()) if topology_status == "verified" and verified.is_file() else set()
+    deleted = set()
+    for path in nul_records((work / "ancillary-deletions").read_bytes()):
+        name = path.removeprefix(CHANGES + "/").removesuffix(".md")
+        if not CHANGE_ID.fullmatch(name):
+            raise Unavailable(f"Cannot prove a close for deleted change record {path!r}: invalid change ID.")
+        deleted.add(name)
+    # A bound close still needs proof if it was later reverted and fell out of the net diff.
+    bindings = {}
+    for commit in dict.fromkeys(nul_records((work / "ancillary-deletion-commits").read_bytes())):
+        if not local.git("rev-list", "-n", "1", commit, f"^{policy}"):
+            continue
+        binding = local.git("show", "-s", f"--format=%(trailers:key={CLOSE_CARRIER},valueonly)", commit)
+        if binding == b"\n":
+            continue
+        fields = binding.decode("ascii").split()
+        if (len(fields) != 2 or fields[0] != carrier or not CHANGE_ID.fullmatch(fields[1])
+                or fields[1] == carrier or fields[1] in bindings):
+            raise Unavailable(f"Carrier close {commit[:12]} does not bind to the selected record {carrier}.")
+        bindings[fields[1]] = commit
+    closes = []
+    for name in sorted(deleted | bindings.keys()):
+        if name in distributed and name not in bindings:
+            continue
+        path, _ = close_paths(name)
+        label = f"Carrier close {name}"
+        if name not in bindings:
+            raise Unavailable(f"{label}: deleted {path} without a carrier binding or a verified distributed close.")
+        baseline, _ = same_repo_close_record(work, local, policy, start, name, label)
+        commit, _ = close_commit(work, local, start, head, name, baseline[2], label)
+        if commit != bindings[name]:
+            raise Unavailable(f"{label}: the bound commit must close {path} on this branch.")
+        closes.append(name)
+        print(f"Carrier close {name}: verified against {carrier}.")
+    if closes:
+        carrier_range(local, start, head)
+        write_file(work, "carrier-closes", "".join(name + "\n" for name in closes).encode("ascii"))
+
+
 def ride_along(work, api, local, repo, receiving, change, start, head, policy, changed, head_tree, participants):
     """Validate each ancillary close of a distributed record in this PR; never the carrier itself."""
     closes = []
@@ -719,39 +870,13 @@ def ride_along(work, api, local, repo, receiving, change, start, head, policy, c
         if f"scope{SEP}Delivery{SEP}cross-repo" not in rows:
             continue
         label = f"Ride-along close {name}"
-        log = f"{HISTORY}/{name}.md"
+        _, log = close_paths(name)
         if ".prdkit/history/log.md" in changed:
             raise Unavailable(f"{label}: a ride-along close adds {log}; the PR cannot also edit .prdkit/history/log.md.")
-        commits = local.git("rev-list", "--full-history", f"{start}..{head}", "--", path, log).decode("ascii").split()
-        if len(commits) != 1:
-            raise Unavailable(f"{label}: expected exactly one branch commit that deletes {path} and adds {log}, "
-                              "and no other branch edit to either path.")
-        commit = commits[0]
-        parents = local.git("rev-list", "--parents", "-n", "1", commit).decode("ascii").split()
-        if len(parents) != 2:
-            raise Unavailable(f"{label}: the close commit {commit[:12]} must have exactly one parent.")
-        raw = nul_records(local.git("diff-tree", "-r", "-z", "--raw", "--no-abbrev", "--no-renames",
-                                    "--ignore-submodules=none", parents[1], commit))
-        entries = dict(zip(raw[1::2], raw[0::2]))
-        zero = "0" * 40
         record_blob = start_entry[2]
-        log_meta = entries.get(log, "").split(" ")
-        if (len(raw) != 4 or entries.get(path) != f":100644 000000 {record_blob} {zero} D"
-                or len(log_meta) != 5 or log_meta[:3] != [":000000", "100644", zero] or log_meta[4] != "A"):
-            raise Unavailable(f"{label}: the close commit {commit[:12]} must hold exactly the deletion of the "
-                              f"unchanged {path} and the addition of a regular {log}.")
-        log_blob = log_meta[3]
-        at_head = local.git("ls-tree", "--full-tree", head, "--", log).decode("utf-8")
-        at_start = local.git("ls-tree", "--full-tree", start, "--", log).decode("utf-8")
-        if at_head != f"100644 blob {log_blob}\t{log}\n" or at_start:
-            raise Unavailable(f"{label}: {log} at the head must be the new entry from the close commit.")
+        commit, log_blob = close_commit(work, local, start, head, name, record_blob, label)
         if local.tree(policy).get(path) != start_entry:
             raise Unavailable(f"{label}: {path} differs from the trusted default copy; update the branch first.")
-        entry = write_file(work, f"close-{len(closes)}-log", local.git("cat-file", "blob", log_blob, cap=4096))
-        try:
-            portable(READER + 'spec_log_entry_valid "$2" "$3"', entry, name)
-        except Unavailable:
-            raise Unavailable(f"{label}: {log} must hold one line, '- <date> {name}: <what changed>'.") from None
         tier, lenses, tasks = read_distributed(record, label, f"{receiving}:{path}")
         ready, prs, pending = readiness(api, tasks, lambda: owners(repo, policy, work), participants)
         if not ready:
@@ -1091,6 +1216,17 @@ def main(argv):
         return 0
     work = Path(work)
     os.umask(0o077)
+    if op in ("carrier-preflight", "carrier-closes"):
+        try:
+            if op == "carrier-preflight":
+                carrier_preflight(work, *args)
+            else:
+                carrier_closes(work, *args)
+        except (Unavailable, OSError, ValueError) as exc:
+            print(str(exc) if isinstance(exc, Unavailable) else "Cannot read complete carrier close evidence.",
+                  file=sys.stderr)
+            return 1
+        return 0
     try:
         if op == "evaluate":
             evidence, api = snapshots(work, *args)

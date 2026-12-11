@@ -534,6 +534,12 @@ record 008-planned T1 none
 record 010-tzero T0 none
 record 012-prog T2 none "$(pass_line code "$START" "$REVIEWED")"
 record 011-child T1 "\`012-prog\`"
+record 013-specified T1 none '## Tasks' '- [ ] Deliver separately'
+sed -i.bak 's/\*\*Step\*\*: review/**Step**: specified/' specs/changes/013-specified.md
+rm specs/changes/013-specified.md.bak
+awk '{ print } /^## Configuration$/ { print "- review-t0-paths: docs/" }' \
+    .prdkit/memory/config.md > .prdkit/memory/config.new
+mv .prdkit/memory/config.new .prdkit/memory/config.md
 git add -A >/dev/null; git commit -qm "records on the default branch" >/dev/null
 git update-ref "refs/remotes/origin/$DEFAULT" HEAD
 run bash "$B/status.sh"
@@ -554,16 +560,152 @@ run bash "$B/close-change.sh" --pr "$pr" 010-tzero "unreviewed — #7"
 assert_eq 1 "$STATUS" "a merged T0 record is refused too, before check-review could pass it"
 assert_contains "$OUTPUT" "is already on origin/$DEFAULT" "the default-branch refusal comes first"
 
-it "closing the left record removes only its advisory, not other open leaves"
-git rm -q specs/changes/004-left.md
-mkdir -p .prdkit/history/log
-printf -- '- 2026-11-09 004-left: left open — R-01 — #5; closed in #8\n' > .prdkit/history/log/004-left.md
-git add .prdkit/history/log; git commit -qm "close 004-left in the next PR" >/dev/null
+it "ride-along refuses a missing carrier, a specified record, or a record absent from the trusted default"
+carried_text='left open — R-01 — #5; closed in #7'
+refuse_carrier_close() {
+    local id="$1" expected="$2" before index_before
+    before="$(git rev-parse HEAD)"
+    index_before="$(git hash-object "$(git rev-parse --git-path index)")"
+    run bash "$B/close-change.sh" --ride-along --pr "$pr" "$id" "$carried_text"
+    assert_eq 1 "$STATUS" "$id must be refused"
+    assert_contains "$OUTPUT" "$expected"
+    assert_eq "$before" "$(git rev-parse HEAD)" "no close commit"
+    assert_eq "$index_before" "$(git hash-object "$(git rev-parse --git-path index)")" "index bytes unchanged"
+    assert_file "specs/changes/$id.md"
+    assert_eq '' "$(git status --porcelain --untracked-files=all)" "no checkout changes"
+    assert_eq absent "$([ -e ".prdkit/history/log/$id.md" ] && echo present || echo absent)" "no published log entry"
+}
+refuse_carrier_close 004-left 'no open carrier record for 009-next at HEAD'
+record 009-next T1 none
+git add specs/changes && git commit -qm 'Add carrier record' && approve_head || exit 1
+refuse_carrier_close 013-specified 'is specified; close it through its own change'
+refuse_carrier_close 004-left 'needs a PR with its own change apart from records and history'
+carrier_start="$(git rev-parse HEAD)"
+git checkout -qb 014-branch-only || exit 1
+record 014-branch-only T1 none
+record 016-unmerged T1 none
+git add specs/changes && git commit -qm 'Add a record only on this branch' || exit 1
+refuse_carrier_close 016-unmerged 'must be on origin/'
+
+it "ride-along refuses committed edits to the merged record, even if reverted"
+git checkout -qb 015-modified "$carrier_start" || exit 1
+record 015-modified T1 none
+printf '\nBranch-only edit.\n' >> specs/changes/004-left.md
+git add specs/changes && git commit -qm 'Edit the merged record' || exit 1
+refuse_carrier_close 004-left 'unchanged on this branch to ride along'
+git show "$carrier_start:specs/changes/004-left.md" > specs/changes/004-left.md
+git commit -qam 'Restore the trusted record bytes' || exit 1
+refuse_carrier_close 004-left 'must have no edits on the carrier branch'
+
+it "an approved T0 carrier cannot write a close for a trusted T1 record"
+git checkout -qb 022-docs "$DEFAULT" || exit 1
+record 022-docs T0 none
+mkdir -p docs
+printf 'Document the follow-up.\n' > docs/follow-up.md
+git add docs specs/changes && git commit -qm 'Document the follow-up' && approve_head || exit 1
+run bash "$B/check-review.sh" --pr "$pr" 022-docs
+assert_eq 0 "$STATUS" "the T0 carrier meets its own review minimum: $OUTPUT"
+refuse_carrier_close 004-left 'the trusted record requires T1, but carrier 022-docs claims T0'
+
+it "ride-along closes the unchanged non-specified record under a reviewed carrier"
+git checkout -q 009-next || exit 1
+printf 'next\n' > src/carrier.txt
+git add src/carrier.txt && git commit -qm 'Deliver the next relevant change' || exit 1
+review_head
+refuse_carrier_close 004-left 'meet the tier'
+approve_head || exit 1
+carrier_before="$(git rev-parse HEAD)"
+run bash "$B/close-change.sh" --ride-along --pr "$pr" 004-left "$carried_text"
+assert_eq 0 "$STATUS" "close passes: $OUTPUT"
+assert_contains "$OUTPUT" 'carried by 009-next'
+assert_eq "$carrier_before" "$(git rev-parse HEAD^)"
+assert_eq "$(printf 'A\t.prdkit/history/log/004-left.md\nD\tspecs/changes/004-left.md')" \
+    "$(git diff --name-status HEAD^ HEAD)"
+assert_eq "- 2026-11-09 004-left: $carried_text" "$(cat .prdkit/history/log/004-left.md)"
+carried_commit="$(git rev-parse HEAD)"
+run bash "$B/check-review.sh" --pr "$pr" 009-next
+assert_eq 1 "$STATUS" "the pre-close approval does not cover the new head"
+approve_head || exit 1
+run bash "$B/check-review.sh" --pr "$pr" 008-planned
+assert_eq 1 "$STATUS" "another record cannot verify the close"
+assert_contains "$OUTPUT" 'does not bind to the selected record 008-planned'
+run bash "$B/check-review.sh" --pr "$pr" 004-left
+assert_eq 1 "$STATUS" "the carried record cannot use its own ordinary close proof"
+assert_contains "$OUTPUT" 'was closed under a carrier binding; run the gate for its carrier'
+run bash "$B/check-review.sh" --pr "$pr" 009-next
+assert_eq 0 "$STATUS" "the review gate verifies the carried close: $OUTPUT"
+assert_contains "$OUTPUT" 'Carrier close 004-left: verified against 009-next.'
 run bash "$B/doctor.sh"
 assert_not_contains "$OUTPUT" "004-left" "doctor reads the checkout, not only the default branch"
+assert_not_contains "$OUTPUT" 'Closed without a log entry'
 assert_contains "$OUTPUT" 'Merged without closing: 007-child, 008-planned, 010-tzero, 011-child records' 'other open leaves remain'
 run bash "$B/status.sh"
 assert_eq 4 "$(printf '%s\n' "$OUTPUT" | grep -c 'merged without closing')" "status agrees that only one record closed"
+
+it "a default-branch sync preserving both close paths passes at its reviewed head"
+git checkout -q "$DEFAULT" || exit 1
+mkdir -p docs
+printf 'Unrelated default change.\n' > docs/default-sync.md
+git add docs && git commit -qm 'Unrelated default change' &&
+    git update-ref "refs/remotes/origin/$DEFAULT" HEAD || exit 1
+git checkout -q 009-next &&
+    git merge -q --no-ff -m 'Sync the default branch' "origin/$DEFAULT" && approve_head || exit 1
+run bash "$B/check-review.sh" --pr "$pr" 009-next
+assert_eq 0 "$STATUS" "the close survives the sync: $OUTPUT"
+assert_contains "$OUTPUT" 'Carrier close 004-left: verified against 009-next.'
+run bash "$B/close-change.sh" --pr "$pr" 009-next 'next change — R-01 — complete — #7'
+assert_eq 0 "$STATUS" "the carrier can then close normally"
+approve_head || exit 1
+run bash "$B/check-review.sh" --pr "$pr" 009-next
+assert_eq 0 "$STATUS" "the final gate verifies both closes: $OUTPUT"
+assert_contains "$OUTPUT" 'Carrier close 004-left: verified against 009-next.'
+
+it "changing or restoring either close path after the close invalidates it"
+both_closes="$(git rev-parse HEAD)"
+printf '\nExtra line.\n' >> .prdkit/history/log/004-left.md
+git commit -qam 'Edit the carried log entry' && approve_head || exit 1
+run bash "$B/check-review.sh" --pr "$pr" 009-next
+assert_eq 1 "$STATUS" "a later edit invalidates the close"
+assert_contains "$OUTPUT" 'no other branch edit to either path'
+git revert --no-edit HEAD >/dev/null && approve_head || exit 1
+run bash "$B/check-review.sh" --pr "$pr" 009-next
+assert_eq 1 "$STATUS" "restoring the exact log bytes does not hide the edit"
+assert_contains "$OUTPUT" 'no other branch edit to either path'
+git checkout -qb 023-restore-record "$both_closes" || exit 1
+git show "$carried_commit^:specs/changes/004-left.md" > specs/changes/004-left.md
+git add specs/changes && git commit -qm 'Restore the closed record' && approve_head || exit 1
+run bash "$B/check-review.sh" --pr "$pr" 009-next
+assert_eq 1 "$STATUS" "restoring the record invalidates the close even with no net record deletion"
+assert_contains "$OUTPUT" 'no other branch edit to either path'
+git revert --no-edit HEAD >/dev/null && approve_head || exit 1
+run bash "$B/check-review.sh" --pr "$pr" 009-next
+assert_eq 1 "$STATUS" "removing the restored record again does not hide the edit"
+assert_contains "$OUTPUT" 'no other branch edit to either path'
+
+it "a merge that edits the closed log is refused even when the head has the exact bytes again"
+git checkout -qb 024-sync-edit "$carried_commit" &&
+    git merge --no-ff --no-commit "origin/$DEFAULT" || exit 1
+printf -- '- 2026-11-09 004-left: changed during sync\n' > .prdkit/history/log/004-left.md
+git commit -qam 'Sync with a changed close entry' && git checkout -qb sync-side || exit 1
+printf 'Unrelated follow-up.\n' > docs/sync-side.md
+git add docs/sync-side.md && git commit -qm 'Unrelated follow-up' &&
+    git checkout -q 024-sync-edit && git merge --no-ff --no-commit sync-side || exit 1
+git show "$carried_commit:.prdkit/history/log/004-left.md" > .prdkit/history/log/004-left.md
+git commit -qam 'Restore the close entry during a merge' && approve_head || exit 1
+run bash "$B/check-review.sh" --pr "$pr" 009-next
+assert_eq 1 "$STATUS" "merge-only edits and reverts invalidate the close"
+assert_contains "$OUTPUT" 'changes specs/changes/004-left.md or .prdkit/history/log/004-left.md'
+
+it "a non-specified distributed record cannot use the same-repo ride-along route"
+git checkout -q "$DEFAULT" || exit 1
+record 017-distributed T1 none
+sed -i.bak 's/\*\*Parent\*\*: none/**Parent**: none · **Delivery**: cross-repo/' specs/changes/017-distributed.md
+rm specs/changes/017-distributed.md.bak
+git add specs/changes && git commit -qm 'Merge distributed record' || exit 1
+git update-ref "refs/remotes/origin/$DEFAULT" HEAD || exit 1
+branch_with_code 018-carrier
+approve_head || exit 1
+refuse_carrier_close 017-distributed 'needs a committed spec-root'
 
 it "a spec-only PR can merge open, then two implementing PRs can finish and close it"
 PROJ="$(make_inited_project)" || exit 1
@@ -691,7 +833,7 @@ path="specs/changes/$id.md"
 record "$id" T1 none
 git add "$path" && git commit -qm 'Merge a non-specified record' && git update-ref "$integration" HEAD || exit 1
 git checkout -qb flip-step
-legacy_refusal="close-change.sh: $path is already on origin/$DEFAULT: a change merged with its record closes inside the next relevant PR, before that PR's final review (review.md, Closing)"
+legacy_refusal="close-change.sh: $path is already on origin/$DEFAULT: a change merged with its record closes inside the next relevant PR, before that PR's final review (close-change.sh --ride-along; review.md, Closing)"
 run bash "$B/close-change.sh" --pr "$pr" "$id" 'legacy — R-01 — complete — #7'
 assert_eq 1 "$STATUS"
 assert_eq "$legacy_refusal" "$OUTPUT"

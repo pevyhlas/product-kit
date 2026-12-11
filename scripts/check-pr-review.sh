@@ -658,6 +658,8 @@ extract() {
         # Older trusted checkers may not have these modules.
         case "$file" in review_checks.py|review_check_map.py|review_path_policy.py|record_signals.py|manifest-host-lib.sh)
             if ! $queue && [ -z "$entry" ]; then continue; fi ;;
+            spec_topology.py|multi_repo_github.py)
+                [ -n "$entry" ] || continue ;;
         esac
         read -r mode kind blob path <<< "$entry"
         case "$mode:$kind:$path" in
@@ -679,7 +681,8 @@ extract_manifest() {
 }
 extract_review_closure() {
     extract check-review.sh common.sh spec-lib.sh spec-navigation-lib.sh review-policy-lib.sh \
-        github-reviews-lib.sh review_checks.py review_check_map.py review_path_policy.py record_signals.py manifest-host-lib.sh &&
+        github-reviews-lib.sh review_checks.py review_check_map.py review_path_policy.py record_signals.py \
+        manifest-host-lib.sh spec_topology.py multi_repo_github.py &&
         extract_manifest
 }
 extract_closure() {
@@ -727,7 +730,10 @@ if [ -z "$topology" ] && [ -f "$objects/.prdkit/.manifest" ] &&
     elif [ "$?" -ne 1 ]; then refuse extract closure; fi
 fi
 if [ -n "$topology" ]; then
-    extract_closure extract bounds.sh spec_topology.py multi_repo_github.py || refuse extract closure
+    if [ ! -f "$root/trusted/spec_topology.py" ] || [ ! -f "$root/trusted/multi_repo_github.py" ] ||
+        ! extract_closure extract bounds.sh; then
+        refuse extract closure
+    fi
 fi
 if ! spec_trusted_refs "$objects" --policy-errors "$root/policy-error" > "$root/approved"; then
     # Only the trusted reader's line-numbered message, never raw tool stderr.
