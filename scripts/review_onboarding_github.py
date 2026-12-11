@@ -736,7 +736,8 @@ def project_protection(declaration, repo, branch, bound_checks):
     require(fields(github, keys, ("queue",)), "github requires " + ", ".join(keys))
     repository = github["repository"]
     target = f"refs/heads/{branch}"
-    require(isinstance(repository, str) and repository.lower() == repo and github["target"] == target,
+    require(isinstance(repository, str) and re.fullmatch(REPO, repository)
+            and repository.lower() == repo and github["target"] == target,
             "github.repository and github.target must match origin and the trusted policy branch")
     require(positive_id(github["repository_id"]), "github.repository_id must be a positive integer")
     rulesets = github["rulesets"]
