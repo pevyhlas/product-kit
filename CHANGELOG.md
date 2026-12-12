@@ -15,6 +15,7 @@ change by change.
 
 - GitHub review onboarding version 2 previews effective rules, bypass actors, the immutable review workflow, and required check/App bindings with read-only requests, a snapshot digest, and dated unknowns.
   The preview reconciles overlapping facts from the inherited index, applied branch rules, and ruleset details before deciding what applies. An empty native reviewer list is accepted, and the snapshot digest is insensitive to the ordering of targeting conditions and actors.
+- CI producers can use the review workflow's membership proof to bind a GitHub merge group. A trusted job hands off the binding and digest for the current run and attempt. Producers verify it against the live queue before fetching exact objects and recheck it after their jobs. See `docs/ci-gates.md`.
 - A direct required-review workflow recipe starts the launcher from a pinned, reviewed source with a clean pre-shell environment. It covers fork and draft pull requests and supports version 2 path checks with read-only credentials. See `docs/ci-gates.md`.
 - GitHub review onboarding can project a committed version 2 protection policy offline, including ruleset IDs, a registered workflow pin, bypass actors, optional queue settings, and producers linked to the App-bound check map. See `docs/ci-gates.md`.
 - A shadow-only source workflow runs a PR's ordinary installer in a bounded, offline container and independently verifies its exact install bundle. The verdict is advisory and appears in the run summary. See `docs/self-hosting.md`.

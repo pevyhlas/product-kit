@@ -1,16 +1,21 @@
-"""Bind a GitHub merge group to live PR heads; delegate reviews to the native gate."""
+"""Prove a GitHub merge group's live membership for reviews and CI producers."""
 
+import argparse
+import base64
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from hashlib import sha256
 import json
 import math
 import os
 from pathlib import Path
 import re
 import selectors
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from urllib.parse import quote
 
@@ -147,7 +152,7 @@ class QueueRun:
         self.cross_repo_token = self.env.pop("PRDKIT_CROSS_REPO_READ_TOKEN", "")
         self.env.pop("GIT_ATTR_SOURCE", None)  # It would outrank the empty attr.tree below.
 
-    def command(self, *args, cap=120, env=None, interrupted_capture=None):
+    def command(self, *args, cap=120, env=None, cwd=None, interrupted_capture=None):
         """Bound both pipes without a separate process group or silent truncation."""
         end = min(self.deadline, time.monotonic() + cap)
         timeout_code = "overall-timeout" if end == self.deadline else "timeout"
@@ -155,7 +160,7 @@ class QueueRun:
             raise OperationLimit(timeout_code)
         stdout = bytearray()
         with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, env=self.env if env is None else env) as child:
+                              stderr=subprocess.PIPE, env=self.env if env is None else env, cwd=cwd) as child:
             try:
                 with selectors.DefaultSelector() as streams:
                     streams.register(child.stdout, selectors.EVENT_READ)
@@ -457,8 +462,7 @@ class QueueRun:
             raise
         for dest, (_, sha, code) in refs.items():
             require(self.git("rev-parse", "--verify", dest, code=code) == sha.encode() + b"\n", code)
-            require(self.git("cat-file", "-t", sha, code="incomplete", stage="fetch") == b"commit\n",
-                    "incomplete", "fetch")
+            self.require_commit(sha)
         metadata = self.objects / ".git"
         require(self.git("rev-parse", "--is-shallow-repository", code="incomplete", stage="fetch")
                 == b"false\n" and not (metadata / "objects/info/alternates").exists()
@@ -466,6 +470,10 @@ class QueueRun:
         self.git("symbolic-ref", "refs/remotes/origin/HEAD", self.policy_slot, code="incomplete", stage="fetch")
         self.git("fsck", "--full", "--no-reflogs", *(sha for _, sha, _ in refs.values()),
                  code="incomplete", stage="fetch")
+
+    def require_commit(self, sha):
+        require(self.git("cat-file", "-t", sha, code="incomplete", stage="fetch") == b"commit\n",
+                "incomplete", "fetch")
 
     def prove(self, members, target, entries):
         # The event base is evidence, never the stopping point for the walk. A MERGE queue
@@ -523,12 +531,22 @@ class QueueRun:
             records[path] = old_mode, new_mode, old_oid, new_oid
         return records
 
+    def start(self, member, target):
+        bases = self.git("merge-base", "--all", target, member.entry.head, code=DELTA)
+        start = bases.decode("ascii").removesuffix("\n")
+        require(oid(start), DELTA)
+        return start
+
+    def member_deltas(self, members, target, starts):
+        prev = target
+        for member, start in zip(members, starts):
+            yield self.delta(start, member.entry.head), self.delta(prev, member.step)
+            prev = member.step
+
     def select(self, members, target, topology):
         selections = []
         for member, evidence in zip(members, self.group["members"]):
-            bases = self.git("merge-base", "--all", target, member.entry.head, code=DELTA)
-            start = bases.decode("ascii").removesuffix("\n")
-            require(oid(start), DELTA)
+            start = self.start(member, target)
             work = self.root / f"member-{member.entry.number}"
             work.mkdir()
             pr = work / "pr.json"
@@ -573,11 +591,9 @@ class QueueRun:
                            or "require" in row]
 
         earlier = []
-        prev = target
         overlap, protected, unequal = False, False, False
-        for member, (change, start, _) in zip(members, selections):
-            own = self.delta(start, member.entry.head)
-            applied = self.delta(prev, member.step)
+        deltas = self.member_deltas(members, target, (start for _, start, _ in selections))
+        for (change, start, _), (own, applied) in zip(selections, deltas):
             for context in [self.delta(start, target), *earlier]:
                 overlap |= collisions(own, context)
                 protected |= any(protected_path(path, modes, change) or
@@ -586,7 +602,6 @@ class QueueRun:
                                  for path, modes in context.items())
             unequal |= not own or own != applied
             earlier.append(applied)
-            prev = member.step
         require(not overlap, "queue-overlap")
         require(not protected, "queue-protected-context")
         require(not unequal, DELTA)
@@ -648,12 +663,7 @@ class QueueRun:
             all_passed &= rc == 0
         return all_passed
 
-    def run(self):
-        self.read_event()
-        self.save_phase("fetch")
-        self.worker("init", stage="fetch", code="init")
-        self.save_phase("binding")
-        self.env["GIT_ASKPASS"] = str(self.root / "askpass")
+    def bind(self):
         repo_node, policy, target = self.context()
         self.group = dict(base_ref=self.base_ref, event_base=self.event_base, head_ref=self.head_ref,
                           head=self.head, target_at=target, policy_at=policy, members=[])
@@ -663,7 +673,24 @@ class QueueRun:
         self.save_phase("fetch")
         self.fetch(members, target, policy)
         self.save_phase("binding")
-        members = self.prove(members, target, entries)
+        return (repo_node, policy, target), queue_id, self.prove(members, target, entries)
+
+    def rebind(self, context, queue_id, members):
+        repo_node, _, target = context
+        require(self.context() == context, "context-moved")
+        new_queue_id, live = self.entries(repo_node)
+        require(new_queue_id == queue_id, LEFT)
+        fresh = self.members(self.prefix(live, members), members)
+        self.prove(fresh, target, live)
+
+    def run(self):
+        self.read_event()
+        self.save_phase("fetch")
+        self.worker("init", stage="fetch", code="init")
+        self.save_phase("binding")
+        self.env["GIT_ASKPASS"] = str(self.root / "askpass")
+        context, queue_id, members = self.bind()
+        _, policy, target = context
         self.group["members"] = [
             dict(pr=f"https://github.com/{self.repo}/pull/{member.entry.number}",
                  pr_head=member.entry.head, entry_id=member.entry.entry_id, step_head=member.step,
@@ -685,12 +712,125 @@ class QueueRun:
         self.prove_deltas(members, selections, target, path_policy)
         passed = self.evaluate(members, selections, target, policy, path_policy, topology)
         self.save_phase("binding")
-        require(self.context() == (repo_node, policy, target), "context-moved")
-        new_queue_id, live = self.entries(repo_node)
-        require(new_queue_id == queue_id, LEFT)
-        fresh = self.members(self.prefix(live, members), members)
-        self.prove(fresh, target, live)
+        self.rebind(context, queue_id, members)
         return passed
+
+
+class ProducerRun(QueueRun):
+    def __init__(self, root, repo, policy_branch):
+        host = os.environ
+        require(host.get("GITHUB_EVENT_NAME") == "merge_group", "queue-event")
+        require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+", repo)
+                and repo.split("/")[1] not in (".", "..") and not repo.endswith(".git"), "repository")
+        require(host.get("GITHUB_EVENT_PATH") and host.get("GH_TOKEN"), "queue-runtime", "bootstrap")
+        super().__init__(root, repo, policy_branch, host["GITHUB_EVENT_PATH"], 600)
+        self.env = {name: host[name] for name in (
+            "PATH", "GH_TOKEN", "GITHUB_REPOSITORY", "GITHUB_REPOSITORY_ID", "GITHUB_SHA", "GITHUB_REF"
+        ) if name in host}
+        self.env.update(HOME=str(self.root), XDG_CONFIG_HOME=str(self.root), GH_CONFIG_DIR=str(self.root),
+                        GH_HOST="github.com", GH_PROMPT_DISABLED="1", LC_ALL="C", GIT_TERMINAL_PROMPT="0",
+                        GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_ATTR_NOSYSTEM="1",
+                        GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1")
+        self.branch(self.policy_ref, "policy-ref-mismatch")
+        self.read_event()
+        run, attempt = host.get("GITHUB_RUN_ID", ""), host.get("GITHUB_RUN_ATTEMPT", "")
+        require(all(re.fullmatch(r"[1-9][0-9]*", value) for value in (run, attempt)), "queue-run")
+        self.identity = dict(version=1, repository=repo, repository_id=self.repo_id, run_id=run,
+                             attempt=attempt, policy_ref=self.policy_ref, base_ref=self.base_ref,
+                             target=self.event_base, head_ref=self.head_ref, head=self.head)
+
+    def git_args(self, *args):
+        return super().git_args("-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
+                                "-c", "http.followRedirects=false", "-c", "credential.helper=", *args)
+
+    def command(self, *args, **kwargs):
+        env = self.env
+        if args[0] == "git":
+            # Only the exact GitHub origin gets the read-only credential; the isolated store
+            # never records it. gh gets its token through GH_TOKEN.
+            auth = base64.b64encode(f"x-access-token:{self.env['GH_TOKEN']}".encode()).decode("ascii")
+            env = dict(self.env, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="http.https://github.com/.extraheader",
+                       GIT_CONFIG_VALUE_0=f"Authorization: Basic {auth}")
+        return super().command(*args, env=env, cwd=self.root, **kwargs)
+
+    def init_store(self, path):
+        self.objects = path
+        self.git("init", "--quiet", "--template=", code="init", stage="fetch")
+
+    def receipt(self):
+        self.objects.mkdir()
+        self.init_store(self.objects)
+        context, queue_id, members = self.bind()
+        repo_node, policy, target = context
+        starts = [self.start(member, target) for member in members]
+        for own, applied in self.member_deltas(members, target, starts):
+            require(own and own == applied, DELTA)
+        self.rebind(context, queue_id, members)
+        return dict(self.identity, repository_node=repo_node, queue_id=queue_id, policy=policy,
+                    members=[dict(number=m.entry.number, entry_id=m.entry.entry_id, pr_node=m.entry.node_id,
+                                  enqueued=m.entry.enqueued, position=m.entry.position, head=m.entry.head,
+                                  head_repo=m.head_repo, head_branch=m.head_branch, start=start, step=m.step)
+                             for m, start in zip(members, starts)])
+
+    def read_receipt(self):
+        raw = os.environ.get("PRDKIT_QUEUE_BINDING", "")
+        data = raw.encode()
+        require(len(data) < LIMIT, "queue-receipt")
+        # The trusted bind job supplies both outputs. A digest alone does not establish provenance.
+        require(sha256(data).hexdigest() == os.environ.get("PRDKIT_QUEUE_BINDING_DIGEST"),
+                "queue-receipt-digest")
+        receipt = read_json(data, "queue-receipt")
+        require(all(type(receipt.get(key)) is type(value) and receipt[key] == value
+                     for key, value in self.identity.items()), "queue-receipt-mismatch")
+        return raw
+
+    def materialize(self, binding, path):
+        shas = {binding["policy"], binding["target"]}
+        shas.update(member[key] for member in binding["members"] for key in ("head", "start", "step"))
+        commits = sorted(shas)
+        path.mkdir(mode=0o700)
+        try:
+            self.init_store(path)
+            self.git("fetch", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance",
+                     "--no-write-fetch-head", self.url, *commits, code="acquisition", stage="fetch")
+            for commit in commits:
+                self.require_commit(commit)
+            self.git("fsck", "--full", "--no-reflogs", *commits, code="incomplete", stage="fetch")
+        except (Refusal, OSError):
+            shutil.rmtree(path)
+            raise
+
+
+def producer_main(args):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("phase", choices=("bind", "materialize", "recheck"))
+    parser.add_argument("--repository", required=True)
+    parser.add_argument("--policy-ref", required=True)
+    parser.add_argument("--objects", type=Path, help="new Git repository directory for materialize")
+    options = parser.parse_args(args)
+    if (options.objects is not None) != (options.phase == "materialize"):
+        parser.error("--objects is required for materialize and only accepted by materialize")
+    try:
+        with tempfile.TemporaryDirectory(prefix="prdkit-queue-") as root:
+            run = ProducerRun(root, options.repository, options.policy_ref)
+            initial = run.read_receipt() if options.phase != "bind" else None
+            binding = run.receipt()
+            raw = json.dumps(binding, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            require(initial is None or initial == raw, "queue-receipt-mismatch")
+            if options.phase == "materialize":
+                run.materialize(binding, options.objects.absolute())
+        if options.phase != "materialize":
+            require(os.environ.get("GITHUB_OUTPUT"), "queue-runtime", "bootstrap")
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="ascii") as output:
+                digest = sha256(raw.encode("ascii")).hexdigest()
+                output.write(f"binding={raw}\nbinding_digest={digest}\nattempt={binding['attempt']}\n")
+    except Refusal as error:
+        print(f"merge-queue: {error.stage} {error.code}", file=sys.stderr)
+        return 1
+    except (OSError, ValueError):
+        print("merge-queue: binding queue-runtime", file=sys.stderr)
+        return 1
+    return 0
 
 
 def native_interrupted(_signum, _frame):
@@ -734,6 +874,8 @@ def protected_path(path, modes, change):
 
 
 def main(args):
+    if args and args[0] in ("bind", "materialize", "recheck", "-h", "--help"):
+        return producer_main(args)
     try:
         passed = QueueRun(*args).run()
     except Refusal as error:
