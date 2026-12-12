@@ -691,12 +691,22 @@ extract_closure() {
         "$(declare -f extract extract_manifest extract_review_closure)"$'\n''queue=false; objects="$1"; policy="$2"; root="$3"; shift 3; "$@"' \
         _ "$objects" "$policy" "$root" "$@"
 }
+queue_setting() { # merge-queue: off in the trusted config refuses a group before any evaluation
+    local setting
+    [ -f "$root/trusted/review-policy-lib.sh" ] || return 0
+    source "$root/trusted/review-policy-lib.sh"
+    declare -F review_merge_queue >/dev/null || return 0
+    mkdir "$root/queue-setting" || refuse binding invalid-policy
+    setting="$(review_merge_queue "$objects" "$policy" "$root/queue-setting")" || refuse binding invalid-policy
+    [ "$setting" != off ] || refuse binding queue-disabled
+}
 setup_policy() {
 phase=extract
 extract_closure extract_review_closure || refuse extract closure
 # Source only enumerated, policy-bound native parsers; never adjacent caller files.
 source "$root/trusted/common.sh"
 source "$root/trusted/spec-lib.sh"
+if $queue; then queue_setting; fi
 topology=""
 if [ -f "$root/trusted/manifest-host-lib.sh" ]; then
     source "$root/trusted/manifest-host-lib.sh"
@@ -1043,7 +1053,7 @@ if $queue; then
     # Its children stay in the Python operation's supervised process group.
     {
         printf 'trusted_dir=%q\n' "$trusted_dir"
-        declare -f init_objects setup_policy extract extract_manifest extract_review_closure extract_closure \
+        declare -f init_objects queue_setting setup_policy extract extract_manifest extract_review_closure extract_closure \
             sha branch jq capture_file select_carrier native_arguments validate_native
         cat <<'QUEUE_WORKER'
 set -euo pipefail

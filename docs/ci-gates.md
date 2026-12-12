@@ -706,7 +706,7 @@ this documentation cannot establish that registration. Without it enforcement is
 #### Direct required-workflow recipe
 
 The [recipe](https://github.com/pevyhlas/product-kit/blob/main/examples/prdkit-review.yml) is
-for direct GitHub.com PRs. It lives outside the installer because the workflow belongs in
+for GitHub.com PRs and, with the same registration, merge groups. It lives outside the installer because the workflow belongs in
 the owner's protected workflow source, alongside a reviewed copy of the launcher. Keep
 builds and baseline CI in their own workflows.
 
@@ -721,6 +721,13 @@ builds and baseline CI in their own workflows.
 3. Review the resulting source commit. The owner registers its repository ID, workflow
    path and full commit SHA as the required workflow. Verify the registration and the
    actual protected PR lanes, including forks and drafts, before relying on it.
+
+The workflow triggers on `pull_request` and `merge_group: checks_requested`. The constructor
+routes each event to the launcher's PR or group mode with the same source pin, environment
+allowlist, token handling and policy-branch binding, and any other event is a `HOLD`. For a
+group it also installs the validated regular blob `scripts/merge_queue.py` from the same
+commit beside the launcher. Turning a merge queue on or off needs no change to the registered
+workflow.
 
 The job starts the embedded Python constructor directly with the hosted runner's system
 Python (3.11+). It fetches the workflow commit into a private, checkout-free object store
@@ -748,6 +755,7 @@ The integration contract for this recipe and other trusted launchers is:
 ```text
 host-registered immutable required workflow W
   pull_request: opened, synchronize, reopened
+  merge_group: checks_requested
   every applicable PR, forks and drafts included; no path/numbered-branch skips
   fresh GitHub-hosted ubuntu-24.04 job; finite job timeout (at least 11 minutes)
   permissions: {} by default; the recipe's review job has the read scopes above
@@ -966,14 +974,17 @@ Missing/partial host data never falls back to offline success. Final CI certifie
 
 Opt in on a protected pilot before relying on [GitHub merge queues][queue]. Upgrade the
 protected policy installation and W together, updating any adoption pins through the usual
-reviewed upgrade. Keep the existing PR trigger and add the group trigger to the registered
-workflow:
+reviewed upgrade. The [recipe](#direct-required-workflow-recipe) already carries both
+triggers, so the one registered W serves direct and queue landing; a custom workflow needs
+`pull_request` and `merge_group: {types: [checks_requested]}`.
 
-```yaml
-on:
-  pull_request: {types: [opened, synchronize, reopened]}
-  merge_group: {types: [checks_requested]}
-```
+The gate's correctness does not depend on the landing mode: the required checks and the
+review workflow judge the same exact heads and policy in both, and the merge step carries
+no safety of its own. A direct-merge repository sets `merge-queue: off` in the
+`## Configuration` section of `.prdkit/memory/config.md` (the default is `on`). The launcher
+reads it from the protected policy commit, never the candidate, so changing it is a
+reviewed governance edit; under `off` a `merge_group` event refuses `queue-disabled` before
+any evaluation.
 
 For group events, the trusted pre-shell constructor also preserves the host's `GITHUB_REF`
 and `GITHUB_SHA` and installs the validated regular blob `merge_queue.py` beside the launcher

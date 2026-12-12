@@ -203,6 +203,19 @@ git checkout -q --detach "$queue_policy"
 sed 's/^host: github$/host: none/' .prdkit/.manifest > "$FIX/manifest"
 cat "$FIX/manifest" > .prdkit/.manifest
 none_policy="$(queue_commit 'trusted policy explicitly selects host none')" || exit 1
+for setting in off on maybe; do
+    git checkout -q --detach "$queue_policy"
+    printf '%s\n' "- merge-queue: $setting" >> .prdkit/memory/config.md
+    case "$setting" in
+        off) off_policy="$(queue_commit 'trusted policy turns the merge queue off')" ;;
+        on) on_policy="$(queue_commit 'trusted policy states the default')" ;;
+        maybe) bad_setting_policy="$(queue_commit 'trusted policy has an unknown setting')" ;;
+    esac || exit 1
+done
+git checkout -q --detach "$queue_policy"
+printf '%s\n' '- merge-queue: off' >> .prdkit/memory/config.md
+off_head="$(queue_commit 'candidate turns the merge queue off')" || exit 1
+off_group="$(queue_apply "$queue_target" "$off_head")" || exit 1
 for result in preview invalid hanging; do
     git checkout -q --detach "$queue_policy"
     {
@@ -306,6 +319,10 @@ queue_fixture_case() {
         app-on-group) policy="$app_policy" ;;
         missing-closure) policy="$old_policy" ;;
         host-none) policy="$none_policy" ;;
+        queue-off) policy="$off_policy" ;;
+        queue-on) policy="$on_policy" ;;
+        queue-bad-setting) policy="$bad_setting_policy" ;;
+        queue-off-candidate) first="$off_head"; group="$off_group" ;;
         owner-ancestor) first="$owner_head"; group="$owner_group" ;;
         modified-specified)
             queue_target="$fallback_base"; first="$fallback_head"; group="$fallback_group"
@@ -552,6 +569,10 @@ app-on-group|1|complete|-|41|1101|1
 owner-ancestor|1|complete|-|41|1101|1
 missing-closure|1|refused|extract/closure|41|-|0
 host-none|1|refused|binding/invalid-policy|41|-|0
+queue-off|1|refused|binding/queue-disabled|41|-|0
+queue-on|0|complete|-|41|1101|1
+queue-bad-setting|1|refused|binding/invalid-policy|41|-|0
+queue-off-candidate|0|complete|-|41|1101|1
 preview|1|complete|-|41|-|0
 invalid-native|1|refused|native/invalid-json|41|-|0
 cleanup|1|refused|cleanup/cleanup-failed|41|1101|1
@@ -586,6 +607,11 @@ for name in modified-specified modified-review; do
             "$(jq -c '[.error.stage,.error.code,.group.members[0].native]' "$FIX/stdout")"
     fi
 done
+
+it 'the rendered required workflow runs its pinned launcher and group helper on a merge-group event'
+queue_fixture_case single || exit 1
+run python3 -ISB "$PK_ROOT/tests/pr-review-workflow-cases.py" "$PK_ROOT" "$FIX" queue "$group" "$queue_ref"
+assert_eq 0 "$STATUS" "$OUTPUT"
 
 invoke_producer() {
     : > "$FIX/producer-output"

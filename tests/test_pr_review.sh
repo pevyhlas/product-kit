@@ -490,7 +490,7 @@ assert_eq $'loaded\nloaded' "$(cat "$FIX/p-navigation")" 'both parser and native
 
 it 'the rendered required workflow runs its pinned launcher on a fork draft with separate v2 policy and target'
 bind_fork_draft opened
-run python3 -ISB "$PK_ROOT/tests/pr-review-workflow-cases.py" "$PK_ROOT" "$FIX" "$HEAD_SHA" "$TARGET" "$POLICY"
+run python3 -ISB "$PK_ROOT/tests/pr-review-workflow-cases.py" "$PK_ROOT" "$FIX" pr "$HEAD_SHA" "$TARGET" "$POLICY"
 assert_eq 0 "$STATUS" "$OUTPUT"
 
 it 'malformed policy reports its source lines when checking an additional target'

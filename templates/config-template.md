@@ -68,6 +68,10 @@ Reviewers submit normal reviews under their own accounts.
 
 Owner carry requires a verified ancestor and the policy-surface check.
 
+`merge-queue` is read from the trusted default branch and defaults to `on`. Set it to `off` for a
+direct-merge repository: a `merge_group` event then refuses before any evaluation instead of being
+accepted as a queue context. Change it only through a reviewed governance edit.
+
 `publisher-approval` is also read from the trusted default branch:
 
 - `exact-head` (also the default when absent): require independent publisher and lens

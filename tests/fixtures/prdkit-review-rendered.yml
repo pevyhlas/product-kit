@@ -1,7 +1,10 @@
 # Render with scripts/review_workflow.py --render; see docs/ci-gates.md.
 name: Product-Kit required review
 
-on: pull_request
+on:
+  pull_request:
+  merge_group:
+    types: [checks_requested]
 permissions: {}
 
 jobs:
@@ -14,7 +17,7 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      - name: Evaluate the bound pull request
+      - name: Evaluate the bound pull request or merge group
         env:
           WORKFLOW_SOURCE: OWNER/PUBLIC-WORKFLOW-REPO
           REVIEW_REPOSITORY: OWNER/REVIEWED-REPO
@@ -24,7 +27,7 @@ jobs:
         shell: /usr/bin/python3 -ISB {0}
         run: |
           #!/usr/bin/env python3
-          """Pre-shell constructor embedded by the direct required-workflow recipe."""
+          """Pre-shell constructor embedded by the required-workflow recipe (pull requests and merge groups)."""
 
           import os
           from pathlib import Path
@@ -38,6 +41,7 @@ jobs:
 
           WORKFLOW = ".github/workflows/prdkit-review.yml"
           LAUNCHER = "scripts/check-pr-review.sh"
+          QUEUE_HELPER = "scripts/merge_queue.py"
 
 
           def hold(reason):
@@ -48,7 +52,7 @@ jobs:
               return re.fullmatch(r"[0-9a-f]{40}", value) and value != "0" * 40
 
 
-          def trusted_launcher(root, env, source, commit, blob):
+          def trusted_launcher(root, env, source, commit, blob, queue):
               store = root / "source.git"
 
               def git(*args):
@@ -76,6 +80,15 @@ jobs:
                   hold("launcher-blob-mismatch")
               path = root / "check-pr-review.sh"
               path.write_bytes(git("cat-file", "blob", blob))
+              if queue:
+                  # The group helper comes from the same immutable commit and sits beside the launcher.
+                  helper = re.fullmatch(
+                      rb"100(?:644|755) blob ([0-9a-f]{40})\t" + re.escape(QUEUE_HELPER.encode()) + rb"\0",
+                      git("ls-tree", "-z", commit, "--", QUEUE_HELPER),
+                  )
+                  if not helper:
+                      hold("queue-helper-mismatch")
+                  (root / "merge_queue.py").write_bytes(git("cat-file", "blob", helper[1].decode("ascii")))
               return path
 
 
@@ -97,11 +110,15 @@ jobs:
               policy = host.get("POLICY_BRANCH", "")
               event = Path(host.get("GITHUB_EVENT_PATH", ""))
               token = host.get("READ_TOKEN", "")
+              event_name = host.get("GITHUB_EVENT_NAME")
+              queue = event_name == "merge_group"
               if (
-                  host.get("GITHUB_EVENT_NAME") != "pull_request" or not repository
+                  event_name not in ("pull_request", "merge_group") or not repository
                   or host.get("GITHUB_REPOSITORY") != repository or not re.fullmatch(r"[1-9][0-9]*", repo_id)
                   or not event.is_absolute() or event.is_symlink() or not event.is_file()
               ):
+                  hold("event-binding")
+              if queue and not (object_id(host.get("GITHUB_SHA", "")) and host.get("GITHUB_REF", "").startswith("refs/heads/")):
                   hold("event-binding")
               if not token or not policy:
                   hold("missing-read-token-or-policy-branch")
@@ -118,15 +135,17 @@ jobs:
                   # Source is fetched anonymously. The PR read token never reaches source acquisition.
                   git_env = dict(env, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null", GIT_TERMINAL_PROMPT="0")
                   try:
-                      launcher = trusted_launcher(root, git_env, source, commit, blob)
+                      launcher = trusted_launcher(root, git_env, source, commit, blob, queue)
                   except (OSError, UnicodeError, subprocess.SubprocessError):
                       hold("workflow-source-unavailable")
                   private_event = root / "event.json"
                   shutil.copyfile(event, private_event)
                   env.update(
-                      GH_TOKEN=token, GITHUB_EVENT_NAME="pull_request",
+                      GH_TOKEN=token, GITHUB_EVENT_NAME=event_name,
                       GITHUB_REPOSITORY=repository, GITHUB_REPOSITORY_ID=repo_id,
                   )
+                  if queue:
+                      env.update(GITHUB_SHA=host["GITHUB_SHA"], GITHUB_REF=host["GITHUB_REF"])
                   print(f"Workflow source: {source}/{WORKFLOW}@{commit}; launcher blob: {blob}", flush=True)
                   status = subprocess.run(
                       ["/bin/bash", "--noprofile", "--norc", str(launcher), "--repository", repository,
