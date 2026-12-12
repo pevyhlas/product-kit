@@ -241,6 +241,7 @@ run test "$(cat "$FIX/startup-elapsed")" -lt 60
 assert_eq 0 "$STATUS" 'pre-ready exit did not wait out the native operation budget'
 assert_contains "$(cat "$FIX/startup-private")" 'role=work step=pgid-lookup status=42' 'private diagnostic identifies guard role, step and status'
 assert_not_contains "$(cat "$FIX/stderr")" 'pgid-lookup' 'bootstrap details stay private'
+assert_contains "$(cat "$FIX/guard-startup.diag")" 'role=work step=pgid-lookup' 'the fixture keeps the pre-ready exit diagnostic for a loaded-runner failure'
 assert_eq 3 "$(wc -l < "$FIX/startup-groups" | tr -d '[:space:]')" 'all three native guard PIDs recorded'
 while IFS= read -r group; do
     if [[ "$group" =~ ^[1-9][0-9]*$ ]]; then
@@ -603,7 +604,7 @@ assert_eq 1 "$(grep -c 'end=\$((SECONDS+8))' "$LAUNCHER_SRC")" 'the real stop bu
 assert_eq 1 "$(grep -c 'end=\$((SECONDS+5))' "$LAUNCHER_SRC")" 'the real reap verification budget is 5 s'
 for shutdown in clean survivor threaded ambiguous; do
     it "one owned KILL; bounded verification for $shutdown"
-    rm -f "$FIX/stubborn" "$FIX/group" "$FIX/remove-attempted" "$FIX/live-at-remove" "$FIX/signal-trace"
+    rm -f "$FIX/stubborn" "$FIX/group" "$FIX/remove-attempted" "$FIX/live-at-remove" "$FIX/signal-trace" "$FIX/signal-clock"
     bound_gate . stubborn
     awk -v dir="$FIX" -v mode="$shutdown" '
         sub(/read -r -t 5 request <&7/, "read -r -t 1 request <\\&7") { shortened++ }
@@ -613,6 +614,7 @@ for shutdown in clean survivor threaded ambiguous; do
         /^[[:blank:]]+kill -(TERM|KILL) / {
             print "            if [ -f \"$op/native\" ] && [ \"$role\" = work ]; then"
             print "                printf \"%s %s\\n\" \"" $2 "\" \"$$\" >> \"" dir "/signal-trace\""
+            print "                printf \"%s %s\\n\" \"" $2 "\" \"$SECONDS\" >> \"" dir "/signal-clock\""
             if (mode == "survivor" && $2 == "-KILL") print "                builtin kill -KILL \"$$\""
             print "            fi"
         }
@@ -678,6 +680,10 @@ for shutdown in clean survivor threaded ambiguous; do
     else
         assert_eq "-TERM $GROUP"$'\n'"-KILL $GROUP" "$(cat "$FIX/signal-trace")" \
             'only the live native leader signals; nothing sends another signal after KILL'
+        # KILL must wait for the guard's whole (fixture-shortened, 1 s) grace. Both stamps come from the
+        # guard's own clock, so this holds on a slow runner and fails if the timed read is skipped.
+        run test "$(awk '$1 == "-KILL" { k = $2 } $1 == "-TERM" { t = $2 } END { print k - t }' "$FIX/signal-clock")" -ge 1
+        assert_eq 0 "$STATUS" 'KILL waited for the TERM grace to expire'
     fi
     if [ "$shutdown" = clean ]; then
         assert_eq native "$(jq -r .error.stage "$FIX/stdout")"

@@ -133,6 +133,61 @@ rm -f "$pfix/rv"/*
 run env RV="$pfix/rv" WAIT=10 bash "$pfix/run.sh"
 assert_eq 1 "$STATUS" "the same pair cannot rendezvous serially"
 
+it "--jobs: TERM to the runner stops every active suite and its descendants"
+rm -f "$pfix"/test_*.sh; rm -rf "$pfix/rv"; mkdir "$pfix/rv"
+for me in a b; do
+    cat > "$pfix/test_$me.sh" <<SUITE
+sleep 600 &
+printf '%s\n' "\$\$" > "\$RV/$me.suite"
+printf '%s\n' "\$!" > "\$RV/$me.child"
+wait
+SUITE
+done
+env RV="$pfix/rv" bash "$pfix/run.sh" --jobs 2 > "$pfix/term.out" 2>&1 &
+runner=$!
+for ((n = 0; n < 600; n++)); do
+    [ -s "$pfix/rv/a.child" ] && [ -s "$pfix/rv/b.child" ] && break; sleep 0.1
+done
+assert_file "$pfix/rv/a.child" "suite a is active"
+assert_file "$pfix/rv/b.child" "suite b is active"
+kill -TERM "$runner"
+runner_status=0; wait "$runner" || runner_status=$?
+assert_eq 143 "$runner_status" "an interrupted runner exits 143"
+alive=""
+for ((n = 0; n < 100; n++)); do
+    alive=""
+    for f in a.suite a.child b.suite b.child; do
+        if kill -0 "$(cat "$pfix/rv/$f")" 2>/dev/null; then alive="$alive $f"; fi
+    done
+    [ -z "$alive" ] && break; sleep 0.1
+done
+assert_eq "" "$alive" "no active suite or its descendant survives the interrupted runner"
+assert_eq "" "$(find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'prdkit-run.*' -newer "$pfix/run.sh" -print 2>/dev/null)" \
+    "the runner removed its state directory"
+assert_contains "$(cat "$pfix/term.out")" "Interrupted" "the interruption is reported"
+assert_not_contains "$(cat "$pfix/term.out")" "ALL GREEN" "an interrupted runner cannot report success"
+
+it "--jobs: a worker that dies cannot block the shard, and its suite is not counted"
+rm -f "$pfix"/test_*.sh
+cat > "$pfix/test_a.sh" <<'SUITE'
+kill -KILL "$PPID"
+exit 0
+SUITE
+for me in b c; do printf 'echo %s ran\n' "$me" > "$pfix/test_$me.sh"; done
+env bash "$pfix/run.sh" --jobs 2 > "$pfix/dead.out" 2>&1 &
+runner=$!
+for ((n = 0; n < 600; n++)); do kill -0 "$runner" 2>/dev/null || break; sleep 0.1; done
+if kill -0 "$runner" 2>/dev/null; then
+    _no "the runner finished after a worker died" "still running after 60 s"
+    kill -KILL "$runner" 2>/dev/null || :
+else
+    _ok "the runner finished after a worker died"
+fi
+runner_status=0; wait "$runner" || runner_status=$?
+assert_eq 1 "$runner_status" "a lost suite fails the shard"
+assert_contains "$(cat "$pfix/dead.out")" "Suite count mismatch" "the lost suite is reported, not skipped"
+assert_not_contains "$(cat "$pfix/dead.out")" "ALL GREEN" "a dead worker cannot report success"
+
 it "invalid plans and broken allowlists cannot silently pass"
 for invalid in '' 0/2 3/2 1/0 01/2 1//2 1/99999999999999999999; do
     run bash "$fixture/run.sh" --shard "$invalid" --list

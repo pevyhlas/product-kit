@@ -145,39 +145,70 @@ else
     # Worker pool without `wait -n` (Bash 3.2): every worker walks the same heaviest-first
     # order and claims a suite with an exclusive create (noclobber redirection: O_EXCL, unlike
     # mkdir on some userlands), so the heaviest suites start first and the pool balances
-    # itself. A suite's output is printed whole, under a lock taken the same way.
+    # itself. The parent owns everything else: workers only run suites and publish an atomic
+    # done record; the parent prints each suite's output whole, so a dead worker can block
+    # nothing, and it stops every worker's process group on TERM or INT.
     state="$(mktemp -d "${TMPDIR:-/tmp}/prdkit-run.XXXXXX")" || exit 1
     printf '%s\n' "$suites" | weighted_order | awk -F'\t' 'NF > 1 { print $2 }' > "$state/order"
     exclusive_create() { ( set -C; : > "$1" ) 2>/dev/null; }
     worker() {
         local name idx=0 rc started elapsed
+        set +m # the suite stays in the worker's process group so one signal reaches both
         while IFS= read -r name; do
             idx=$((idx+1))
             exclusive_create "$state/claim.$idx" || continue
             started=$SECONDS
             if "$suite_bash" "$TESTS_DIR/$name" ${VFLAG:+"$VFLAG"} </dev/null > "$state/out.$idx" 2>&1; then rc=0; else rc=$?; fi
             elapsed=$((SECONDS - started))
-            until exclusive_create "$state/lock"; do sleep 0.05; done
-            { echo "${B}▶ $name${Z}"; cat "$state/out.$idx"; echo "Elapsed: $name ${elapsed}s"; echo; }
-            rm -f "$state/lock"
-            printf '%s %s %s\n' "$rc" "$elapsed" "$name" > "$state/done.$idx"
+            printf '%s %s %s\n' "$rc" "$elapsed" "$name" > "$state/tmp.$idx"
+            mv "$state/tmp.$idx" "$state/done.$idx"
         done < "$state/order"
     }
     pids=""
+    # shellcheck disable=SC2329 # invoked by cancel_workers
+    signal_group() { # signal pid: the worker's group when it leads one, else the worker alone
+        kill "-$1" -- "-$2" 2>/dev/null || kill "-$1" "$2" 2>/dev/null || :
+    }
+    live_workers() {
+        local pid
+        for pid in $pids; do if kill -0 "$pid" 2>/dev/null; then return 0; fi; done
+        return 1
+    }
+    # shellcheck disable=SC2329 # invoked by the signal traps
+    cancel_workers() {
+        local pid n=0
+        trap '' TERM INT
+        for pid in $pids; do signal_group TERM "$pid"; done
+        while live_workers && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n+1)); done
+        for pid in $pids; do signal_group KILL "$pid"; done
+        for pid in $pids; do wait "$pid" 2>/dev/null || :; done
+        echo "Interrupted: stopped the running suites" >&2
+    }
+    trap 'cancel_workers; exit 143' TERM
+    trap 'cancel_workers; exit 130' INT
+    print_done() { # print every published suite record, oldest claim first
+        local done_file idx rc elapsed name
+        for done_file in "$state"/done.*; do
+            [ -f "$done_file" ] || continue
+            idx="${done_file##*.}"
+            read -r rc elapsed name < "$done_file"
+            echo "${B}▶ $name${Z}"; cat "$state/out.$idx"; echo "Elapsed: $name ${elapsed}s"; echo
+            total_files=$((total_files+1))
+            [ "$rc" -eq 0 ] || failed_files=$((failed_files+1))
+            printf '%s %s\n' "$elapsed" "$name" >> "$timings"
+            mv "$done_file" "$state/printed.$idx"
+        done
+    }
+    set -m # one process group per worker
     n=0
     while [ "$n" -lt "$jobs" ]; do
         worker </dev/null &
         pids="$pids $!"
         n=$((n+1))
     done
-    for pid in $pids; do wait "$pid" || :; done
-    for done_file in "$state"/done.*; do
-        [ -f "$done_file" ] || continue
-        read -r rc elapsed name < "$done_file"
-        total_files=$((total_files+1))
-        [ "$rc" -eq 0 ] || failed_files=$((failed_files+1))
-        printf '%s %s\n' "$elapsed" "$name" >> "$timings"
-    done
+    set +m
+    while live_workers; do print_done; sleep 0.2; done
+    print_done
 fi
 
 # Per-suite wall time, slowest first. Printed always; appended to the job summary in CI.

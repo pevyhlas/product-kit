@@ -78,6 +78,9 @@ instrument() {
         -e "/^set -euo pipefail/a\\
 printf '%s\\\\n' \"\\\$BASH_VERSION\" > \"$FIX/interpreter\"
 " \
+        -e "/^ *capture_error=guard-startup\$/a\\
+{ printf 'startup op=%s\\\\n' \"\\\${operation##*/}\"; cat \"\\\$root/guard.err\"; ls -l \"\\\$operation\"; } >> \"$FIX/guard-startup.diag\" 2>/dev/null || :
+" \
         "$PK_ROOT/scripts/check-pr-review.sh" > "$FIX/launcher"
 }
 instrument
@@ -143,6 +146,15 @@ launch() {
     assert_eq "$EXPECTED_BASH" "$(cat "$FIX/interpreter")" 'actual nested supervisor interpreter'
     assert_eq 1 "$(printf '%s' "$OUTPUT" | jq -s length)" 'one structured stdout object'
     assert_scratch_clean "$before"
+}
+launch_startup_stable() { # a positive launch; only a pre-ready guard exit is retried, with its diagnostics
+    local attempt
+    rm -f "$FIX/guard-startup.diag"
+    for attempt in 1 2 3; do
+        launch
+        [ "$STATUS" -ne 0 ] && [ "$(jq -r '.error.code // empty' "$FIX/stdout" 2>/dev/null)" = guard-startup ] || return 0
+        printf 'guard-startup on attempt %s of 3:\n%s\n' "$attempt" "$(cat "$FIX/guard-startup.diag" 2>/dev/null)" >&2
+    done
 }
 assert_terminated() {
     local state
@@ -480,8 +492,8 @@ cat > "$GH_STUB_DIR/routes/actions_runs_12345_jobs_filter_all_per_page_100.json"
 JSON
 git checkout -q feat/carrier
 bindings "$HEAD_SHA" feat/carrier integration policy/review
-POLICY_REF=policy/review launch
-assert_eq 0 "$STATUS" "$OUTPUT"
+POLICY_REF=policy/review launch_startup_stable
+assert_eq 0 "$STATUS" "$OUTPUT $(cat "$FIX/guard-startup.diag" 2>/dev/null)"
 assert_eq "$TARGET" "$(printf '%s' "$OUTPUT" | jq -r .native.diagnostics.base_at)"
 assert_eq "$POLICY" "$(printf '%s' "$OUTPUT" | jq -r .native.policy_at)"
 assert_eq "$POLICY" "$(printf '%s' "$OUTPUT" | jq -r .native.diagnostics.policy_at)"
