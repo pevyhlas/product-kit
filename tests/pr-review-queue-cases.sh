@@ -186,6 +186,14 @@ cat "$FIX/tier" > specs/changes/001-first.md
 owner_head="$(queue_commit 'escalate to T3')" || exit 1
 owner_group="$(queue_apply "$queue_target" "$owner_head")" || exit 1
 git checkout -q --detach "$queue_policy"
+printf '# Change: 001-first\n\n**Tier**: T1\n\n## Tasks\n- [ ] Deliver change\n\n## State\n\n**Step**: specified\n' \
+    > specs/changes/001-first.md
+fallback_base="$(queue_commit 'specification lands with its record open')" || exit 1
+sed 's/^- \[ \]/- [x]/' specs/changes/001-first.md > "$FIX/specified-record"
+cat "$FIX/specified-record" > specs/changes/001-first.md
+fallback_head="$(queue_commit 'complete the specified task')" || exit 1
+fallback_group="$(queue_apply "$fallback_base" "$fallback_head")" || exit 1
+git checkout -q --detach "$queue_policy"
 printf '%s\n' '{"version":2,"checks":{"Review fixture":"app:321"},"paths":{"docs/first.txt":["Review fixture"]}}' \
     > .prdkit/memory/review-checks.json
 app_policy="$(queue_commit 'require a check from the bound App')" || exit 1
@@ -260,6 +268,7 @@ queue_event() {
 
 queue_fixture_case() {
     local name="$1" policy="$queue_policy" tail=41 first="$head41" second="$close42" mode=""
+    local first_branch=001-first
     local entries=(41)
     queue_target="$target_advance"
     group="$single_group"
@@ -298,6 +307,11 @@ queue_fixture_case() {
         missing-closure) policy="$old_policy" ;;
         host-none) policy="$none_policy" ;;
         owner-ancestor) first="$owner_head"; group="$owner_group" ;;
+        modified-specified)
+            queue_target="$fallback_base"; first="$fallback_head"; group="$fallback_group"
+            first_branch=feat/record-update ;;
+        modified-review)
+            first="$owner_head"; group="$owner_group"; first_branch=feat/record-update ;;
         preview) policy="$preview_policy" ;;
         invalid-native) policy="$invalid_policy" ;;
         hanging) policy="$hanging_policy" ;;
@@ -322,7 +336,7 @@ queue_fixture_case() {
         missing) git --git-dir="$queue_remote" update-ref -d "$queue_ref" ;;
         *) printf '%s\n' "$mode" > "$FIX/queue-ref-mode" ;;
     esac
-    queue_pr 41 "$first" 001-first '{"state":"APPROVED","fullDatabaseId":"1101"}' &&
+    queue_pr 41 "$first" "$first_branch" '{"state":"APPROVED","fullDatabaseId":"1101"}' &&
         queue_pr 42 "$second" 002-second '{"state":"APPROVED","fullDatabaseId":"1102"}' &&
         queue_pr 43 "$moved41" 003-later '{"state":"APPROVED","fullDatabaseId":"1103"}' &&
         queue_json_edit "$queue_fixture/pulls/43.json" '.queue_state="QUEUED"' || return 1
@@ -542,6 +556,36 @@ preview|1|complete|-|41|-|0
 invalid-native|1|refused|native/invalid-json|41|-|0
 cleanup|1|refused|cleanup/cleanup-failed|41|1101|1
 QUEUE_EXPECTATIONS
+
+it 'PR and group modes select the same modified record only if it was specified at the merge base'
+for name in modified-specified modified-review; do
+    queue_fixture_case "$name" || exit 1
+    jq -n --slurpfile pr "$head41_record" \
+        '{action:"synchronize",number:41,repository:{id:42,full_name:"owner/repo"},pull_request:$pr[0]}' \
+        > "$FIX/event" || exit 1
+    launch
+    pr_change="$(jq -r '.native.change' "$FIX/stdout")"
+    if [ "$name" = modified-specified ]; then
+        assert_eq 0 "$STATUS" "$name PR: $OUTPUT"
+        assert_eq 001-first "$pr_change" "$name PR carrier"
+    else
+        assert_eq 1 "$STATUS" "$name PR: $OUTPUT"
+        assert_eq '["select","assignment",null]' "$(jq -c '[.error.stage,.error.code,.native]' "$FIX/stdout")"
+    fi
+
+    queue_event || exit 1
+    launch GITHUB_EVENT_NAME=merge_group GITHUB_SHA="$group" GITHUB_REF="$queue_ref"
+    assert_eq 41 "$(jq -r '.group.members[0].pr | split("/")[-1]' "$FIX/stdout")" "$name group member"
+    assert_eq "$pr_change" "$(jq -r '.group.members[0].change' "$FIX/stdout")" "$name group carrier matches PR"
+    if [ "$name" = modified-specified ]; then
+        assert_eq 0 "$STATUS" "$name group: $OUTPUT"
+        assert_eq pass "$(jq -r '.group.members[0].native.result' "$FIX/stdout")"
+    else
+        assert_eq 1 "$STATUS" "$name group: $OUTPUT"
+        assert_eq '["select","assignment",null]' \
+            "$(jq -c '[.error.stage,.error.code,.group.members[0].native]' "$FIX/stdout")"
+    fi
+done
 
 invoke_producer() {
     : > "$FIX/producer-output"
