@@ -13,6 +13,7 @@ change by change.
 
 ### Added
 
+- `close-change.sh --before-review --pr <url> <id> "<log text>"` closes a single-PR change before its final review, after the same structural checks and without the host approval requirement. CI and the final review then run once on the head that holds the close, and fix commits after the close keep passing the gate. The after-approval mode is unchanged. See `workflows/review.md`.
 - CI producers can use the review workflow's membership proof to bind a GitHub merge group. A trusted job hands off the binding and digest for the current run and attempt. Producers verify it against the live queue before fetching exact objects and recheck it after their jobs. See `docs/ci-gates.md`.
 - The required review workflow recipe now serves both landing modes: it triggers on `pull_request` and `merge_group: checks_requested`, and its constructor routes each event to the matching launcher mode. One registration covers direct and merge-queue landing. The trusted `merge-queue: off` setting makes a group event refuse before any evaluation. See `docs/ci-gates.md`.
 - A direct required-review workflow recipe starts the launcher from a pinned, reviewed source with a clean pre-shell environment. It covers fork and draft pull requests and supports version 2 path checks with read-only credentials. See `docs/ci-gates.md`.
