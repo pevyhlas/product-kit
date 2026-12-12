@@ -95,6 +95,16 @@ def tail(rulesets, *, inactive=(), org_detail=None, branch_pages=None):
     return reads
 
 
+def v2_tail(rulesets, *, details=None):
+    rows = [row for ruleset in rulesets for row in applied(ruleset)]
+    reads = [response(paged(RULES, 1), rows)]
+    for rule in sorted(rulesets, key=lambda rule: rule["id"]):
+        root = f"/orgs/{rule['source']}/rulesets" if rule["source_type"] == "Organization" else INDEX
+        document = (details or {}).get(rule["id"], rule)
+        reads.append(response(f"{root}/{rule['id']}", document))
+    return reads
+
+
 def v2_rules(declaration, repo_id):
     github = declaration["github"]
     refs = {"include": [github["target"]], "exclude": ["refs/heads/old", "refs/heads/backup"]}
@@ -427,14 +437,17 @@ class AInstalled(unittest.TestCase):
 
     def installed_readback(self, plan, reads):
         fixture = self.transport_calls.parent / "host"
-        routes = fixture / "repos/example/project/routes"
-        routes.mkdir(parents=True)
+        repo_routes = fixture / "repos/example/project/routes"
+        repo_routes.mkdir(parents=True)
+        org_routes = fixture / "routes"
+        org_routes.mkdir()
         self.env.update(GH_STUB_DIR=str(fixture), GH_STUB_OFFLINE="false")
         shutil.copyfile(Path(__file__).parent / "gh-stub.sh", self.transport_calls.parent / "tools/gh")
         endpoints = []
         for _, endpoint, (_, raw) in reads:
             endpoint = endpoint.replace("release%2Fmain", "main")
             route = endpoint.removeprefix("/").removeprefix("repos/example/project/")
+            routes = org_routes if endpoint.startswith("/orgs/") else repo_routes
             (routes / (route.translate(str.maketrans("/?&=:", "_____")) + ".http")).write_bytes(raw)
             endpoints.append(endpoint)
         result = self.cmd(self.project, BASH, ".prdkit/scripts/bash/review-onboarding.sh",
@@ -465,7 +478,7 @@ class AInstalled(unittest.TestCase):
         snapshot["repository"].update(default_branch="main", id=repo_id)
         snapshot["branch"].update(name="main", commit={"sha": sha})
         pin = declaration["github"]["recorded_review"]
-        reads = (setup(snapshot, classic=False) + tail(v2_rules(declaration, repo_id)) +
+        reads = (setup(snapshot, classic=False) + v2_tail(v2_rules(declaration, repo_id)) +
                  pin_reads(REPO, pin["path"], pin["sha"]))
         observed = self.installed_readback(plan, reads)["observed"]
         self.assertEqual(observed["workflow_blob"], "4" + "f" * 39)
@@ -776,15 +789,17 @@ class GitHubReadback(unittest.TestCase):
         branch, review = v2_rules(declaration, repo_id)
         prefix = setup(snapshot, classic=False)
         pin_gets = pin_reads(REPO, pin["path"], pin["sha"])
-        baseline = prefix + tail([branch, review]) + pin_gets
+        baseline = prefix + v2_tail([branch, review]) + pin_gets
 
-        def replay(name, reads, state, codes, *, twice=True, desired=plan, stops_after=None):
+        def replay(name, reads, state, codes, *, twice=True, desired=plan, message=None):
             with self.subTest(case=name):
                 requests = reads * 2 if twice else reads
                 transport = FixtureTransport(self, requests)
                 actual, findings, observed = readback(desired, transport)
                 self.assertEqual((actual, sorted(row["code"] for row in findings)), (state, sorted(codes)), findings)
-                self.assertEqual(len(transport.calls), len(requests) if stops_after is None else stops_after)
+                self.assertEqual(len(transport.calls), len(requests))
+                if message is not None:
+                    self.assertIn(message, findings[0]["message"])
                 if state == "cannot-verify":
                     self.assertTrue(any(row["observed_at"].endswith("+00:00") for row in findings
                                         if "observed_at" in row))
@@ -792,18 +807,26 @@ class GitHubReadback(unittest.TestCase):
 
         observed = replay("self source", baseline, "match", [])
         self.assertRegex(observed["snapshot_sha256"], r"^[0-9a-f]{64}$")
-        reordered, reordered_review = deepcopy((branch, review))
-        reordered["conditions"]["ref_name"]["exclude"].reverse()
-        reordered_review["conditions"]["repository_id"]["repository_ids"].reverse()
+        reordered = deepcopy(branch)
+        reordered["rules"].reverse()
         reordered["bypass_actors"].reverse()
-        repeated = replay("rules, condition and actor lists reordered",
-                          baseline + prefix + tail([reordered_review, reordered]) + pin_gets,
+        repeated = replay("applied rules and bypass actors reordered",
+                          baseline + prefix + v2_tail([review, reordered]) + pin_gets,
                           "match", [], twice=False)
         self.assertEqual(repeated["snapshot_sha256"], observed["snapshot_sha256"])
-        replay("digest changes when prestate changes",
-               baseline + prefix + tail([dict(branch, conditions={"ref_name": {"include": ["~ALL"]}}),
-                                         review]) + pin_gets,
-               "cannot-verify", ["snapshot-changed"], twice=False)
+        for conditions in ({"ref_name": {"include": ["~ALL"]}},
+                           {"ref_name": {"include": [github["target"]]}},
+                           {"ref_name": {"include": [github["target"]], "exclude": []}}, None):
+            details = {branch["id"]: dict(branch, conditions=conditions)}
+            repeated = replay(("detail conditions do not affect the verdict or digest", conditions),
+                              baseline + prefix + v2_tail([branch, review], details=details) + pin_gets,
+                              "match", [], twice=False)
+            self.assertEqual(repeated["snapshot_sha256"], observed["snapshot_sha256"])
+        details = {review["id"]: dict(review, rules=[{"type": "required_signatures"}])}
+        repeated = replay("detail rule inventory does not replace applied rules",
+                          baseline + prefix + v2_tail([branch, review], details=details) + pin_gets,
+                          "match", [], twice=False)
+        self.assertEqual(repeated["snapshot_sha256"], observed["snapshot_sha256"])
         replay("wrong protected repo", [response(REPO, dict(snapshot["repository"], id=100))],
                "cannot-verify", ["live-binding"], twice=False)
 
@@ -816,69 +839,26 @@ class GitHubReadback(unittest.TestCase):
                 if update["ref"] == pin["sha"]:
                     row.pop("sha")
             row.update(update)
-            replay(update, prefix + tail([branch, changed]), "mismatch", ["workflow-source"])
-        replay("declared workflow pin has no registration", prefix + tail([branch]), "mismatch", ["missing-ruleset"])
+            replay(update, prefix + v2_tail([branch, changed]), "mismatch", ["workflow-source"])
+        replay("declared workflow for another repository is absent from applied rules",
+               prefix + v2_tail([branch]), "mismatch", ["missing-ruleset"])
+        replay("declared branch ruleset excluding the ref is absent from applied rules",
+               prefix + v2_tail([review]) + pin_gets, "mismatch",
+               ["missing-ruleset", "missing-check", "missing-pr-requirement"])
+        replay("no effective rules despite the branch summary's protected flag",
+               prefix + v2_tail([]), "mismatch",
+               ["missing-ruleset", "missing-ruleset", "missing-check", "missing-pr-requirement"])
         repo_workflow = dict(review, source="example/project", source_type="Repository")
-        replay("wrong workflow scope", prefix + tail([branch, repo_workflow]), "mismatch", ["workflow-scope"])
-        replay("status and PR rules in wrong ruleset", prefix + tail([
+        replay("wrong workflow scope", prefix + v2_tail([branch, repo_workflow]), "mismatch", ["workflow-scope"])
+        replay("status and PR rules in wrong ruleset", prefix + v2_tail([
             dict(branch, rules=[{"type": "non_fast_forward"}]), dict(review, rules=review["rules"] + branch["rules"])
         ]) + pin_gets, "mismatch", ["rule-scope", "rule-scope"])
-
-        wrong_repo = deepcopy(review)
-        wrong_repo["conditions"]["repository_id"]["repository_ids"] = [42]
-        replay("applied workflow ruleset selects a different repo", prefix + tail([branch, wrong_repo]),
-               "mismatch", ["ruleset-targeting"])
-        replay("unapplied workflow ruleset selects a different repo", prefix + tail([branch], inactive=[wrong_repo]),
-               "mismatch", ["ruleset-targeting"])
-        excluded_branch = deepcopy(branch)
-        excluded_branch["conditions"]["ref_name"]["exclude"].append(github["target"])
-        replay("applied branch ruleset excludes the target ref", prefix + tail([excluded_branch, review]) + pin_gets,
-               "mismatch", ["ruleset-targeting", "missing-check", "missing-pr-requirement"])
-        index_path = paged(INDEX, 1, "includes_parents=true&")
-        conflicting_views = baseline[:4] + [response(index_path, [summary(excluded_branch), summary(review)])]
-        replay("detail and index disagree on applicability", conflicting_views + baseline[5:6],
-               "cannot-verify", ["incomplete-evidence"], twice=False)
-
-        all_refs = dict(summary(branch), conditions={"ref_name": {"include": ["~ALL"]}})
-        exact_ref = baseline[:4] + [response(index_path, [all_refs, summary(review)])] + baseline[5:]
-        replay("index selects all refs but detail selects the exact applied ref", exact_ref,
-               "cannot-verify", ["incomplete-evidence"], stops_after=6)
-
-        # Give the index every fact the detail carries. Change one overlapping
-        # fact per replay, with the same contradiction staged in both scans.
-        complete_review = dict(review, current_user_can_bypass="never")
-        full_index = baseline[:4] + [response(index_path, [branch, complete_review])]
-        replay("all overlapping facts agree", full_index + baseline[5:6] +
-               [response(baseline[6][1], complete_review)] + pin_gets, "match", [])
-        sparse_detail = {key: complete_review[key] for key in ("id", "source", "source_type", "enforcement")}
-        replay("sparse detail leaves known facts intact", full_index + baseline[5:6] +
-               [response(baseline[6][1], sparse_detail)] + pin_gets, "match", [])
-        changed_actors = [{"actor_type": "Team", "actor_id": 41, "bypass_mode": "always"}]
-        mutations = {
-            "id": (("id",), 999),
-            "source": (("source_type",), "Enterprise"),
-            "enforcement": (("enforcement",), "evaluate"),
-            "target": (("target",), "tag"),
-            "conditions": (("conditions", "repository_id", "repository_ids"), [repo_id, 43]),
-            "rule type": (("rules", 0), {"type": "required_signatures"}),
-            "rule parameters": (("rules", 0, "parameters", "workflows", 0, "repository_id"), 43),
-            "bypass actors": (("bypass_actors",), changed_actors),
-            "caller bypass": (("current_user_can_bypass",), "exempt"),
-        }
-        for fact, (path, value) in mutations.items():
-            changed = deepcopy(complete_review)
-            parent = changed
-            for key in path[:-1]:
-                parent = parent[key]
-            parent[path[-1]] = value
-            reads = full_index + baseline[5:6] + [response(baseline[6][1], changed)] + pin_gets
-            replay(f"mutated overlapping {fact}", reads, "cannot-verify", ["incomplete-evidence"], stops_after=7)
 
         external = "/repos/example/workflow"
         external_plan = deepcopy(plan)
         external_plan["github"]["recorded_review"]["source_repository"] = "example/workflow"
         external_review = v2_rules(declaration, 42)[1]
-        external_reads = prefix + tail([branch, external_review])
+        external_reads = prefix + v2_tail([branch, external_review])
         external_identity = response(external, {"full_name": "Example/Workflow", "id": 42})
         replay("separate workflow repository", external_reads + [external_identity] +
                pin_reads(external, pin["path"], pin["sha"]), "match", [], desired=external_plan)
@@ -896,61 +876,37 @@ class GitHubReadback(unittest.TestCase):
 
         changed = deepcopy(branch)
         changed["rules"][0]["parameters"]["required_status_checks"][0]["integration_id"] = 42
-        replay("wrong App", prefix + tail([changed, review]) + pin_gets, "mismatch", ["wrong-app"])
+        replay("wrong App", prefix + v2_tail([changed, review]) + pin_gets, "mismatch", ["wrong-app"])
         changed["rules"][0]["parameters"]["required_status_checks"] = [{"context": "Extra", "integration_id": 42}]
-        replay("missing and extra check", prefix + tail([changed, review]) + pin_gets,
+        replay("missing and extra check", prefix + v2_tail([changed, review]) + pin_gets,
                "mismatch", ["extra-check", "missing-check"])
         inherited = deepcopy(BASE["ruleset"])
-        inherited.update(id=316, conditions=deepcopy(review["conditions"]),
-                         rules=inherited["rules"] + [{"type": "required_linear_history"}])
-        replay("stricter inherited rules", prefix + tail([branch, review, inherited]) + pin_gets,
-               "mismatch", ["rule-scope", "approval-strictness", "check-strictness"])
-        replay("definitely applicable inherited ruleset absent from applied rules",
-               prefix + tail([branch, review], inactive=[inherited]),
-               "cannot-verify", ["incomplete-evidence"], twice=False)
-        sparse = {key: value for key, value in inherited.items() if key != "conditions"}
-        sparse_reads = prefix + tail([branch, review], inactive=[sparse])
-        detail_path = f"{INDEX}/{inherited['id']}?includes_parents=true"
-        replay("index omits targeting for hidden applicable ruleset", sparse_reads + [response(detail_path, inherited)],
-               "cannot-verify", ["incomplete-evidence"], twice=False)
-        outside = dict(inherited, conditions=wrong_repo["conditions"])
-        replay("detail proves inherited ruleset is for another repo",
-               sparse_reads + [response(detail_path, outside)] + pin_gets, "match", [])
-        sparse_index = dict(summary(sparse), rules=[{"type": "required_signatures"}])
-        conflicting_detail = dict(outside, rules=[{"type": "required_linear_history"}])
-        conflicting_inventory = sparse_reads[:4] + [
-            response(index_path, [summary(branch), summary(review), sparse_index])
-        ] + sparse_reads[5:] + [response(detail_path, conflicting_detail)]
-        replay("inherited rule inventory disagrees with detail that excludes the repo",
-               conflicting_inventory + pin_gets, "cannot-verify", ["incomplete-evidence"], stops_after=8)
-        replay("applied inherited ruleset targeting a different repo",
-               prefix + tail([branch, review, outside]), "cannot-verify", ["incomplete-evidence"], twice=False)
-        unknown = dict(inherited, conditions=dict(inherited["conditions"], ref_name={"include": ["refs/heads/release/*"]}))
-        replay("inherited ruleset with unsupported targeting",
-               prefix + tail([branch, review], inactive=[unknown]) + [response(detail_path, unknown)],
-               "cannot-verify", ["incomplete-evidence"], twice=False)
+        inherited.update(id=316, rules=inherited["rules"] + [{"type": "required_linear_history"}])
+        replay("stricter inherited rules", prefix + v2_tail([branch, review, inherited]) + pin_gets,
+                "mismatch", ["rule-scope", "approval-strictness", "check-strictness"])
+        replay("inherited rules absent from the applied inventory require no reads", baseline, "match", [])
 
         with_reviewers = deepcopy(branch)
         pr_params = with_reviewers["rules"][1]["parameters"]
         pr_params["required_reviewers"] = []
-        empty = replay("empty native reviewer requirements", prefix + tail([with_reviewers, review]) + pin_gets,
+        empty = replay("empty native reviewer requirements", prefix + v2_tail([with_reviewers, review]) + pin_gets,
                        "match", [])
         self.assertEqual(empty["snapshot_sha256"], observed["snapshot_sha256"])
         pr_params["required_reviewers"] = [
             {"reviewer": {"type": "Team", "id": 22}, "file_patterns": ["src/**"], "minimum_approvals": 1}
         ]
-        replay("additional native reviewer requirements", prefix + tail([with_reviewers, review]) + pin_gets,
+        replay("additional native reviewer requirements", prefix + v2_tail([with_reviewers, review]) + pin_gets,
                "mismatch", ["approval-strictness"])
         pr_params["required_reviewers"][0]["reviewer"]["type"] = "Unknown"
-        replay("unrecognized native reviewer requirements", prefix + tail([with_reviewers, review])[:1],
+        replay("unrecognized native reviewer requirements", prefix + v2_tail([with_reviewers, review])[:1],
                "cannot-verify", ["incomplete-evidence"], twice=False)
 
-        replay("stricter classic protection", setup(snapshot) + tail([branch, review]) + pin_gets,
+        replay("stricter classic protection", setup(snapshot) + v2_tail([branch, review]) + pin_gets,
                "mismatch", ["unexpected-classic"])
         restricted = deepcopy(snapshot)
         restrictions = {"users": [{"id": 11}, {"id": 22}]}
         restricted["classic"]["required_pull_request_reviews"]["dismissal_restrictions"] = restrictions
-        classic_tail = tail([branch, review]) + pin_gets
+        classic_tail = v2_tail([branch, review]) + pin_gets
         original_restrictions = setup(restricted) + classic_tail
         original = replay("classic dismissal restrictions", original_restrictions, "mismatch", ["unexpected-classic"])
         restrictions["users"].reverse()
@@ -963,17 +919,34 @@ class GitHubReadback(unittest.TestCase):
         self.assertNotEqual(updated["snapshot_sha256"], original["snapshot_sha256"])
         replay("classic dismissal actor changes between reads", original_restrictions + changed_restrictions,
                "cannot-verify", ["snapshot-changed"], twice=False)
-        replay("bypass differs", prefix + tail([branch, dict(review, bypass_actors=[])]) + pin_gets,
-               "mismatch", ["bypass-drift"])
-        hidden = {key: value for key, value in review.items() if key != "bypass_actors"}
-        fallback = prefix + tail([branch, hidden], org_detail=review)
-        replay("visible org fallback", fallback + pin_gets, "match", [])
-        conflict = dict(review, conditions=dict(review["conditions"], ref_name={"include": ["~ALL"]}))
-        replay("organization fallback contradicts repository targeting", fallback[:-1] +
-               [response(fallback[-1][1], conflict)] + pin_gets, "cannot-verify", ["incomplete-evidence"],
-               stops_after=len(fallback))
-        replay("hidden org inheritance", fallback[:-1] + [response(fallback[-1][1], {}, status=403)],
-               "cannot-verify", ["http-status"], twice=False)
+        minimal_details = {rule["id"]: {key: rule[key] for key in ("id", "enforcement", "bypass_actors")}
+                           for rule in (branch, review)}
+        minimal = replay("source details only need identity and bypass actors",
+                         prefix + v2_tail([branch, review], details=minimal_details) + pin_gets, "match", [])
+        self.assertEqual(minimal["snapshot_sha256"], observed["snapshot_sha256"])
+        for offset, rule in enumerate(sorted((branch, review), key=lambda rule: rule["id"]), len(prefix) + 1):
+            source = rule["source_type"]
+            endpoint = baseline[offset][1]
+            for status in (403, 404):
+                replay((source, status), baseline[:offset] + [response(endpoint, {}, status=status)],
+                       "cannot-verify", ["http-status"], twice=False, message=f"HTTP {status}")
+            detail = minimal_details[rule["id"]]
+            for changed, reason in (
+                ({"id": rule["id"], "enforcement": "active"}, "bypass actors are not visible"),
+                (dict(detail, id=999), "ID does not match"),
+                (dict(detail, enforcement="evaluate"), "detail is not active"),
+            ):
+                replay((source, reason), baseline[:offset] + [response(endpoint, changed)],
+                       "cannot-verify", ["incomplete-evidence"], twice=False, message=reason)
+        extra_team = {"actor_type": "Team", "actor_id": 41, "bypass_mode": "always"}
+        actors = review["bypass_actors"] + [extra_team]
+        details = {review["id"]: dict(review, bypass_actors=actors)}
+        changed_actors = prefix + v2_tail([branch, review], details=details) + pin_gets
+        updated = replay("organization source detail adds an extra bypass team", changed_actors,
+                         "mismatch", ["bypass-drift"])
+        self.assertNotEqual(updated["snapshot_sha256"], observed["snapshot_sha256"])
+        replay("ruleset bypass actors change between reads", baseline + changed_actors,
+               "cannot-verify", ["snapshot-changed"], twice=False)
         replay("unknown active capability", prefix + [response(paged(RULES, 1),
                applied(dict(review, rules=[{"type": "future_rule"}])))], "cannot-verify", ["incomplete-evidence"],
                twice=False)
@@ -989,12 +962,12 @@ class GitHubReadback(unittest.TestCase):
                       check_response_timeout_minutes=60, max_entries_to_build=1, min_entries_to_merge=1,
                       min_entries_to_merge_wait_minutes=0)
         queued_branch = dict(branch, rules=branch["rules"] + [dict(type="merge_queue", parameters=params)])
-        queued = prefix + tail([queued_branch, review]) + pin_gets
+        queued = prefix + v2_tail([queued_branch, review]) + pin_gets
         replay("declared queue", queued, "match", [], desired=queued_plan)
         replay("queue in direct mode", queued, "mismatch", ["rule-scope"])
         replay("declared queue absent", baseline, "mismatch", ["rule-scope"], desired=queued_plan)
         params["max_entries_to_merge"] = 2
-        replay("queue cap differs", prefix + tail([queued_branch, review]) + pin_gets,
+        replay("queue cap differs", prefix + v2_tail([queued_branch, review]) + pin_gets,
                "mismatch", ["queue-drift"], desired=queued_plan)
 
     def check_replay(self, name, responses, expected, calls):

@@ -187,10 +187,11 @@ Run the reader after the declaration lands on the trusted policy ref. `--require
 missing and older GitHub declarations an error for callers that need the protection projection.
 The output includes `plan.github`, `plan.producers` and normalized `plan.expected_bypass_actors`.
 Projection works offline. To preview live registrations, repeat the command with
-`--readback REVIEWED_PLAN_SHA256`. It reads effective rules for the declared branch and
-reconciles them with repository and inherited organization ruleset details. The branch
-ruleset must supply the PR and App-bound status rules and any declared queue; the organization
-ruleset must require the pinned workflow. The reader checks the configured source repository,
+`--readback REVIEWED_PLAN_SHA256`. GitHub's effective-rules response determines what applies
+to the branch; the reader does not evaluate targeting. It reads each applied ruleset's
+detail at its source to verify bypass actors. The branch ruleset must supply the PR and
+App-bound status rules and any declared queue; the organization ruleset must require the
+pinned workflow. The reader checks the configured source repository,
 path, and commit and confirms that the pin names a commit containing a regular workflow file.
 Use **Contents: read** on the workflow source as well as read access to the target.
 
