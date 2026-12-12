@@ -11,6 +11,10 @@ change by change.
 
 ## [Unreleased]
 
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
+
 ### Added
 
 - `close-change.sh --before-review --pr <url> <id> "<log text>"` closes a single-PR change before its final review, after the same structural checks and without the host approval requirement. CI and the final review then run once on the head that holds the close, and fix commits after the close keep passing the gate. The after-approval mode is unchanged. See `workflows/review.md`.
@@ -35,6 +39,10 @@ change by change.
   installed changes.
 
 ## [3.8.1] — 2026-12-09 — ride-along close, squash merge queues and change-ID branches
+
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
 
 ### Added
 
@@ -63,6 +71,10 @@ change by change.
   several commits for one member still refuse. The squash proof needs Git 2.38 or later.
 
 ## [3.8.0] — 2026-12-08 — external spec carrier and Markdown-faithful spec readers
+
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
 
 ### Added
 
@@ -124,6 +136,10 @@ change by change.
 
 ## [3.7.1] — 2026-12-07 — decision readiness and numbering warnings
 
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
+
 ### Added
 
 - `doctor.sh` lists informational readiness rows for an open decision record with delegated
@@ -150,6 +166,10 @@ change by change.
   number as before.
 
 ## [3.7.0] — 2026-12-07 — decision delivery, shared specs and merge queues
+
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
 
 ### Added
 
@@ -210,6 +230,10 @@ change by change.
 
 ## [3.6.1] — 2026-12-06 — configurable inbox budget
 
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
+
 ### Added
 
 - Set `inbox-budget-lines` in `.prdkit/memory/config.md` to adjust doctor's inbox reading
@@ -218,6 +242,10 @@ change by change.
   entries short (#322; patch-level addition).
 
 ## [3.6.0] — 2026-12-06 — record hygiene signals and review onboarding
+
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
 
 ### Added
 
@@ -256,6 +284,10 @@ change by change.
   live obligations during compaction, and tasks in non-final PRs (#176, #142, #172, #177; patch-level).
 
 ## [3.5.0] — 2026-12-05 — optional code host and path-based review policy
+
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
 
 ### Added
 
@@ -336,6 +368,10 @@ change by change.
 
 ## [3.4.0] — 2026-12-03 — opt-in approval carry
 
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
+
 ### Added
 
 - Opt in to `publisher-approval: diff-carry` on the trusted default branch to keep publisher
@@ -402,6 +438,10 @@ in 3.4.0; the Adoption steps in the 3.3.5 section below give the remedies.
   `information` array when such records exist; exit status is unchanged.
 
 ## [3.3.5] — 2026-12-03 — path-conditional review checks and hardened review inputs
+
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
 
 ### Added
 
@@ -503,6 +543,10 @@ The following breaking changes and adoption notes were added after release.
 
 ## [3.3.3] — 2026-11-28 — specified changes and opt-in owner carry
 
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
+
 ### Added
 
 - Spec-first changes can merge a spec with `**Step**: specified` and keep their tasks and
@@ -541,6 +585,10 @@ The following breaking changes and adoption notes were added after release.
   ([Per-PR owner approval](docs/ci-gates.md#per-pr-owner-approval)).
 
 ## [3.3.1] — 2026-11-27 — optional per-PR owner approval
+
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
 
 ### Added
 
@@ -655,17 +703,29 @@ The following breaking changes and adoption notes were added after release.
 
 ## [3.1.5] — 2026-11-26 — tier least privilege
 
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
+
 ### Added
 
 - Agent tier maps can opt into Claude tool allowlists and ordered resource-scoped OpenCode V2 permissions. Claude tool lists compose with skill projection and restore the previous native `tools:` field on opt-out.
 
 ## [3.1.4] — 2026-11-26 — agent skill projection
 
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
+
 ### Added
 
 - Neutral agents can opt in to up to 32 vendored skills: project plugin-qualified Claude references and OpenCode V2 skill permissions, with evidence notes for skills that need an unavailable shell. Removing the declaration restores renderer-managed Claude fields to their pre-opt-in state. Render and `--check` refuse damaged ownership records, including blank values. Agents that never opt in keep their native skill configuration.
 
 ## [3.1.3] — 2026-11-26 — agent tier projection settings
+
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
 
 ### Added
 
@@ -677,6 +737,10 @@ The following breaking changes and adoption notes were added after release.
 - Agent rendering and `--check` reject noncanonical frontmatter delimiters and CRLF in files with frontmatter, even without optional settings or model bans. This prevents a 3.1.2 bug that could erase project-owned metadata by treating the file as headerless. Doctor and adoption inspect projection delimiters only for managed projections with an active tier baseline or files covered by configured model bans.
 
 ## [3.1.2] — 2026-11-25 — exact-head review facts
+
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
 
 ### Added
 
@@ -693,6 +757,10 @@ The following breaking changes and adoption notes were added after release.
 - Review-report help and the workflow clarify that only lint with the coordinator's saved scaffold verifies stamp values.
 
 ## [3.1.1] — 2026-11-25 — focused spec retrieval
+
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
 
 ### Added
 
@@ -711,6 +779,10 @@ The following breaking changes and adoption notes were added after release.
   so they render as visible text.
 
 ## [3.1.0] — 2026-11-25 — pinned review policy branch and complete tier floor
+
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
 
 ### Added
 
@@ -738,6 +810,10 @@ The following breaking changes and adoption notes were added after release.
 - The review gate enforces and names the highest trusted tier across every change record touched in the branch's history (#197).
 
 ## [3.0.0] — 2026-11-24 — native GitHub review gate and optional UI design summary
+
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
 
 ### Added
 
@@ -797,6 +873,10 @@ The following breaking changes and adoption notes were added after release.
   trusted target, or required review roles and areas.
 
 ## [2.2.0] — 2026-11-24 — tracked history, coverage check and checked owner quotes
+
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
 
 ### Added
 
@@ -875,6 +955,10 @@ The following breaking changes and adoption notes were added after release.
   or output drain, it refuses and retains scratch.
 
 ## [2.1.0] — 2026-11-23 — task parts, change tags and fail-closed verifiers
+
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
 
 ### Added
 
@@ -1083,6 +1167,10 @@ remaining review follow-ups (C5 and C7b) and stable ruleset integration; doctor 
 aggregate reading-budget excess and overdue compaction (#105); pinned source-object verification
 (#104); and remaining receipt acceptance work: historical replay, reviewer-model provenance in
 receipts, and wrapper removal.
+
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
 
 ### Added
 
@@ -1299,6 +1387,10 @@ receipts, and wrapper removal.
 - `close-change.sh` refuses log text over 300 characters (not bytes). Carried findings and
   follow-ups go to the parent's row or the spec; evidence stays in the PR.
 
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
+
 ### Added
 
 - `doctor.sh` fails on a malformed log entry file: anything under `specs/log/` that is not
@@ -1388,6 +1480,10 @@ evidence, retrospectives and ledger events the script exists to keep.
   says the worktree is clean, instead of claiming uncommitted changes. A dirty worktree and a git
   refusal read differently, in text and JSON.
 
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
+
 ### Added
 
 - `cleanup-change.sh [--json] --closed` removes the worktree of every change that is closed on
@@ -1473,6 +1569,10 @@ compaction count in a newest-first log, and a focused re-review after the base i
   bottom it makes the log read as oldest first, so `close-change.sh` would add later entries there.
 
 ## [1.4.0] — 2026-11-09 — one home per fact, closed records and a lighter change read
+
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
 
 ### Added
 
@@ -1564,6 +1664,10 @@ compaction count in a newest-first log, and a focused re-review after the base i
 Review owner questions with `/prdkit-inbox`, incorporate answers into the governing spec, and
 keep follow-up work out of the owner-input queue. This small release also adds record-only change
 creation and hardens review trust, reviewer eligibility and optional report verification.
+
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
 
 ### Added
 
@@ -1695,6 +1799,10 @@ This patch release preserves existing consumer layouts and explicit in-place bra
 Inspectable installation provenance, explicit capability evidence, accepted-change cost accounting,
 and interruption-tested upgrades. These additions preserve the Bash/Git consumer dependency contract.
 
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
+
 ### Added
 
 - Optional local accepted-change benchmark tooling validates frozen study provenance, revision-bound
@@ -1739,6 +1847,10 @@ and interruption-tested upgrades. These additions preserve the Bash/Git consumer
 
 Follow-up improvements to 1.2: resolved owner answers leave the inbox, reviewers receive accessible
 revision-bound inputs, and usage analysis can distinguish event-time kit and checkout context.
+
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
 
 ### Added
 
@@ -1786,6 +1898,10 @@ revision-bound inputs, and usage analysis can distinguish event-time kit and che
 Product-Kit connects living product intent and architecture/design to a temporary implementation
 flow, using the existing commands. Implementation work finalizes in its own PR; useful context and
 evidence remain there while execution detail is discarded.
+
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
 
 ### Added
 
@@ -1967,6 +2083,10 @@ for people first.
   (`leftover_features` in `--json` replaces `legacy_changes`). Doctor and status judge 0.x
   folders by what git would keep, so an ignored leftover of a removed folder no longer counts.
   Agent context and harness memory stop naming the removed folders.
+
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
 
 ### Added
 
@@ -2236,6 +2356,10 @@ the kit wrote and required it there.
 - Verify, review, integrate and the artifact contract keep raw output in CI or the cache and
   record a one-line summary with a link; archives never carry raw evidence.
 
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
+
 ### Added
 
 - Doctor advisory for raw evidence still tracked under `specs/` (files under `reviews/`,
@@ -2246,6 +2370,10 @@ the kit wrote and required it there.
 
 Rules that changed outcomes in controlled replays of real consumer episodes (both arms from a
 cleaned baseline, blind judges). Each removes a cause of agent loops or owner re-work.
+
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
 
 ### Added
 
@@ -2280,6 +2408,10 @@ cleaned baseline, blind judges). Each removes a cause of agent loops or owner re
   owner direction does not widen review to the whole product.
 
 ## [0.14.0] — 2026-10-16 — progress per part
+
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
 
 ### Added
 
@@ -2383,6 +2515,10 @@ cleaned baseline, blind judges). Each removes a cause of agent loops or owner re
 
 ## [0.13.0] — 2026-10-12 — layered parts and current-canon pilot readiness
 
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
+
 ### Added
 
 - Opt-in layered product parts: part artifacts, interfaces and shared-canon manifests, exact
@@ -2445,6 +2581,10 @@ A long-lived consumer's root agent context file grew past 130 KB, loaded on ever
 by every subagent: the context updater bounded list length but not entry length or file
 size, and playbooks said "fold delivered truth" without naming where. This release names
 the destinations and bounds the file, alongside the audit and delivery hardening below.
+
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
 
 ### Added
 
@@ -2565,7 +2705,11 @@ drifted apart from each other and from the shared map (different OpenCode model 
 no recorded reason). Models now resolve from one shared, commit-pinned map, deviations carry a
 reason, and drift fails a check.
 
-#### Added
+#### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
+
+### Added
 
 - `render-agents.sh` (installed, Bash + awk, offline): deterministic native projections from
   `.prdkit/agents/<name>.md` and the tier map. `--check [--json]` fails on tier-map findings,
@@ -2657,6 +2801,10 @@ reason, and drift fails a check.
 The 0.10.0 estate evaluation found every long-lived consumer hand-building the same
 guard rails; 0.11.0 ships them once, installed and opt-in.
 
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
+
 ### Added
 
 - **Adoption gate** — `check-adoption.sh`, a one-line consumer CI step verifying the
@@ -2682,6 +2830,10 @@ guard rails; 0.11.0 ships them once, installed and opt-in.
 - `docs/ci-gates.md` documents both gates and their CI wiring.
 
 ## [0.10.0] — 2026-09-29 — install-mode memory + slice-selection autonomy
+
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
 
 ### Added
 
@@ -2791,6 +2943,10 @@ Close the loop between the per-feature review and the agent ecosystem: a retrosp
 how the agents actually performed on the feature, and — when configured — hands that evidence to
 `/prdkit-agent-sleep`.
 
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
+
 ### Added
 
 - **Agent effectiveness section** in every generated `retrospective.md`: a per-agent rollup of the
@@ -2812,6 +2968,10 @@ how the agents actually performed on the feature, and — when configured — ha
 Agents become an evolving artifact: as models ship and evidence accumulates, their definitions
 are reviewed and updated — without forcing that on every project.
 
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
+
 ### Added
 
 - **`/prdkit-agent-sleep`** — periodic, harness-agnostic consolidation of the agent ecosystem.
@@ -2829,6 +2989,10 @@ are reviewed and updated — without forcing that on every project.
 ## [0.6.0] — 2026-09-13 — /prdkit-agents (neutral definitions → per-harness projections)
 
 Make agent definitions portable across harnesses and keep the roster and sign-off in step.
+
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
 
 ### Added
 
@@ -2848,6 +3012,10 @@ Make agent definitions portable across harnesses and keep the roster and sign-of
 
 A project can now turn the post-merge retrospective into a standing part of the flow — without
 that being forced on every consumer of the kit.
+
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
 
 ### Added
 
@@ -2892,6 +3060,10 @@ that being forced on every consumer of the kit.
 The ledger is now consumable as well as emittable: a new command turns a feature's recorded
 event history into a reviewable retrospective, optionally enriched with token and model usage.
 
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
+
 ### Added
 
 - **`/prdkit-retrospective`.** A new auxiliary command that reads the local ledger spool
@@ -2912,6 +3084,10 @@ event history into a reviewable retrospective, optionally enriched with token an
 The `prdkit.ledger.v1` event stream is now complete enough to drive external telemetry —
 metrics, dashboards, and tracker integrations project the workflow without touching the
 authoritative files.
+
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
 
 ### Added
 
@@ -2964,6 +3140,10 @@ authoritative files.
 `rigor: full` now scales process effort — review fan-out, sign-off breadth, and dispatch
 capability — with diff size, risk, and feature maturity, driven by consumer telemetry from the
 v0.1.0 uptakes. Also carries the `init.sh` kit-owned-overwrite honesty fix.
+
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change or classifier failure runs every shard (#389).
 
 ### Added
 

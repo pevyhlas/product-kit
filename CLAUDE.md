@@ -21,7 +21,7 @@ Linux CI additionally runs the adoption-gate and doctor suites with checksum-pin
 mawk (1.3.4 20200120), whose regex engine lacks interval-expression support.
 Installer, upgrade, change, status, doctor and adoption-gate suites
 also run on macOS (system bash 3.2 + BSD userland — keep those scripts portable) in the
-separate `CI (macOS)` workflow, for every pull request and push to main. Both checks must pass
+separate `CI (macOS)` workflow, for every pull request (Markdown-only PRs skip the native shards) and on demand, never for pushes to main. Both checks must pass
 before a merge; only `CI` gates releases (CONTRIBUTING.md, "CI and the merge rule").
 
 ## Invariants the tests enforce (and how to not fight them)
