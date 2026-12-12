@@ -160,6 +160,52 @@ After authorized local integration, `cleanup-change.sh --closed` can remove elig
 worktrees. Run `check-delivery.sh --local-only --json` for a local handover and name the
 preserved branch and commit. Any separate publishing, release or deployment needs its own authority.
 
+## Approval and delegated delivery
+
+Review spec edits at their edited level. The [tier policy](protocol.md#review-tiers) sets PR approval.
+An approved T3 [spec-first record](change.md#spec-first-delivery-later) can delegate tasks to T1/T2
+carriers under the [trusted gate and launcher](https://github.com/pevyhlas/product-kit/blob/main/docs/ci-gates.md#decision-delivery).
+Merge it with `**Step**: specified` and `**Feature status**: pending` directly under `## State`, plus these sections once each:
+
+```markdown
+## Bounds
+
+- Delivery paths: ["src/reporting/**","specs/parts/p2-reporting.md","tests/reporting/**"]
+- Keep the existing retention limit.
+
+## Stays owner
+
+- Changes to the retention limit or the public contract.
+
+## Escalate if
+
+- Delivery requires a different retention guarantee.
+
+## Tasks
+
+- [ ] T003 Show the report timestamp; reporting checks.
+```
+
+Keep the prose constraints in Bounds alongside the JSON array. Each
+[glob](https://github.com/pevyhlas/product-kit/blob/main/docs/ci-gates.md#trusted-path-policy) delegates every path it matches. Use visible,
+top-level, unchecked task bullets with unique `T###` keys (optional scoped part prefix);
+never reuse a key. Give each owner and escalation section a real bullet (`- None.` if applicable).
+
+For each task, open a numbered T1/T2 carrier and use its ID for the branch and gate. Add one
+exact header line such as `**Implements**: specs/changes/004-reporting.md#Tasks T003`, naming
+the record on the same repository's target. Delete only that task row and set Feature status to
+`in-progress` if tasks remain or `complete` if none do. Close the carrier normally; the
+delegating record stays open at `complete` until a suitable T3 PR closes it. Any other edit,
+including changing Step or setting status to `dropped` after owner disposition, needs separate
+review at the record's tier. Deviations from the approved paths or decision require T3 review.
+Feature status tracks progress; review and acceptance still need their own evidence.
+
+While tasks remain, `doctor.sh` lists advisory readiness rows even under `--strict`: reasons the
+gate would refuse the record, a missing or placeholder Intent, a Spec edits table without a row,
+or a task with no check after its last semicolon. Missing or invalid Feature status is also
+informational. Review decides whether more spec decisions are needed. Recheck against the
+intended target before integration; if progress changed, sync and recalculate the deletion and status.
+
 ## Merge
 
 The remaining merge and PR steps apply in GitHub mode.
@@ -238,15 +284,12 @@ Required live gates still block. Non-gating runtime observations need no cleanup
 A non-final delivery PR must [delete its delivered tasks](change.md#while-building) from the
 open record or belong to a child change.
 
-For a [spec-first change](change.md#spec-first-delivery-later), the spec-only PR is reviewed
-at the level it edits and merges the `specified` record open, with no close commit or log
-entry. Later PRs review acceptance, tests and evidence for what each delivers. The last PR
-deletes the remaining task lines and closes the same record. Use a branch named exactly the
-change ID when closing it without a new review carrier. Without `--ride-along`, `close-change.sh` accepts an
-already-merged record only when its committed default-branch copy is specified. If the
-current head still says `specified`, resolve all open task lines before closing. For an
-explicit owner disposition with remaining tasks, change Step in a reviewed edit and
-withdraw, defer or rebind unfinished intent before closing.
+When closing a [spec-first record](change.md#spec-first-delivery-later) without a new review
+carrier, name the branch exactly the change ID. Without `--ride-along`, `close-change.sh`
+accepts an already-merged record only when its committed default-branch copy is specified.
+If the current head still says `specified`, resolve all open task lines before closing. For an
+explicit owner disposition with remaining tasks, change Step in a reviewed edit and withdraw,
+defer or rebind unfinished intent before closing.
 
 Before final review: reconcile the approved spec delta with actual behavior and use the optional
 [decision disposition checklist](spec.md#decision-disposition) when relevant. Remove only built
