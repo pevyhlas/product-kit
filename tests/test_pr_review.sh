@@ -78,6 +78,10 @@ instrument() {
         -e "/^set -euo pipefail/a\\
 printf '%s\\\\n' \"\\\$BASH_VERSION\" > \"$FIX/interpreter\"
 " \
+        -e "/^ *capture_error=guard-startup\$/a\\
+{ printf 'startup op=%s\\\\n' \"\\\${operation##*/}\"; cat \"\\\$root/guard.err\"; ls -l \"\\\$operation\"; } >> \"$FIX/guard-startup.diag\" 2>/dev/null || :
+" \
+        -e "s~capture_error=\"\\\${capture_error:-guard-startup}\"; fi~capture_error=\"\\\${capture_error:-guard-startup}\"; { printf 'missing-ready op=%s role=%s\\\\n' \"\\\${operation##*/}\" \"\\\$role\"; cat \"\\\$root/guard.err\"; ls -l \"\\\$operation\"; } >> \"$FIX/guard-startup.diag\" 2>/dev/null || :; fi~" \
         "$PK_ROOT/scripts/check-pr-review.sh" > "$FIX/launcher"
 }
 instrument
@@ -480,8 +484,9 @@ cat > "$GH_STUB_DIR/routes/actions_runs_12345_jobs_filter_all_per_page_100.json"
 JSON
 git checkout -q feat/carrier
 bindings "$HEAD_SHA" feat/carrier integration policy/review
+rm -f "$FIX/guard-startup.diag"
 POLICY_REF=policy/review launch
-assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq 0 "$STATUS" "$OUTPUT $(cat "$FIX/guard-startup.diag" 2>/dev/null)"
 assert_eq "$TARGET" "$(printf '%s' "$OUTPUT" | jq -r .native.diagnostics.base_at)"
 assert_eq "$POLICY" "$(printf '%s' "$OUTPUT" | jq -r .native.policy_at)"
 assert_eq "$POLICY" "$(printf '%s' "$OUTPUT" | jq -r .native.diagnostics.policy_at)"

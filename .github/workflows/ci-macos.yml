@@ -48,7 +48,7 @@ jobs:
           scratch="$(mktemp -d "$RUNNER_TEMP/pk-macos-${{ matrix.shard }}.XXXXXX")"
           export HOME="$scratch/home" TMPDIR="$scratch/tmp"
           mkdir "$HOME" "$TMPDIR"
-          /bin/bash tests/run.sh --native --shard "${{ matrix.shard }}/4"
+          /bin/bash tests/run.sh --native --jobs 3 --shard "${{ matrix.shard }}/4"
 
   portable-helpers-macos:
     name: portable helpers (macOS)
