@@ -525,7 +525,7 @@ base:    if: github.event_name == 'pull_request' && needs.replay-plan.outputs.ch
 head:    if: github.event_name == 'pull_request' && needs.replay-plan.outputs.changed == 'true'
 fails-on-base:    if: always() && github.event_name == 'pull_request'
 classify:    if: \${{ github.event_name == 'pull_request' }}
-native-shards:    if: \${{ !cancelled() && needs.classify.outputs.docs-only != 'true' }}
+native-shards:    if: \${{ !cancelled() && !(needs.classify.result == 'success' && needs.classify.outputs.docs-only == 'true') }}
 portable-helpers-macos:    if: \${{ always() }}" \
     "$(awk '/^  [a-z-]+:$/ { job = $1 } /^    if:/ { print job $0 }' "$CIWF" "$MACWF")" \
     "CI runs the aggregates unconditionally and the replay only on PRs"
