@@ -92,7 +92,13 @@ doctor, lifecycle and spec navigation with checksum-pinned legacy mawk (1.3.4 20
 lacks regex intervals.
 `CI (macOS)` ([`ci-macos.yml`](.github/workflows/ci-macos.yml)) runs the
 [native allowlist](tests/native-suites.txt) in four macOS jobs with Bash 3.2 and BSD userland,
-for every pull request and push to main and on demand. Shards use
+for every pull request and on demand, never for a push to main: the merge rule already
+requires it green on the PR head, and a squash merge of that head produces the tree it tested.
+A small Linux `classify` job skips the native shards when every changed path is a Markdown file
+(`*.md`) and none is under `.github/`; `portable helpers (macOS)` then reports success because
+the classifier said docs-only, never because shards were merely skipped or cancelled. Any
+other change, a classifier failure or an unreadable diff runs every shard, and manual runs
+always do. Shards use
 [median suite timings](tests/suite-weights.txt) for balancing, always include untimed suites
 from their input list, and log elapsed seconds after each suite. Locally, `bash tests/run.sh`
 still runs everything; `bash tests/run.sh --shard 1/2 --list` previews a shard (add `--native`

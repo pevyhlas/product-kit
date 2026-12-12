@@ -8,8 +8,8 @@ The suite requires Bash, standard utilities, Git, jq 1.6+, and Python 3.11+ (sta
 Python is required for the PR evidence tests on both Linux and macOS; they are not skipped.
 Core helpers remain usable without jq. CI also runs ShellCheck 0.11.0. Tests create disposable consumer
 projects. The separate `CI (macOS)` workflow additionally exercises installer, upgrade, change,
-status, doctor and adoption-gate behavior on macOS for every pull request and
-push to main; it must pass before a merge but never gates a release.
+status, doctor and adoption-gate behavior on macOS for every pull request that changes more
+than Markdown outside `.github/` (and on demand, never for pushes to main); it must pass before a merge but never gates a release.
 
 Linux CI also reruns the adoption-gate and doctor suites with Debian 12's mawk 1.3.4 20200120
 first on `PATH`. This older version lacks regex intervals; testing only a current mawk is not

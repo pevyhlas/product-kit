@@ -177,7 +177,7 @@ for platform in linux native; do
     else
         workflow="$PK_ROOT/.github/workflows/ci-macos.yml"
         matrix=native-shards; ids='[1, 2, 3, 4]'; count=4; image=macos-15; ceiling=90
-        gate=portable-helpers-macos; check_name='portable helpers (macOS)'; deps='[native-shards]'
+        gate=portable-helpers-macos; check_name='portable helpers (macOS)'; deps='[classify, native-shards]'
         suite_command='/bin/bash tests/run.sh --native --shard "${{ matrix.shard }}/4"'
     fi
     matrix_body="$(job_body "$workflow" "$matrix")"
@@ -185,12 +185,20 @@ for platform in linux native; do
     assert_eq "    name: $check_name" "$(printf '%s\n' "$gate_body" | grep '^    name:')" "$platform required check name"
     assert_eq "    needs: $deps" "$(printf '%s\n' "$gate_body" | grep '^    needs:')" "$platform aggregate needs every lane"
     assert_eq '    if: ${{ always() }}' "$(printf '%s\n' "$gate_body" | grep -E '^[[:space:]]*(- )?if:' || true)" "$platform aggregate always runs"
-    assert_not_contains "$matrix_body" 'if:' "$platform matrix is unconditional"
+    if [ "$platform" = native ]; then
+        assert_eq "    if: \${{ !cancelled() && needs.classify.outputs.docs-only != 'true' }}" \
+            "$(printf '%s\n' "$matrix_body" | grep -E '^[[:space:]]*if:')" "native shards skip only on an explicit docs-only classification"
+        assert_contains "$matrix_body" '    needs: [classify]' "native shards wait for the classifier"
+    else
+        assert_not_contains "$matrix_body" 'if:' "$platform matrix is unconditional"
+    fi
     assert_contains "$matrix_body" "    runs-on: $image" "$platform uses its native hosted image"
     assert_contains "$matrix_body" "    timeout-minutes: $ceiling" "$platform retains its timeout ceiling"
     assert_contains "$matrix_body" "      fail-fast: false" "$platform does not cancel siblings after a failure"
     assert_contains "$matrix_body" "        shard: $ids" "$platform declares every shard"
-    assert_not_contains "$matrix_body" '    needs:' "$platform matrix has no prerequisite"
+    if [ "$platform" = linux ]; then
+        assert_not_contains "$matrix_body" '    needs:' "$platform matrix has no prerequisite"
+    fi
     assert_contains "$matrix_body" "$suite_command" "$platform calls the correct runner and shard"
     assert_contains "$matrix_body" '        id: suite' "$platform identifies the suite step"
     assert_contains "$matrix_body" 'export HOME="$scratch/home" TMPDIR="$scratch/tmp"' "$platform sets isolated shard fixture paths"
@@ -254,5 +262,60 @@ for platform in linux native; do
         done
     done
 done
+
+it "the macOS aggregate accepts skipped shards only for a successful docs-only classification"
+gate_body="$(job_body "$PK_ROOT/.github/workflows/ci-macos.yml" portable-helpers-macos)"
+gate_script="$(printf '%s\n' "$gate_body" | step_run)"
+skipped_ok() { # classify result, docs-only output, matrix result
+    aggregate CLASSIFY_RESULT="$1" DOCS_ONLY="$2" MATRIX_RESULT="$3" SHARD_1= SHARD_2= SHARD_3= SHARD_4=
+}
+skipped_ok success true skipped
+assert_eq 0 "$STATUS" "docs-only skips pass"
+for row in success:false:skipped success::skipped failure:true:skipped cancelled:true:skipped skipped:true:skipped \
+    success:true:failure success:true:cancelled success:true:success ::skipped; do
+    IFS=: read -r c d m <<< "$row"
+    skipped_ok "$c" "$d" "$m"
+    assert_eq 1 "$STATUS" "skipped shards rejected (classify='$c' docs-only='$d' matrix='$m')"
+done
+all_ok() { aggregate CLASSIFY_RESULT="$1" DOCS_ONLY="$2" MATRIX_RESULT=success SHARD_1=success SHARD_2=success SHARD_3=success SHARD_4=success; }
+all_ok skipped ""
+assert_eq 0 "$STATUS" "a manual run (classify skipped) passes on four green shards"
+all_ok failure ""
+assert_eq 0 "$STATUS" "a failed classify still passes when every shard ran green"
+
+it "the classifier fails closed and accepts only Markdown outside .github/"
+classify_script="$(job_body "$PK_ROOT/.github/workflows/ci-macos.yml" classify | step_run classify)"
+[ -n "$classify_script" ] || _no "the classifier must have a run block"
+origin="$fixture/classify-origin"
+git init -q "$origin" || exit 1
+(
+    cd "$origin" || exit 1
+    git config user.email t@example.com; git config user.name t
+    mkdir -p docs .github scripts
+    echo a > README.md; echo a > docs/a.md; echo a > scripts/a.sh; echo a > .github/a.md; echo a > b.mdx
+    git add -A; git commit -q -m base
+)
+base_sha="$(git -C "$origin" rev-parse HEAD)"
+classify_case() { # label expected path... ; edits each path in a clone, then classifies it
+    local label="$1" expected="$2" work out; shift 2
+    work="$fixture/classify-$label"
+    git clone -q "$origin" "$work" || exit 1
+    for f in "$@"; do mkdir -p "$work/$(dirname "$f")"; echo "$label" >> "$work/$f"; done
+    (cd "$work" && git config user.email t@example.com && git config user.name t && git add -A \
+        && git commit -q --allow-empty -m change)
+    out="$fixture/classify-$label.out"; : > "$out"
+    printf '%s\n' "$classify_script" > "$work/step.sh"
+    (cd "$work" && env -i PATH="$PATH" BASE_SHA="${CLASSIFY_BASE:-$base_sha}" GITHUB_SHA="$(git rev-parse HEAD)" \
+        GITHUB_OUTPUT="$out" bash -e step.sh > "$out.log" 2>&1)
+    assert_eq "$expected" "$(cat "$out")" "classify $label"
+    assert_contains "$(cat "$out.log")" "changed-paths=" "classify $label logs its decision"
+}
+classify_case md docs-only=true README.md docs/a.md docs/new.md
+classify_case code docs-only=false README.md scripts/a.sh
+classify_case mdx docs-only=false b.mdx
+classify_case github-md docs-only=false README.md .github/a.md
+classify_case workflow docs-only=false .github/workflows/ci-macos.yml
+classify_case empty docs-only=false
+CLASSIFY_BASE=0000000000000000000000000000000000000000 classify_case badbase docs-only=false README.md
 
 finish

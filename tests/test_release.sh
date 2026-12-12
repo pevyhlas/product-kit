@@ -497,9 +497,7 @@ assert_eq "on:
     branches: [main]" "$(on_block "$CIWF")" "CI runs for every pull request and for pushes to main"
 assert_eq "on:
   pull_request:
-  push:
-    branches: [main]
-  workflow_dispatch:" "$(on_block "$MACWF")" "the macOS check runs for pull requests, pushes to main and on demand"
+  workflow_dispatch:" "$(on_block "$MACWF")" "the macOS check runs for pull requests and on demand, never for pushes to main"
 triggers() { on_block "$1" | awk '/^  [A-Za-z_]+:/ { sub(/^  /, ""); sub(/:.*/, ""); print }'; }
 assert_eq "workflow_run
 workflow_dispatch" "$(triggers "$WF")" "release.yml runs only after CI or on dispatch"
@@ -526,6 +524,8 @@ replay-plan:    if: github.event_name == 'pull_request'
 base:    if: github.event_name == 'pull_request' && needs.replay-plan.outputs.changed == 'true'
 head:    if: github.event_name == 'pull_request' && needs.replay-plan.outputs.changed == 'true'
 fails-on-base:    if: always() && github.event_name == 'pull_request'
+classify:    if: \${{ github.event_name == 'pull_request' }}
+native-shards:    if: \${{ !cancelled() && needs.classify.outputs.docs-only != 'true' }}
 portable-helpers-macos:    if: \${{ always() }}" \
     "$(awk '/^  [a-z-]+:$/ { job = $1 } /^    if:/ { print job $0 }' "$CIWF" "$MACWF")" \
     "CI runs the aggregates unconditionally and the replay only on PRs"
