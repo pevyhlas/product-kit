@@ -778,13 +778,13 @@ class GitHubReadback(unittest.TestCase):
         pin_gets = pin_reads(REPO, pin["path"], pin["sha"])
         baseline = prefix + tail([branch, review]) + pin_gets
 
-        def replay(name, reads, state, codes, *, twice=True, desired=plan):
+        def replay(name, reads, state, codes, *, twice=True, desired=plan, stops_after=None):
             with self.subTest(case=name):
                 requests = reads * 2 if twice else reads
                 transport = FixtureTransport(self, requests)
                 actual, findings, observed = readback(desired, transport)
-                self.assertEqual(len(transport.calls), len(requests))
                 self.assertEqual((actual, sorted(row["code"] for row in findings)), (state, sorted(codes)), findings)
+                self.assertEqual(len(transport.calls), len(requests) if stops_after is None else stops_after)
                 if state == "cannot-verify":
                     self.assertTrue(any(row["observed_at"].endswith("+00:00") for row in findings
                                         if "observed_at" in row))
@@ -839,6 +839,41 @@ class GitHubReadback(unittest.TestCase):
         replay("detail and index disagree on applicability", conflicting_views + baseline[5:6],
                "cannot-verify", ["incomplete-evidence"], twice=False)
 
+        all_refs = dict(summary(branch), conditions={"ref_name": {"include": ["~ALL"]}})
+        exact_ref = baseline[:4] + [response(index_path, [all_refs, summary(review)])] + baseline[5:]
+        replay("index selects all refs but detail selects the exact applied ref", exact_ref,
+               "cannot-verify", ["incomplete-evidence"], stops_after=6)
+
+        # Give the index every fact the detail carries. Change one overlapping
+        # fact per replay, with the same contradiction staged in both scans.
+        complete_review = dict(review, current_user_can_bypass="never")
+        full_index = baseline[:4] + [response(index_path, [branch, complete_review])]
+        replay("all overlapping facts agree", full_index + baseline[5:6] +
+               [response(baseline[6][1], complete_review)] + pin_gets, "match", [])
+        sparse_detail = {key: complete_review[key] for key in ("id", "source", "source_type", "enforcement")}
+        replay("sparse detail leaves known facts intact", full_index + baseline[5:6] +
+               [response(baseline[6][1], sparse_detail)] + pin_gets, "match", [])
+        changed_actors = [{"actor_type": "Team", "actor_id": 41, "bypass_mode": "always"}]
+        mutations = {
+            "id": (("id",), 999),
+            "source": (("source_type",), "Enterprise"),
+            "enforcement": (("enforcement",), "evaluate"),
+            "target": (("target",), "tag"),
+            "conditions": (("conditions", "repository_id", "repository_ids"), [repo_id, 43]),
+            "rule type": (("rules", 0), {"type": "required_signatures"}),
+            "rule parameters": (("rules", 0, "parameters", "workflows", 0, "repository_id"), 43),
+            "bypass actors": (("bypass_actors",), changed_actors),
+            "caller bypass": (("current_user_can_bypass",), "exempt"),
+        }
+        for fact, (path, value) in mutations.items():
+            changed = deepcopy(complete_review)
+            parent = changed
+            for key in path[:-1]:
+                parent = parent[key]
+            parent[path[-1]] = value
+            reads = full_index + baseline[5:6] + [response(baseline[6][1], changed)] + pin_gets
+            replay(f"mutated overlapping {fact}", reads, "cannot-verify", ["incomplete-evidence"], stops_after=7)
+
         external = "/repos/example/workflow"
         external_plan = deepcopy(plan)
         external_plan["github"]["recorded_review"]["source_repository"] = "example/workflow"
@@ -881,6 +916,13 @@ class GitHubReadback(unittest.TestCase):
         outside = dict(inherited, conditions=wrong_repo["conditions"])
         replay("detail proves inherited ruleset is for another repo",
                sparse_reads + [response(detail_path, outside)] + pin_gets, "match", [])
+        sparse_index = dict(summary(sparse), rules=[{"type": "required_signatures"}])
+        conflicting_detail = dict(outside, rules=[{"type": "required_linear_history"}])
+        conflicting_inventory = sparse_reads[:4] + [
+            response(index_path, [summary(branch), summary(review), sparse_index])
+        ] + sparse_reads[5:] + [response(detail_path, conflicting_detail)]
+        replay("inherited rule inventory disagrees with detail that excludes the repo",
+               conflicting_inventory + pin_gets, "cannot-verify", ["incomplete-evidence"], stops_after=8)
         replay("applied inherited ruleset targeting a different repo",
                prefix + tail([branch, review, outside]), "cannot-verify", ["incomplete-evidence"], twice=False)
         unknown = dict(inherited, conditions=dict(inherited["conditions"], ref_name={"include": ["refs/heads/release/*"]}))
@@ -926,6 +968,10 @@ class GitHubReadback(unittest.TestCase):
         hidden = {key: value for key, value in review.items() if key != "bypass_actors"}
         fallback = prefix + tail([branch, hidden], org_detail=review)
         replay("visible org fallback", fallback + pin_gets, "match", [])
+        conflict = dict(review, conditions=dict(review["conditions"], ref_name={"include": ["~ALL"]}))
+        replay("organization fallback contradicts repository targeting", fallback[:-1] +
+               [response(fallback[-1][1], conflict)] + pin_gets, "cannot-verify", ["incomplete-evidence"],
+               stops_after=len(fallback))
         replay("hidden org inheritance", fallback[:-1] + [response(fallback[-1][1], {}, status=403)],
                "cannot-verify", ["http-status"], twice=False)
         replay("unknown active capability", prefix + [response(paged(RULES, 1),

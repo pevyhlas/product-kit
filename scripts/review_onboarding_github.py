@@ -452,6 +452,16 @@ def branch_rule(row, source, *, applied=False, v2=False):
     return dict(type=kind, parameters=params)
 
 
+def merge_ruleset_facts(facts, view, endpoint):
+    """Reconcile known facts; an omitted key represents unknown evidence."""
+    for key, value in view.items():
+        evidence(key not in facts or canonical(facts[key]) == canonical(value), endpoint,
+                 f"Ruleset views disagree on {key}")
+        facts.setdefault(key, value)
+    evidence(facts.get("bypass") != [] or facts.get("caller_bypass", "never") == "never",
+             endpoint, "Caller bypass contradicts the empty ruleset bypass actor list")
+
+
 class GitHub:
     def __init__(self, plan, transport):
         self.plan = plan
@@ -648,7 +658,7 @@ class GitHub:
                  endpoint, "Ruleset provenance does not bind to this repository")
         return ruleset_id, kind, name
 
-    def ruleset_facts(self, document, endpoint, owner_type, *, applicable, detail=False):
+    def ruleset_document(self, document, endpoint, owner_type, *, detail=False):
         required = (*RULESET_IDENTITY, "target", "rules") if detail else RULESET_IDENTITY
         evidence(fields(document, required, RULESET_METADATA) and
                  document["enforcement"] in ("active", "disabled", "evaluate") and
@@ -665,11 +675,6 @@ class GitHub:
         facts = dict(identity=self.provenance(document, endpoint), enforcement=document["enforcement"])
         if "target" in document:
             facts["target"] = document["target"]
-        if self.v2 and "conditions" in document:
-            try:
-                facts["conditions"] = canonical_conditions(document["conditions"])
-            except RecursionError as exc:
-                raise Unverifiable(endpoint, "Cannot normalize ruleset targeting conditions") from exc
         if "current_user_can_bypass" in document:
             mode = document["current_user_can_bypass"]
             evidence(mode in ("always", "pull_requests_only", "exempt", "never"), endpoint,
@@ -683,24 +688,21 @@ class GitHub:
             rows = document["rules"]
             evidence(isinstance(rows, list) and all(isinstance(row, dict) and valid_name(row.get("type")) for row in rows),
                      endpoint, "Ruleset rule inventory is malformed")
-            facts["rules"] = (sorted_rows(branch_rule(row, endpoint, v2=self.v2) for row in rows)
-                              if applicable else sorted_rows(rows))
         return facts
 
-    def ruleset_targeting(self, views, repository, endpoint):
-        conditions = [view["conditions"] for view in views if view.get("conditions")]
-        results = {branch_targeting(item, views[0]["identity"][1], repository, self.plan["github"]["target"])
-                   for item in conditions}
-        evidence(len(results) <= 1, endpoint, "Ruleset views disagree about targeting the repository and ref")
-        return next(iter(results), None), conditions[-1] if conditions else None
+    def ruleset_facts(self, document, endpoint, owner_type, *, applicable, detail=False):
+        facts = self.ruleset_document(document, endpoint, owner_type, detail=detail)
+        if "rules" in document:
+            rows = document["rules"]
+            facts["rules"] = sorted_rows(branch_rule(row, endpoint) for row in rows) if applicable else sorted_rows(rows)
+        return facts
 
-    def rulesets(self, repository_facts):
-        owner_type = repository_facts["owner_type"]
+    def rulesets_v1(self, owner_type):
 
         def applied_facts(row, endpoint):
             provenance = self.provenance(row, endpoint, branch_rule_row=True)
             evidence(provenance[1] != "Enterprise", endpoint, "Cannot inventory an enterprise ruleset")
-            return provenance, branch_rule(row, endpoint, applied=True, v2=self.v2)
+            return provenance, branch_rule(row, endpoint, applied=True)
 
         applied = defaultdict(list)
         seen = set()
@@ -723,8 +725,7 @@ class GitHub:
             evidence(ruleset_id not in index, self.index, "Ruleset index has a repeated identity")
             index[ruleset_id] = row
 
-        rulesets, excluded = {}, {}
-        required_ids = set(self.plan["github"]["rulesets"].values()) if self.v2 else set()
+        rulesets = {}
         for identity, rules in sorted(applied.items()):
             ruleset_id, kind, name = identity
             summary = index.get(ruleset_id, {})
@@ -738,8 +739,7 @@ class GitHub:
             endpoint = f"{self.index}/{ruleset_id}?includes_parents=true"
             detail = self.ruleset_detail(endpoint, "repository", owner_type, identity, rules)
             views = [summary, detail]
-            if kind == "Organization" and ("bypass" not in detail or
-                                           self.v2 and not any(view.get("conditions") for view in views)):
+            if kind == "Organization" and "bypass" not in detail:
                 endpoint = f"/orgs/{name}/rulesets/{ruleset_id}"
                 views.append(self.ruleset_detail(endpoint, "organization", owner_type, identity, rules))
             actors = views[-1].get("bypass", detail.get("bypass"))
@@ -750,47 +750,123 @@ class GitHub:
                      "Ruleset views disagree about bypass actors or caller bypass mode")
             label = f"ruleset:{kind}:{name}:{ruleset_id}"
             rulesets[label] = dict(rules=rules, bypass=actors)
-            if self.v2:
-                targets, conditions = self.ruleset_targeting(views, repository_facts, endpoint)
-                declared_exclusion = targets is False and ruleset_id in required_ids
-                evidence(targets is True or declared_exclusion, endpoint,
-                         "Applied branch rules did not reconcile with ruleset targeting")
-                if declared_exclusion:
-                    # Preserve the drift finding without treating these rules as effective.
-                    excluded[ruleset_id] = conditions
-                rulesets[label].update(id=ruleset_id, scope=kind, conditions=conditions)
-
-        if self.v2:
-            for ruleset_id in sorted(index.keys() - applied_ids):
-                summary = index[ruleset_id]
-                if summary["enforcement"] != "active" or summary.get("target", "branch") != "branch":
-                    continue
-                targets, conditions = self.ruleset_targeting([summary], repository_facts, self.index)
-                endpoint = self.index
-                if targets is None or "target" not in summary:
-                    endpoint = f"{self.index}/{ruleset_id}?includes_parents=true"
-                    detail = self.ruleset_detail(endpoint, "repository", owner_type, summary["identity"], None)
-                    evidence("target" not in summary or summary["target"] == detail["target"], endpoint,
-                             "Ruleset detail disagrees with the inherited ruleset index")
-                    if detail["target"] != "branch":
-                        continue
-                    targets, conditions = self.ruleset_targeting([summary, detail], repository_facts, endpoint)
-                evidence(targets is False, endpoint, f"Inherited ruleset {ruleset_id} is absent from applied branch "
-                         "rules and its targeting does not establish an exclusion")
-                if ruleset_id in required_ids:
-                    excluded[ruleset_id] = conditions
-        return rulesets, excluded
+        return rulesets
 
     def ruleset_detail(self, endpoint, view, owner_type, identity, rules):
         document, _ = self.get(endpoint)
-        facts = self.ruleset_facts(document, endpoint, owner_type, applicable=rules is not None, detail=True)
-        bound = facts["identity"] == identity and facts["enforcement"] == "active"
-        if rules is None:
-            evidence(bound, endpoint, "Ruleset detail did not reconcile with the inherited ruleset index")
-        else:
-            evidence(bound and facts["target"] == "branch" and facts["rules"] == rules,
-                     endpoint, "Ruleset detail did not reconcile with applied branch rules")
+        facts = self.ruleset_facts(document, endpoint, owner_type, applicable=True, detail=True)
+        evidence(facts["identity"] == identity and facts["enforcement"] == "active" and
+                 facts["target"] == "branch" and facts["rules"] == rules,
+                 endpoint, "Ruleset detail did not reconcile with applied branch rules")
         return self.record(endpoint, view, **facts)
+
+    def ruleset_view(self, document, endpoint, owner_type, *, applied=False):
+        """Normalize an applied entry, index row, or detail to the same facts."""
+        if applied:
+            # The branch endpoint reports only active branch rules.
+            identity = self.provenance(document, endpoint, branch_rule_row=True)
+            rule = branch_rule(document, endpoint, applied=True, v2=True)
+            return dict(identity=identity, enforcement="active", target="branch", rules=[rule])
+
+        facts = self.ruleset_document(document, endpoint, owner_type)
+        try:
+            if "conditions" in document:
+                facts["conditions"] = canonical_conditions(document["conditions"])
+            if "rules" in document:
+                rules = []
+                for row in document["rules"]:
+                    try:
+                        rules.append(branch_rule(row, endpoint, v2=True))
+                    except Unverifiable:
+                        # An unapplied ruleset can have rules this reader does
+                        # not interpret. Keep the whole row for comparison;
+                        # it cannot equal a verified applied rule.
+                        rules.append(dict(type=row["type"], unmodeled=row))
+                facts["rules"] = sorted_rows(rules)
+        except RecursionError as exc:
+            raise Unverifiable(endpoint, "Cannot normalize ruleset evidence") from exc
+        return facts
+
+    def merge_ruleset_detail(self, facts, endpoint, view, owner_type):
+        document, _ = self.get(endpoint)
+        detail = self.ruleset_view(document, endpoint, owner_type)
+        merge_ruleset_facts(facts, detail, endpoint)
+        self.record(endpoint, view, **detail)
+
+    def rulesets_v2(self, repository):
+        owner_type = repository["owner_type"]
+        github = self.plan["github"]
+        declared = set(github["rulesets"].values())
+
+        applied = {}
+        seen = set()
+        for row in self.paged(self.branch_rules, lambda row, page: self.ruleset_view(
+                row, page, owner_type, applied=True)):
+            ruleset_id, kind, _ = row["identity"]
+            evidence(kind != "Enterprise", self.branch_rules, "Cannot inventory an enterprise ruleset")
+            facts = applied.setdefault(ruleset_id, {})
+            merge_ruleset_facts(facts,
+                                {key: value for key, value in row.items() if key != "rules"}, self.branch_rules)
+            rule, = row["rules"]
+            entry = ruleset_id, canonical(rule)
+            evidence(entry not in seen, self.branch_rules, "Repeated normalized branch rule")
+            seen.add(entry)
+            facts.setdefault("rules", []).append(rule)
+        for facts in applied.values():
+            facts["rules"] = sorted_rows(facts["rules"])
+
+        index = {}
+        for row in self.paged(self.index, lambda row, page: self.ruleset_view(row, page, owner_type),
+                              parent_query="includes_parents=true&"):
+            ruleset_id = row["identity"][0]
+            evidence(ruleset_id not in index, self.index, "Ruleset index has a repeated identity")
+            index[ruleset_id] = row
+        evidence(applied.keys() <= index.keys(), self.index, "Applied rulesets are missing from the inherited index")
+
+        rulesets, excluded = {}, {}
+        # Complete the applied inventory before checking the remaining inherited rows.
+        for ruleset_id in sorted(index, key=lambda ruleset_id: (ruleset_id not in applied, ruleset_id)):
+            facts = dict(index[ruleset_id])
+            _, kind, name = facts["identity"]
+            on_branch = ruleset_id in applied
+            endpoint = self.index
+            detail = f"{self.index}/{ruleset_id}?includes_parents=true"
+            if on_branch:
+                merge_ruleset_facts(facts, applied[ruleset_id], endpoint)
+                evidence(kind != "Organization" or owner_type == "Organization", endpoint,
+                         "Applied organization ruleset does not bind to the repository owner")
+                endpoint = detail
+                self.merge_ruleset_detail(facts, endpoint, "repository", owner_type)
+                if kind == "Organization" and ("bypass" not in facts or "conditions" not in facts):
+                    endpoint = f"/orgs/{name}/rulesets/{ruleset_id}"
+                    self.merge_ruleset_detail(facts, endpoint, "organization", owner_type)
+                evidence("bypass" in facts, endpoint, "Ruleset bypass actors are not visible as an array")
+            else:
+                if facts["enforcement"] != "active" or facts.get("target", "branch") != "branch":
+                    continue
+                if "target" not in facts or branch_targeting(
+                        facts.get("conditions"), kind, repository, github["target"]) is None:
+                    endpoint = detail
+                    self.merge_ruleset_detail(facts, endpoint, "repository", owner_type)
+                evidence("target" in facts, endpoint, "Inherited ruleset target is not visible")
+                if facts["target"] != "branch":
+                    continue
+
+            conditions = facts.get("conditions")
+            targets = branch_targeting(conditions, kind, repository, github["target"])
+            declared_exclusion = targets is False and ruleset_id in declared
+            if on_branch:
+                evidence(targets is True or declared_exclusion, endpoint,
+                         "Applied branch rules did not reconcile with ruleset targeting")
+                label = f"ruleset:{kind}:{name}:{ruleset_id}"
+                rulesets[label] = dict(id=ruleset_id, scope=kind, conditions=conditions,
+                                       rules=facts["rules"], bypass=facts["bypass"])
+            else:
+                evidence(targets is False, endpoint, f"Inherited ruleset {ruleset_id} is absent from applied branch "
+                         "rules and its targeting does not establish an exclusion")
+            if declared_exclusion:
+                excluded[ruleset_id] = conditions
+        return rulesets, excluded
 
     def workflow_source(self, repository):
         desired = self.plan["github"]["recorded_review"]
@@ -836,7 +912,10 @@ class GitHub:
         repository, branch = self.binding(bound_repo_id)
         owner_type = repository["owner_type"]
         classic = self.classic(owner_type, branch)
-        rulesets, excluded = self.rulesets(repository)
+        if self.v2:
+            rulesets, excluded = self.rulesets_v2(repository)
+        else:
+            rulesets = self.rulesets_v1(owner_type)
         evidence(branch["protected"] == (classic is not None or bool(rulesets)), self.branch_endpoint,
                   "Branch protection flag does not reconcile with classic and applied ruleset evidence")
         snapshot = dict(repo_id=repository["id"], owner_type=owner_type, classic=classic, rulesets=rulesets,
