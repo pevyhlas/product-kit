@@ -98,6 +98,8 @@ select_fixture() {
     else
         repo="${repo:-owner/repo}"
         [ "$repo" != owner/repo ] || return 0
+        # Activity is matched by head repository against the base repository's PR fixtures.
+        case "$route" in activity\?ref=*\&per_page=100) valid_repo "$repo" && return 0 ;; esac
     fi
     echo "gh stub: no fixture for repository $repo" >&2
     exit 1

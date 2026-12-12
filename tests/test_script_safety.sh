@@ -922,15 +922,18 @@ if [ -f "$residue_data" ] && [ ! -x "$residue_data" ] &&
 else
     _no 'template residue catalog is non-executable generated data'
 fi
-# The maintainer Python tools are kit-only. Check the probe and its shadow
-# adapter as Python, rather than passing their bodies to the shell scanner.
-run python3 -IB - "$PK_ROOT/scripts/maintainer" <<'PY'
+# Check these kit-only tools as Python, rather than feeding them to the shell scanner.
+run python3 -IB - "$PK_ROOT/scripts" <<'PY'
 import ast
 from pathlib import Path
 import sys
 
 root = Path(sys.argv[1])
-for name, local in (("source_probe.py", set()), ("source_gate_shadow.py", {"source_probe"})):
+for name, local in (
+    ("maintainer/source_probe.py", set()),
+    ("maintainer/source_gate_shadow.py", {"source_probe"}),
+    ("review_workflow.py", set()),
+):
     source = (root / name).read_text(encoding="utf-8")
     assert source.splitlines()[0] == "#!/usr/bin/env python3", name
     for node in ast.walk(ast.parse(source)):
@@ -943,7 +946,7 @@ for name, local in (("source_probe.py", set()), ("source_gate_shadow.py", {"sour
             continue
         assert all(m.split(".")[0] in sys.stdlib_module_names | local for m in modules), (name, modules)
 PY
-assert_eq 0 "$STATUS" "source gate tools use the approved Python stdlib and trusted sibling only: $OUTPUT"
+assert_eq 0 "$STATUS" "source gate tools and the review recipe use the approved Python stdlib and trusted sibling only: $OUTPUT"
 run check_safety_headers "$PK_ROOT/scripts/maintainer/source_gate_shadow.py"
 assert_eq 0 "$STATUS" "shadow source gate declares its invariants and threat model: $OUTPUT"
 while IFS= read -r -d '' file; do scripts+=("$file"); done < <(
@@ -954,7 +957,7 @@ while IFS= read -r -d '' file; do scripts+=("$file"); done < <(
         ! -path scripts/review_check_map.py ! -path scripts/review_path_policy.py \
         ! -path scripts/review_onboarding.py ! -path scripts/review_onboarding_github.py \
         ! -path scripts/record_signals.py ! -path scripts/spec_topology.py ! -path scripts/multi_repo_github.py \
-        ! -path scripts/merge_queue.py -print0)
+        ! -path scripts/merge_queue.py ! -path scripts/review_workflow.py -print0)
 assert_eq "exit 0" "$(cd "$PK_ROOT" && runtime_check "${scripts[@]}"; echo "exit $?")" "every script beneath scripts/ stays within the runtime allowlist"
 
 it "status, doctor and bounds read arrows, dashes and accents beside IDs, links and names"
