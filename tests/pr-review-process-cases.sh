@@ -698,7 +698,8 @@ for shutdown in clean survivor threaded ambiguous; do
         assert_eq 0 "$STATUS" 'unverified cleanup retains scratch'
         run test ! -e "$FIX/remove-attempted"
         assert_eq 0 "$STATUS" 'failed verification never attempts scratch deletion'
-        run test "$ELAPSED" -ge 8
+        # The fixture grace is 1 s, the real 5 s verification wait still applies: 8 s was 5 s + 5 s.
+        run test "$ELAPSED" -ge 5
         assert_eq 0 "$STATUS" 'verification waited after the signal instead of treating the remaining row as dead'
         if [ "$shutdown" = survivor ] || [ "$shutdown" = ambiguous ]; then
             run test -n "$(live_group "$GROUP")"
