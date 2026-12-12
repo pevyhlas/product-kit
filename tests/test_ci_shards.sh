@@ -133,60 +133,82 @@ rm -f "$pfix/rv"/*
 run env RV="$pfix/rv" WAIT=10 bash "$pfix/run.sh"
 assert_eq 1 "$STATUS" "the same pair cannot rendezvous serially"
 
-it "--jobs: TERM to the runner stops every active suite and its descendants"
-rm -f "$pfix"/test_*.sh; rm -rf "$pfix/rv"; mkdir "$pfix/rv"
-for me in a b; do
-    cat > "$pfix/test_$me.sh" <<SUITE
+# Names of the pid files under $1 whose process is still alive after up to 10 s.
+survivors() {
+    local dir=$1 f n alive=""
+    shift
+    for ((n = 0; n < 100; n++)); do
+        alive=""
+        for f in "$@"; do
+            if kill -0 "$(cat "$dir/$f")" 2>/dev/null; then alive="$alive $f"; fi
+        done
+        [ -z "$alive" ] && break; sleep 0.1
+    done
+    printf '%s' "$alive"
+}
+wait_for_files() { # dir file...: up to 60 s
+    local dir=$1 f n ready
+    shift
+    for ((n = 0; n < 600; n++)); do
+        ready=true
+        for f in "$@"; do [ -s "$dir/$f" ] || ready=false; done
+        "$ready" && return 0; sleep 0.1
+    done
+    return 1
+}
+
+it "--jobs: TERM gives a suite time to clean up a child in its own process group"
+rm -f "$pfix"/test_*.sh; rm -rf "$pfix/rv" "$pfix/tmp"; mkdir "$pfix/rv" "$pfix/tmp"
+cat > "$pfix/test_a.sh" <<'SUITE'
+set -m
 sleep 600 &
-printf '%s\n' "\$\$" > "\$RV/$me.suite"
-printf '%s\n' "\$!" > "\$RV/$me.child"
-wait
+child=$!
+printf '%s\n' "$$" > "$RV/a.suite"
+printf '%s\n' "$child" > "$RV/a.child"
+trap 'sleep 0.7; kill "$child"; : > "$RV/cleaned"; exit 0' TERM
+while :; do wait; done
 SUITE
-done
-mkdir "$pfix/tmp"
 env RV="$pfix/rv" TMPDIR="$pfix/tmp" bash "$pfix/run.sh" --jobs 2 > "$pfix/term.out" 2>&1 &
 runner=$!
-for ((n = 0; n < 600; n++)); do
-    [ -s "$pfix/rv/a.child" ] && [ -s "$pfix/rv/b.child" ] && break; sleep 0.1
-done
-assert_file "$pfix/rv/a.child" "suite a is active"
-assert_file "$pfix/rv/b.child" "suite b is active"
+if wait_for_files "$pfix/rv" a.suite a.child; then _ok "the suite is active"; else _no "the suite is active" "not started in 60 s"; fi
 kill -TERM "$runner"
 runner_status=0; wait "$runner" || runner_status=$?
 assert_eq 143 "$runner_status" "an interrupted runner exits 143"
-alive=""
-for ((n = 0; n < 100; n++)); do
-    alive=""
-    for f in a.suite a.child b.suite b.child; do
-        if kill -0 "$(cat "$pfix/rv/$f")" 2>/dev/null; then alive="$alive $f"; fi
-    done
-    [ -z "$alive" ] && break; sleep 0.1
-done
-assert_eq "" "$alive" "no active suite or its descendant survives the interrupted runner"
+assert_file "$pfix/rv/cleaned" "the suite finished its own cleanup before any KILL"
+assert_eq "" "$(survivors "$pfix/rv" a.suite a.child)" "nothing from the suite survives the runner"
 assert_eq "" "$(ls -A "$pfix/tmp")" "the runner removed its state directory and timing file"
 assert_contains "$(cat "$pfix/term.out")" "Interrupted" "the interruption is reported"
 assert_not_contains "$(cat "$pfix/term.out")" "ALL GREEN" "an interrupted runner cannot report success"
 
-it "--jobs: a worker that dies cannot block the shard, and its suite is not counted"
-rm -f "$pfix"/test_*.sh
+it "--jobs: a suite that exits leaves nothing behind in its process group"
+rm -f "$pfix"/test_*.sh; rm -rf "$pfix/rv"; mkdir "$pfix/rv"
 cat > "$pfix/test_a.sh" <<'SUITE'
-kill -KILL "$PPID"
+sleep 600 &
+printf '%s\n' "$!" > "$RV/a.child"
 exit 0
 SUITE
-for me in b c; do printf 'echo %s ran\n' "$me" > "$pfix/test_$me.sh"; done
-env bash "$pfix/run.sh" --jobs 2 > "$pfix/dead.out" 2>&1 &
+echo 'echo b ran' > "$pfix/test_b.sh"
+run env RV="$pfix/rv" bash "$pfix/run.sh" --jobs 2
+assert_eq 0 "$STATUS" "a clean suite that left a child still passes"
+assert_eq "" "$(survivors "$pfix/rv" a.child)" "the runner retired the child before it exited"
+
+it "--jobs: a suite killed from outside is a failure and its child is retired"
+rm -f "$pfix"/test_*.sh; rm -rf "$pfix/rv"; mkdir "$pfix/rv"
+cat > "$pfix/test_a.sh" <<'SUITE'
+sleep 600 &
+printf '%s\n' "$!" > "$RV/a.child"
+printf '%s\n' "$$" > "$RV/a.suite"
+wait
+SUITE
+echo 'echo b ran' > "$pfix/test_b.sh"
+env RV="$pfix/rv" bash "$pfix/run.sh" --jobs 2 > "$pfix/kill.out" 2>&1 &
 runner=$!
-for ((n = 0; n < 600; n++)); do kill -0 "$runner" 2>/dev/null || break; sleep 0.1; done
-if kill -0 "$runner" 2>/dev/null; then
-    _no "the runner finished after a worker died" "still running after 60 s"
-    kill -KILL "$runner" 2>/dev/null || :
-else
-    _ok "the runner finished after a worker died"
-fi
+if wait_for_files "$pfix/rv" a.suite a.child; then _ok "the suite is active"; else _no "the suite is active" "not started in 60 s"; fi
+kill -KILL "$(cat "$pfix/rv/a.suite")"
 runner_status=0; wait "$runner" || runner_status=$?
-assert_eq 1 "$runner_status" "a lost suite fails the shard"
-assert_contains "$(cat "$pfix/dead.out")" "Suite count mismatch" "the lost suite is reported, not skipped"
-assert_not_contains "$(cat "$pfix/dead.out")" "ALL GREEN" "a dead worker cannot report success"
+assert_eq 1 "$runner_status" "a suite killed by a signal fails the shard"
+assert_contains "$(cat "$pfix/kill.out")" "1 of 2 test file(s) FAILED" "the signalled suite is counted, not skipped"
+assert_eq "" "$(survivors "$pfix/rv" a.suite a.child)" "nothing from the killed suite survives the runner"
 
 it "invalid plans and broken allowlists cannot silently pass"
 for invalid in '' 0/2 3/2 1/0 01/2 1//2 1/99999999999999999999; do

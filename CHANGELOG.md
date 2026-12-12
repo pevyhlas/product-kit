@@ -24,7 +24,7 @@ change by change.
 
 ### Fixed
 
-- The launcher supervision fixtures no longer depend on tight wall-clock bounds: the fixture-only launcher copy shortens the TERM grace, its assertions leave room for loaded runners, and the real limits are pinned by a static check (#363).
+- The launcher supervision fixtures no longer depend on tight wall-clock bounds: the fixture-only launcher copy shortens the TERM grace, its assertions leave room for loaded runners, and the real limits are pinned by a static check. A binding-stage guard startup refusal in the test fixtures now prints the guard state; the root cause of the occasional hosted failure is not yet proven (#363).
 - Merge-queue review now selects an existing specified change record modified by a member PR on an ordinary branch, just as standalone PR review does (#376).
 - `close-change.sh --ride-along` can close an unchanged non-specified record already on the trusted default branch in the next relevant GitHub PR once the carrier is reviewed at the old record's tier or higher. GitHub review requires close evidence for every deleted change record. Clean default-branch syncs preserve valid same-repository and distributed closes when both close paths stay unchanged (#360).
 - The maintainer probe can verify installation evidence on macOS, where Darwin can reject a memory cap before Git starts. Verifier limit failures now name the limit and the underlying error.
