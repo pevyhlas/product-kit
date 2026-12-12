@@ -857,4 +857,62 @@ sed -i.bak 's/\*\*Step\*\*: specified/**Step**: review/' "$path"; rm "$path.bak"
 git commit -qam 'Record the owner disposition' && approve_head || exit 1
 run bash "$B/close-change.sh" --pr "$pr" "$id" 'export variant — R-01 — rebound — #7'
 assert_eq 0 "$STATUS" "changed Step lets the reviewed owner disposition close: $OUTPUT"
+it "close before review: structural pass, then the gate passes at the exact close head and after a fix commit"
+git checkout -q "$DEFAULT"
+branch_with_code 031-early
+EARLY="$(git rev-parse HEAD)"
+run bash "$B/close-change.sh" --pr "$pr" 031-early "early — R-01 — #7"
+assert_eq 1 "$STATUS" "the current mode still needs approvals first"
+assert_contains "$OUTPUT" "meet the tier's approval minimum"
+assert_eq "$EARLY" "$(git rev-parse HEAD)" "nothing committed by the current mode"
+run bash "$B/close-change.sh" --before-review "$pr" 031-early "early — R-01 — #7"
+assert_eq 2 "$STATUS" "--before-review takes no value; the PR comes from --pr"
+run bash "$B/close-change.sh" --before-review --pr "$pr" 031-early "early — R-01 — #7"
+assert_eq 0 "$STATUS" "closes with no host approval: $OUTPUT"
+assert_contains "$OUTPUT" "before review"
+assert_eq "$EARLY" "$(git rev-parse HEAD~1)" "one commit on top"
+assert_eq "$(printf '.prdkit/history/log/031-early.md\nspecs/changes/031-early.md')" "$(git diff --name-only HEAD~1 HEAD)" "only the record and its entry"
+assert_eq '- 2026-11-09 031-early: early — R-01 — #7' "$(cat .prdkit/history/log/031-early.md)" "the same entry as the current mode"
+review_head
+run bash "$B/check-review.sh" --pr "$pr" 031-early
+assert_eq 1 "$STATUS" "the gate still needs the approvals: $OUTPUT"
+approve_head
+run bash "$B/check-review.sh" --pr "$pr" 031-early
+assert_eq 0 "$STATUS" "every role approving the close head passes: $OUTPUT"
+printf 'fix\n' > src/031-early.txt
+git commit -qam "031-early: review fix" >/dev/null
+review_head
+run bash "$B/check-review.sh" --pr "$pr" 031-early
+assert_eq 1 "$STATUS" "a fix commit needs the approvals again"
+approve_head
+run bash "$B/check-review.sh" --pr "$pr" 031-early
+assert_eq 0 "$STATUS" "a fix commit after the close passes at its exact head: $OUTPUT"
+assert_not_contains "$OUTPUT" "is still at this head" "the record stays closed"
+
+it "close before review refuses what the current mode refuses"
+git checkout -q "$DEFAULT"
+branch_with_code 032-guard
+GUARD="$(git rev-parse HEAD)"
+echo stray > src/stray.txt; git add src/stray.txt
+run bash "$B/close-change.sh" --before-review --pr "$pr" 032-guard "guard — R-01 — #7"
+assert_eq 1 "$STATUS" "refuses other staged changes"; assert_contains "$OUTPUT" "other changes are staged"
+git rm -q --cached src/stray.txt; rm -f src/stray.txt
+echo '' >> specs/changes/032-guard.md
+run bash "$B/close-change.sh" --before-review --pr "$pr" 032-guard "guard — R-01 — #7"
+assert_eq 1 "$STATUS" "refuses a dirty record"; assert_contains "$OUTPUT" "commit the record edits first"
+git checkout -q -- specs/changes/032-guard.md
+run bash "$B/close-change.sh" --before-review --pr "$pr" 032-guard "$(printf 'x%.0s' $(seq 1 201))"
+assert_eq 1 "$STATUS" "refuses an over-long row"; assert_contains "$OUTPUT" "over 200"
+run bash "$B/close-change.sh" --before-review --pr "$pr" 033-other "other — R-01 — #7"
+assert_eq 1 "$STATUS" "refuses a change with no record"
+run bash "$B/close-change.sh" --before-review --ride-along --pr "$pr" 032-guard "guard — R-01 — #7"
+assert_eq 1 "$STATUS" "refuses a ride-along combination"; assert_contains "$OUTPUT" "cannot combine with --ride-along"
+run bash "$B/close-change.sh" --before-review 032-guard "guard — R-01 — #7"
+assert_eq 2 "$STATUS" "GitHub mode still needs --pr"
+run bash "$B/close-change.sh" --before-review --pr "$pr" 032-guard "guard — R-01 — #7"
+assert_eq 0 "$STATUS" "then closes: $OUTPUT"
+assert_eq "$GUARD" "$(git rev-parse HEAD~1)" "refusals left HEAD alone"
+run bash "$B/close-change.sh" --before-review --pr "$pr" 032-guard "again — R-01 — #7"
+assert_eq 1 "$STATUS" "a closed change cannot close twice"
+git checkout -q "$DEFAULT"
 finish
