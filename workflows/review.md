@@ -262,9 +262,13 @@ review; ordinary review coverage applies to their changes/deletions. Ignored scr
 discarded after useful context is durable. A child PR updates only its row and the checkpoint in
 its parent, and never copies its plan, findings or evidence there.
 
-After the current PR head passes, run `.prdkit/scripts/bash/close-change.sh --pr <url> <id> "<intent> — <IDs> — <disposition;
+Close a single-PR change before its final review: run `.prdkit/scripts/bash/close-change.sh --before-review --pr <url> <id> "<intent> — <IDs> — <disposition;
 runtime unknown if relevant> — <PR>"`, which writes the log entry `.prdkit/history/log/<id>.md` and deletes
-the record once `check-review.sh` passes. Keep the full row within 200 characters, including
+the record after the structural checks, without the host approval requirement. CI and the final review then
+run once on a head that holds the close, every role approves that exact head, and fix commits after the close
+keep passing (the gate reads the closed record at the close's parent). Without `--before-review`, run the same
+command after the current head passes, when the log text depends on the review; it needs `check-review.sh` to pass
+first and a fresh gate run on the closing head. Keep the full row within 200 characters, including
 date, change ID and any tags. Carried findings and follow-ups go to the parent's row or the
 spec; evidence stays on the PR. One file per closed
 change means two branches that each close a change never conflict in the log; compaction folds
@@ -287,7 +291,7 @@ helper invocation:
 GIT_AUTHOR_NAME='Agent' GIT_AUTHOR_EMAIL=agent@example.com GIT_COMMITTER_NAME='Agent' GIT_COMMITTER_EMAIL=agent@example.com bash .prdkit/scripts/bash/close-change.sh --pr https://github.com/owner/repo/pull/1 001-example 'Update behavior — R-01 — complete — #1'
 ```
 
-Any new commit, including the closing commit, voids an exact-head owner approval or an
+Any new commit, including an after-approval closing commit, voids an exact-head owner approval or an
 exception bound to that head. Since 3.3.4, use per-PR carry to keep a T3 owner approval
 through closing: the owner opts in on this PR under `owner-approval: exact-head-opt-in`,
 or trusted policy allows carry under `owner-approval: per-pr`. A head-bound exception

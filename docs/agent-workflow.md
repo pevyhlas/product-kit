@@ -51,7 +51,7 @@ explicit user authorization or the constitution's action policy; a hold wins unt
 lifts it. `check-delivery.sh --json` observes whether a checkpoint is remotely available; a
 matching SHA proves availability, not acceptance. Closing removes built `planned` markers,
 keeps lasting decisions in L1/L2 and preserves useful context and evidence on the PR; after the
-current head passes, `close-change.sh --pr <url>` checks the host, writes one row of at most
+current head passes (or before final review with `--before-review`, which skips the host approval check), `close-change.sh --pr <url>` writes one row of at most
 200 characters to `.prdkit/history/log/<id>.md` and deletes the record. Push the closing
 commit and obtain any fresh approvals required on that SHA before merge.
 [Closing](../workflows/review.md#closing) explains when an owner approval can carry and
