@@ -411,13 +411,17 @@ launch
 assert_eq refused "$(jq -r .launcher "$FIX/stdout")" 'review action cannot masquerade as a PR action'
 git checkout -q --detach "$HEAD_SHA"
 
+bind_fork_draft() {
+    jq '.head.repo |= (.id=77|.full_name="fork/contribution"|.clone_url="https://untrusted.invalid/source") | .draft=true' \
+        "$GH_STUB_DIR/pulls/7.json" > "$FIX/pr"
+    mv "$FIX/pr" "$GH_STUB_DIR/pulls/7.json"
+    jq --slurpfile p "$GH_STUB_DIR/pulls/7.json" --arg action "$1" \
+        '.pull_request=$p[0]|.action=$action' "$FIX/event" > "$FIX/new-event"
+    mv "$FIX/new-event" "$FIX/event"
+}
 it 'forks and drafts use the base repository numeric PR ref, never candidate clone URLs'
 bindings "$HEAD_SHA"
-jq '.head.repo.id=77|.head.repo.clone_url="https://untrusted.invalid/source"|.draft=true' \
-    "$GH_STUB_DIR/pulls/7.json" > "$FIX/pr"
-mv "$FIX/pr" "$GH_STUB_DIR/pulls/7.json"
-jq --slurpfile p "$GH_STUB_DIR/pulls/7.json" '.pull_request=$p[0]|.action="converted_to_draft"' "$FIX/event" > "$FIX/new-event"
-mv "$FIX/new-event" "$FIX/event"
+bind_fork_draft converted_to_draft
 launch; assert_eq 0 "$STATUS" "$OUTPUT"
 bindings "$HEAD_SHA"
 
@@ -457,9 +461,23 @@ git checkout -q --detach "$BASE"
 # Test-only trusted P bytes record both early parser and native-gate sourcing. H/T retain the
 # unmodified real helper, so neither can manufacture this marker or the native decision.
 printf '\nprintf "loaded\\n" >> %q\n' "$FIX/p-navigation" >> .prdkit/scripts/bash/spec-navigation-lib.sh
-git add -A; git commit -qm 'trusted policy navigation witness'
+cat > .prdkit/memory/review-checks.json <<'JSON'
+{"version":2,"checks":{"Recipe guide":"app:15368"},"paths":{"docs/**":["Recipe guide"]}}
+JSON
+git add -A; git commit -qm 'trusted policy with navigation witness and version 2 check map'
 git branch policy/review HEAD
 POLICY="$(git rev-parse HEAD)"
+fx_check_run "$HEAD_SHA" recipe-guide 15368 190 'Recipe guide' COMPLETED FAILURE
+fx_check_run "$HEAD_SHA" recipe-guide 15368 191 'Recipe guide' COMPLETED SUCCESS
+check_fixture="$GH_STUB_DIR/check-suites/$HEAD_SHA.json"
+jq '."recipe-guide".workflowRun.resourcePath="/owner/repo/actions/runs/12345"' \
+    "$check_fixture" > "$check_fixture.next" && mv "$check_fixture.next" "$check_fixture"
+cat > "$GH_STUB_DIR/routes/actions_runs_12345_jobs_filter_all_per_page_100.json" <<'JSON'
+[{"total_count":2,"jobs":[
+  {"id":601,"run_id":12345,"run_attempt":1,"check_run_url":"https://api.github.com/repos/owner/repo/check-runs/190"},
+  {"id":602,"run_id":12345,"run_attempt":2,"check_run_url":"https://api.github.com/repos/owner/repo/check-runs/191"}
+]}]
+JSON
 git checkout -q feat/carrier
 bindings "$HEAD_SHA" feat/carrier integration policy/review
 POLICY_REF=policy/review launch
@@ -469,6 +487,12 @@ assert_eq "$POLICY" "$(printf '%s' "$OUTPUT" | jq -r .native.policy_at)"
 assert_eq "$POLICY" "$(printf '%s' "$OUTPUT" | jq -r .native.diagnostics.policy_at)"
 assert_eq refs/remotes/origin/policy/review "$(jq -r .native.diagnostics.policy_ref "$FIX/stdout")"
 assert_eq $'loaded\nloaded' "$(cat "$FIX/p-navigation")" 'both parser and native gate source navigation only from P'
+
+it 'the rendered required workflow runs its pinned launcher on a fork draft with separate v2 policy and target'
+bind_fork_draft opened
+run python3 -ISB "$PK_ROOT/tests/pr-review-workflow-cases.py" "$PK_ROOT" "$FIX" "$HEAD_SHA" "$TARGET" "$POLICY"
+assert_eq 0 "$STATUS" "$OUTPUT"
+
 it 'malformed policy reports its source lines when checking an additional target'
 git checkout -q --detach "$BASE"
 printf '## Configuration\n' >> .prdkit/memory/config.md

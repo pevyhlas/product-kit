@@ -703,15 +703,54 @@ immutable repository/path/source identity, protect it without bypass, and verify
 source-spoof rejection on the actual host. An environment assertion, event file, arbitrary SHA or
 this documentation cannot establish that registration. Without it enforcement is **BLOCKED**.
 
-This is an integration contract, **not a runnable workflow** (there is intentionally no substitute
-bootstrap action or registration API):
+#### Direct required-workflow recipe
+
+The [recipe](https://github.com/pevyhlas/product-kit/blob/main/examples/prdkit-review.yml) is
+for direct GitHub.com PRs. It lives outside the installer because the workflow belongs in
+the owner's protected workflow source, alongside a reviewed copy of the launcher. Keep
+builds and baseline CI in their own workflows.
+
+1. From a reviewed Product-Kit checkout, render the workflow with
+   `python3 scripts/review_workflow.py --render`. Save the output in the workflow source
+   repository at `.github/workflows/prdkit-review.yml`; place the kit's direct launcher
+   there at `scripts/check-pr-review.sh`.
+2. In the generated YAML, set `WORKFLOW_SOURCE` to the public GitHub workflow repository,
+   `REVIEW_REPOSITORY` to the repository whose PRs it gates, and `POLICY_BRANCH` to that
+   repository's protected default branch. Set `LAUNCHER_BLOB` to the reviewed launcher's
+   full Git blob ID (`git rev-parse HEAD:scripts/check-pr-review.sh` in the reviewed kit checkout).
+3. Review the resulting source commit. The owner registers its repository ID, workflow
+   path and full commit SHA as the required workflow. Verify the registration and the
+   actual protected PR lanes, including forks and drafts, before relying on it.
+
+The job starts the embedded Python constructor directly with the hosted runner's system
+Python (3.11+). It fetches the workflow commit into a private, checkout-free object store
+over anonymous HTTPS. It requires the host's workflow source path and exact SHA to agree
+and checks the launcher blob against the reviewed pin. An unavailable source, a mutable
+source reference, or a mismatch is a failed job (`HOLD`). If the host never dispatches a
+required run or the run awaits approval, the missing verdict holds the PR. This recipe
+uses only the ephemeral PR token. Workflow-level permissions are empty; the review job
+grants these read scopes:
+
+| Scope | Used for |
+| --- | --- |
+| `contents: read` | Fetching the reviewed repository's bound commits and reading the head ref's push activity where the token has access. |
+| `pull-requests: read` | Reading PR identity, state, and submitted reviews. |
+| `checks: read` | Enumerating check suites and runs for version 2 path checks. |
+| `actions: read` | Reading workflow run jobs to identify the latest attempt when a version 2 path check was retried by GitHub Actions. |
+
+The recipe includes the path-check scopes so enabling a version 2 check map on the
+protected policy branch does not require rendering and registering a new workflow.
+Linked specs that require a separate read credential remain subject to
+[the linked-spec contract](#linked-spec-gates).
+
+The integration contract for this recipe and other trusted launchers is:
 
 ```text
 host-registered immutable required workflow W
   pull_request: opened, synchronize, reopened
   every applicable PR, forks and drafts included; no path/numbered-branch skips
   fresh GitHub-hosted ubuntu-24.04 job; finite job timeout (at least 11 minutes)
-  permissions: {} by default; this job: contents: read, pull-requests: read
+  permissions: {} by default; the recipe's review job has the read scopes above
   trusted pre-shell constructor -> absolute trusted /bin/bash --noprofile --norc
     W's validated regular-blob launcher:
     check-pr-review.sh --repository <fixed-owner/name> --event <private-host-event-path> --policy-ref <protected branch>
