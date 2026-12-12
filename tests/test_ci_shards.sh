@@ -143,7 +143,8 @@ printf '%s\n' "\$!" > "\$RV/$me.child"
 wait
 SUITE
 done
-env RV="$pfix/rv" bash "$pfix/run.sh" --jobs 2 > "$pfix/term.out" 2>&1 &
+mkdir "$pfix/tmp"
+env RV="$pfix/rv" TMPDIR="$pfix/tmp" bash "$pfix/run.sh" --jobs 2 > "$pfix/term.out" 2>&1 &
 runner=$!
 for ((n = 0; n < 600; n++)); do
     [ -s "$pfix/rv/a.child" ] && [ -s "$pfix/rv/b.child" ] && break; sleep 0.1
@@ -162,8 +163,7 @@ for ((n = 0; n < 100; n++)); do
     [ -z "$alive" ] && break; sleep 0.1
 done
 assert_eq "" "$alive" "no active suite or its descendant survives the interrupted runner"
-assert_eq "" "$(find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'prdkit-run.*' -newer "$pfix/run.sh" -print 2>/dev/null)" \
-    "the runner removed its state directory"
+assert_eq "" "$(ls -A "$pfix/tmp")" "the runner removed its state directory and timing file"
 assert_contains "$(cat "$pfix/term.out")" "Interrupted" "the interruption is reported"
 assert_not_contains "$(cat "$pfix/term.out")" "ALL GREEN" "an interrupted runner cannot report success"
 
