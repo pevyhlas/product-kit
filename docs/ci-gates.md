@@ -448,14 +448,11 @@ See [the configuration template](../templates/config-template.md) for key syntax
 
 ### Decision delivery
 
-The [decision-first workflow](../workflows/change.md#decision-first-verified-delivery) lets a
-T1/T2 change deliver one task from a locally linked T3 decision. The gate binds the open decision
-to the committed target T and checks that the head removes exactly the named task, updates
-Feature status, and stays within the decision's `Delivery paths`. That allowlist uses the
-[trusted path policy](#trusted-path-policy) glob grammar. A verified edit removes only that
-parent record's tier contribution; other records, requirements, and approvals still apply.
-L0, L1, combined-spec and kit policy edits cannot use the exception. Reviewers check that the
-delivery actually satisfies the task and honors the decision's constraints and escalation rules.
+For [delegated delivery](../workflows/review.md#approval-and-delegated-delivery), the gate binds
+the open T3 record to the committed target T and verifies the carrier's task deletion, status
+update and `Delivery paths`. A verified edit removes only that parent record's tier contribution;
+other records, requirements and approvals still apply. L0, L1, combined-spec and kit policy
+edits cannot use the exception.
 
 **Trust contract.** Install the updated trusted gate and registered launcher before using
 this flow. On every eligible target, require the gate for integration and prevent direct
@@ -471,8 +468,7 @@ actual target, policy and head under the [launcher contract](#trusted-all-pr-exe
 Only an attempted lower-tier delivery needs Python 3.11+ for this proof. A failed proof
 refuses the lower claim; declare T3 for a deviation. The optional JSON `decision_delivery`
 reports `verified` or `refused`, a refusal reason, and the bound parent, task, target, head and
-parent blob when available. It carries no approval. Status shows the recorded Feature status;
-doctor reports invalid or missing adopted status as information, including under `--strict`.
+parent blob when available. It carries no approval. Status shows the recorded Feature status.
 
 Projects that want T3 for standalone L1, split parts and `specs/SPEC.md` can opt in with
 `- review-layer-floors: on` at the trusted policy tip P. Split parts can still use verified

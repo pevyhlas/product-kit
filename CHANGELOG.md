@@ -21,6 +21,10 @@ change by change.
 - The maintainer probe can hand off a fresh install as a bounded Git bundle. The trusted verifier checks the history, exact source pin and install inventory without checking out the bundled tree. See `docs/self-hosting.md`.
 - The maintainer self-development probe runs an already-under-review candidate installer as the maintainer in a disposable consumer. The trusted checkout verifies the committed pin and installation profile without executing the candidate's installed checker for the verdict. This compatibility probe is not a sandbox. The adoption checker accepts `--repo <consumer-root>` and includes the installation profile in its strict JSON result. See `docs/self-hosting.md`.
 
+### Changed
+
+- The change workflow describes two delivery modes: full delivery and spec first. Approval follows the tier policy in both; review guidance covers bounded delegation. Existing records keep working without migration.
+
 ### Fixed
 
 - Merge-queue review now selects an existing specified change record modified by a member PR on an ordinary branch, just as standalone PR review does (#376).
