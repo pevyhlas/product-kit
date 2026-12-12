@@ -28,7 +28,7 @@
 - <C-01>: holds: <how>.
 - Others in scope: hold.
 
-<!-- For a T3 decision, add its Delivery paths, Stays owner and Escalate if controls (workflows/change.md). -->
+<!-- For delegated delivery, see Delivery paths, Stays owner and Escalate if in workflows/review.md#approval-and-delegated-delivery. -->
 
 ## Approach
 
@@ -53,6 +53,6 @@ Delete the line in the PR that delivers it; do not check it off. -->
 **Waiting on**: nothing
 **Next**: <next action>
 <!-- Set Step to specified for a spec-only PR that leaves delivery tasks open (workflows/change.md). -->
-<!-- For a new T3 decision only: **Feature status**: pending -->
+<!-- For a T3 spec record newly delegating delivery: **Feature status**: pending -->
 <!-- Outcome checkpoint format: .prdkit/scripts/bash/outcome-checkpoint.md -->
 <!-- Verdicts live in publisher-authored PR reviews, never in this record (workflows/review.md). -->
