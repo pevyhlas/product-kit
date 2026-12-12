@@ -54,7 +54,7 @@ jobs:
           import sys
 
           LIMIT = 500
-          REGULAR_OR_ABSENT = {b"100644", b"000000"}
+          ALLOWED = {(b"A", b"000000", b"100644"), (b"D", b"100644", b"000000"), (b"M", b"100644", b"100644")}
           data = open(sys.argv[1], "rb").read()
           if data and not data.endswith(b"\0"):
               raise SystemExit("diff output is not NUL terminated")
@@ -68,7 +68,7 @@ jobs:
               fields = meta[1:].split(b" ")
               if not meta.startswith(b":") or len(fields) != 5 or not path:
                   raise SystemExit("malformed diff record")
-              if not {fields[0], fields[1]} <= REGULAR_OR_ABSENT:
+              if (fields[4], fields[0], fields[1]) not in ALLOWED:
                   docs_only = False
               if not path.endswith(b".md") or path.startswith(b".github/"):
                   docs_only = False

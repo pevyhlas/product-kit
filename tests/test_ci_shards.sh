@@ -308,7 +308,7 @@ classify_case() { # label expected [-x setup-command] path... ; edits each path 
     out="$fixture/classify-$label.out"; : > "$out"
     printf '%s\n' "$classify_script" > "$work/step.sh"
     (cd "$work" && env -i PATH="${CLASSIFY_PATH:-$PATH}" BASE_SHA="${CLASSIFY_BASE:-$base_sha}" GITHUB_SHA="$(git rev-parse HEAD)" \
-        GITHUB_OUTPUT="$out" SHIM_MODE="${SHIM_MODE:-}" TMPDIR="$fixture" bash -e step.sh > "$out.log" 2>&1) || true
+        GITHUB_OUTPUT="$out" SHIM_MODE="${SHIM_MODE:-}" SHIM_RAW="${SHIM_RAW:-}" TMPDIR="$fixture" bash -e step.sh > "$out.log" 2>&1) || true
     assert_eq "$expected" "$(cat "$out")" "classify $label"
     assert_contains "$(cat "$out.log")" "changed-paths=" "classify $label logs its decision"
 }
@@ -333,11 +333,24 @@ real_git="$(command -v git)"
 cat > "$shim/git" <<SHIM
 #!/bin/sh
 case "\$1" in
-    diff) case "\$SHIM_MODE" in garbage) printf 'garbage' ;; truncated) printf ':100644 100644 a b M\0' ;; *) exit 3 ;; esac; exit \${SHIM_EXIT:-0} ;;
+    diff) case "\$SHIM_MODE" in garbage) printf 'garbage' ;; truncated) printf ':100644 100644 a b M\0' ;; raw) printf "\$SHIM_RAW" ;; *) exit 3 ;; esac; exit \${SHIM_EXIT:-0} ;;
     *) exec "$real_git" "\$@" ;;
 esac
 SHIM
 chmod +x "$shim/git"
+# Exact status and mode pairs only: the allowlist is A 000000>100644, D 100644>000000, M 100644>100644.
+raw_case() { SHIM_MODE=raw SHIM_RAW="$3" CLASSIFY_PATH="$shim:$PATH" classify_case "raw-$1" "$2" README.md; }
+Z='\0'
+raw_case ok-m docs-only=true ":100644 100644 a b M${Z}x.md${Z}"
+raw_case ok-a docs-only=true ":000000 100644 a b A${Z}x.md${Z}"
+raw_case ok-d docs-only=true ":100644 000000 a b D${Z}x.md${Z}"
+raw_case status-x docs-only=false ":100644 100644 a b X${Z}x.md${Z}"
+raw_case status-t docs-only=false ":100644 100644 a b T${Z}x.md${Z}"
+raw_case status-u docs-only=false ":100644 100644 a b U${Z}x.md${Z}"
+raw_case status-r docs-only=false ":100644 100644 a b R100${Z}x.md${Z}"
+raw_case m-absent docs-only=false ":000000 000000 a b M${Z}x.md${Z}"
+raw_case a-wrong-modes docs-only=false ":100644 100644 a b A${Z}x.md${Z}"
+raw_case d-wrong-modes docs-only=false ":000000 100644 a b D${Z}x.md${Z}"
 for mode in garbage truncated readerror; do
     SHIM_MODE=$mode CLASSIFY_PATH="$shim:$PATH" classify_case "parse-$mode" docs-only=false README.md
 done
