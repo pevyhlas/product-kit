@@ -95,7 +95,7 @@ lacks regex intervals.
 for every pull request and on demand, never for a push to main: the merge rule already
 requires it green on the PR head, and a squash merge of that head produces the tree it tested.
 A small Linux `classify` job skips the native shards when every changed path is a Markdown file
-(`*.md`) and none is under `.github/`; `portable helpers (macOS)` then reports success because
+(`*.md`, regular non-executable files, at most 500 entries) and none is under `.github/`; `portable helpers (macOS)` then reports success because
 the classifier said docs-only, never because shards were merely skipped or cancelled. Any
 other change, a classifier failure or an unreadable diff runs every shard, and manual runs
 always do. Shards use
@@ -111,7 +111,9 @@ cancelled by this policy. Required checks must pass for the current PR revision;
 revision's check cannot satisfy them.
 
 The required checks, `test` and `portable helpers (macOS)`, pass only when their expected
-shards (and the Linux checks job) all succeed. Both must pass before a merge. Only `CI`
+shards (and the Linux checks job) all succeed; the one exception is the Markdown-only skip
+described above, which `portable helpers (macOS)` accepts only on the classifier's explicit
+docs-only result. Both must pass before a merge. Only `CI`
 decides releases: `CI (macOS)` neither triggers nor gates one. Pull-request runs get a
 read-only token and no secrets, and a run from an outside contributor waits for the
 maintainer's approval.

@@ -186,8 +186,9 @@ for platform in linux native; do
     assert_eq "    needs: $deps" "$(printf '%s\n' "$gate_body" | grep '^    needs:')" "$platform aggregate needs every lane"
     assert_eq '    if: ${{ always() }}' "$(printf '%s\n' "$gate_body" | grep -E '^[[:space:]]*(- )?if:' || true)" "$platform aggregate always runs"
     if [ "$platform" = native ]; then
-        assert_eq "    if: \${{ !cancelled() && needs.classify.outputs.docs-only != 'true' }}" \
-            "$(printf '%s\n' "$matrix_body" | grep -E '^[[:space:]]*if:')" "native shards skip only on an explicit docs-only classification"
+        # A classifier that published true and then failed must still run every shard.
+        assert_eq "    if: \${{ !cancelled() && !(needs.classify.result == 'success' && needs.classify.outputs.docs-only == 'true') }}" \
+            "$(printf '%s\n' "$matrix_body" | grep -E '^[[:space:]]*if:')" "native shards skip only when classify succeeded and said docs-only"
         assert_contains "$matrix_body" '    needs: [classify]' "native shards wait for the classifier"
     else
         assert_not_contains "$matrix_body" 'if:' "$platform matrix is unconditional"
@@ -296,26 +297,49 @@ git init -q "$origin" || exit 1
     git add -A; git commit -q -m base
 )
 base_sha="$(git -C "$origin" rev-parse HEAD)"
-classify_case() { # label expected path... ; edits each path in a clone, then classifies it
-    local label="$1" expected="$2" work out; shift 2
+classify_case() { # label expected [-x setup-command] path... ; edits each path in a clone, then classifies it
+    local label="$1" expected="$2" setup="" work out; shift 2
+    if [ "${1:-}" = -x ]; then setup="$2"; shift 2; fi
     work="$fixture/classify-$label"
     git clone -q "$origin" "$work" || exit 1
     for f in "$@"; do mkdir -p "$work/$(dirname "$f")"; echo "$label" >> "$work/$f"; done
-    (cd "$work" && git config user.email t@example.com && git config user.name t && git add -A \
-        && git commit -q --allow-empty -m change)
+    (cd "$work" && git config user.email t@example.com && git config user.name t \
+        && { [ -z "$setup" ] || eval "$setup"; } && git add -A && git commit -q --allow-empty -m change) || exit 1
     out="$fixture/classify-$label.out"; : > "$out"
     printf '%s\n' "$classify_script" > "$work/step.sh"
-    (cd "$work" && env -i PATH="$PATH" BASE_SHA="${CLASSIFY_BASE:-$base_sha}" GITHUB_SHA="$(git rev-parse HEAD)" \
-        GITHUB_OUTPUT="$out" bash -e step.sh > "$out.log" 2>&1)
+    (cd "$work" && env -i PATH="${CLASSIFY_PATH:-$PATH}" BASE_SHA="${CLASSIFY_BASE:-$base_sha}" GITHUB_SHA="$(git rev-parse HEAD)" \
+        GITHUB_OUTPUT="$out" SHIM_MODE="${SHIM_MODE:-}" TMPDIR="$fixture" bash -e step.sh > "$out.log" 2>&1) || true
     assert_eq "$expected" "$(cat "$out")" "classify $label"
     assert_contains "$(cat "$out.log")" "changed-paths=" "classify $label logs its decision"
 }
 classify_case md docs-only=true README.md docs/a.md docs/new.md
+classify_case spaces docs-only=true "docs/with space.md"
+classify_case newline-md docs-only=true -x 'printf x > "$(printf "docs/a\nb.md")"'
+classify_case newline-other docs-only=false -x 'printf x > "$(printf "docs/a.md\nb")"'
 classify_case code docs-only=false README.md scripts/a.sh
 classify_case mdx docs-only=false b.mdx
 classify_case github-md docs-only=false README.md .github/a.md
 classify_case workflow docs-only=false .github/workflows/ci-macos.yml
 classify_case empty docs-only=false
+classify_case symlink docs-only=false -x 'ln -s README.md docs/link.md'
+classify_case gitlink docs-only=false -x 'git update-index --add --cacheinfo 160000,'"$base_sha"',docs/sub.md'
+classify_case exec-mode docs-only=false -x 'chmod +x README.md'
+classify_case overlimit docs-only=false -x 'mkdir -p many; for n in $(seq 1 501); do : > many/f$n.md; done'
+classify_case atlimit docs-only=true -x 'mkdir -p many; for n in $(seq 1 500); do : > many/f$n.md; done'
 CLASSIFY_BASE=0000000000000000000000000000000000000000 classify_case badbase docs-only=false README.md
+# A diff that cannot be parsed or read must fail closed: git is shimmed for the diff step only.
+shim="$fixture/shim"; mkdir -p "$shim"
+real_git="$(command -v git)"
+cat > "$shim/git" <<SHIM
+#!/bin/sh
+case "\$1" in
+    diff) case "\$SHIM_MODE" in garbage) printf 'garbage' ;; truncated) printf ':100644 100644 a b M\0' ;; *) exit 3 ;; esac; exit \${SHIM_EXIT:-0} ;;
+    *) exec "$real_git" "\$@" ;;
+esac
+SHIM
+chmod +x "$shim/git"
+for mode in garbage truncated readerror; do
+    SHIM_MODE=$mode CLASSIFY_PATH="$shim:$PATH" classify_case "parse-$mode" docs-only=false README.md
+done
 
 finish
