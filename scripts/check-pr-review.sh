@@ -691,6 +691,22 @@ extract_closure() {
         "$(declare -f extract extract_manifest extract_review_closure)"$'\n''queue=false; objects="$1"; policy="$2"; root="$3"; shift 3; "$@"' \
         _ "$objects" "$policy" "$root" "$@"
 }
+queue_setting() { # merge-queue: off in the trusted config refuses a group before any queue read or proof
+    local setting blob
+    if [ -f "$root/trusted/review-policy-lib.sh" ]; then source "$root/trusted/review-policy-lib.sh"; fi
+    mkdir "$root/queue-setting" || refuse binding invalid-policy
+    if declare -F review_merge_queue >/dev/null; then
+        setting="$(review_merge_queue "$objects" "$policy" "$root/queue-setting")" || refuse binding invalid-policy
+        [ "$setting" != off ] || refuse binding queue-disabled
+        return 0
+    fi
+    # Older trusted policy library: absent keeps the default; any explicit mention is refused, never ignored.
+    blob="$(_spec_regular_blob_at "$objects" "$policy" .prdkit/memory/config.md 2>/dev/null)" || refuse binding invalid-policy
+    [ -n "$blob" ] || return 0
+    git -C "$objects" cat-file blob "$blob" > "$root/queue-setting/config" 2>/dev/null || refuse binding invalid-policy
+    LC_ALL=C tr '[:upper:]' '[:lower:]' < "$root/queue-setting/config" > "$root/queue-setting/lower" || refuse binding invalid-policy
+    if grep -q 'merge[-_ *]*queue' "$root/queue-setting/lower"; then refuse binding invalid-policy; fi
+}
 setup_policy() {
 phase=extract
 extract_closure extract_review_closure || refuse extract closure
@@ -1043,7 +1059,7 @@ if $queue; then
     # Its children stay in the Python operation's supervised process group.
     {
         printf 'trusted_dir=%q\n' "$trusted_dir"
-        declare -f init_objects setup_policy extract extract_manifest extract_review_closure extract_closure \
+        declare -f init_objects queue_setting setup_policy extract extract_manifest extract_review_closure extract_closure \
             sha branch jq capture_file select_carrier native_arguments validate_native
         cat <<'QUEUE_WORKER'
 set -euo pipefail
@@ -1054,6 +1070,12 @@ objects="$root/objects"
 worker_refusal="$root/worker-refusal"
 case "$action" in
     init) init_objects ;;
+    setting)
+        policy="$1"
+        extract common.sh spec-lib.sh spec-navigation-lib.sh review-policy-lib.sh || refuse extract closure
+        source "$root/trusted/common.sh"
+        source "$root/trusted/spec-lib.sh"
+        queue_setting ;;
     policy)
         policy="$1"; canonical="$2"; setup_policy
         printf '%s\n%s\n' "$path_policy" "$topology" ;;

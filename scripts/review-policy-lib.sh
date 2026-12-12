@@ -224,6 +224,20 @@ review_path_config() ( # root policy commit work; write section, attempted line 
         < "$work/path-scan" > "$work/path-section" || [ -s "$work/path-section-error" ]
 )
 
+review_merge_queue() { # root policy commit work -> on|off from the trusted config blob; absent is on
+    review_path_config "$1" "$2" "$3" && [ ! -s "$3/path-section-error" ] || return 1
+    LC_ALL=C awk "$SPEC_REVIEW_SPACES_AWK$SPEC_REVIEW_KEY_LABEL_AWK"'
+        key_label($0) ~ /^merge[-_ *]*queue[*_ ]*([:=]|$)/ {
+            if ($0 !~ /^- merge-queue: (on|off)[ \t]*$/) bad = 1
+            value = $0; sub(/^- merge-queue: /, "", value); sub(/[ \t]+$/, "", value)
+            n++
+        }
+        END {
+            if (bad || n > 1) exit 1
+            print (n ? value : "on")
+        }' "$3/path-section"
+}
+
 review_path_class() { # literal path -> one built-in layer or policy class
     case "$1" in
         specs/product.md|specs/product|specs/product/*) printf 'L0\n' ;;
