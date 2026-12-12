@@ -137,5 +137,5 @@ along with the next PR for another change in its repository
 
 ## Review, merge and closing
 
-Follow [review.md](review.md) for review, merge and closing, including when finalizing other
-records. Decision records can use the [decision disposition checklist](spec.md#decision-disposition).
+Before review, merge, closing or finalizing another record, read [review.md](review.md).
+Decision records can use the [decision disposition checklist](spec.md#decision-disposition).
