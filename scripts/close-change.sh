@@ -8,8 +8,13 @@
 # GIT_AUTHOR_NAME, GIT_AUTHOR_EMAIL, GIT_COMMITTER_NAME and GIT_COMMITTER_EMAIL for this invocation.
 #
 # Usage: close-change.sh [--pr <locator>] [--base <rev>] [--date YYYY-MM-DD] [-m <message>] <change-id> "<log text>"
+#        close-change.sh --before-review --pr <url> [--date YYYY-MM-DD] [-m <message>] <change-id> "<log text>"
 #        close-change.sh --ride-along --pr <url> [--date YYYY-MM-DD] [-m <message>] <record-id> "<log text>"
 #   In GitHub mode --pr is required. Local mode appends the reviewed commit to the row.
+#   --before-review closes a single-PR change before its final review: the same preflight and
+#   structural pass, without the host approval requirement. Push the close, then run CI and the final
+#   review once on the head that holds it; the gate reads the closed record at the close's parent,
+#   so fix commits after the close keep passing. It is not valid with --ride-along.
 #   --ride-along closes an unchanged record from the trusted default inside the PR for
 #   the carrier change named by the current branch. A same-repo record must no longer be
 #   specified; a distributed record must be specified and every listed PR merged or dropped.
@@ -20,7 +25,8 @@
 #   Exit 0 closed locally; rerun the gate on the new head, 1 refused or failing, 2 usage.
 #
 # Invariants:
-# Require a host pass in GitHub mode or a structural pass in local mode before writing.
+# Require a host pass in GitHub mode or a structural pass in local mode before writing;
+# --before-review requires the structural pass in both modes.
 # Closing does not grant host authority or approve the new head.
 # Refuse a dirty record, pre-existing staged changes and symlinked close paths at preflight.
 # Publish a complete per-change log entry without replacing an existing entry. An entry
@@ -36,9 +42,9 @@ source "$SCRIPT_DIR/common.sh"
 source "$SCRIPT_DIR/spec-lib.sh"
 source "$SCRIPT_DIR/manifest-host-lib.sh"
 source "$SCRIPT_DIR/review-policy-lib.sh"
-usage="Usage: close-change.sh [--ride-along] [--pr <locator>] [--base <rev>] [--date YYYY-MM-DD] [-m <message>] <change-id> \"<log text>\" (whole row at most $SPEC_CLOSE_ROW_MAX characters; --pr required for GitHub)"
+usage="Usage: close-change.sh [--ride-along|--before-review] [--pr <locator>] [--base <rev>] [--date YYYY-MM-DD] [-m <message>] <change-id> \"<log text>\" (whole row at most $SPEC_CLOSE_ROW_MAX characters; --pr required for GitHub)"
 github_usage="Usage: close-change.sh --pr <url> [--base <rev>] [--date YYYY-MM-DD] [-m <message>] <change-id> \"<intent> — <IDs and parts> — <disposition> — <PR>\" (whole row at most $SPEC_CLOSE_ROW_MAX characters)"
-base_args=(); base=""; pr=""; day=""; message=""; id=""; text=""; options=true; ride_along=false
+base_args=(); base=""; pr=""; day=""; message=""; id=""; text=""; options=true; ride_along=false; before_review=false
 while [ "$#" -gt 0 ]; do
     if $options; then
         case "$1" in
@@ -47,8 +53,10 @@ while [ "$#" -gt 0 ]; do
                 case "$1" in --pr) pr="$2" ;; --base) base="$2"; base_args=(--base "$2") ;; --date) day="$2" ;; *) message="$2" ;; esac
                 shift 2; continue ;;
             --ride-along) ride_along=true; shift; continue ;;
+            --before-review) before_review=true; shift; continue ;;
             --help|-h)
                 printf '%s\n' "$usage" \
+                    "--before-review closes before the final review: structural pass only, no host approval requirement." \
                     "--ride-along closes a merged non-specified record or a ready distributed record in another change's PR." \
                     "Omit **Tags** from the description; the helper appends header tags." \
                     "Publishing the entry requires hard-link support in .prdkit/history/log/." \
@@ -76,6 +84,7 @@ root="$(git rev-parse --show-toplevel 2>/dev/null)" || refuse "not inside a Git 
 host="$(install_manifest_writer_host "$root/.prdkit/.manifest")" || exit 2
 if [ "$host" = github ] && [ -z "$pr" ]; then echo "$github_usage" >&2; exit 2; fi
 carrier="$id"
+if $before_review && $ride_along; then refuse "--before-review closes this change's own record; it cannot combine with --ride-along"; fi
 distributed=false; carrier_tip=""
 if $ride_along; then
     [ "$host" = github ] || refuse "--ride-along needs host: github"
@@ -234,13 +243,17 @@ case "$open_tasks" in
 esac
 
 # Check the actual resolved base inside the gate as well as the frozen preflight tips.
+# --before-review runs the gate without --pr: the same record and history checks, no host approvals.
+check_args=(${pr_args[@]+"${pr_args[@]}"})
+if $before_review; then check_args=(); fi
 check() {
     PRDKIT_CLOSE_CHECK_HISTORY=1 PRDKIT_CLOSE_EXPECT_HOST="$host" PRDKIT_CLOSE_EXPECT_BASE="${local_tip:-}" \
         bash "$SCRIPT_DIR/check-review.sh" \
-        ${pr_args[@]+"${pr_args[@]}"} --repo "$root" --head "$reviewed" ${base_args[@]+"${base_args[@]}"} "$carrier" 2>&1
+        ${check_args[@]+"${check_args[@]}"} --repo "$root" --head "$reviewed" ${base_args[@]+"${base_args[@]}"} "$carrier" 2>&1
 }
-if [ "$host" = none ]; then
-    if ! out="$(check)" || [ -z "$out" ]; then
+check_structural() { check || [ "$?" -eq 3 ]; } # exit 3 is a passing preview without host authority
+if [ "$host" = none ] || $before_review; then
+    if ! out="$(check_structural)" || [ -z "$out" ]; then
         printf '%s\n' "$out" >&2
         refuse "check-review.sh did not pass structurally at $reviewed"
     fi
@@ -368,6 +381,10 @@ if $distributed; then
 fi
 if $ride_along; then
     printf 'Closed %s in %s, carried by %s. Push this commit and rerun check-review.sh for %s on the final head.\n' "$id" "$head" "$carrier" "$carrier"
+    exit 0
+fi
+if $before_review; then
+    printf 'Closed %s in %s before review. Push this commit; CI and the final review run once on this head, and the gate needs every role to approve it.\n' "$id" "$head"
     exit 0
 fi
 printf 'Closed %s in %s. Push this commit and rerun check-review.sh before merging; obtain any fresh approvals it requires.\n' "$id" "$head"
