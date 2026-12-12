@@ -663,11 +663,24 @@ class QueueRun:
             all_passed &= rc == 0
         return all_passed
 
+    def policy_gate(self, policy):
+        # The protected policy commit is known: honor `merge-queue: off` before any queue read or proof.
+        self.save_phase("fetch")
+        self.git("fetch", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance", self.url,
+                 f"+{self.policy_ref}:{self.policy_slot}", code="acquisition", stage="fetch")
+        require(self.git("rev-parse", "--verify", self.policy_slot, code="policy-commit-mismatch")
+                == policy.encode() + b"\n", "policy-commit-mismatch")
+        self.require_commit(policy)
+        self.save_phase("extract")
+        self.worker("setting", policy, stage="extract", code="closure")
+        self.save_phase("binding")
+
     def bind(self):
         repo_node, policy, target = self.context()
         self.group = dict(base_ref=self.base_ref, event_base=self.event_base, head_ref=self.head_ref,
                           head=self.head, target_at=target, policy_at=policy, members=[])
         self.save_group()
+        self.policy_gate(policy)
         queue_id, entries = self.entries(repo_node)
         members = self.members(self.prefix(entries))
         self.save_phase("fetch")
@@ -752,6 +765,9 @@ class ProducerRun(QueueRun):
             env = dict(self.env, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="http.https://github.com/.extraheader",
                        GIT_CONFIG_VALUE_0=f"Authorization: Basic {auth}")
         return super().command(*args, env=env, cwd=self.root, **kwargs)
+
+    def policy_gate(self, policy):
+        pass  # the producer has no worker; the launcher applies the setting to every evaluation
 
     def init_store(self, path):
         self.objects = path

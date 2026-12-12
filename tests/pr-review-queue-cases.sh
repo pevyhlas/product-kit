@@ -212,6 +212,20 @@ for setting in off on maybe; do
         maybe) bad_setting_policy="$(queue_commit 'trusted policy has an unknown setting')" ;;
     esac || exit 1
 done
+# An older trusted policy library has no setting reader: absent keeps the default, an explicit entry is refused.
+git checkout -q --detach "$queue_policy"
+sed '/^review_merge_queue() {/,/^}/d' .prdkit/scripts/bash/review-policy-lib.sh > "$FIX/old-policy-lib"
+cat "$FIX/old-policy-lib" > .prdkit/scripts/bash/review-policy-lib.sh
+! grep -q review_merge_queue .prdkit/scripts/bash/review-policy-lib.sh || exit 1
+old_lib_policy="$(queue_commit 'older trusted policy library without the setting reader')" || exit 1
+printf '%s\n' '- merge-queue: off' >> .prdkit/memory/config.md
+old_lib_off_policy="$(queue_commit 'older library, explicit off')" || exit 1
+git checkout -q --detach "$old_lib_policy"
+printf '%s\n' '- merge-queue: maybe' >> .prdkit/memory/config.md
+old_lib_bad_policy="$(queue_commit 'older library, invalid value')" || exit 1
+git checkout -q --detach "$queue_policy"
+printf '%s\n' '1. merge-queue: off' >> .prdkit/memory/config.md
+malformed_label_policy="$(queue_commit 'numbered setting label is malformed')" || exit 1
 git checkout -q --detach "$queue_policy"
 printf '%s\n' '- merge-queue: off' >> .prdkit/memory/config.md
 off_head="$(queue_commit 'candidate turns the merge queue off')" || exit 1
@@ -321,6 +335,10 @@ queue_fixture_case() {
         host-none) policy="$none_policy" ;;
         queue-off) policy="$off_policy" ;;
         queue-on) policy="$on_policy" ;;
+        queue-old-lib-absent) policy="$old_lib_policy" ;;
+        queue-old-lib-off) policy="$old_lib_off_policy" ;;
+        queue-old-lib-bad) policy="$old_lib_bad_policy" ;;
+        queue-malformed-label) policy="$malformed_label_policy" ;;
         queue-bad-setting) policy="$bad_setting_policy" ;;
         queue-off-candidate) first="$off_head"; group="$off_group" ;;
         owner-ancestor) first="$owner_head"; group="$owner_group" ;;
@@ -453,6 +471,7 @@ while IFS='|' read -r name expected_rc expected_transport expected_error expecte
     : > "$GH_STUB_DIR/requests"
     : > "$FIX/queue-ref-reads"
     : > "$FIX/queue-native-inputs"
+    rm -f "$FIX/merge-tree-called"; : > "$FIX/fetch-log"
     SCRATCH_BEFORE="$(scratch_entries)"
     invoke_queue
     assert_eq "$expected_rc" "$STATUS" "$name: $OUTPUT $(cat "$FIX/stderr")"
@@ -484,6 +503,13 @@ while IFS='|' read -r name expected_rc expected_transport expected_error expecte
     else
         assert_eq "check-pr-review: $expected_error" "$(cat "$FIX/stderr")" "$name public stderr"
     fi
+    case "$name" in
+        queue-off|queue-bad-setting|queue-old-lib-off|queue-old-lib-bad|queue-malformed-label)
+            # Refused as soon as the policy commit is acquired: no queue read, group fetch, proof or merge tree.
+            assert_not_contains "$(cat "$GH_STUB_DIR/requests")" graphql "$name never requests queue entries"
+            assert_not_contains "$(cat "$FIX/fetch-log")" refs/prdkit/ "$name never fetches group or member objects"
+            assert_eq no "$([ -e "$FIX/merge-tree-called" ] && echo yes || echo no)" "$name makes no merge-tree call" ;;
+    esac
     case "$name" in
         single) assert_eq null "$(jq -r '.group.members[0].native.reviews_carried' "$FIX/stdout")" ;;
         repointed) assert_eq "$head41" "$(jq -r '.group.members[0].native.reviews_repointed[0].given_on' "$FIX/stdout")" ;;
@@ -569,9 +595,13 @@ app-on-group|1|complete|-|41|1101|1
 owner-ancestor|1|complete|-|41|1101|1
 missing-closure|1|refused|extract/closure|41|-|0
 host-none|1|refused|binding/invalid-policy|41|-|0
-queue-off|1|refused|binding/queue-disabled|41|-|0
+queue-off|1|refused|binding/queue-disabled|-|-|0
 queue-on|0|complete|-|41|1101|1
-queue-bad-setting|1|refused|binding/invalid-policy|41|-|0
+queue-bad-setting|1|refused|binding/invalid-policy|-|-|0
+queue-old-lib-absent|0|complete|-|41|1101|1
+queue-old-lib-off|1|refused|binding/invalid-policy|-|-|0
+queue-old-lib-bad|1|refused|binding/invalid-policy|-|-|0
+queue-malformed-label|1|refused|binding/invalid-policy|-|-|0
 queue-off-candidate|0|complete|-|41|1101|1
 preview|1|complete|-|41|-|0
 invalid-native|1|refused|native/invalid-json|41|-|0

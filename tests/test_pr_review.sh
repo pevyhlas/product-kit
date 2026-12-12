@@ -51,8 +51,10 @@ ORIGINAL_PATH="$PATH"
     printf '#!/bin/bash\n'
     printf 'if [ -f %q ] && [ "${3:-}" = config ] && [ "${4:-}" = core.hooksPath ]; then exit 78; fi\n' \
         "$FIX/git-config-fail"
+    printf 'case " $* " in *" merge-tree "*) : > %q ;; esac\n' "$FIX/merge-tree-called"
     printf 'for a in "$@"; do\n'
     printf '  if [ "$a" = fetch ]; then\n'
+    printf '    printf "%%s\\n" "$*" >> %q\n' "$FIX/fetch-log"
     printf '    [ ! -e %q ] || { sleep 60 & echo $! > %q; wait; }\n' "$FIX/hang" "$FIX/descendant"
     printf '    [ ! -e %q ] || exit 1\n' "$FIX/fetch-fail"
     printf '    args=(); for arg in "$@"; do\n'

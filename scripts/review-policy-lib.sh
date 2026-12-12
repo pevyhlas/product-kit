@@ -226,15 +226,14 @@ review_path_config() ( # root policy commit work; write section, attempted line 
 
 review_merge_queue() { # root policy commit work -> on|off from the trusted config blob; absent is on
     review_path_config "$1" "$2" "$3" && [ ! -s "$3/path-section-error" ] || return 1
-    LC_ALL=C awk '
-        { label = tolower($0); gsub(/`/, "", label); sub(/^[-*+_ ]*/, "", label) }
-        label ~ /^merge-queue[*_ ]*([:=]|$)/ {
-            if (index($0, "- merge-queue:") != 1) bad = 1
-            value = $0; sub(/^[^:]*:[[:space:]]*/, "", value); sub(/[[:space:]]+$/, "", value)
+    LC_ALL=C awk "$SPEC_REVIEW_SPACES_AWK$SPEC_REVIEW_KEY_LABEL_AWK"'
+        key_label($0) ~ /^merge[-_ *]*queue[*_ ]*([:=]|$)/ {
+            if ($0 !~ /^- merge-queue: (on|off)[ \t]*$/) bad = 1
+            value = $0; sub(/^- merge-queue: /, "", value); sub(/[ \t]+$/, "", value)
             n++
         }
         END {
-            if (bad || n > 1 || (n == 1 && value != "on" && value != "off")) exit 1
+            if (bad || n > 1) exit 1
             print (n ? value : "on")
         }' "$3/path-section"
 }

@@ -981,10 +981,13 @@ triggers, so the one registered W serves direct and queue landing; a custom work
 The gate's correctness does not depend on the landing mode: the required checks and the
 review workflow judge the same exact heads and policy in both, and the merge step carries
 no safety of its own. A direct-merge repository sets `merge-queue: off` in the
-`## Configuration` section of `.prdkit/memory/config.md` (the default is `on`). The launcher
+`## Configuration` section of `.prdkit/memory/config.md` as the literal line
+`- merge-queue: off` (the default is `on`; any other form or value is refused). The launcher
 reads it from the protected policy commit, never the candidate, so changing it is a
-reviewed governance edit; under `off` a `merge_group` event refuses `queue-disabled` before
-any evaluation.
+reviewed governance edit; under `off` a `merge_group` event refuses `queue-disabled` as soon
+as that commit is acquired, before any queue read, group fetch or proof. An older installed
+policy library that cannot read the setting keeps the default when the key is absent and
+refuses a config that sets it.
 
 For group events, the trusted pre-shell constructor also preserves the host's `GITHUB_REF`
 and `GITHUB_SHA` and installs the validated regular blob `merge_queue.py` beside the launcher
