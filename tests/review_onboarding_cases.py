@@ -95,6 +95,34 @@ def tail(rulesets, *, inactive=(), org_detail=None, branch_pages=None):
     return reads
 
 
+def v2_rules(declaration, repo_id):
+    github = declaration["github"]
+    branch = deepcopy(BASE["ruleset"])
+    branch.update(id=github["rulesets"]["branch"], source_type="Repository", source="example/project",
+                  bypass_actors=github["expected_bypass_actors"])
+    branch["rules"][0]["parameters"]["strict_required_status_checks_policy"] = False
+    branch["rules"][1]["parameters"]["required_approving_review_count"] = 0
+    review = dict(BASE["ruleset"], id=github["rulesets"]["recorded_review"],
+                  bypass_actors=github["expected_bypass_actors"], rules=[
+                      dict(type="workflows", parameters={"workflows": [
+                          dict(repository_id=repo_id, path=github["recorded_review"]["path"],
+                               sha=github["recorded_review"]["sha"])]})])
+    return branch, review
+
+
+def pin_reads(repository_endpoint, path, pin):
+    root = f"{repository_endpoint}/git"
+    ids = [str(i) + "f" * 39 for i in range(1, 5)]
+    reads = [response(f"{root}/commits/{pin}", {"sha": pin, "tree": {"sha": ids[0]}})]
+    for i, part in enumerate(path.split("/")):
+        kind, mode = ("blob", "100644") if i == 2 else ("tree", "040000")
+        reads.append(response(f"{root}/trees/{ids[i]}", {
+            "sha": ids[i], "truncated": False,
+            "tree": [dict(path=part, type=kind, mode=mode, sha=ids[i + 1])],
+        }))
+    return reads
+
+
 def traces():
     """Mutate response evidence only; expectations are maintained separately."""
     snapshot = deepcopy(BASE)
@@ -393,13 +421,16 @@ class AInstalled(unittest.TestCase):
         snapshot = deepcopy(BASE)
         snapshot["repository"].update(default_branch="main")
         snapshot["branch"].update(name="main", commit={"sha": sha})
+        self.installed_readback(plan, setup(snapshot) + tail([]))
+
+    def installed_readback(self, plan, reads):
         fixture = self.transport_calls.parent / "host"
         routes = fixture / "repos/example/project/routes"
         routes.mkdir(parents=True)
         self.env.update(GH_STUB_DIR=str(fixture), GH_STUB_OFFLINE="false")
         shutil.copyfile(Path(__file__).parent / "gh-stub.sh", self.transport_calls.parent / "tools/gh")
         endpoints = []
-        for _, endpoint, (_, raw) in setup(snapshot) + tail([]):
+        for _, endpoint, (_, raw) in reads:
             endpoint = endpoint.replace("release%2Fmain", "main")
             route = endpoint.removeprefix("/").removeprefix("repos/example/project/")
             (routes / (route.translate(str.maketrans("/?&=:", "_____")) + ".http")).write_bytes(raw)
@@ -408,12 +439,36 @@ class AInstalled(unittest.TestCase):
                           "--policy-ref", "main", "--repo", "EXAMPLE/Project",
                           "--json", "--readback", plan["plan_sha256"], check=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(json.loads(result.stdout)["readback"]["state"], "match")
+        readback = json.loads(result.stdout)["readback"]
+        self.assertEqual(readback["state"], "match")
         self.assertEqual((fixture / "requests").read_text().splitlines(), [
             "api --hostname github.com --method GET --include -H Accept: application/vnd.github+json "
             "-H X-GitHub-Api-Version: 2022-11-28 https://api.github.com" + endpoint
             for endpoint in endpoints * 2
         ])
+        return readback
+
+    def test_installed_v2_preview(self):
+        self.install("github")
+        self.write(CONFIG, self.policy(OVERLAP))
+        raw = (FIXTURES / "declaration-v2.json").read_bytes()
+        declaration = json.loads(raw)
+        self.write(POLICY, raw)
+        self.write(MAP, APP_MAP)
+        sha = self.pin()
+        plan = self.evaluate("committed-only", "--require-v2")
+        self.evaluate("wrong-digest", "--readback", "a" * 64)
+        snapshot = deepcopy(BASE)
+        repo_id = declaration["github"]["repository_id"]
+        snapshot["repository"].update(default_branch="main", id=repo_id)
+        snapshot["branch"].update(name="main", commit={"sha": sha})
+        pin = declaration["github"]["recorded_review"]
+        reads = (setup(snapshot, classic=False) + tail(v2_rules(declaration, repo_id)) +
+                 pin_reads(REPO, pin["path"], pin["sha"]))
+        observed = self.installed_readback(plan, reads)["observed"]
+        self.assertEqual(observed["workflow_blob"], "4" + "f" * 39)
+        self.assertEqual(observed["workflow_source_id"], repo_id)
+        self.assertEqual(observed["producers"]["CI / test"]["checks"][0]["app_id"], 12345)
 
     def test_github_plan_uses_only_committed_regular_policy(self):
         self.install("github")
@@ -583,7 +638,6 @@ class AInstalled(unittest.TestCase):
             "github": github, "producers": plan["producers"], "expected_bypass_actors": plan["expected_bypass_actors"],
         })
         self.assertIn("GitHub protection policy:", self.evaluate("committed-only", text=True))
-        self.evaluate("v2-readback", "--readback", report["plan_sha256"])
         self.evaluate("wrong-digest", "--readback", "a" * 64)
 
         queued = deepcopy(declaration)
@@ -701,6 +755,129 @@ class GitHubReadback(unittest.TestCase):
         self.assertEqual(required, apps)
         self.assertEqual(projected["expected_bypass_actors"], ruleset_bypass(
             declaration["github"]["expected_bypass_actors"], "fixture", "Organization"))
+
+    def test_v2_registration_replays(self):
+        from review_onboarding import onboarding_declaration
+        from review_onboarding_github import project_protection, readback
+
+        declaration, checks = onboarding_declaration((FIXTURES / "declaration-v2.json").read_bytes(),
+                                                     hosted=True, require_v2=True)
+        github = declaration["github"]
+        github["target"] = "refs/heads/release/main"
+        repo_id = github["repository_id"]
+        pin = github["recorded_review"]
+        plan = dict(repo="example/project", branch="release/main", policy_sha="a" * 40,
+                    required_checks=checks, conditional_checks={"checks": dict(checks)})
+        plan.update(project_protection(declaration, plan["repo"], plan["branch"], checks))
+        snapshot = deepcopy(BASE)
+        snapshot["repository"]["id"] = repo_id
+        branch, review = v2_rules(declaration, repo_id)
+        prefix = setup(snapshot, classic=False)
+        pin_gets = pin_reads(REPO, pin["path"], pin["sha"])
+        baseline = prefix + tail([branch, review]) + pin_gets
+
+        def replay(name, reads, state, codes, *, twice=True, desired=plan):
+            with self.subTest(case=name):
+                requests = reads * 2 if twice else reads
+                transport = FixtureTransport(self, requests)
+                actual, findings, observed = readback(desired, transport)
+                self.assertEqual(len(transport.calls), len(requests))
+                self.assertEqual((actual, sorted(row["code"] for row in findings)), (state, sorted(codes)), findings)
+                if state == "cannot-verify":
+                    self.assertTrue(any(row["observed_at"].endswith("+00:00") for row in findings
+                                        if "observed_at" in row))
+                return observed
+
+        observed = replay("self source", baseline, "match", [])
+        self.assertRegex(observed["snapshot_sha256"], r"^[0-9a-f]{64}$")
+        repeated = replay("rules reordered", baseline + prefix + tail([review, branch]) + pin_gets,
+                          "match", [], twice=False)
+        self.assertEqual(repeated["snapshot_sha256"], observed["snapshot_sha256"])
+        replay("digest changes when prestate changes",
+               baseline + prefix + tail([dict(branch, conditions={"ref_name": {"include": ["~ALL"]}}),
+                                         review]) + pin_gets,
+               "cannot-verify", ["snapshot-changed"], twice=False)
+        replay("wrong protected repo", [response(REPO, dict(snapshot["repository"], id=100))],
+               "cannot-verify", ["live-binding"], twice=False)
+
+        for update in ({"ref": "refs/heads/main"}, {"ref": pin["sha"]},
+                       {"sha": "0" * 40}, {"sha": "1a" * 20}, {"repository_id": 42}, {"path": ".github/workflows/other.yml"}):
+            changed = deepcopy(review)
+            row = changed["rules"][0]["parameters"]["workflows"][0]
+            if "ref" in update:
+                # A ref-only registration cannot establish an immutable commit.
+                if update["ref"] == pin["sha"]:
+                    row.pop("sha")
+            row.update(update)
+            replay(update, prefix + tail([branch, changed]), "mismatch", ["workflow-source"])
+        replay("declared workflow pin has no registration", prefix + tail([branch]), "mismatch", ["missing-ruleset"])
+        repo_workflow = dict(review, source="example/project", source_type="Repository")
+        replay("wrong workflow scope", prefix + tail([branch, repo_workflow]), "mismatch", ["workflow-scope"])
+        replay("status and PR rules in wrong ruleset", prefix + tail([
+            dict(branch, rules=[{"type": "non_fast_forward"}]), dict(review, rules=review["rules"] + branch["rules"])
+        ]) + pin_gets, "mismatch", ["rule-scope", "rule-scope"])
+
+        external = "/repos/example/workflow"
+        external_plan = deepcopy(plan)
+        external_plan["github"]["recorded_review"]["source_repository"] = "example/workflow"
+        external_review = v2_rules(declaration, 42)[1]
+        external_reads = prefix + tail([branch, external_review])
+        external_identity = response(external, {"full_name": "Example/Workflow", "id": 42})
+        replay("separate workflow repository", external_reads + [external_identity] +
+               pin_reads(external, pin["path"], pin["sha"]), "match", [], desired=external_plan)
+        replay("workflow source inaccessible", external_reads + [response(external, {}, status=403)],
+               "cannot-verify", ["http-status"], twice=False, desired=external_plan)
+        replay("pinned commit inaccessible", baseline[:-4] + [response(pin_gets[0][1], {}, status=404)],
+               "cannot-verify", ["http-status"], twice=False)
+        for change in ({"truncated": True}, {"tree": [
+            {"path": pin["path"].split("/")[-1], "type": "blob", "mode": "120000", "sha": "4" + "f" * 39}
+        ]}):
+            endpoint = pin_gets[-1][1]
+            replay(change, baseline[:-1] + [response(endpoint, {"sha": "3" + "f" * 39,
+                                                               "truncated": False, "tree": [], **change})],
+                   "cannot-verify", ["incomplete-evidence"], twice=False)
+
+        changed = deepcopy(branch)
+        changed["rules"][0]["parameters"]["required_status_checks"][0]["integration_id"] = 42
+        replay("wrong App", prefix + tail([changed, review]) + pin_gets, "mismatch", ["wrong-app"])
+        changed["rules"][0]["parameters"]["required_status_checks"] = [{"context": "Extra", "integration_id": 42}]
+        replay("missing and extra check", prefix + tail([changed, review]) + pin_gets,
+               "mismatch", ["extra-check", "missing-check"])
+        inherited = deepcopy(BASE["ruleset"])
+        inherited.update(id=316, rules=inherited["rules"] + [{"type": "required_linear_history"}])
+        replay("stricter inherited rules", prefix + tail([branch, review, inherited]) + pin_gets,
+               "mismatch", ["rule-scope", "approval-strictness", "check-strictness"])
+        replay("stricter classic protection", setup(snapshot) + tail([branch, review]) + pin_gets,
+               "mismatch", ["unexpected-classic"])
+        replay("bypass differs", prefix + tail([branch, dict(review, bypass_actors=[])]) + pin_gets,
+               "mismatch", ["bypass-drift"])
+        hidden = {key: value for key, value in review.items() if key != "bypass_actors"}
+        fallback = prefix + tail([branch, hidden], org_detail=review)
+        replay("visible org fallback", fallback + pin_gets, "match", [])
+        replay("hidden org inheritance", fallback[:-1] + [response(fallback[-1][1], {}, status=403)],
+               "cannot-verify", ["http-status"], twice=False)
+        replay("unknown active capability", prefix + [response(paged(RULES, 1),
+               applied(dict(review, rules=[{"type": "future_rule"}])))], "cannot-verify", ["incomplete-evidence"],
+               twice=False)
+        conditional = deepcopy(plan)
+        conditional["producers"]["Extra"] = conditional["producers"]["CI / test"]
+        conditional["conditional_checks"]["checks"]["Extra"] = 42
+        replay("conditional producer without a host binding", baseline, "cannot-verify",
+               ["producer-binding-unobservable"], desired=conditional)
+
+        queue = dict(method="SQUASH", strategy="ALLGREEN", max_members=1)
+        queued_plan = dict(plan, github=dict(plan["github"], queue=queue))
+        params = dict(merge_method="SQUASH", grouping_strategy="ALLGREEN", max_entries_to_merge=1,
+                      check_response_timeout_minutes=60, max_entries_to_build=1, min_entries_to_merge=1,
+                      min_entries_to_merge_wait_minutes=0)
+        queued_branch = dict(branch, rules=branch["rules"] + [dict(type="merge_queue", parameters=params)])
+        queued = prefix + tail([queued_branch, review]) + pin_gets
+        replay("declared queue", queued, "match", [], desired=queued_plan)
+        replay("queue in direct mode", queued, "mismatch", ["rule-scope"])
+        replay("declared queue absent", baseline, "mismatch", ["rule-scope"], desired=queued_plan)
+        params["max_entries_to_merge"] = 2
+        replay("queue cap differs", prefix + tail([queued_branch, review]) + pin_gets,
+               "mismatch", ["queue-drift"], desired=queued_plan)
 
     def check_replay(self, name, responses, expected, calls):
         from review_onboarding import EXITS

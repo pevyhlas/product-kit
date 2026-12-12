@@ -374,9 +374,19 @@ def print_result(report, as_json):
         print(f"Observed PR sources: {canonical(observed['pull_request_sources'])}")
         print(f"Observed bypass actors: {canonical(observed['bypass_actors'])}")
         print(f"Separate workflow-rule evidence: {canonical(observed['workflow_rules'])}")
+        if "snapshot_sha256" in observed:
+            print(f"Snapshot SHA-256: {observed['snapshot_sha256']}")
+            print(f"Effective rulesets: {canonical(observed['effective_rulesets'])}")
+            print(f"Observed producer bindings: {canonical(observed['producers'])}")
+            print(f"Workflow source ID: {observed['workflow_source_id']}; pinned blob: "
+                  f"{observed['workflow_blob'] or 'unverified'}")
     for finding in readback["findings"]:
         source = f" ({finding['source']})" if "source" in finding else ""
-        print(visible(f"[{finding['code']}]{source} {finding['message']}"))
+        dated = f" at {finding['observed_at']}" if "observed_at" in finding else ""
+        print(visible(f"[{finding['code']}]{source}{dated} {finding['message']}"))
+        if "expected" in finding:
+            print(f"  Expected: {canonical(finding['expected'])}")
+            print(f"  Observed: {canonical(finding['actual'])}")
     print(readback["state"].replace("-", " ").upper())
 
 
