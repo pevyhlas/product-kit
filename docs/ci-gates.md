@@ -1021,6 +1021,37 @@ refusals. Keep the existing protected merge process if these checks cannot be es
 Review and check reads remain snapshots: use the existing refresh/hold procedure where
 enforceable, and verify that a rerun or requeue actually supersedes any previous success.
 
+#### Share the group binding with CI producers
+
+On `merge_group: checks_requested`, CI producers can use the same membership and exact-delta
+proof without running the native review gate. Run `merge_queue.py` from a reviewed, immutable
+Product-Kit source (or installed `.prdkit/scripts/bash/merge_queue.py` at a reviewed commit).
+Use trusted Git, `gh` and Python 3.11+, the host's `GITHUB_*` job context, and a read-only
+`GH_TOKEN` that can read the queue, PRs and Git objects. Keep the helper and its credential
+separate from candidate code.
+
+```bash
+python3 -I -B "$helper" bind --repository "$GITHUB_REPOSITORY" --policy-ref main
+python3 -I -B "$helper" materialize --repository "$GITHUB_REPOSITORY" --policy-ref main \
+    --objects "$RUNNER_TEMP/queue-objects"
+python3 -I -B "$helper" recheck --repository "$GITHUB_REPOSITORY" --policy-ref main
+```
+
+1. **Bind before the jobs.** Use the protected policy branch instead of `main` if it differs.
+   Export the step's `binding` output as a job output. This JSON binds the repository, target
+   and policy tips, synthetic group commit, ordered member heads and steps, run ID and attempt.
+2. **Materialize in each producer.** Pass the original job output as `PRDKIT_QUEUE_BINDING`
+   (an environment variable, not interpolated into shell code). The helper requires a new
+   directory and fetches the exact objects there without a checkout or stored credentials.
+   The job can check out binding `head` detached for an integration build. For range-based
+   checks, each member has `start` and `head`; its applied range runs from the preceding
+   member's `step` (or `target` for the first member) to its own `step`.
+3. **Recheck after the jobs.** In a trusted job that depends on the producers, pass the same
+   initial output as `PRDKIT_QUEUE_BINDING`. A failed comparison exits nonzero. Require
+   producer results and a successful recheck from the current attempt; `recheck` emits
+   `attempt` on success. Rerun the whole chain when an earlier attempt's outputs would be reused.
+   The required review workflow still supplies the review verdict independently.
+
 ## Spec and context advisories — `doctor.sh --strict`
 
 ```

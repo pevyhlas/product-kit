@@ -13,6 +13,7 @@ change by change.
 
 ### Added
 
+- CI producers can bind a GitHub merge group, fetch its exact objects and recheck the same run and attempt after their jobs, using the review workflow's membership proof. See `docs/ci-gates.md`.
 - A direct required-review workflow recipe starts the launcher from a pinned, reviewed source with a clean pre-shell environment. It covers fork and draft pull requests and supports version 2 path checks with read-only credentials. See `docs/ci-gates.md`.
 - GitHub review onboarding can project a committed version 2 protection policy offline, including ruleset IDs, a registered workflow pin, bypass actors, optional queue settings, and producers linked to the App-bound check map. See `docs/ci-gates.md`.
 - A shadow-only source workflow runs a PR's ordinary installer in a bounded, offline container and independently verifies its exact install bundle. The verdict is advisory and appears in the run summary. See `docs/self-hosting.md`.
