@@ -728,8 +728,20 @@ over anonymous HTTPS. It requires the host's workflow source path and exact SHA 
 and checks the launcher blob against the reviewed pin. An unavailable source, a mutable
 source reference, or a mismatch is a failed job (`HOLD`). If the host never dispatches a
 required run or the run awaits approval, the missing verdict holds the PR. This recipe
-uses only the ephemeral PR read token; linked specs that require a separate read
-credential remain subject to [the linked-spec contract](#linked-spec-gates).
+uses only the ephemeral PR token. Workflow-level permissions are empty; the review job
+grants these read scopes:
+
+| Scope | Used for |
+| --- | --- |
+| `contents: read` | Fetching the reviewed repository's bound commits and reading the head ref's push activity where the token has access. |
+| `pull-requests: read` | Reading PR identity, state, and submitted reviews. |
+| `checks: read` | Enumerating check suites and runs for version 2 path checks. |
+| `actions: read` | Reading workflow run jobs to identify the latest attempt when a version 2 path check was retried by GitHub Actions. |
+
+The recipe includes the path-check scopes so enabling a version 2 check map on the
+protected policy branch does not require rendering and registering a new workflow.
+Linked specs that require a separate read credential remain subject to
+[the linked-spec contract](#linked-spec-gates).
 
 The integration contract for this recipe and other trusted launchers is:
 
@@ -738,7 +750,7 @@ host-registered immutable required workflow W
   pull_request: opened, synchronize, reopened
   every applicable PR, forks and drafts included; no path/numbered-branch skips
   fresh GitHub-hosted ubuntu-24.04 job; finite job timeout (at least 11 minutes)
-  permissions: {} by default; this job: contents: read, pull-requests: read
+  permissions: {} by default; the recipe's review job has the read scopes above
   trusted pre-shell constructor -> absolute trusted /bin/bash --noprofile --norc
     W's validated regular-blob launcher:
     check-pr-review.sh --repository <fixed-owner/name> --event <private-host-event-path> --policy-ref <protected branch>

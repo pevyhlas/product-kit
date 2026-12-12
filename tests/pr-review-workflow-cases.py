@@ -50,17 +50,27 @@ def refuses(reason, *, started=False, **overrides):
 
 
 rendered = subprocess.check_output(
-    [sys.executable, "-ISB", kit / "scripts/review_workflow.py", "--render"], text=True,
+    [sys.executable, "-ISB", kit / "scripts/review_workflow.py", "--render"],
 )
-header, _, body = rendered.partition("        run: |\n")
-assert "on: pull_request\npermissions: {}\n" in header
-assert "          READ_TOKEN: ${{ github.token }}\n        shell: /usr/bin/python3 -ISB {0}\n" in header
-assert "uses:" not in header and "if:" not in header
+header, _, body = rendered.decode("utf-8").partition("        run: |\n")
+check_map = json.loads(subprocess.check_output(
+    ["git", "show", f"{policy}:.prdkit/memory/review-checks.json"],
+))
+assert check_map["version"] == 2, check_map
+path_check_scopes = ["checks"]
+if "app:15368" in check_map["checks"].values():
+    path_check_scopes.append("actions")
+for scope in path_check_scopes:
+    assert f"\n      {scope}: read\n" in header, f"v2 path checks require {scope}: read"
+
+# Refresh only after reviewing the workflow changes: python3 scripts/review_workflow.py --render
+golden = kit / "tests/fixtures/prdkit-review-rendered.yml"
+assert rendered == golden.read_bytes(), f"rendered workflow differs from {golden}"
 
 source.mkdir()
 git("init", "--quiet")
 (source / workflow).parent.mkdir(parents=True)
-(source / workflow).write_text(rendered, encoding="utf-8")
+(source / workflow).write_bytes(rendered)
 (source / launcher).parent.mkdir()
 (source / launcher).write_text(
     f"umask > {shlex.quote(str(arg_log))}\n"
@@ -117,6 +127,8 @@ host = {
     "PYTHONPATH": str(candidate),
 }
 
+request_log = Path(os.environ["GH_STUB_DIR"]) / "requests"
+request_offset = request_log.stat().st_size
 result = invoke()
 assert result.returncode == 0, result
 assert f"@{w_sha}; launcher blob: {l_blob}" in result.stdout, result
@@ -125,6 +137,17 @@ assert native["authority"] == "host", native
 assert native["diagnostics"]["head"] == head, native
 assert native["diagnostics"]["base_at"] == target, native
 assert native["diagnostics"]["policy_at"] == policy, native
+assert native["path_checks"] == [
+    {"name": "Recipe guide", "app": 15368, "state": "success", "paths": ["docs/guide.md"]},
+], native
+with request_log.open("rb") as stream:
+    stream.seek(request_offset)
+    requests = stream.read().decode("utf-8").splitlines()
+assert [entry.rsplit(" ", 1)[-1] for entry in requests if "/activity?ref=" in entry] == [
+    "repos/fork/contribution/activity?ref=refs%2Fheads%2Ffeat%2Fcarrier&per_page=100",
+], requests
+assert any(entry.endswith("repos/owner/repo/actions/runs/12345/jobs?filter=all&per_page=100")
+           for entry in requests), requests
 
 mask, *args = arg_log.read_text().splitlines()
 child = dict(line.split("=", 1) for line in env_log.read_text().splitlines())
