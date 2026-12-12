@@ -704,7 +704,7 @@ queue_setting() { # merge-queue: off in the trusted config refuses a group befor
     blob="$(_spec_regular_blob_at "$objects" "$policy" .prdkit/memory/config.md 2>/dev/null)" || refuse binding invalid-policy
     [ -n "$blob" ] || return 0
     git -C "$objects" cat-file blob "$blob" > "$root/queue-setting/config" 2>/dev/null || refuse binding invalid-policy
-    LC_ALL=C tr 'A-Z' 'a-z' < "$root/queue-setting/config" > "$root/queue-setting/lower" || refuse binding invalid-policy
+    LC_ALL=C tr '[:upper:]' '[:lower:]' < "$root/queue-setting/config" > "$root/queue-setting/lower" || refuse binding invalid-policy
     if grep -q 'merge[-_ *]*queue' "$root/queue-setting/lower"; then refuse binding invalid-policy; fi
 }
 setup_policy() {
