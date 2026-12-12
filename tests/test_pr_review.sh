@@ -948,7 +948,7 @@ sha() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
 head_branch=feat/carrier
 select_at() {
     head="$1"; target="${2:-$BASE}"
-    if OUTPUT="$(select_carrier 2>"$FIX/select.err")"; then STATUS=0; else STATUS=$?; fi
+    if OUTPUT="$(select_carrier "$FIX/trusted" 2>"$FIX/select.err")"; then STATUS=0; else STATUS=$?; fi
 }
 select_at "$HEAD_SHA"; assert_eq 001-carrier "$OUTPUT"
 select_at "$CLOSED"; assert_eq 001-carrier "$OUTPUT"

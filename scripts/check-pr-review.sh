@@ -788,7 +788,8 @@ case "$path_route" in
 esac
 }
 
-select_carrier() {
+select_carrier() { # trusted policy directory
+    local trusted_dir="$1"
     local start path id bases introduced_count modified="" blob tasks named="" at
     bases="$(git -C "$objects" merge-base --all "$target" "$head")" || return 1
     sha "$bases" || return 1 # exactly one complete merge base; embedded newline is invalid
@@ -849,7 +850,7 @@ select_carrier() {
     done < "$root/modified"
     [ -n "$modified" ] || return 1
     # Use the policy-bound reader on the committed merge-base record, within the selection budget.
-    source "$root/trusted/spec-lib.sh" || return 1
+    source "$trusted_dir/spec-lib.sh" || return 1
     blob="$(_spec_regular_blob_at "$objects" "$start" "specs/changes/$modified.md")" || return 1
     [ -n "$blob" ] || return 1
     git -C "$objects" cat-file blob "$blob" > "$root/record" || return 1
@@ -876,8 +877,8 @@ phase=select
 carrier_declaration before
 if bounded 120 "$root/selected" "$root/select.err" /bin/bash --noprofile --norc -euc \
     "$(declare -f select_carrier capture_file sha is_change_id)"$'\n'\
-'objects="$1"; root="$2"; target="$3"; head="$4"; head_branch="$5"; topology="$6"; set -o pipefail; select_carrier' \
-    _ "$objects" "$root" "$target" "$head" "$head_branch" "$topology"; then
+'objects="$1"; root="$2"; target="$3"; head="$4"; head_branch="$5"; topology="$6"; set -o pipefail; select_carrier "$7"' \
+    _ "$objects" "$root" "$target" "$head" "$head_branch" "$topology" "$trusted_dir"; then
     [ "$declared" = none ] || refuse select competing-carrier
 elif [ "$declared" = none ] || [ -n "$bounded_limit" ]; then refuse select assignment
 else
@@ -1033,6 +1034,7 @@ fi
 }
 
 objects="$root/objects"
+trusted_dir="$root/trusted"
 url="https://github.com/$repository.git"
 native_file="$root/native.json"
 
@@ -1040,6 +1042,7 @@ if $queue; then
     # This private worker contains only functions from the registered launcher.
     # Its children stay in the Python operation's supervised process group.
     {
+        printf 'trusted_dir=%q\n' "$trusted_dir"
         declare -f init_objects setup_policy extract extract_manifest extract_review_closure extract_closure \
             sha branch jq capture_file select_carrier native_arguments validate_native
         cat <<'QUEUE_WORKER'
@@ -1056,14 +1059,14 @@ case "$action" in
         printf '%s\n%s\n' "$path_policy" "$topology" ;;
     select)
         target="$1"; head="$2"; head_branch="$3"; topology="$4"; root="$5"
-        source "$objects/../trusted/common.sh"
+        source "$trusted_dir/common.sh"
         if [ -n "$topology" ]; then
             # External carriers are not queue members yet: refuse any Change: declaration.
-            declared="$(python3 -I -B -X utf8 "$objects/../trusted/spec_topology.py" selector \
+            declared="$(python3 -I -B -X utf8 "$trusted_dir/spec_topology.py" selector \
                 "$6" "$repository" "$7" "$head")" || refuse select assignment
             [ "$declared" = none ] || refuse select external-carrier
         fi
-        select_carrier ;;
+        select_carrier "$trusted_dir" ;;
     native|validate)
         canonical="$1"; head="$2"; pr="$3"; selected="$4"; topology="$5"; shift 5
         if [ "$action" = native ]; then

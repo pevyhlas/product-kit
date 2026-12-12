@@ -24,6 +24,7 @@ change by change.
 
 ### Fixed
 
+- Merge-queue review now selects an existing specified change record modified by a member PR on an ordinary branch, just as standalone PR review does (#376).
 - `close-change.sh --ride-along` can close an unchanged non-specified record already on the trusted default branch in the next relevant GitHub PR once the carrier is reviewed at the old record's tier or higher. GitHub review requires close evidence for every deleted change record. Clean default-branch syncs preserve valid same-repository and distributed closes when both close paths stay unchanged (#360).
 - The maintainer probe can verify installation evidence on macOS, where Darwin can reject a memory cap before Git starts. Verifier limit failures now name the limit and the underlying error.
 - The local maintainer probe reports bounded adoption diagnostics when the trusted checker rejects an install. `docs/self-hosting.md` explains how to recover the pinned source from a retained consumer using a local Git config override.
