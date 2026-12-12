@@ -14,6 +14,7 @@ change by change.
 ### Added
 
 - The test runner can overlap the suites of a shard (`--jobs N`) and ends with a per-suite wall-time table, longest first, that CI also writes to the job summary. Shards balance on refreshed timings. See `CONTRIBUTING.md`.
+- `close-change.sh --before-review --pr <url> <id> "<log text>"` closes a single-PR change before its final review, after the same structural checks and without the host approval requirement. CI and the final review then run once on the head that holds the close, and fix commits after the close keep passing the gate. The after-approval mode is unchanged. See `workflows/review.md`.
 - CI producers can use the review workflow's membership proof to bind a GitHub merge group. A trusted job hands off the binding and digest for the current run and attempt. Producers verify it against the live queue before fetching exact objects and recheck it after their jobs. See `docs/ci-gates.md`.
 - A direct required-review workflow recipe starts the launcher from a pinned, reviewed source with a clean pre-shell environment. It covers fork and draft pull requests and supports version 2 path checks with read-only credentials. See `docs/ci-gates.md`.
 - GitHub review onboarding can project a committed version 2 protection policy offline, including ruleset IDs, a registered workflow pin, bypass actors, optional queue settings, and producers linked to the App-bound check map. See `docs/ci-gates.md`.
