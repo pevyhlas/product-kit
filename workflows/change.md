@@ -121,7 +121,7 @@ delta and leaves the record open with its tasks and `planned:` markers, without 
 Review delivery proof in the planned implementing PRs.
 
 For delivery on the same record, each implementing PR deletes only the task lines it delivers
-or [drops](#while-building). Unless its branch names a change ID with its own record, the
+or [drops](#while-building) as authorized. Unless its branch names a change ID with its own record, the
 launcher can select this record if it is the only existing change record the PR modifies and
 was `specified` at the merge base. Keep Step `specified` while delivery remains; moving into
 or out of it requires review. The last such PR reconciles the markers and
