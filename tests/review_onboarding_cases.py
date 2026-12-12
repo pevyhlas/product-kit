@@ -947,6 +947,59 @@ class GitHubReadback(unittest.TestCase):
         self.assertNotEqual(updated["snapshot_sha256"], observed["snapshot_sha256"])
         replay("ruleset bypass actors change between reads", baseline + changed_actors,
                "cannot-verify", ["snapshot-changed"], twice=False)
+        empty_declaration = deepcopy(declaration)
+        empty_declaration["github"]["expected_bypass_actors"] = []
+        empty_plan = dict(plan)
+        empty_plan.update(project_protection(empty_declaration, plan["repo"], plan["branch"], checks))
+        empty_branch, empty_review = (dict(rule, bypass_actors=[]) for rule in (branch, review))
+        empty_baseline = prefix + v2_tail([empty_branch, empty_review]) + pin_gets
+        empty_observed = replay("empty bypass plan", empty_baseline, "match", [], desired=empty_plan)
+        detail_at = [read[1] for read in empty_baseline].index(f"/orgs/example/rulesets/{empty_review['id']}")
+        for mode in ("never", "exempt", "pull_requests_only", "always"):
+            marked = {empty_review["id"]: dict(empty_review, current_user_can_bypass=mode)}
+            marked_reads = prefix + v2_tail([empty_branch, empty_review], details=marked) + pin_gets
+            if mode == "never":
+                both = replay(("caller bypass mode in both scans", mode), marked_reads, "match", [],
+                              desired=empty_plan)
+                second = replay(("caller bypass mode only in the second scan", mode),
+                                empty_baseline + marked_reads, "match", [], desired=empty_plan, twice=False)
+                self.assertEqual(both["snapshot_sha256"], empty_observed["snapshot_sha256"])
+                self.assertEqual(second["snapshot_sha256"], empty_observed["snapshot_sha256"])
+                continue
+            for name, reads in (("both scans", marked_reads[:detail_at + 1]),
+                                ("only the second scan", empty_baseline + marked_reads[:detail_at + 1])):
+                replay(("caller bypass mode in " + name, mode), reads, "cannot-verify", ["incomplete-evidence"],
+                       desired=empty_plan, twice=False, message="contradicts the empty ruleset bypass")
+        replay("unrecognized caller bypass mode", prefix + v2_tail([empty_branch, empty_review], details={
+            empty_review["id"]: dict(empty_review, current_user_can_bypass="sometimes")}), "cannot-verify",
+            ["incomplete-evidence"], twice=False, desired=empty_plan, message="Unrecognized caller")
+        listed = {review["id"]: dict(review, current_user_can_bypass="always")}
+        replay("caller bypass with listed actors", prefix + v2_tail([branch, review], details=listed) + pin_gets,
+               "match", [])
+
+        tools = [dict(tool="CodeQL", alerts_threshold="errors", security_alerts_threshold="high_or_higher"),
+                 dict(tool="Scanner", alerts_threshold="all", security_alerts_threshold="all")]
+        lists = {"required_deployments": ("required_deployment_environments", ["staging", "production", "preview"]),
+                 "code_scanning": ("code_scanning_tools", tools)}
+        for kind, (key, members) in lists.items():
+            def inherited(items):
+                rule = deepcopy(BASE["ruleset"])
+                rule.update(id=316, rules=[dict(type=kind, parameters={key: list(items)})])
+                return rule
+
+            def drift(items, **options):
+                return prefix + v2_tail([branch, review, inherited(items)]) + pin_gets
+
+            first = replay((kind, "undeclared inherited rule"), drift(members), "mismatch", ["rule-scope"])
+            reordered = replay((kind, "reversed within both scans"), drift(members[::-1]), "mismatch", ["rule-scope"])
+            self.assertEqual(reordered["snapshot_sha256"], first["snapshot_sha256"])
+            between = replay((kind, "reversed between scans"), drift(members) + drift(members[::-1]),
+                             "mismatch", ["rule-scope"], twice=False)
+            self.assertEqual(between["snapshot_sha256"], first["snapshot_sha256"])
+            shrunk = replay((kind, "membership removed"), drift(members[:-1]), "mismatch", ["rule-scope"])
+            self.assertNotEqual(shrunk["snapshot_sha256"], first["snapshot_sha256"])
+            replay((kind, "membership changes between scans"), drift(members) + drift(members[:-1]),
+                   "cannot-verify", ["snapshot-changed"], twice=False)
         replay("unknown active capability", prefix + [response(paged(RULES, 1),
                applied(dict(review, rules=[{"type": "future_rule"}])))], "cannot-verify", ["incomplete-evidence"],
                twice=False)

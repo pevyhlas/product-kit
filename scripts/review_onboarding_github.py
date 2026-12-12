@@ -337,6 +337,20 @@ def other_branch_rule(kind, params):
     return False
 
 
+def caller_bypass_mode(document, source):
+    if "current_user_can_bypass" not in document:
+        return None
+    mode = document["current_user_can_bypass"]
+    evidence(mode in ("always", "pull_requests_only", "exempt", "never"), source,
+             "Unrecognized caller ruleset bypass mode")
+    return mode
+
+
+def bypass_consistent(actors, mode, source):
+    evidence(actors or mode in (None, "never"), source,
+             "Caller bypass contradicts the empty ruleset bypass actor list")
+
+
 def reviewer_requirements(rows, source):
     evidence(isinstance(rows, list), source, "Expected an array of required PR reviewers")
     reviewers = []
@@ -389,6 +403,10 @@ def branch_rule(row, source, *, applied=False, v2=False):
     else:
         evidence(other_branch_rule(kind, params) and (params is not None or "parameters" not in row),
                  source, "Unrecognized or incomplete active branch rule")
+        if v2 and kind == "required_deployments":
+            params = dict(params, required_deployment_environments=sorted(params["required_deployment_environments"]))
+        elif v2 and kind == "code_scanning":
+            params = dict(params, code_scanning_tools=sorted_rows(params["code_scanning_tools"]))
     return dict(type=kind, parameters=params)
 
 
@@ -604,15 +622,12 @@ class GitHub:
         facts = dict(identity=self.provenance(document, endpoint), enforcement=document["enforcement"])
         if "target" in document:
             facts["target"] = document["target"]
-        if "current_user_can_bypass" in document:
-            mode = document["current_user_can_bypass"]
-            evidence(mode in ("always", "pull_requests_only", "exempt", "never"), endpoint,
-                     "Unrecognized caller ruleset bypass mode")
+        mode = caller_bypass_mode(document, endpoint)
+        if mode is not None:
             facts["caller_bypass"] = mode
         if "bypass_actors" in document:
             facts["bypass"] = ruleset_bypass(document["bypass_actors"], endpoint, owner_type)
-            evidence(facts["bypass"] or facts.get("caller_bypass", "never") == "never", endpoint,
-                     "Caller bypass contradicts the empty ruleset bypass actor list")
+            bypass_consistent(facts["bypass"], mode, endpoint)
         if "rules" in document:
             rows = document["rules"]
             evidence(isinstance(rows, list) and all(isinstance(row, dict) and valid_name(row.get("type")) for row in rows),
@@ -707,7 +722,9 @@ class GitHub:
             evidence(isinstance(detail, dict) and positive_id(detail.get("id")) and detail["id"] == ruleset_id,
                      endpoint, "Ruleset detail ID does not match the applied ruleset")
             evidence(detail.get("enforcement") == "active", endpoint, "Applied ruleset detail is not active")
+            mode = caller_bypass_mode(detail, endpoint)
             actors = ruleset_bypass(detail.get("bypass_actors"), endpoint, owner_type)
+            bypass_consistent(actors, mode, endpoint)
             self.record(endpoint, kind.lower(), bypass=actors)
             label = f"ruleset:{kind}:{name}:{ruleset_id}"
             rulesets[label] = dict(id=ruleset_id, scope=kind, rules=sorted_rows(rules), bypass=actors)

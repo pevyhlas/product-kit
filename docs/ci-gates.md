@@ -194,6 +194,9 @@ App-bound status rules and any declared queue; the organization ruleset must req
 pinned workflow. The reader checks the configured source repository,
 path, and commit and confirms that the pin names a commit containing a regular workflow file.
 Use **Contents: read** on the workflow source as well as read access to the target.
+The v2 preview needs the same ruleset write-access credential described under readback
+above, because GitHub omits `bypass_actors` from ruleset details without it; without those
+actors the preview reports `cannot-verify`.
 
 The v2 baseline expects the declared bypass list on each named ruleset, zero additional
 native approvals, and no extra approval, review, or up-to-date-branch requirement. Additional
