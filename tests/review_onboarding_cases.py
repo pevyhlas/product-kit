@@ -97,12 +97,14 @@ def tail(rulesets, *, inactive=(), org_detail=None, branch_pages=None):
 
 def v2_rules(declaration, repo_id):
     github = declaration["github"]
+    refs = {"include": [github["target"]], "exclude": ["refs/heads/old", "refs/heads/backup"]}
     branch = deepcopy(BASE["ruleset"])
     branch.update(id=github["rulesets"]["branch"], source_type="Repository", source="example/project",
-                  bypass_actors=github["expected_bypass_actors"])
+                  bypass_actors=github["expected_bypass_actors"], conditions={"ref_name": refs})
     branch["rules"][0]["parameters"]["strict_required_status_checks_policy"] = False
     branch["rules"][1]["parameters"]["required_approving_review_count"] = 0
     review = dict(BASE["ruleset"], id=github["rulesets"]["recorded_review"],
+                  conditions={"ref_name": refs, "repository_id": {"repository_ids": [github["repository_id"], 42]}},
                   bypass_actors=github["expected_bypass_actors"], rules=[
                       dict(type="workflows", parameters={"workflows": [
                           dict(repository_id=repo_id, path=github["recorded_review"]["path"],
@@ -790,7 +792,12 @@ class GitHubReadback(unittest.TestCase):
 
         observed = replay("self source", baseline, "match", [])
         self.assertRegex(observed["snapshot_sha256"], r"^[0-9a-f]{64}$")
-        repeated = replay("rules reordered", baseline + prefix + tail([review, branch]) + pin_gets,
+        reordered, reordered_review = deepcopy((branch, review))
+        reordered["conditions"]["ref_name"]["exclude"].reverse()
+        reordered_review["conditions"]["repository_id"]["repository_ids"].reverse()
+        reordered["bypass_actors"].reverse()
+        repeated = replay("rules, condition and actor lists reordered",
+                          baseline + prefix + tail([reordered_review, reordered]) + pin_gets,
                           "match", [], twice=False)
         self.assertEqual(repeated["snapshot_sha256"], observed["snapshot_sha256"])
         replay("digest changes when prestate changes",
@@ -816,6 +823,21 @@ class GitHubReadback(unittest.TestCase):
         replay("status and PR rules in wrong ruleset", prefix + tail([
             dict(branch, rules=[{"type": "non_fast_forward"}]), dict(review, rules=review["rules"] + branch["rules"])
         ]) + pin_gets, "mismatch", ["rule-scope", "rule-scope"])
+
+        wrong_repo = deepcopy(review)
+        wrong_repo["conditions"]["repository_id"]["repository_ids"] = [42]
+        replay("applied workflow ruleset selects a different repo", prefix + tail([branch, wrong_repo]),
+               "mismatch", ["ruleset-targeting"])
+        replay("unapplied workflow ruleset selects a different repo", prefix + tail([branch], inactive=[wrong_repo]),
+               "mismatch", ["ruleset-targeting"])
+        excluded_branch = deepcopy(branch)
+        excluded_branch["conditions"]["ref_name"]["exclude"].append(github["target"])
+        replay("applied branch ruleset excludes the target ref", prefix + tail([excluded_branch, review]) + pin_gets,
+               "mismatch", ["ruleset-targeting", "missing-check", "missing-pr-requirement"])
+        index_path = paged(INDEX, 1, "includes_parents=true&")
+        conflicting_views = baseline[:4] + [response(index_path, [summary(excluded_branch), summary(review)])]
+        replay("detail and index disagree on applicability", conflicting_views + baseline[5:6],
+               "cannot-verify", ["incomplete-evidence"], twice=False)
 
         external = "/repos/example/workflow"
         external_plan = deepcopy(plan)
@@ -844,11 +866,61 @@ class GitHubReadback(unittest.TestCase):
         replay("missing and extra check", prefix + tail([changed, review]) + pin_gets,
                "mismatch", ["extra-check", "missing-check"])
         inherited = deepcopy(BASE["ruleset"])
-        inherited.update(id=316, rules=inherited["rules"] + [{"type": "required_linear_history"}])
+        inherited.update(id=316, conditions=deepcopy(review["conditions"]),
+                         rules=inherited["rules"] + [{"type": "required_linear_history"}])
         replay("stricter inherited rules", prefix + tail([branch, review, inherited]) + pin_gets,
                "mismatch", ["rule-scope", "approval-strictness", "check-strictness"])
+        replay("definitely applicable inherited ruleset absent from applied rules",
+               prefix + tail([branch, review], inactive=[inherited]),
+               "cannot-verify", ["incomplete-evidence"], twice=False)
+        sparse = {key: value for key, value in inherited.items() if key != "conditions"}
+        sparse_reads = prefix + tail([branch, review], inactive=[sparse])
+        detail_path = f"{INDEX}/{inherited['id']}?includes_parents=true"
+        replay("index omits targeting for hidden applicable ruleset", sparse_reads + [response(detail_path, inherited)],
+               "cannot-verify", ["incomplete-evidence"], twice=False)
+        outside = dict(inherited, conditions=wrong_repo["conditions"])
+        replay("detail proves inherited ruleset is for another repo",
+               sparse_reads + [response(detail_path, outside)] + pin_gets, "match", [])
+        replay("applied inherited ruleset targeting a different repo",
+               prefix + tail([branch, review, outside]), "cannot-verify", ["incomplete-evidence"], twice=False)
+        unknown = dict(inherited, conditions=dict(inherited["conditions"], ref_name={"include": ["refs/heads/release/*"]}))
+        replay("inherited ruleset with unsupported targeting",
+               prefix + tail([branch, review], inactive=[unknown]) + [response(detail_path, unknown)],
+               "cannot-verify", ["incomplete-evidence"], twice=False)
+
+        with_reviewers = deepcopy(branch)
+        pr_params = with_reviewers["rules"][1]["parameters"]
+        pr_params["required_reviewers"] = []
+        empty = replay("empty native reviewer requirements", prefix + tail([with_reviewers, review]) + pin_gets,
+                       "match", [])
+        self.assertEqual(empty["snapshot_sha256"], observed["snapshot_sha256"])
+        pr_params["required_reviewers"] = [
+            {"reviewer": {"type": "Team", "id": 22}, "file_patterns": ["src/**"], "minimum_approvals": 1}
+        ]
+        replay("additional native reviewer requirements", prefix + tail([with_reviewers, review]) + pin_gets,
+               "mismatch", ["approval-strictness"])
+        pr_params["required_reviewers"][0]["reviewer"]["type"] = "Unknown"
+        replay("unrecognized native reviewer requirements", prefix + tail([with_reviewers, review])[:1],
+               "cannot-verify", ["incomplete-evidence"], twice=False)
+
         replay("stricter classic protection", setup(snapshot) + tail([branch, review]) + pin_gets,
                "mismatch", ["unexpected-classic"])
+        restricted = deepcopy(snapshot)
+        restrictions = {"users": [{"id": 11}, {"id": 22}]}
+        restricted["classic"]["required_pull_request_reviews"]["dismissal_restrictions"] = restrictions
+        classic_tail = tail([branch, review]) + pin_gets
+        original_restrictions = setup(restricted) + classic_tail
+        original = replay("classic dismissal restrictions", original_restrictions, "mismatch", ["unexpected-classic"])
+        restrictions["users"].reverse()
+        reordered = replay("classic dismissal actors reordered", original_restrictions + setup(restricted) + classic_tail,
+                           "mismatch", ["unexpected-classic"], twice=False)
+        self.assertEqual(reordered["snapshot_sha256"], original["snapshot_sha256"])
+        restrictions["users"][0]["id"] = 33
+        changed_restrictions = setup(restricted) + classic_tail
+        updated = replay("classic dismissal actor changes", changed_restrictions, "mismatch", ["unexpected-classic"])
+        self.assertNotEqual(updated["snapshot_sha256"], original["snapshot_sha256"])
+        replay("classic dismissal actor changes between reads", original_restrictions + changed_restrictions,
+               "cannot-verify", ["snapshot-changed"], twice=False)
         replay("bypass differs", prefix + tail([branch, dict(review, bypass_actors=[])]) + pin_gets,
                "mismatch", ["bypass-drift"])
         hidden = {key: value for key, value in review.items() if key != "bypass_actors"}
@@ -897,6 +969,11 @@ class GitHubReadback(unittest.TestCase):
     def test_optional_evidence(self):
         match = ["match", 0, []]
         refusal = ["cannot-verify", 3, ["incomplete-evidence"]]
+        shot = deepcopy(BASE)
+        rule = shot["ruleset"]
+        rule["rules"][1]["parameters"]["required_reviewers"] = []
+        self.check_replay("empty native reviewer list remains unsupported in v1",
+                          setup(shot) + tail([rule])[:1], refusal, 4)
         # These optional REST fields may be absent. Only the published nullable fields accept null.
         for section, trail, fields, reject_at in (
             ("classic", (), ("required_status_checks", "required_pull_request_reviews", "restrictions",

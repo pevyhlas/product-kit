@@ -74,6 +74,66 @@ def sorted_rows(rows):
     return sorted(rows, key=canonical)
 
 
+def canonical_conditions(value):
+    # Targeting conditions use arrays for unordered selectors and property values.
+    if isinstance(value, dict):
+        return {key: canonical_conditions(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return sorted_rows(canonical_conditions(item) for item in value)
+    return value
+
+
+def selector_matches(selector, name, aliases, *, ref=False):
+    """Return True, False, or None when a pattern cannot be decided locally."""
+    if not fields(selector, ("include",), ("exclude",) if ref else ("exclude", "protected")):
+        return None
+    include, exclude = selector["include"], selector.get("exclude", [])
+    if not all(isinstance(rows, list) and all(map(valid_name, rows)) for rows in (include, exclude)):
+        return None
+    if "protected" in selector and not flag(selector, "protected"):
+        return None
+
+    def matches(pattern, include):
+        if include and pattern in aliases:
+            return True
+        # GitHub uses Ruby fnmatch semantics. Only decide literal selectors here.
+        if pattern.startswith("~") or any(char in pattern for char in "*?[]\\"):
+            return None
+        if ref:
+            return pattern == name if pattern.startswith("refs/") else None
+        if pattern != name and pattern.lower() == name.lower():
+            return None
+        return pattern == name
+
+    included = {matches(pattern, True) for pattern in include}
+    excluded = {matches(pattern, False) for pattern in exclude}
+    if True in excluded or included <= {False}:
+        return False
+    return True if True in included and None not in excluded else None
+
+
+def branch_targeting(conditions, scope, repository, target):
+    """Decide whether the known branch ruleset targets this bound repository and ref."""
+    if not conditions:
+        return None
+    ref = selector_matches(conditions.get("ref_name"), target, ("~ALL", "~DEFAULT_BRANCH"), ref=True)
+    repo_keys = conditions.keys() - {"ref_name"}
+    repo = None
+    if repo_keys == {"repository_id"}:
+        selector = conditions["repository_id"]
+        if fields(selector, ("repository_ids",)):
+            ids = selector["repository_ids"]
+            if isinstance(ids, list) and all(map(positive_id, ids)):
+                repo = repository["id"] in ids
+    elif repo_keys == {"repository_name"}:
+        repo = selector_matches(conditions["repository_name"], repository["name"], ("~ALL",))
+    elif not repo_keys and scope == "Repository":
+        repo = True
+    if ref is False or repo is False:
+        return False
+    return True if ref is True and repo is True else None
+
+
 def observed_at():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -223,7 +283,7 @@ def classic_actor_section(section, source, *urls):
     return groups
 
 
-def classic_review(section, source, *, summary=False):
+def classic_review(section, source, *, summary=False, v2=False):
     optional = ("require_last_push_approval", "url", "dismissal_restrictions", "bypass_pull_request_allowances")
     required = CLASSIC_PR_FIELDS
     if summary:
@@ -238,7 +298,9 @@ def classic_review(section, source, *, summary=False):
     review = dict(flags={key: section[key] for key in (*CLASSIC_PR_FIELDS, "require_last_push_approval")
                          if key in section})
     if "dismissal_restrictions" in section:
-        classic_actor_section(section["dismissal_restrictions"], source, "url", "users_url", "teams_url")
+        groups = classic_actor_section(section["dismissal_restrictions"], source, "url", "users_url", "teams_url")
+        if v2:
+            review["dismissal_restrictions"] = groups
     if "bypass_pull_request_allowances" in section:
         groups = classic_actor_section(section["bypass_pull_request_allowances"], source)
         evidence(all(len(ids) == len(set(ids)) for ids in groups.values()), source, "Repeated classic PR bypass actor")
@@ -246,7 +308,7 @@ def classic_review(section, source, *, summary=False):
     return review
 
 
-def classic_protection(document, source, *, summary=False):
+def classic_protection(document, source, *, summary=False, v2=False):
     required = () if summary else ("enforce_admins",)
     evidence(fields(document, required, CLASSIC_FIELDS) and text_fields(document, "url", "name", "protection_url") and
              ("enabled" not in document or flag(document, "enabled")), source, "Unrecognized classic protection")
@@ -258,12 +320,12 @@ def classic_protection(document, source, *, summary=False):
                      text_fields(section, "url"), source, "Malformed classic protection setting")
             facts[key] = section["enabled"]
     if "restrictions" in document:
-        classic_actor_section(document["restrictions"], source, "url", "users_url", "teams_url", "apps_url")
-        facts["restrictions"] = True
+        groups = classic_actor_section(document["restrictions"], source, "url", "users_url", "teams_url", "apps_url")
+        facts["restrictions"] = groups if v2 else True
     if "required_status_checks" in document:
         facts["status"] = classic_status(document["required_status_checks"], source, summary=summary)
     if "required_pull_request_reviews" in document:
-        facts["review"] = classic_review(document["required_pull_request_reviews"], source, summary=summary)
+        facts["review"] = classic_review(document["required_pull_request_reviews"], source, summary=summary, v2=v2)
     return facts
 
 
@@ -335,7 +397,21 @@ def other_branch_rule(kind, params):
     return False
 
 
-def branch_rule(row, source, *, applied=False):
+def reviewer_requirements(rows, source):
+    evidence(isinstance(rows, list), source, "Expected an array of required PR reviewers")
+    reviewers = []
+    for row in rows:
+        evidence(fields(row, ("reviewer", "file_patterns", "minimum_approvals")) and
+                 fields(row["reviewer"], ("type", "id")) and row["reviewer"]["type"] == "Team" and
+                 positive_id(row["reviewer"]["id"]) and
+                 isinstance(row["file_patterns"], list) and all(map(valid_name, row["file_patterns"])) and
+                 type(row["minimum_approvals"]) is int and row["minimum_approvals"] >= 0,
+                 source, "Unrecognized required PR reviewer")
+        reviewers.append(dict(row, file_patterns=sorted(row["file_patterns"])))
+    return sorted_rows(reviewers)
+
+
+def branch_rule(row, source, *, applied=False, v2=False):
     required = ("type", "ruleset_id", "ruleset_source_type", "ruleset_source") if applied else ("type",)
     evidence(fields(row, required, ("parameters",)) and
              valid_name(row["type"]), source, "Expected an identifiable branch rule")
@@ -349,8 +425,10 @@ def branch_rule(row, source, *, applied=False):
         evidence(checks, source, "Active status-check rule has no checks")
         params = dict(params, required_status_checks=checks)
     elif kind == "pull_request":
-        evidence(fields(params, (*PR_FLAGS, "required_approving_review_count"),
-                        ("allowed_merge_methods", "require_extra_approval_for_unattributed_changes")) and
+        optional = ("allowed_merge_methods", "require_extra_approval_for_unattributed_changes")
+        if v2:
+            optional += ("required_reviewers",)
+        evidence(fields(params, (*PR_FLAGS, "required_approving_review_count"), optional) and
                  all(flag(params, key) for key in PR_FLAGS) and count(params["required_approving_review_count"], 10) and
                  ("require_extra_approval_for_unattributed_changes" not in params or
                   flag(params, "require_extra_approval_for_unattributed_changes")),
@@ -361,6 +439,11 @@ def branch_rule(row, source, *, applied=False):
                      all(method in ("merge", "squash", "rebase") for method in methods) and
                      len(set(methods)) == len(methods), source, "Unrecognized allowed merge methods")
             params = dict(params, allowed_merge_methods=sorted(methods))
+        if "required_reviewers" in params:
+            params = dict(params)
+            reviewers = reviewer_requirements(params.pop("required_reviewers"), source)
+            if reviewers:
+                params["required_reviewers"] = reviewers
     elif kind == "workflows":
         params = app_workflows(params, source)
     else:
@@ -372,6 +455,7 @@ def branch_rule(row, source, *, applied=False):
 class GitHub:
     def __init__(self, plan, transport):
         self.plan = plan
+        self.v2 = "github" in plan
         self.repo = plan["repo"]
         self.owner = self.repo.split("/")[0]
         self.repo_endpoint = f"/repos/{self.repo}"
@@ -463,11 +547,12 @@ class GitHub:
         if bound_repo_id is not None and repo["id"] != bound_repo_id:
             raise Unverifiable(self.repo_endpoint, "GitHub repository ID changed during readback; retry",
                                "snapshot-changed")
-        if "github" in self.plan and repo["id"] != self.plan["github"]["repository_id"]:
+        if self.v2 and repo["id"] != self.plan["github"]["repository_id"]:
             raise Unverifiable(self.repo_endpoint, "Live repository ID does not bind to the plan", "live-binding")
+        facts = {"name": repo["full_name"].split("/")[1]} if self.v2 else {}
         repository = self.record(self.repo_endpoint, "repository", id=repo["id"], full_name=repo["full_name"].lower(),
-                                 default_branch=repo["default_branch"], owner=owner["login"].lower(),
-                                 owner_type=owner["type"])
+                                  default_branch=repo["default_branch"], owner=owner["login"].lower(),
+                                  owner_type=owner["type"], **facts)
         branch, _ = self.get(self.branch_endpoint)
         if not (isinstance(branch, dict) and branch.get("name") == self.plan["branch"]):
             raise Unverifiable(self.branch_endpoint, "Live branch name does not bind to the plan", "live-binding")
@@ -477,7 +562,7 @@ class GitHub:
         key = "required_approving_review_count"
         evidence(flag(branch, "protected") and (key not in branch or count(branch[key], 6)),
                   self.branch_endpoint, "Branch protection facts are incomplete")
-        summary = classic_protection(branch.get("protection"), self.branch_endpoint, summary=True)
+        summary = classic_protection(branch.get("protection"), self.branch_endpoint, summary=True, v2=self.v2)
         facts = {key: branch[key]} if key in branch else {}
         branch_facts = self.record(self.branch_endpoint, "branch", name=branch["name"], tip=branch["commit"]["sha"],
                                    protected=branch["protected"], classic=summary, **facts)
@@ -499,12 +584,15 @@ class GitHub:
             evidence(not positive, self.protection, "Classic absence contradicts the branch protection summary")
             self.record(self.protection, "classic-root", present=False)
             return None
-        settings = classic_protection(document, self.protection)
+        settings = classic_protection(document, self.protection, v2=self.v2)
         self.record(self.protection, "classic-root", present=True, settings=settings)
         evidence(branch["protected"] and summary.get("enabled", True) and settings.get("enabled", True) and
-                 all(summary[key] == settings[key] for key in (*CLASSIC_BOOL_SECTIONS, "enforce_admins", "restrictions")
-                     if key in summary and key in settings), self.protection,
+                 all(summary[key] == settings[key] for key in (*CLASSIC_BOOL_SECTIONS, "enforce_admins")
+                      if key in summary and key in settings), self.protection,
                  "Classic protection contradicts the branch protection summary")
+        if self.v2 and "restrictions" in summary and "restrictions" in settings:
+            evidence(all(settings["restrictions"].get(key) == ids for key, ids in summary["restrictions"].items()),
+                     self.protection, "Classic push restrictions contradict the branch protection summary")
         status = settings.get("status", {})
         checks = classic_checks(status)
         evidence(set(contexts) <= {name for name, _ in checks} and set(summary_checks) <= set(checks) and
@@ -521,21 +609,26 @@ class GitHub:
         actors = []
         if review is not None:
             groups = review.get("bypass", {})
+            dismissal = review.get("dismissal_restrictions", {})
             review_flags = {"require_last_push_approval": False} | review["flags"]
             if groups.keys() != CLASSIC_ACTORS.keys():
                 endpoint = f"{self.protection}/required_pull_request_reviews"
                 detail, _ = self.get(endpoint)
-                subresource = self.record(endpoint, "classic-review", **classic_review(detail, endpoint))
+                subresource = self.record(endpoint, "classic-review", **classic_review(detail, endpoint, v2=self.v2))
                 expanded = subresource.get("bypass", {})
                 confirmed = {"require_last_push_approval": False} | subresource["flags"]
-                evidence(review_flags == confirmed and all(expanded.get(key) == value for key, value in groups.items()),
-                         endpoint, "Classic PR review responses disagree")
+                other = subresource.get("dismissal_restrictions", {})
+                evidence(review_flags == confirmed and all(expanded.get(key) == value for key, value in groups.items())
+                         and all(other[key] == ids for key, ids in dismissal.items() if key in other),
+                          endpoint, "Classic PR review responses disagree")
                 personal_absence = owner_type == "User" and "bypass" not in review and "bypass" not in subresource
                 evidence(expanded.keys() == CLASSIC_ACTORS.keys() or personal_absence, endpoint,
                          "Classic PR bypass allowances are incomplete")
                 groups = expanded
+                dismissal = dismissal | other
             evidence(all(review_flags.get(key) == value for key, value in pr_summary.get("flags", {}).items()) and
-                     all(groups.get(key) == ids for key, ids in pr_summary.get("bypass", {}).items()),
+                     all(groups.get(key) == ids for key, ids in pr_summary.get("bypass", {}).items()) and
+                     all(dismissal.get(key) == ids for key, ids in pr_summary.get("dismissal_restrictions", {}).items()),
                      self.protection, "Classic PR review settings contradict the branch protection summary")
             actors = [dict(actor_type=kind, actor_id=actor_id, bypass_mode="pull_request")
                       for key, kind in CLASSIC_ACTORS.items()
@@ -572,8 +665,11 @@ class GitHub:
         facts = dict(identity=self.provenance(document, endpoint), enforcement=document["enforcement"])
         if "target" in document:
             facts["target"] = document["target"]
-        if "github" in self.plan and "conditions" in document:
-            facts["conditions"] = document["conditions"]
+        if self.v2 and "conditions" in document:
+            try:
+                facts["conditions"] = canonical_conditions(document["conditions"])
+            except RecursionError as exc:
+                raise Unverifiable(endpoint, "Cannot normalize ruleset targeting conditions") from exc
         if "current_user_can_bypass" in document:
             mode = document["current_user_can_bypass"]
             evidence(mode in ("always", "pull_requests_only", "exempt", "never"), endpoint,
@@ -587,14 +683,24 @@ class GitHub:
             rows = document["rules"]
             evidence(isinstance(rows, list) and all(isinstance(row, dict) and valid_name(row.get("type")) for row in rows),
                      endpoint, "Ruleset rule inventory is malformed")
-            facts["rules"] = sorted_rows(branch_rule(row, endpoint) for row in rows) if applicable else sorted_rows(rows)
+            facts["rules"] = (sorted_rows(branch_rule(row, endpoint, v2=self.v2) for row in rows)
+                              if applicable else sorted_rows(rows))
         return facts
 
-    def rulesets(self, owner_type):
+    def ruleset_targeting(self, views, repository, endpoint):
+        conditions = [view["conditions"] for view in views if view.get("conditions")]
+        results = {branch_targeting(item, views[0]["identity"][1], repository, self.plan["github"]["target"])
+                   for item in conditions}
+        evidence(len(results) <= 1, endpoint, "Ruleset views disagree about targeting the repository and ref")
+        return next(iter(results), None), conditions[-1] if conditions else None
+
+    def rulesets(self, repository_facts):
+        owner_type = repository_facts["owner_type"]
+
         def applied_facts(row, endpoint):
             provenance = self.provenance(row, endpoint, branch_rule_row=True)
             evidence(provenance[1] != "Enterprise", endpoint, "Cannot inventory an enterprise ruleset")
-            return provenance, branch_rule(row, endpoint, applied=True)
+            return provenance, branch_rule(row, endpoint, applied=True, v2=self.v2)
 
         applied = defaultdict(list)
         seen = set()
@@ -617,7 +723,8 @@ class GitHub:
             evidence(ruleset_id not in index, self.index, "Ruleset index has a repeated identity")
             index[ruleset_id] = row
 
-        rulesets = {}
+        rulesets, excluded = {}, {}
+        required_ids = set(self.plan["github"]["rulesets"].values()) if self.v2 else set()
         for identity, rules in sorted(applied.items()):
             ruleset_id, kind, name = identity
             summary = index.get(ruleset_id, {})
@@ -629,31 +736,60 @@ class GitHub:
             evidence("rules" not in summary or summary["rules"] == rules, self.index,
                      "Ruleset index and applied branch rules disagree")
             endpoint = f"{self.index}/{ruleset_id}?includes_parents=true"
-            repository = self.ruleset_detail(endpoint, "repository", owner_type, identity, rules)
-            views = [summary, repository]
-            if kind == "Organization" and "bypass" not in repository:
+            detail = self.ruleset_detail(endpoint, "repository", owner_type, identity, rules)
+            views = [summary, detail]
+            if kind == "Organization" and ("bypass" not in detail or
+                                           self.v2 and not any(view.get("conditions") for view in views)):
                 endpoint = f"/orgs/{name}/rulesets/{ruleset_id}"
                 views.append(self.ruleset_detail(endpoint, "organization", owner_type, identity, rules))
-            evidence("bypass" in views[-1], endpoint, "Ruleset bypass actors are not visible as an array")
-            actors = views[-1]["bypass"]
+            actors = views[-1].get("bypass", detail.get("bypass"))
+            evidence(actors is not None, endpoint, "Ruleset bypass actors are not visible as an array")
             modes = {view["caller_bypass"] for view in views if "caller_bypass" in view}
             evidence(all(view.get("bypass", actors) == actors for view in views) and
                      len(modes) <= 1 and (actors or modes <= {"never"}), endpoint,
                      "Ruleset views disagree about bypass actors or caller bypass mode")
             label = f"ruleset:{kind}:{name}:{ruleset_id}"
             rulesets[label] = dict(rules=rules, bypass=actors)
-            if "github" in self.plan:
-                conditions = [view["conditions"] for view in views if "conditions" in view]
-                evidence(not conditions or all(item == conditions[0] for item in conditions), endpoint,
-                         "Ruleset views disagree about targeting conditions")
-                rulesets[label].update(id=ruleset_id, scope=kind, conditions=next(iter(conditions), None))
-        return rulesets
+            if self.v2:
+                targets, conditions = self.ruleset_targeting(views, repository_facts, endpoint)
+                declared_exclusion = targets is False and ruleset_id in required_ids
+                evidence(targets is True or declared_exclusion, endpoint,
+                         "Applied branch rules did not reconcile with ruleset targeting")
+                if declared_exclusion:
+                    # Preserve the drift finding without treating these rules as effective.
+                    excluded[ruleset_id] = conditions
+                rulesets[label].update(id=ruleset_id, scope=kind, conditions=conditions)
+
+        if self.v2:
+            for ruleset_id in sorted(index.keys() - applied_ids):
+                summary = index[ruleset_id]
+                if summary["enforcement"] != "active" or summary.get("target", "branch") != "branch":
+                    continue
+                targets, conditions = self.ruleset_targeting([summary], repository_facts, self.index)
+                endpoint = self.index
+                if targets is None or "target" not in summary:
+                    endpoint = f"{self.index}/{ruleset_id}?includes_parents=true"
+                    detail = self.ruleset_detail(endpoint, "repository", owner_type, summary["identity"], None)
+                    evidence("target" not in summary or summary["target"] == detail["target"], endpoint,
+                             "Ruleset detail disagrees with the inherited ruleset index")
+                    if detail["target"] != "branch":
+                        continue
+                    targets, conditions = self.ruleset_targeting([summary, detail], repository_facts, endpoint)
+                evidence(targets is False, endpoint, f"Inherited ruleset {ruleset_id} is absent from applied branch "
+                         "rules and its targeting does not establish an exclusion")
+                if ruleset_id in required_ids:
+                    excluded[ruleset_id] = conditions
+        return rulesets, excluded
 
     def ruleset_detail(self, endpoint, view, owner_type, identity, rules):
         document, _ = self.get(endpoint)
-        facts = self.ruleset_facts(document, endpoint, owner_type, applicable=True, detail=True)
-        evidence(facts["identity"] == identity and facts["target"] == "branch" and facts["enforcement"] == "active" and
-                  facts["rules"] == rules, endpoint, "Ruleset detail did not reconcile with applied branch rules")
+        facts = self.ruleset_facts(document, endpoint, owner_type, applicable=rules is not None, detail=True)
+        bound = facts["identity"] == identity and facts["enforcement"] == "active"
+        if rules is None:
+            evidence(bound, endpoint, "Ruleset detail did not reconcile with the inherited ruleset index")
+        else:
+            evidence(bound and facts["target"] == "branch" and facts["rules"] == rules,
+                     endpoint, "Ruleset detail did not reconcile with applied branch rules")
         return self.record(endpoint, view, **facts)
 
     def workflow_source(self, repository):
@@ -700,18 +836,20 @@ class GitHub:
         repository, branch = self.binding(bound_repo_id)
         owner_type = repository["owner_type"]
         classic = self.classic(owner_type, branch)
-        rulesets = self.rulesets(owner_type)
+        rulesets, excluded = self.rulesets(repository)
         evidence(branch["protected"] == (classic is not None or bool(rulesets)), self.branch_endpoint,
                   "Branch protection flag does not reconcile with classic and applied ruleset evidence")
         snapshot = dict(repo_id=repository["id"], owner_type=owner_type, classic=classic, rulesets=rulesets,
                         records=self.records)
-        if "github" in self.plan:
+        if self.v2:
             github = self.plan["github"]
             desired = github["recorded_review"]
             snapshot["classic_settings"] = self.records[self.protection]["facts"].get("settings")
             source_id = self.workflow_source(repository)
             snapshot["workflow_source_id"] = source_id
-            for ruleset in rulesets.values():
+            snapshot["excluded_rulesets"] = excluded
+            snapshot["rulesets"] = {label: row for label, row in rulesets.items() if row["id"] not in excluded}
+            for ruleset in snapshot["rulesets"].values():
                 if ruleset["id"] == github["rulesets"]["recorded_review"] and ruleset["scope"] == "Organization":
                     workflows = [row for rule in ruleset["rules"] if rule["type"] == "workflows"
                                  for row in rule["parameters"]["workflows"]]
@@ -886,8 +1024,14 @@ def protection_diff(plan, snapshot):
 
     applied_ids = {row["id"] for row in snapshot["rulesets"].values()}
     for ruleset_id in required_rules.keys() - applied_ids:
-        diff("missing-ruleset", f"ruleset:{ruleset_id}", "Declared ruleset does not apply to the target",
-             sorted(required_rules[ruleset_id]), None)
+        source = f"ruleset:{ruleset_id}"
+        if ruleset_id in snapshot["excluded_rulesets"]:
+            diff("ruleset-targeting", source, "Declared ruleset targeting excludes this repository or ref",
+                 dict(repository_id=github["repository_id"], ref=github["target"]),
+                 snapshot["excluded_rulesets"][ruleset_id])
+        else:
+            diff("missing-ruleset", source, "Declared ruleset does not apply to the target",
+                 sorted(required_rules[ruleset_id]), None)
 
     for source, ruleset in snapshot["rulesets"].items():
         ruleset_id = ruleset["id"]
