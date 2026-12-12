@@ -4,6 +4,7 @@ import argparse
 import base64
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from hashlib import sha256
 import json
 import math
 import os
@@ -772,22 +773,21 @@ class ProducerRun(QueueRun):
                              for m, start in zip(members, starts)])
 
     def read_receipt(self):
-        raw = os.environ.get("PRDKIT_QUEUE_BINDING", "").encode()
-        require(len(raw) < LIMIT, "queue-receipt")
-        receipt = read_json(raw, "queue-receipt")
+        raw = os.environ.get("PRDKIT_QUEUE_BINDING", "")
+        data = raw.encode()
+        require(len(data) < LIMIT, "queue-receipt")
+        # The trusted bind job supplies both outputs. A digest alone does not establish provenance.
+        require(sha256(data).hexdigest() == os.environ.get("PRDKIT_QUEUE_BINDING_DIGEST"),
+                "queue-receipt-digest")
+        receipt = read_json(data, "queue-receipt")
         require(all(type(receipt.get(key)) is type(value) and receipt[key] == value
-                    for key, value in self.identity.items()), "queue-receipt-mismatch")
-        return receipt
+                     for key, value in self.identity.items()), "queue-receipt-mismatch")
+        return raw
 
-    def materialize(self, receipt, path):
-        code = "queue-receipt"
-        members = receipt.get("members")
-        require(isinstance(members, list) and 0 < len(members) <= MEMBERS
-                and all(isinstance(m, dict) for m in members) and members[-1].get("step") == self.head, code)
-        shas = [receipt.get("policy"), self.event_base]
-        shas.extend(m.get(key) for m in members for key in ("head", "start", "step"))
-        require(all(oid(sha) and sha != "0" * 40 for sha in shas), code)
-        commits = sorted(set(shas))
+    def materialize(self, binding, path):
+        shas = {binding["policy"], binding["target"]}
+        shas.update(member[key] for member in binding["members"] for key in ("head", "start", "step"))
+        commits = sorted(shas)
         path.mkdir(mode=0o700)
         try:
             self.init_store(path)
@@ -814,18 +814,16 @@ def producer_main(args):
         with tempfile.TemporaryDirectory(prefix="prdkit-queue-") as root:
             run = ProducerRun(root, options.repository, options.policy_ref)
             initial = run.read_receipt() if options.phase != "bind" else None
+            binding = run.receipt()
+            raw = json.dumps(binding, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            require(initial is None or initial == raw, "queue-receipt-mismatch")
             if options.phase == "materialize":
-                run.materialize(initial, options.objects.absolute())
-            else:
-                binding = run.receipt()
-                encode = json.JSONEncoder(sort_keys=True, separators=(",", ":"), allow_nan=False).encode
-                raw = encode(binding)
-                if initial is not None:
-                    require(encode(initial) == raw, "queue-receipt-mismatch")
+                run.materialize(binding, options.objects.absolute())
         if options.phase != "materialize":
             require(os.environ.get("GITHUB_OUTPUT"), "queue-runtime", "bootstrap")
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="ascii") as output:
-                output.write(f"binding={raw}\nattempt={binding['attempt']}\n")
+                digest = sha256(raw.encode("ascii")).hexdigest()
+                output.write(f"binding={raw}\nbinding_digest={digest}\nattempt={binding['attempt']}\n")
     except Refusal as error:
         print(f"merge-queue: {error.stage} {error.code}", file=sys.stderr)
         return 1

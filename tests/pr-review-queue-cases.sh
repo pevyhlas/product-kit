@@ -547,10 +547,27 @@ invoke_producer() {
     : > "$FIX/producer-output"
     if env -i PATH="$FIX/bin:$ORIGINAL_PATH" GH_TOKEN=synthetic-read-token GITHUB_EVENT_NAME=merge_group \
         GITHUB_REPOSITORY=owner/repo GITHUB_REPOSITORY_ID=42 GITHUB_SHA="$group" GITHUB_REF="$queue_ref" \
-        GITHUB_EVENT_PATH="$FIX/event" GITHUB_RUN_ID=1234 GITHUB_RUN_ATTEMPT="${QUEUE_ATTEMPT:-1}" \
+        GITHUB_EVENT_PATH="$FIX/event" GITHUB_RUN_ID="${QUEUE_RUN_ID:-1234}" GITHUB_RUN_ATTEMPT="${QUEUE_ATTEMPT:-1}" \
         GITHUB_OUTPUT="$FIX/producer-output" PRDKIT_QUEUE_BINDING="${QUEUE_BINDING:-}" \
+        PRDKIT_QUEUE_BINDING_DIGEST="${QUEUE_DIGEST:-}" \
         python3 -I -B "$FIX/merge_queue.py" "$@" --repository owner/repo --policy-ref main \
         > "$FIX/producer-stdout" 2> "$FIX/producer-stderr"; then STATUS=0; else STATUS=$?; fi
+}
+
+producer_digest() {
+    printf '%s' "$1" | python3 -I -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())'
+}
+
+assert_producer_refusal() {
+    local phase="$1" error="$2" scenario="$3"
+    local args=("$phase")
+    if [ "$phase" = materialize ]; then
+        args+=(--objects "$FIX/refused-objects")
+    fi
+    invoke_producer "${args[@]}"
+    assert_eq 1 "$STATUS" "$phase: $scenario"
+    assert_eq "merge-queue: binding $error" "$(cat "$FIX/producer-stderr")" "$phase: $scenario"
+    assert_eq '' "$(cat "$FIX/producer-output")" "$phase: $scenario left no output"
 }
 
 it 'producer bind, materialize and recheck use the live prefix and exact Git objects'
@@ -559,6 +576,8 @@ queue_fixture_case closes || exit 1
 invoke_producer bind
 assert_eq 0 "$STATUS" "$(cat "$FIX/producer-stderr")"
 QUEUE_BINDING="$(sed -n 's/^binding=//p' "$FIX/producer-output")"
+QUEUE_DIGEST="$(sed -n 's/^binding_digest=//p' "$FIX/producer-output")"
+assert_eq "$(producer_digest "$QUEUE_BINDING")" "$QUEUE_DIGEST" 'digest binds the exact initial output'
 assert_eq 'owner/repo|42|1234|1|refs/heads/integration/review|refs/heads/main' "$(jq -r '
     [.repository,.repository_id,.run_id,.attempt,.base_ref,.policy_ref]|join("|")' <<< "$QUEUE_BINDING")"
 assert_eq "$queue_target|$queue_policy|$group" "$(jq -r '[.target,.policy,.head]|join("|")' <<< "$QUEUE_BINDING")"
@@ -571,45 +590,51 @@ assert_eq "$(printf '%s\n' "$queue_policy" "$queue_target" "$group" "$first_step
     "$(grep -E '^[0-9a-f]{40}$' "$FIX/materialize-fetch" | sort -u)" 'requested exact commits'
 assert_eq '' "$(git -C "$producer_objects" remote)" 'no authenticated remote persisted'
 assert_eq '' "$(git -C "$producer_objects" config --local --get-regexp '^http\.')" 'no credential persisted'
+assert_eq '' "$(git -C "$producer_objects" for-each-ref)" 'live proof refs stay in the temporary store'
 git -C "$producer_objects" checkout -q --detach "$group" || exit 1
 assert_eq "$group" "$(git -C "$producer_objects" rev-parse HEAD)" 'producer can check out its exact group'
 invoke_producer recheck
 assert_eq 0 "$STATUS" "$(cat "$FIX/producer-stderr")"
 assert_eq "$QUEUE_BINDING" "$(sed -n 's/^binding=//p' "$FIX/producer-output")" 'unchanged post-build receipt'
+assert_eq "$QUEUE_DIGEST" "$(sed -n 's/^binding_digest=//p' "$FIX/producer-output")" 'unchanged post-build digest'
 assert_eq 1 "$(sed -n 's/^attempt=//p' "$FIX/producer-output")"
 assert_not_contains "$(cat "$GH_STUB_DIR/requests")" "$native_marker" 'producer phases never evaluate reviews'
 
-it 'producer materialization refuses a previous attempt, malformed object or occupied destination'
-QUEUE_ATTEMPT=2 invoke_producer materialize --objects "$FIX/refused-objects"
-assert_eq 1 "$STATUS"
-assert_eq 'merge-queue: binding queue-receipt-mismatch' "$(cat "$FIX/producer-stderr")"
-QUEUE_BINDING="$(jq -c '.members[0].start="--all"' <<< "$QUEUE_BINDING")" \
-    invoke_producer materialize --objects "$FIX/refused-objects"
-assert_eq 1 "$STATUS"
-assert_eq 'merge-queue: binding queue-receipt' "$(cat "$FIX/producer-stderr")"
-assert_eq false "$([ -e "$FIX/refused-objects" ] && echo true || echo false)"
+it 'producer phases refuse an unauthenticated binding and changed member or policy SHAs'
+rm -f "$FIX/materialize-fetch"
+for phase in materialize recheck; do
+    QUEUE_DIGEST='' assert_producer_refusal "$phase" queue-receipt-digest 'live binding without the bind digest'
+    QUEUE_RUN_ID=1235 assert_producer_refusal "$phase" queue-receipt-mismatch 'binding from another run'
+    QUEUE_ATTEMPT=2 assert_producer_refusal "$phase" queue-receipt-mismatch 'binding from another attempt'
+    for edit in '.members[0].head=$sha' '.policy=$sha' '.members[0].start="--all"'; do
+        changed_binding="$(jq -cS --arg sha "$queue_target" "$edit" <<< "$QUEUE_BINDING")" || exit 1
+        QUEUE_BINDING="$changed_binding" assert_producer_refusal "$phase" queue-receipt-digest "$edit"
+        changed_digest="$(producer_digest "$changed_binding")" || exit 1
+        QUEUE_BINDING="$changed_binding" QUEUE_DIGEST="$changed_digest" \
+            assert_producer_refusal "$phase" queue-receipt-mismatch "$edit with a recomputed digest"
+    done
+done
+assert_eq false "$([ -e "$FIX/materialize-fetch" ] && echo true || echo false)" 'no destination fetch on refusal'
+assert_eq false "$([ -e "$FIX/refused-objects" ] && echo true || echo false)" 'no destination created on refusal'
+
+it 'producer materialization preserves an occupied destination'
 invoke_producer materialize --objects "$producer_objects"
 assert_eq 1 "$STATUS"
 assert_eq "$group" "$(git -C "$producer_objects" rev-parse HEAD)" 'existing destination preserved'
 
-it 'producer recheck refuses a changed prefix, a replacement group and post-build policy movement'
+it 'producer phases refuse a changed prefix, a replacement group and policy movement'
 queue_fixture_case reenqueue && touch "$queue_fixture/read-merge-queue" || exit 1
-invoke_producer recheck
-assert_eq 1 "$STATUS"
-assert_eq 'merge-queue: binding queue-receipt-mismatch' "$(cat "$FIX/producer-stderr")"
-assert_eq '' "$(cat "$FIX/producer-output")"
+assert_producer_refusal materialize queue-receipt-mismatch 'changed prefix identity'
+assert_producer_refusal recheck queue-receipt-mismatch 'changed prefix identity'
 rm "$after_page"
 queue_remote_ref "$single_group" "$queue_ref" || exit 1
-invoke_producer recheck
-assert_eq 1 "$STATUS"
-assert_eq 'merge-queue: binding context-moved' "$(cat "$FIX/producer-stderr")"
-assert_eq '' "$(cat "$FIX/producer-output")"
+assert_producer_refusal materialize context-moved 'replacement group'
+assert_producer_refusal recheck context-moved 'replacement group'
 queue_remote_ref "$group" "$queue_ref" && queue_remote_ref "$carry_policy" refs/heads/main || exit 1
-invoke_producer recheck
-assert_eq 1 "$STATUS"
-assert_eq 'merge-queue: binding queue-receipt-mismatch' "$(cat "$FIX/producer-stderr")"
-assert_eq '' "$(cat "$FIX/producer-output")"
-unset QUEUE_BINDING
+assert_producer_refusal materialize queue-receipt-mismatch 'policy movement'
+assert_producer_refusal recheck queue-receipt-mismatch 'policy movement'
+assert_eq false "$([ -e "$FIX/refused-objects" ] && echo true || echo false)" 'live movement leaves no destination'
+unset QUEUE_BINDING QUEUE_DIGEST
 
 it 'producer bind replays the GitHub queue schema and uses the same completeness, size and delta refusals'
 while IFS='|' read -r name expected_rc expected_error; do

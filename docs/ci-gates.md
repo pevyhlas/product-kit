@@ -1037,20 +1037,36 @@ python3 -I -B "$helper" materialize --repository "$GITHUB_REPOSITORY" --policy-r
 python3 -I -B "$helper" recheck --repository "$GITHUB_REPOSITORY" --policy-ref main
 ```
 
-1. **Bind before the jobs.** Use the protected policy branch instead of `main` if it differs.
-   Export the step's `binding` output as a job output. This JSON binds the repository, target
-   and policy tips, synthetic group commit, ordered member heads and steps, run ID and attempt.
-2. **Materialize in each producer.** Pass the original job output as `PRDKIT_QUEUE_BINDING`
-   (an environment variable, not interpolated into shell code). The helper requires a new
-   directory and fetches the exact objects there without a checkout or stored credentials.
-   The job can check out binding `head` detached for an integration build. For range-based
-   checks, each member has `start` and `head`; its applied range runs from the preceding
-   member's `step` (or `target` for the first member) to its own `step`.
-3. **Recheck after the jobs.** In a trusted job that depends on the producers, pass the same
-   initial output as `PRDKIT_QUEUE_BINDING`. A failed comparison exits nonzero. Require
-   producer results and a successful recheck from the current attempt; `recheck` emits
-   `attempt` on success. Rerun the whole chain when an earlier attempt's outputs would be reused.
-   The required review workflow still supplies the review verdict independently.
+1. **Bind before the jobs.** `--policy-ref` names the protected default branch. Run `bind`
+   in a trusted job before any producer runs. Export the step's `binding` and `binding_digest`
+   as job outputs. The JSON binds the repository, target and policy tips, synthetic group
+   commit, ordered member heads and steps, run ID and attempt. The SHA-256 digest covers
+   the exact JSON bytes, including the run ID and attempt.
+2. **Materialize in each producer before running candidate code.** Map `binding` directly
+   from the trusted bind job's `needs` output to `PRDKIT_QUEUE_BINDING` and `binding_digest`
+   to `PRDKIT_QUEUE_BINDING_DIGEST`. Pass the outputs unchanged as environment variables.
+   The helper checks the digest and run/attempt, then proves the live binding in a temporary
+   Git store. Only if it matches does the helper fetch the exact commits into the new
+   destination directory, without a checkout or stored credentials. The job can check out
+   binding `head` detached for an integration build. For range-based checks, each member has
+   `start` and `head`; its applied range runs from the preceding member's `step` (or `target`
+   for the first member) to its own `step`.
+3. **Recheck after the jobs.** In a trusted job that depends on both the bind job and the
+   producers, pass the same two outputs directly from the bind job. `recheck` verifies the
+   digest, run/attempt and live binding again. A failure exits nonzero; success emits `attempt`
+   along with the matched binding and digest. Require the producer results and recheck from
+   the current attempt. Rerun the whole chain when an earlier attempt's outputs would be reused.
+
+The trusted bind job's direct outputs in the same run and attempt are the required source
+of provenance. Never take the binding or digest from an artifact, cache or input the
+candidate controls. A digest checks that the JSON matches the trusted output; anyone who
+can replace both can calculate a new digest. Keep candidate code out of the bind and
+recheck jobs.
+
+These are snapshots: they prove matching observed membership and commit identities at the
+checks. They cannot prove that the queue stayed unchanged between observations, that a
+producer used those commits or ran the intended checks, or that the group will still be
+current at merge time. The required review workflow supplies the review verdict independently.
 
 ## Spec and context advisories — `doctor.sh --strict`
 
