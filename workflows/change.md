@@ -102,28 +102,32 @@ edited in the same PR. Sections of one file; skip a section that has nothing rea
   publish authority, record LOCAL_ONLY with the preserved work. In local mode use
   `check-delivery.sh --local-only --json` with the preserved commit and worktree.
 
-## Review, merge and closing
+## Delivery modes
 
-Before dispatching review, merging, closing, or finalizing a parent or another record in this PR,
-read [review.md](review.md). For decision records, see the optional
-[decision disposition checklist](spec.md#decision-disposition).
+Choose a mode per change. The project's [tier policy](protocol.md#review-tiers) sets the
+tier of every PR in either mode.
+
+### Full delivery
+
+One PR carries the spec edits, code, tests and close. Use this by default for T1/T2 work.
 
 ### Spec first, delivery later
 
-Open a change normally, write its delivery tasks, and put the exact line `**Step**: specified`
-under `## State` to opt in. It must be the only `**Step**:` line in the whole record, with no
-surrounding whitespace. An additional Step line, even inside an example, prevents opt-in.
-The spec-only PR lands the authorized delta with the record, its tasks and its `planned:` markers
-still open: no close commit or log entry. Review the delta at the level it edits; review proof of
-delivery in the implementing PRs.
+Use this when the delta must be approved before anything is built, such as a one-way door or a
+shared plan several PRs need first. Write the delivery tasks and put the exact line
+`**Step**: specified` directly under `## State`, with no surrounding whitespace. It must be the
+only `**Step**:` line in the record, even counting examples. The spec-only PR lands the approved
+delta and leaves the record open with its tasks and `planned:` markers, without a close or log entry.
+Review delivery proof in the planned implementing PRs.
 
-Each implementing PR uses the same record and deletes only the task lines it delivers (or
-records an authorized drop as above). Unless the branch is named for a change ID with its own
-record, the launcher can select this record when it is the only existing change record the PR
-modifies and it was `specified` at the merge base. Keep Step `specified` while delivery remains. The last PR
-removes the remaining tasks, reconciles the markers and [closes the change](review.md#closing).
-An open checkbox line anywhere in the record, including in a comment or code example, blocks
-closing until removed. Moving into or out of `specified` is a reviewed edit.
+For delivery on the same record, each implementing PR deletes only the task lines it delivers
+or [drops](#while-building). Unless its branch names a change ID with its own record, the
+launcher can select this record if it is the only existing change record the PR modifies and
+was `specified` at the merge base. Keep Step `specified` while delivery remains; moving into
+or out of it requires review. The last such PR reconciles the markers and
+[closes the record](review.md#closing); any open checkbox line, even in a comment or example,
+blocks closing. See [approval and delegated delivery](review.md#approval-and-delegated-delivery)
+for the carrier option.
 
 A `**Delivery**: cross-repo` record is the exception: its tasks name PRs in other repositories
 and stay in the record. Its owner drops a task by commenting `Drops: org/repo:N T003` on the
@@ -131,55 +135,7 @@ closed, unmerged receiving PR. Once every named PR is merged or dropped, the rec
 along with the next PR for another change in its repository
 ([spec.md](spec.md#ownership-across-repositories), [review.md](review.md#closing)).
 
-### Decision first, verified delivery
+## Review, merge and closing
 
-Use this variant when the owner wants to approve a decision at T3 and delegate its bounded
-implementation. Install the trusted gate and launcher first and use a protected integration
-target that admits T3 decisions only through the required gate. Review the decision at T3
-before relying on it, including when adopting an older decision whose approval is uncertain.
-Merge the decision record open with `**Step**: specified` and `**Feature status**: pending`
-directly under `## State`. Give it one of each section using these headings:
-
-```markdown
-## Bounds
-
-- Delivery paths: ["src/reporting/**","specs/parts/p2-reporting.md","tests/reporting/**"]
-- Keep the existing retention limit.
-
-## Stays owner
-
-- Changes to the retention limit or the public contract.
-
-## Escalate if
-
-- Delivery requires a different retention guarantee.
-
-## Tasks
-
-- [ ] T003 Show the report timestamp; reporting checks.
-```
-
-Keep the prose constraints in Bounds. The JSON array uses the trusted path policy's glob
-grammar; each pattern delegates every path it matches. Write visible, top-level, unchecked
-task bullets with unique `T###` keys and outcomes; the existing scoped part prefix is optional.
-Never reuse a key. Give each owner and escalation section a real bullet (`- None.` if applicable).
-
-For each task, open a separate numbered change and use its ID for the branch and the gate.
-Declare T1 or T2 on that carrier and add one exact header line, for example
-`**Implements**: specs/changes/004-reporting.md#Tasks T003`. It names the decision on the
-same receiving repository's target. In the delivery PR, delete exactly that task row from
-the decision and set Feature status to `in-progress` if tasks remain or `complete` if none do.
-Close the carrier normally. Keep the decision open at `complete` until a suitable T3 PR can
-close it. Only a separately reviewed T3 edit can change the decision, change Step, or set
-`dropped` after the owner disposes of the remaining work. Feature status records task progress;
-review and acceptance still need their own evidence.
-
-While such a decision has open tasks, `doctor.sh` lists informational readiness rows, never
-failing even under `--strict`: any refusal the gate would give the decision, a missing or
-placeholder Intent, a Spec edits table without a row, and a task naming no check after its last
-semicolon. Whether a maker still needs another spec decision is not mechanical; review judges it.
-
-If work exceeds the approved paths or decision, declare T3 and use normal review. Update the
-decision on each target to revoke or change what that target delegates. Recheck delivery against
-the intended target before integration; if another PR changed the decision's progress, sync and
-recalculate the deletion and status.
+Follow [review.md](review.md) for review, merge and closing, including when finalizing other
+records. Decision records can use the [decision disposition checklist](spec.md#decision-disposition).
