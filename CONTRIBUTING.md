@@ -94,8 +94,10 @@ lacks regex intervals.
 [native allowlist](tests/native-suites.txt) in four macOS jobs with Bash 3.2 and BSD userland,
 for every pull request and push to main and on demand. Shards use
 [median suite timings](tests/suite-weights.txt) for balancing, always include untimed suites
-from their input list, and log elapsed seconds after each suite. Locally, `bash tests/run.sh`
-still runs everything; `bash tests/run.sh --shard 1/2 --list` previews a shard (add `--native`
+from their input list. Each job overlaps the suites of its shard (`--jobs N`; suites use private
+temporary directories) and ends with a table of per-suite wall time, longest first, also written
+to the job summary, so a slowdown shows up as a number. Refresh the weights from that table.
+Locally, `bash tests/run.sh` still runs everything, one suite at a time; `bash tests/run.sh --shard 1/2 --list` previews a shard (add `--native`
 for the macOS list). When macOS runner slots are busy, shards start in waves, so total
 workflow time can exceed the longest shard's run time.
 

@@ -38,7 +38,14 @@ _CURRENT="(none)"
 # Colors only when stdout is a terminal.
 if [ -t 1 ]; then _G=$'\033[32m'; _R=$'\033[31m'; _Y=$'\033[33m'; _0=$'\033[0m'; else _G=; _R=; _Y=; _0=; fi
 
-it() { _CURRENT="$1"; }   # name the current assertion group
+# Name the current assertion group. With PRDKIT_TEST_PROFILE set, each group's wall seconds go to
+# stderr when the next group starts (or the suite finishes), to find where a slow suite spends time.
+_GROUP_AT=$SECONDS
+_group_profile() {
+    [ -z "${PRDKIT_TEST_PROFILE:-}" ] || printf 'profile %4ss  %s\n' "$((SECONDS - _GROUP_AT))" "$_CURRENT" >&2
+    _GROUP_AT=$SECONDS
+}
+it() { _group_profile; _CURRENT="$1"; }
 
 _ok()  { _PASS=$((_PASS+1)); $VERBOSE && echo "  ${_G}ok${_0}   $1"; return 0; }
 _no()  { _FAIL=$((_FAIL+1)); echo "  ${_R}FAIL${_0} $1"; [ -n "${2:-}" ] && echo "       $2"; return 1; }
@@ -348,6 +355,7 @@ _cleanup() {
 trap _cleanup EXIT
 
 finish() {
+    _group_profile
     echo
     if [ "$_FAIL" -eq 0 ]; then
         echo "${_G}PASS${_0}: $_PASS assertion(s)"

@@ -76,6 +76,63 @@ run "$BASH" "$fixture/run.sh" --shard 5/5
 assert_eq 0 "$STATUS" "an empty shard succeeds"
 assert_contains "$OUTPUT" "0 test file(s) passed" "the empty plan has no suites to run"
 
+it "--jobs runs each suite exactly once, whole, and still reports every failure"
+pfix="$(mktemp -d)" || exit 1
+track_tmp "$pfix"
+cp "$TESTS_DIR/run.sh" "$pfix/run.sh" || exit 1
+printf '# empty\n' > "$pfix/suite-weights.txt"
+for n in 01 02 03 04 05 06 07 08 09 10 11 12; do
+    cat > "$pfix/test_$n.sh" <<'SUITE'
+name="${0##*/}"
+printf '%s\n' "$name" >> "$CALLS"
+[ -z "${GITHUB_STEP_SUMMARY:-}" ] || printf 'suite saw the job summary\n' >> "$CALLS"
+for i in 1 2 3 4 5 6; do printf '%s line %s\n' "$name" "$i"; done
+[ "$name" != test_07.sh ]
+SUITE
+done
+: > "$pfix/calls"
+run env CALLS="$pfix/calls" GITHUB_STEP_SUMMARY="$pfix/summary" bash "$pfix/run.sh" --jobs 4
+assert_eq 1 "$STATUS" "a failing suite fails a parallel run"
+assert_contains "$OUTPUT" "1 of 12 test file(s) FAILED" "all twelve ran and exactly one failed"
+assert_eq "test_01.sh test_02.sh test_03.sh test_04.sh test_05.sh test_06.sh test_07.sh test_08.sh test_09.sh test_10.sh test_11.sh test_12.sh" \
+    "$(sort "$pfix/calls" | tr '\n' ' ' | sed 's/ $//')" "every suite ran exactly once and none saw GITHUB_STEP_SUMMARY"
+whole="$(printf '%s\n' "$OUTPUT" | awk '
+    /^▶ / { name = $2; held = 1; next }
+    /^Elapsed: / { held = 0; next }
+    held && $1 != name { bad++ }
+    END { print bad + 0 }')"
+assert_eq 0 "$whole" "each suite's lines stay together between its header and Elapsed line"
+assert_eq 12 "$(printf '%s\n' "$OUTPUT" | grep -c '^Elapsed: test_')" "an Elapsed line per suite"
+assert_contains "$(cat "$pfix/summary")" "| Seconds | Suite |" "the job summary gets a per-suite timing table"
+assert_eq 12 "$(grep -c '^| [0-9]* | test_' "$pfix/summary")" "the table lists every suite"
+assert_contains "$OUTPUT" "Suite wall time, slowest first" "the log prints the same table"
+for invalid in '' 0 100 -1 x 1.5; do
+    run bash "$pfix/run.sh" --jobs "$invalid" --list
+    assert_eq 2 "$STATUS" "reject invalid --jobs: '$invalid'"
+done
+run bash "$pfix/run.sh" --jobs
+assert_eq 2 "$STATUS" "--jobs needs a value"
+run bash "$pfix/run.sh" --jobs 3 --shard 13/13
+assert_eq 0 "$STATUS" "an empty parallel shard succeeds"
+assert_contains "$OUTPUT" "0 test file(s) passed" "an empty parallel shard has nothing to run"
+
+it "--jobs really overlaps suites; the serial default does not (rendezvous, not timing)"
+rm -f "$pfix"/test_*.sh
+for pair in a:b b:a; do
+    me="${pair%%:*}"; other="${pair##*:}"
+    cat > "$pfix/test_$me.sh" <<SUITE
+: > "\$RV/$me"
+for ((n = 0; n < \$WAIT; n++)); do [ ! -e "\$RV/$other" ] || exit 0; sleep 0.05; done
+exit 1
+SUITE
+done
+mkdir "$pfix/rv"
+run env RV="$pfix/rv" WAIT=600 bash "$pfix/run.sh" --jobs 2
+assert_eq 0 "$STATUS" "two suites that wait for each other both finish only if they run at once"
+rm -f "$pfix/rv"/*
+run env RV="$pfix/rv" WAIT=10 bash "$pfix/run.sh"
+assert_eq 1 "$STATUS" "the same pair cannot rendezvous serially"
+
 it "invalid plans and broken allowlists cannot silently pass"
 for invalid in '' 0/2 3/2 1/0 01/2 1//2 1/99999999999999999999; do
     run bash "$fixture/run.sh" --shard "$invalid" --list
@@ -173,12 +230,12 @@ for platform in linux native; do
         workflow="$PK_ROOT/.github/workflows/ci.yml"
         matrix=test-shards; ids='[1, 2]'; count=2; image=ubuntu-24.04; ceiling=45
         gate='test'; check_name='test'; deps='[test-shards, checks]'
-        suite_command='bash tests/run.sh --shard "${{ matrix.shard }}/2"'
+        jobs=4; suite_command='bash tests/run.sh --jobs 4 --shard "${{ matrix.shard }}/2"'
     else
         workflow="$PK_ROOT/.github/workflows/ci-macos.yml"
         matrix=native-shards; ids='[1, 2, 3, 4]'; count=4; image=macos-15; ceiling=90
         gate=portable-helpers-macos; check_name='portable helpers (macOS)'; deps='[native-shards]'
-        suite_command='/bin/bash tests/run.sh --native --shard "${{ matrix.shard }}/4"'
+        jobs=3; suite_command='/bin/bash tests/run.sh --native --jobs 3 --shard "${{ matrix.shard }}/4"'
     fi
     matrix_body="$(job_body "$workflow" "$matrix")"
     gate_body="$(job_body "$workflow" "$gate")"
@@ -222,8 +279,8 @@ for platform in linux native; do
         keys+=("SHARD_$leg")
 
         printf '%s\n' "${shard_script//"$shard_expression"/$leg}" > "$shard_workspace/step.sh"
-        expected="invocation --shard $leg/$count"
-        if [ "$platform" = native ]; then expected="invocation --native --shard $leg/$count"; fi
+        expected="invocation --jobs $jobs --shard $leg/$count"
+        if [ "$platform" = native ]; then expected="invocation --native --jobs $jobs --shard $leg/$count"; fi
         for runner_exit in 0 17; do
             : > "$shard_workspace/calls"
             run shard_step "$runner_exit"
