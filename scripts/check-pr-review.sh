@@ -702,7 +702,8 @@ extract() {
         # Older trusted checkers may not have these modules.
         case "$file" in review_checks.py|review_check_map.py|review_path_policy.py|record_signals.py|manifest-host-lib.sh)
             if ! $queue && [ -z "$entry" ]; then continue; fi ;;
-            spec_topology.py|multi_repo_github.py|review_onboarding.py|review_onboarding_github.py)
+            spec_topology.py|multi_repo_github.py|review_onboarding.py|review_onboarding_github.py|\
+            merge_queue.py|review_merge.py|review_merge_equivalence.py)
                 [ -n "$entry" ] || continue ;;
         esac
         read -r mode kind blob path <<< "$entry"
@@ -740,7 +741,8 @@ extract_onboarding() {
 extract_review_closure() {
     extract check-review.sh common.sh spec-lib.sh spec-navigation-lib.sh review-policy-lib.sh \
         github-reviews-lib.sh review_checks.py review_check_map.py review_path_policy.py record_signals.py \
-        manifest-host-lib.sh spec_topology.py multi_repo_github.py &&
+        manifest-host-lib.sh spec_topology.py multi_repo_github.py merge_queue.py \
+        review_merge.py review_merge_equivalence.py &&
         extract_manifest && extract_onboarding
 }
 extract_closure() {

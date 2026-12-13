@@ -11,6 +11,14 @@ change by change.
 
 ## [Unreleased]
 
+### Added
+
+- Check an existing base merge or explicitly create one required update with `review_merge.py`. See [When a reviewed PR needs a base update](docs/base-merges.md) for the read-only check, trusted lead identity and expected-head push ([#381](https://github.com/pevyhlas/product-kit/issues/381)).
+
+### Changed (breaking)
+
+- With `publisher-approval: diff-carry`, a range containing a merge now needs a proven direct base merge. Matching endpoint patches alone no longer qualify. A refused carry needs a fresh review on the current SHA. The default `exact-head` policy is unchanged.
+
 ## [3.10.0] — 2026-12-13 — faster gate tests and checks for changed records
 
 ### Adoption

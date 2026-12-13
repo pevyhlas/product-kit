@@ -233,6 +233,8 @@ conversation comment. Editing or deleting the comment removes that opt-in; a lat
 or dismissed review by that owner also ends it.
 `per-pr` allows carry on every PR for pre-production stages. Separately, `publisher-approval: diff-carry`
 lets publisher and lens approvals carry when the gate verifies that the PR diff is unchanged.
+If the range includes a merge, only a [proven base merge](docs/base-merges.md) directly
+on the reviewed commit qualifies. A later commit requires fresh approval.
 See [CI gates](docs/ci-gates.md), including the optional
 [review onboarding plan and GitHub settings readback](docs/ci-gates.md#review-onboarding).
 If your project already runs these checks, see [Retiring duplicate CI helpers](docs/adoption.md#retiring-duplicate-ci-helpers).
