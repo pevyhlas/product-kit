@@ -54,6 +54,7 @@ test_pr_state.sh                           14    22
 test_record_only_change.sh                  6    10
 test_record_signals.sh                     29    63
 test_release.sh                             3    16
+test_review_delivery.sh                     1     -
 test_review_gate.sh                       168   506
 test_review_lenses.sh                      51   134
 test_review_onboarding.sh                  60   281

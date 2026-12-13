@@ -1,0 +1,14 @@
+# Optional pilot recipe. Install at .github/workflows/prdkit-review-signal.yml.
+name: Product-Kit review signal
+
+on:
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+permissions: {}
+
+jobs:
+  signal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: ':'

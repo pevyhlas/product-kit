@@ -9,6 +9,7 @@ test_gh_stub.sh | Validates the synthetic transport itself; native suites exerci
 test_native_surface.sh | Checks classification, comparator and shim plumbing on Linux; native CI runs the real BSD probe separately.
 test_pr_finalization.sh | Finalization and review disposition depth; native close and launcher suites exercise their platform primitives.
 test_pr_review_diagnostic.sh | Synthetic inventory and projection negative controls; native process suite owns actual kernel and signal behavior.
+test_review_delivery.sh | Simulated GitHub responses, attempt timing and worker events for the Linux refresh job; native host-mode tests verify the installed entry points.
 test_version.sh | Checks the release header against VERSION.
 test_wiring.sh | Static shipped command, playbook and template wiring checks.
 test_workflow_contracts.sh | Static workflow prose contracts and suite-presence checks.

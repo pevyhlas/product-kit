@@ -1,6 +1,7 @@
 """Read a complete, stable default-branch settings inventory through GitHub CLI."""
 
 from collections import Counter, defaultdict
+from contextlib import nullcontext
 from datetime import datetime, timezone
 import json
 import os
@@ -8,6 +9,7 @@ import re
 import selectors
 import shutil
 import subprocess
+import tempfile
 import time
 from urllib.parse import parse_qs, quote, urlsplit
 
@@ -49,6 +51,10 @@ class Unverifiable(Exception):
         self.finding = dict(code=code, source=source, message=message)
 
 
+class PolicyTipChanged(Unverifiable):
+    """The bound default branch no longer matches the local policy observation."""
+
+
 def evidence(condition, source, message):
     if not condition:
         raise Unverifiable(source, message)
@@ -83,44 +89,54 @@ def immutable_pin(value):
 
 
 class GhTransport:
-    def __init__(self, executable):
+    def __init__(self, executable, budget=120):
         self.executable = executable
-        self.deadline = time.monotonic() + 120
+        self.deadline = time.monotonic() + budget
 
-    def __call__(self, method, endpoint):
+    def __call__(self, method, endpoint, payload=None):
         # An absolute URL bypasses gh's configured api_host override for relative endpoints.
         argv = [self.executable, "api", "--hostname", "github.com", "--method", method, "--include",
                 "-H", "Accept: application/vnd.github+json", "-H", "X-GitHub-Api-Version: 2022-11-28",
                 f"https://api.github.com{endpoint}"]
+        if payload is not None:
+            argv += ["--input", "-"]
         env = dict(os.environ, GH_PROMPT_DISABLED="1", GH_PAGER="cat", PAGER="cat", NO_COLOR="1",
                    GH_NO_UPDATE_NOTIFIER="1", GH_NO_EXTENSION_UPDATE_NOTIFIER="1", CLICOLOR_FORCE="0")
         for key in ("GH_DEBUG", "DEBUG", "GH_FORCE_TTY"):
             env.pop(key, None)
         deadline = min(self.deadline, time.monotonic() + 15)
         try:
-            with subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL) as process, selectors.DefaultSelector() as selector:
-                try:
-                    selector.register(process.stdout, selectors.EVENT_READ)
-                    raw = bytearray()
-                    while True:
-                        remaining = deadline - time.monotonic()
-                        if remaining <= 0 or not selector.select(remaining):
-                            raise subprocess.TimeoutExpired(argv, 15)
-                        chunk = os.read(process.stdout.fileno(), min(65536, MAX_BYTES + 1 - len(raw)))
-                        if not chunk:
-                            break
-                        raw.extend(chunk)
-                        if len(raw) > MAX_BYTES:
-                            raise Unverifiable(endpoint, "GitHub response exceeds the read limit", "transport-failed")
-                    return process.wait(timeout=max(0, deadline - time.monotonic())), bytes(raw)
-                finally:
-                    if process.returncode is None:
-                        process.kill()
+            with (tempfile.TemporaryFile() if payload is not None else nullcontext(subprocess.DEVNULL)) as stdin:
+                if payload is not None:
+                    stdin.write(payload)
+                    stdin.seek(0)
+                return self.exchange(argv, env, stdin, deadline, endpoint)
         except subprocess.TimeoutExpired as exc:
-            raise Unverifiable(endpoint, "GitHub read timed out", "transport-failed") from exc
+            raise Unverifiable(endpoint, "GitHub request timed out", "transport-failed") from exc
         except OSError as exc:
             raise Unverifiable(endpoint, "Cannot run GitHub CLI", "transport-failed") from exc
+
+    @staticmethod
+    def exchange(argv, env, stdin, deadline, endpoint):
+        with subprocess.Popen(argv, env=env, stdin=stdin, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL) as process, selectors.DefaultSelector() as selector:
+            try:
+                selector.register(process.stdout, selectors.EVENT_READ)
+                raw = bytearray()
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not selector.select(remaining):
+                        raise subprocess.TimeoutExpired(argv, 15)
+                    chunk = os.read(process.stdout.fileno(), min(65536, MAX_BYTES + 1 - len(raw)))
+                    if not chunk:
+                        break
+                    raw.extend(chunk)
+                    if len(raw) > MAX_BYTES:
+                        raise Unverifiable(endpoint, "GitHub response exceeds the read limit", "transport-failed")
+                return process.wait(timeout=max(0, deadline - time.monotonic())), bytes(raw)
+            finally:
+                if process.returncode is None:
+                    process.kill()
 
 
 def http_response(raw, endpoint, process_status):
@@ -143,6 +159,16 @@ def http_response(raw, endpoint, process_status):
     if code == 200 and process_status:
         raise Unverifiable(endpoint, "GitHub CLI failed while reading a successful HTTP response", "transport-failed")
     return code, headers, body
+
+
+def json_response(headers, body, endpoint):
+    try:
+        media, = headers[b"content-type"]
+        if media.split(b";")[0].strip().lower() not in (b"application/json", b"application/vnd.github+json"):
+            raise ValueError("unexpected media type")
+        return json.loads(body.decode("utf-8"), parse_constant=invalid_constant, object_pairs_hook=unique_object)
+    except (ValueError, RecursionError) as exc:
+        raise Unverifiable(endpoint, "GitHub did not return valid JSON evidence", "invalid-response") from exc
 
 
 def page_links(headers, endpoint, number):
@@ -435,13 +461,7 @@ class GitHub:
         code, headers, body = http_response(raw, endpoint, process_status)
         if code != 200 and not (code == 404 and classic_absence):
             raise Unverifiable(endpoint, f"GitHub returned HTTP {code}; check read access and retry", "http-status")
-        try:
-            media, = headers[b"content-type"]
-            if media.split(b";")[0].strip().lower() not in (b"application/json", b"application/vnd.github+json"):
-                raise ValueError("unexpected media type")
-            value = json.loads(body.decode("utf-8"), parse_constant=invalid_constant, object_pairs_hook=unique_object)
-        except (ValueError, RecursionError) as exc:
-            raise Unverifiable(endpoint, "GitHub did not return valid JSON evidence", "invalid-response") from exc
+        value = json_response(headers, body, endpoint)
         if code == 404:
             if isinstance(value, dict) and value.get("message") == "Branch not protected":
                 return None, headers
@@ -516,9 +536,12 @@ class GitHub:
         branch, _ = self.get(self.branch_endpoint)
         if not (isinstance(branch, dict) and branch.get("name") == self.plan["branch"]):
             raise Unverifiable(self.branch_endpoint, "Live branch name does not bind to the plan", "live-binding")
-        if not (isinstance(branch.get("commit"), dict) and branch["commit"].get("sha") == self.plan["policy_sha"]):
-            raise Unverifiable(self.branch_endpoint, "Live default-branch tip differs; update and review a new plan",
-                               "live-binding")
+        commit = branch.get("commit")
+        tip = commit.get("sha") if isinstance(commit, dict) else None
+        if tip != self.plan["policy_sha"]:
+            error = PolicyTipChanged if immutable_pin(tip) else Unverifiable
+            raise error(self.branch_endpoint, "Live default-branch tip differs; update and review a new plan",
+                        "live-binding")
         key = "required_approving_review_count"
         evidence(flag(branch, "protected") and (key not in branch or count(branch[key], 6)),
                   self.branch_endpoint, "Branch protection facts are incomplete")

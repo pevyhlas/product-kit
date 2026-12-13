@@ -1,0 +1,35 @@
+# Optional pilot recipe. Replace each literal main below with the protected default branch.
+name: Product-Kit review refresh
+
+on:
+  workflow_run:
+    workflows: [Product-Kit review signal]
+    types: [completed]
+permissions: {}
+
+concurrency:
+  group: >-
+    prdkit-review-refresh-${{ github.event.workflow_run.pull_requests[0].number }}-${{
+      github.event.workflow_run.head_sha }}
+  queue: max
+
+jobs:
+  refresh:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Refresh the registered review workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git remote set-head origin main
+          bash .prdkit/scripts/bash/review-delivery.sh --repo "$GITHUB_REPOSITORY" --policy-ref main refresh

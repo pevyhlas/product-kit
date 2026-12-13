@@ -955,7 +955,7 @@ while IFS= read -r -d '' file; do scripts+=("$file"); done < <(
         ! -path scripts/maintainer/source_probe.py ! -path scripts/maintainer/source_gate_shadow.py \
         ! -path scripts/pr-facts.py ! -path scripts/facts.py ! -path scripts/review_checks.py \
         ! -path scripts/review_check_map.py ! -path scripts/review_path_policy.py \
-        ! -path scripts/review_onboarding.py ! -path scripts/review_onboarding_github.py ! -path scripts/review_onboarding_owner.py \
+        ! -path scripts/review_onboarding.py ! -path scripts/review_onboarding_github.py ! -path scripts/review_onboarding_owner.py ! -path scripts/review_delivery.py \
         ! -path scripts/record_signals.py ! -path scripts/spec_topology.py ! -path scripts/multi_repo_github.py \
         ! -path scripts/merge_queue.py ! -path scripts/review_workflow.py ! -path scripts/review_producers.py -print0)
 assert_eq "exit 0" "$(cd "$PK_ROOT" && runtime_check "${scripts[@]}"; echo "exit $?")" "every script beneath scripts/ stays within the runtime allowlist"
