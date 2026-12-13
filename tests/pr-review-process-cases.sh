@@ -147,7 +147,9 @@ for stream in stdout stderr; do
     assert_eq 1 "$STATUS"
     assert_eq capture-limit "$(jq -r .error.code "$FIX/stdout")"
     assert_eq refused "$(jq -r .launcher "$FIX/stdout")"
-    run test "$(cat "$FIX/native-elapsed")" -lt 20
+    # The native budget is 180 s; a timeout cannot hide under this bound, and a loaded runner
+    # cannot cross it merely by being slow.
+    run test "$(cat "$FIX/native-elapsed")" -lt 120
     assert_eq 0 "$STATUS" "$stream finite overflow is not a native timeout"
     assert_eq 4194304 "$(tr -d '[:space:]' < "$FIX/$stream-size")" "$stream capture stops at the byte ceiling"
     assert_other_bindings
@@ -216,7 +218,7 @@ awk -v dir="$FIX" '
         print "if [ \"$role\" = work ] && [ -f \"$op/../selected\" ]; then ps() { return 42; }; fi"
     }
     /^phase=native$/ { print "native_started=$SECONDS" }
-    /^if bounded 180 / { sub(/180/, "25") }
+    /^if bounded 180 / { sub(/180/, "90") }
     /^    work=\$!/ {
         print "    if [ \"$phase\" = native ]; then printf \"%s\\n\" \"$!\" \"$reader_out\" \"$reader_err\" > \"" dir "/startup-groups\"; fi"
     }
@@ -234,10 +236,12 @@ assert_eq refused "$(jq -r .launcher "$FIX/stdout")"
 assert_eq native "$(jq -r .error.stage "$FIX/stdout")" 'pre-ready exit is a native transport failure'
 assert_eq guard-startup "$(jq -r .error.code "$FIX/stdout")" 'verified shutdown is not cleanup-failed'
 assert_eq '[null,null]' "$(jq -c '[.native_exit,.native]' "$FIX/stdout")" 'no native result from a failed guard startup'
-run test "$(cat "$FIX/startup-elapsed")" -lt 20
+# The fixture budget is 90 s; waiting it out would exceed this bound, loaded runners will not.
+run test "$(cat "$FIX/startup-elapsed")" -lt 60
 assert_eq 0 "$STATUS" 'pre-ready exit did not wait out the native operation budget'
 assert_contains "$(cat "$FIX/startup-private")" 'role=work step=pgid-lookup status=42' 'private diagnostic identifies guard role, step and status'
 assert_not_contains "$(cat "$FIX/stderr")" 'pgid-lookup' 'bootstrap details stay private'
+assert_contains "$(cat "$FIX/guard-startup.diag")" 'role=work step=pgid-lookup' 'the fixture keeps the pre-ready exit diagnostic for a loaded-runner failure'
 assert_eq 3 "$(wc -l < "$FIX/startup-groups" | tr -d '[:space:]')" 'all three native guard PIDs recorded'
 while IFS= read -r group; do
     if [[ "$group" =~ ^[1-9][0-9]*$ ]]; then
@@ -618,13 +622,23 @@ wait "$!"
 exec ps "$@"
 STALL
 
+# These fixtures exercise real process groups. Pin the launcher limits in the source.
+# Keep the full grace for the single stall so it exercises the short remaining stop
+# budget. Shorten it for the other cases to leave room for a loaded runner.
+LAUNCHER_SRC="$PK_ROOT/scripts/check-pr-review.sh"
+assert_eq 1 "$(grep -c 'read -r -t 5 request <&7' "$LAUNCHER_SRC")" 'the real TERM grace is 5 s'
+assert_eq 1 "$(grep -c 'end=\$((SECONDS+8))' "$LAUNCHER_SRC")" 'the real stop budget is 8 s'
+assert_eq 1 "$(grep -c 'end=\$((SECONDS+5))' "$LAUNCHER_SRC")" 'the real reap verification budget is 5 s'
 for shutdown in clean survivor threaded ambiguous stalled-once stalled-budget late-answer group-term late-reap startup-stall probe-survivor; do
     it "one owned KILL; bounded verification for $shutdown"
-    rm -f "$FIX/stubborn" "$FIX/group" "$FIX/remove-attempted" "$FIX/live-at-remove" "$FIX/signal-trace"
+    rm -f "$FIX/stubborn" "$FIX/group" "$FIX/remove-attempted" "$FIX/live-at-remove" "$FIX/signal-trace" "$FIX/signal-clock"
     rm -f "$FIX/probe-pids" "$FIX/probe-children" "$FIX/old-inventory" "$FIX/fresh-inventory" "$FIX/verification-probe"
     rm -f "$FIX/group-term-sent" "$FIX/reap-trace" "$FIX/probe-pgid" "$FIX/startup-entered"
+    grace_seconds=1
+    if [ "$shutdown" = stalled-once ]; then grace_seconds=5; fi
     bound_gate . stubborn
-    awk -v dir="$FIX" -v mode="$shutdown" '
+    awk -v dir="$FIX" -v mode="$shutdown" -v grace="$grace_seconds" '
+        { sub(/read -r -t 5 request <&7/, "read -r -t " grace " request <\\&7") }
         /^    work=\$!/ {
             print "    [ \"$phase\" != native ] || : > \"$operation/native\""
         }
@@ -670,6 +684,7 @@ for shutdown in clean survivor threaded ambiguous stalled-once stalled-budget la
         /^[[:blank:]]+kill -(TERM|KILL) / {
             print "            if [ -f \"$op/native\" ] && [ \"$role\" = work ]; then"
             print "                printf \"%s %s\\n\" \"" $2 "\" \"$$\" >> \"" dir "/signal-trace\""
+            print "                printf \"%s %s\\n\" \"" $2 "\" \"$SECONDS\" >> \"" dir "/signal-clock\""
             if (mode == "survivor" && $2 == "-KILL") print "                builtin kill -KILL \"$$\""
             print "            fi"
         }
@@ -739,6 +754,7 @@ for shutdown in clean survivor threaded ambiguous stalled-once stalled-budget la
         { print }
     ' "$FIX/launcher" > "$FIX/injected"
     mv "$FIX/injected" "$FIX/launcher"
+    assert_eq 1 "$(grep -c "read -r -t $grace_seconds request <&7" "$FIX/launcher")" 'the fixture uses the expected TERM grace'
     record_cleanup
     isolated_launcher=()
     if [ "$shutdown" = group-term ]; then
@@ -772,7 +788,7 @@ for shutdown in clean survivor threaded ambiguous stalled-once stalled-budget la
     START="$SECONDS"
     kill -TERM "$LAUNCHER_PID"
     if [ "$shutdown" != ambiguous ]; then
-        for n in {1..40}; do [ ! -s "$FIX/signal-trace" ] || break; sleep 0.1; done
+        for n in {1..300}; do [ ! -s "$FIX/signal-trace" ] || break; sleep 0.1; done
     fi
     if kill -USR1 "$LAUNCHER_PID" && kill -HUP "$LAUNCHER_PID"; then
         _ok 'queued overlapping catchable signals during teardown'
@@ -780,7 +796,7 @@ for shutdown in clean survivor threaded ambiguous stalled-once stalled-budget la
         _no 'catchable signals could not reach teardown'
     fi
     # The fixture must not hang indefinitely if a regression blocks in wait.
-    for n in {1..200}; do kill -0 "$LAUNCHER_PID" 2>/dev/null || break; sleep 0.1; done
+    for n in {1..600}; do kill -0 "$LAUNCHER_PID" 2>/dev/null || break; sleep 0.1; done
     if kill -0 "$LAUNCHER_PID" 2>/dev/null; then
         _no 'teardown did not finish before the test deadline'
         kill -KILL "$LAUNCHER_PID"
@@ -811,7 +827,10 @@ for shutdown in clean survivor threaded ambiguous stalled-once stalled-budget la
                 "$shutdown: without fresh positive evidence, no signal follows TERM" ;;
         *)
             assert_eq "-TERM $GROUP"$'\n'"-KILL $GROUP" "$(cat "$FIX/signal-trace")" \
-                'only the live native leader signals; nothing sends another signal after KILL' ;;
+                'only the live native leader signals; nothing sends another signal after KILL'
+            # Use the guard's own clock to check that its timed read elapsed.
+            run test "$(awk '$1 == "-KILL" { k = $2 } $1 == "-TERM" { t = $2 } END { print k - t }' "$FIX/signal-clock")" -ge "$grace_seconds"
+            assert_eq 0 "$STATUS" 'KILL waited for the TERM grace to expire' ;;
     esac
     case "$shutdown" in
         stalled-once|stalled-budget|late-answer|group-term|late-reap)
@@ -877,7 +896,8 @@ for shutdown in clean survivor threaded ambiguous stalled-once stalled-budget la
         assert_eq 0 "$STATUS" 'unverified cleanup retains scratch'
         run test ! -e "$FIX/remove-attempted"
         assert_eq 0 "$STATUS" 'failed verification never attempts scratch deletion'
-        run test "$ELAPSED" -ge 8
+        # The fixture grace is 1 s, the real 5 s verification wait still applies: 8 s was 5 s + 5 s.
+        run test "$ELAPSED" -ge 5
         assert_eq 0 "$STATUS" 'verification waited after the signal instead of treating the remaining row as dead'
         if [[ "$shutdown" =~ ^(survivor|ambiguous|stalled-budget|late-answer)$ ]]; then
             run test -n "$(live_group "$GROUP")"
@@ -890,7 +910,8 @@ for shutdown in clean survivor threaded ambiguous stalled-once stalled-budget la
             for member in $(live_group "$GROUP"); do kill -KILL "$member" 2>/dev/null || :; done ;;
     esac
     if [ "$shutdown" != clean ]; then "$REAL_RM" -rf "$FIX/scratch/"*; fi
-    run test "$ELAPSED" -lt 20
+    # Real bound: 8 s stop + 5 s verification. A hang is far beyond this; a slow runner is not.
+    run test "$ELAPSED" -lt 60
     assert_eq 0 "$STATUS" 'teardown remains bounded despite repeated signals'
     restore_control
 done

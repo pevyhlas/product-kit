@@ -17,6 +17,7 @@ change by change.
 
 ### Added
 
+- The test runner can overlap the suites of a shard (`--jobs N`) and ends with a per-suite wall-time table, longest first, that CI also writes to the job summary. Shards balance on refreshed timings. See `CONTRIBUTING.md`.
 - GitHub review onboarding version 2 previews the immutable review workflow, required check/App bindings, and other effective branch rules using GitHub's applied rules and bypass actors from each ruleset's source. The read-only preview reports a snapshot digest and dated unknowns.
 - `close-change.sh --before-review --pr <url> <id> "<log text>"` closes a single-PR change before its final review, after the same structural checks and without the host approval requirement. CI and the final review then run once on the head that holds the close, and fix commits after the close keep passing the gate. The after-approval mode is unchanged. See `workflows/review.md`.
 - CI producers can use the review workflow's membership proof to bind a GitHub merge group. A trusted job hands off the binding and digest for the current run and attempt. Producers verify it against the live queue before fetching exact objects and recheck it after their jobs. See `docs/ci-gates.md`.
@@ -34,6 +35,7 @@ change by change.
 ### Fixed
 
 - The required PR review launcher continues supervising shutdown after a stalled process inventory, even during startup or process-group cancellation. The launcher bounds each reply read, verifies that its probe groups have retired, and retains scratch if cleanup cannot be verified.
+- The launcher supervision fixtures no longer depend on tight wall-clock bounds: the fixture-only launcher copy shortens the TERM grace, its assertions leave room for loaded runners, and the real limits are pinned by a static check. A binding-stage guard startup refusal in the test fixtures now prints the guard state; the root cause of the occasional hosted failure is not yet proven (#363).
 - Merge-queue review now selects an existing specified change record modified by a member PR on an ordinary branch, just as standalone PR review does (#376).
 - `close-change.sh --ride-along` can close an unchanged non-specified record already on the trusted default branch in the next relevant GitHub PR once the carrier is reviewed at the old record's tier or higher. GitHub review requires close evidence for every deleted change record. Clean default-branch syncs preserve valid same-repository and distributed closes when both close paths stay unchanged (#360).
 - The maintainer probe can verify installation evidence on macOS, where Darwin can reject a memory cap before Git starts. Verifier limit failures now name the limit and the underlying error.

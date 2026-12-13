@@ -266,7 +266,8 @@ done > "$matrix/rows"
 
 no_python="$matrix/no-python"
 mkdir "$no_python" "$matrix/lookup-bin" || exit 1
-printf '#!/bin/sh\nprintf yes\n' > "$matrix/lookup-bin/python3" || exit 1
+# Drain stdin like the real reader: a stub that exits first makes the producer's printf race a closed pipe.
+printf '#!/bin/sh\ncat >/dev/null\nprintf yes\n' > "$matrix/lookup-bin/python3" || exit 1
 chmod +x "$matrix/lookup-bin/python3" || exit 1
 IFS=: read -r -a path_dirs <<< "$PATH"
 for dir in "${path_dirs[@]}"; do
