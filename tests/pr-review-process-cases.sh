@@ -288,7 +288,7 @@ for relay_case in timeout cancellation fifo-timeout fifo-cancellation; do
             print "    export launcher_pid=$$ fixture_phase=$phase"
             next
         }
-        /^    collect_operation 2>>/ {
+        /^    collect_operation (2>>|\|\|)/ {
             print "    if [ \"$phase\" = native ]; then printf \"%s:%s\\n\" \"$bounded_limit\" \"$pending_signal\" > \"" dir "/relay-stop\"; fi"
         }
         { print }
@@ -744,16 +744,26 @@ for shutdown in clean survivor threaded ambiguous stalled-once stalled-budget la
     if [ "$shutdown" = group-term ]; then
         isolated_launcher=("$(command -v python3)" -ISB -c 'import os, sys; os.setsid(); os.execv(sys.argv[1], sys.argv[1:])')
     fi
+    launcher_stderr="$FIX/stderr"; stderr_reader=""
+    if [ "$shutdown" = probe-survivor ]; then
+        # A caller collecting the verdict via pipes must see EOF even when a
+        # probe remains alive. A regular file would hide a leaked stderr fd.
+        launcher_stderr="$FIX/survivor-stderr"
+        mkfifo "$launcher_stderr"
+        cat < "$launcher_stderr" > "$FIX/stderr" &
+        stderr_reader=$!
+    fi
     env -i PATH="$ORIGINAL_PATH" GH_TOKEN=synthetic GITHUB_EVENT_NAME=pull_request \
         GITHUB_REPOSITORY=owner/repo GITHUB_REPOSITORY_ID=42 \
         ${isolated_launcher[@]+"${isolated_launcher[@]}"} \
         "$REAL_BASH" --noprofile --norc "$FIX/launcher" --repository owner/repo --event "$FIX/event" --policy-ref main \
-        > "$FIX/stdout" 2>"$FIX/stderr" &
+        > "$FIX/stdout" 2>"$launcher_stderr" &
     LAUNCHER_PID=$!
     if ! await_fixture "$LAUNCHER_PID" "$FIX/group" "$FIX/stubborn"; then
         _no 'native stubborn fixture did not become ready' "$(cat "$FIX/stdout" "$FIX/stderr")"
         kill -TERM "$LAUNCHER_PID" 2>/dev/null || :
         wait "$LAUNCHER_PID" || :
+        if [ -n "$stderr_reader" ]; then kill "$stderr_reader" 2>/dev/null || :; wait "$stderr_reader" 2>/dev/null || :; fi
         restore_control
         continue
     fi
@@ -778,6 +788,17 @@ for shutdown in clean survivor threaded ambiguous stalled-once stalled-budget la
     if wait "$LAUNCHER_PID"; then STATUS=0; else STATUS=$?; fi
     ELAPSED=$((SECONDS-START))
     assert_eq 1 "$STATUS"
+    if [ -n "$stderr_reader" ]; then
+        for n in {1..20}; do kill -0 "$stderr_reader" 2>/dev/null || break; sleep 0.1; done
+        if kill -0 "$stderr_reader" 2>/dev/null; then
+            _no 'a surviving probe holds the public stderr pipe open'
+            kill "$stderr_reader"
+        else
+            _ok 'public stderr closes even while the simulated probe survivor is alive'
+        fi
+        wait "$stderr_reader" 2>/dev/null || :
+        rm -f "$launcher_stderr"
+    fi
     assert_eq 1 "$(jq -s length "$FIX/stdout")" 'one complete refusal after repeated catchable signals'
     assert_eq refused "$(jq -r .launcher "$FIX/stdout")"
     GROUP="$(cat "$FIX/group")"

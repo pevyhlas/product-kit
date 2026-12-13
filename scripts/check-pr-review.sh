@@ -72,7 +72,7 @@ finish() {
     # Queue, rather than default or exit on, repeated catchable signals during teardown.
     trap 'request_signal interrupted' INT TERM HUP
     trap 'request_signal overall-timeout' USR1
-    [ -z "$operation" ] || collect_operation 2>>"$root/guard.err" || groups_verified=false
+    [ -z "$operation" ] || collect_operation || groups_verified=false
     # Cancellation can arrive after the native gate produced complete JSON.
     # Keep that diagnostic after verified cleanup without inventing a native exit.
     if [ -n "$capture_error" ]; then
@@ -312,7 +312,7 @@ probe_group() { # pid timeout
     [ -p "$reply" ] && exec 8<>"$reply" || return 1
     set -m
     (
-        exec 3<&- 4<&- 5<&- 7<&- 8<&- 9>&-
+        exec 3<&- 4<&- 5<&- 6>&- 7<&- 8<&- 9>&-
         set +m # All descendants, including the inventory pipeline, stay in this group.
         # Publish only a completed inventory. Both the scan and the reply open
         # run in the background job and can stall without blocking the launcher.
@@ -428,6 +428,9 @@ guard_exited_before_ready() { # role pid
 }
 collect_operation() {
     local i pgid role shutdown_ok=true out_status err_status notice
+    # A function-scoped redirect lets Bash save the public stderr on an
+    # arbitrary fd inherited by subshells. Use an explicit fd the probe closes.
+    exec 6>&2 2>>"$root/guard.err" || return 1
     for pgid in "$work" "$reader_out" "$reader_err"; do
         if [ -n "$pgid" ]; then guarded_pgids+=("$pgid"); fi
     done
@@ -462,7 +465,7 @@ collect_operation() {
     err_status="$(guard_status err 2>/dev/null)" || err_status=missing
     if [ "$out_status:$err_status" != 0:0 ]; then capture_error="${capture_error:-capture-failed}"; fi
     if [ -e "$operation/overflow" ]; then bounded_limit=overflow; fi
-    exec 3>&- 4>&- 5>&- 7<&- 8>&- 9>&-
+    exec 2>&6 3>&- 4>&- 5>&- 6>&- 7<&- 8>&- 9>&-
     operation=""; work=""; reader_out=""; reader_err=""
     $shutdown_ok && $groups_verified
 }
@@ -532,7 +535,7 @@ bounded() { # seconds output error command...
         if [ "$SECONDS" -ge "$end" ]; then bounded_limit=timeout; break; fi
         sleep 0.05
     done
-    collect_operation 2>>"$root/guard.err" || { groups_verified=false; refuse cleanup cleanup-failed; }
+    collect_operation || { groups_verified=false; refuse cleanup cleanup-failed; }
     [ -z "$capture_error" ] || refuse "$phase" "$capture_error"
     check_signal
     case "$bounded_limit" in overflow) return 125 ;; timeout) return 124 ;; esac
