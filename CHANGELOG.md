@@ -18,6 +18,7 @@ change by change.
 ### Added
 
 - The trusted v2 review gate binds required GitHub Actions results to the reviewed producer files, workflow run, attempt and job for direct PR heads and merge groups. See `docs/ci-gates.md`.
+- GitHub direct review setup can plan one owner-applied ruleset activation, ruleset creation, or re-pin of an effective review workflow. It can check the held prestate, read back the result, and record protected pilot receipts with host-proven aggregate producers and the owner's observation of the consumed review attempt. See `docs/github-setup.md`.
 - The test runner can overlap the suites of a shard (`--jobs N`) and ends with a per-suite wall-time table, longest first, that CI also writes to the job summary. Shards balance on refreshed timings. See `CONTRIBUTING.md`.
 - GitHub review onboarding version 2 previews the immutable review workflow, required check/App bindings, and other effective branch rules using GitHub's applied rules and bypass actors from each ruleset's source. The read-only preview reports a snapshot digest and dated unknowns.
 - `close-change.sh --before-review --pr <url> <id> "<log text>"` closes a single-PR change before its final review, after the same structural checks and without the host approval requirement. CI and the final review then run once on the head that holds the close, and fix commits after the close keep passing the gate. The after-approval mode is unchanged. See `workflows/review.md`.
@@ -35,6 +36,9 @@ change by change.
 
 ### Fixed
 
+- The required PR review launcher continues supervising shutdown after a stalled process inventory, even during startup or process-group cancellation. The launcher bounds each reply read, verifies that its probe groups have retired, and retains scratch if cleanup cannot be verified.
+- `status.sh` keeps reporting the longest pole and the ten oldest unmerged branches when their input exceeds a pipe buffer, instead of failing with a broken pipe (#397).
+- The installation source probe limits Git packing to one thread so a valid source commit can be fetched under the verifier's memory limit on high-core-count hosts (#398).
 - The launcher supervision fixtures no longer depend on tight wall-clock bounds: the fixture-only launcher copy shortens the TERM grace, its assertions leave room for loaded runners, and the real limits are pinned by a static check. A binding-stage guard startup refusal in the test fixtures now prints the guard state; the root cause of the occasional hosted failure is not yet proven (#363).
 - Merge-queue review now selects an existing specified change record modified by a member PR on an ordinary branch, just as standalone PR review does (#376).
 - `close-change.sh --ride-along` can close an unchanged non-specified record already on the trusted default branch in the next relevant GitHub PR once the carrier is reviewed at the old record's tier or higher. GitHub review requires close evidence for every deleted change record. Clean default-branch syncs preserve valid same-repository and distributed closes when both close paths stay unchanged (#360).

@@ -17,6 +17,8 @@ REPO = "owner/repo"
 TARGET_REF = "refs/heads/main"
 HEAD_BRANCH = "feat/producer"
 SUITE = "CS_producer"
+PR_CREATED = "2026-01-01T00:00:00Z"
+EARLIER_RUN = "2025-12-31T23:59:59Z"
 
 
 def records(head, kind, branch, head_repo=42):
@@ -27,8 +29,10 @@ def records(head, kind, branch, head_repo=42):
     attempt = dict(id=101, repository=repository, head_repository=dict(id=head_repo), check_suite_node_id=SUITE,
                    event=event, path=WORKFLOW, head_branch=branch, head_sha=head,
                    workflow_id=102, run_attempt=3, status="completed",
-                   pull_requests=[dict(number=7, head=dict(ref=branch, repo=dict(id=head_repo)),
-                                        base=dict(ref="main", repo=repository, sha="mutable-not-used"))])
+                    pull_requests=[dict(number=7, head=dict(ref=branch, repo=dict(id=head_repo)),
+                                         base=dict(ref="main", repo=repository, sha="mutable-not-used"))])
+    if kind == "head":
+        attempt.update(created_at=PR_CREATED, run_started_at="2026-01-01T01:00:00Z")
     job = dict(id=421987654321, run_id=101, run_attempt=3, head_sha=head, name=CHECK, status="completed",
                conclusion="success", check_run_url=f"https://api.github.com/repos/{REPO}/check-runs/{CHECK_ID}")
     return check, attempt, job
@@ -42,6 +46,9 @@ def stub(root, head, kind, branch, substitution):
         attempt["pull_requests"][0]["number"] = 9
     if substitution == "missing-association":
         attempt["pull_requests"] = []
+    if substitution == "earlier-run":
+        # The host now reports this PR's association and head, even for the older run.
+        attempt["created_at"] = EARLIER_RUN
     directory = Path(root)
     (directory / "check-suites").mkdir(exist_ok=True)
     (directory / "check-suites" / f"{head}.json").write_text(json.dumps({
@@ -127,6 +134,8 @@ def evidence_cases(scripts):
                            head=subject_head, head_branch=branch, policy=target,
                             members=[dict(start=start, head=recorded_head, reviewed=True, change="007-producer",
                                           step=subject_head, pr=7, head_repo=head_repo)])
+            if kind == "head":
+                subject["members"][0]["created_at"] = PR_CREATED
             evidence = collector.git_evidence(old_policy, subject)
             check, attempt, job = records(subject_head, kind, branch, head_repo)
             evidence["host"] = dict(checks=[(SUITE, 15368, check)],
@@ -170,6 +179,34 @@ def evidence_cases(scripts):
             unreviewed = deepcopy(subject)
             unreviewed["members"][0]["reviewed"] = False
             holds(unreviewed, evidence, "old-policy approval")
+
+        subject, evidence = case("head", head, protected)
+        changed = deepcopy(evidence)
+        run = changed["host"]["runs"][SUITE]
+        for record in (run[1], run[2], run[4]):
+            record["created_at"] = EARLIER_RUN
+        holds(subject, changed, "created before this PR opened")
+
+        for timestamp in (None, "2026-01-01T00:00:00", "2026-02-31T00:00:00Z"):
+            changed = deepcopy(evidence)
+            run = changed["host"]["runs"][SUITE]
+            for record in (run[1], run[4]):
+                record["created_at"] = timestamp
+            holds(subject, changed, "invalid PR or workflow run created_at")
+        incomplete = deepcopy(subject)
+        del incomplete["members"][0]["created_at"]
+        holds(incomplete, evidence, "invalid PR or workflow run created_at")
+        changed = deepcopy(evidence)
+        changed["host"]["runs"][SUITE][4]["created_at"] = "2026-01-01T00:00:01Z"
+        holds(subject, changed, "run creation time changed")
+        for record in changed["host"]["runs"][SUITE][1:3]:
+            record["created_at"] = "2026-01-01T00:00:01Z"
+        assert evaluate(policy, subject, changed)["result"] == "pass"
+
+        conditional = dict(policy, paths={WORKFLOW: ["Path verification"]},
+                           apps={CHECK: 15368, "Path verification": 15368})
+        subject, evidence = case("head", head, protected, old_policy=conditional)
+        holds(subject, evidence, "Missing producer declaration for required Actions check Path verification", conditional)
 
         git("checkout", "-q", "--detach", start)
         (root / DEPENDENCY).unlink()

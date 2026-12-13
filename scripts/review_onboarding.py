@@ -44,7 +44,7 @@ class NotConfigured(Exception):
 
 
 def canonical(value):
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
 
 
 def digest(plan):
@@ -393,6 +393,10 @@ def print_result(report, as_json):
 def main(bash, argv):
     directory = Path(__file__).absolute().parent
     try:
+        if argv[:1] == ["owner"]:
+            from review_onboarding_owner import main as owner_main
+
+            return owner_main(bash, directory, argv[1:])
         args = options(argv)
         report = run(args, bash, directory)
     except NotConfigured:

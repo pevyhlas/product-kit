@@ -1,5 +1,6 @@
 """Replay native producer evidence for a bound PR head or merge group."""
 
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,7 @@ from review_path_policy import invalid_constant
 
 
 OID = re.compile(r"[a-f0-9]{40}")
+GITHUB_TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 REGULAR = {"100644", "100755"}
 HISTORY_LIMIT = 256
 UPDATE = "A declared producer path changed on the target; update the branch and re-run."
@@ -55,6 +57,18 @@ def needed_checks(policy, subject, evidence):
         # required check, a path-map obligation or a producer edited by the candidate.
         required.update(coverage["checks"])
     return sorted(required)
+
+
+def require_pr_run_creation(pr_created_at, run_created_at):
+    """Reject runs older than the PR, even if GitHub now lists that PR on the run."""
+    timestamps = (pr_created_at, run_created_at)
+    invalid = "Missing or invalid PR or workflow run created_at."
+    require(all(isinstance(value, str) and GITHUB_TIMESTAMP.fullmatch(value) for value in timestamps), invalid)
+    try:
+        opened, created = map(datetime.fromisoformat, timestamps)
+    except ValueError as exc:
+        raise ValueError(invalid) from exc
+    require(created >= opened, "The workflow run was created before this PR opened.")
 
 
 def verify_check(subject, name, producer, app, host):
@@ -96,6 +110,9 @@ def verify_check(subject, name, producer, app, host):
                 and association["base"]["repo"]["id"] == subject["repo_id"]
                 and f"refs/heads/{association['base']['ref']}" == subject["target_ref"],
                 f"The recorded attempt for {name} is not associated with this PR.")
+        created_at = latest.get("created_at")
+        require(created_at == last.get("created_at"), f"Workflow run creation time changed for {name}.")
+        require_pr_run_creation(member.get("created_at"), created_at)
 
     require(all(check["databaseId"] in jobs for _, check in matches),
             f"Cannot match the check run to an Actions job for {name}.")
@@ -115,15 +132,23 @@ def verify_check(subject, name, producer, app, host):
 
 
 def evaluate(policy, subject, evidence):
-    """Return one deterministic verdict over trusted collector observations (no host access)."""
+    """Return the landing gate's producer verdict after native old-policy approval."""
+    try:
+        require(all(member["reviewed"] is True for member in subject["members"]),
+                "Missing protected policy or old-policy approval evidence.")
+    except (ValueError, KeyError, TypeError):
+        return dict(version=1, result="hold", reason="Missing protected policy or old-policy approval evidence.")
+    return bind_producers(policy, subject, evidence)
+
+
+def bind_producers(policy, subject, evidence):
+    """Replay Git and host producer provenance for a bound subject, without judging approvals."""
     try:
         kind, head, target = (subject[key] for key in ("kind", "head", "target"))
         members, trees = subject["members"], evidence["trees"]
         require(evidence["version"] == 1 and members
                 and policy["github"]["repository_id"] == subject["repo_id"]
-                and policy["github"]["target"] == subject["target_ref"]
-                and all(member["reviewed"] is True for member in members),
-                "Missing protected policy or old-policy approval evidence.")
+                and policy["github"]["target"] == subject["target_ref"], "Missing protected policy evidence.")
         paths = all_sources(policy)
         if kind == "head":
             require(len(members) == 1 and members[0]["head"] == head and OID.fullmatch(evidence["base"]),
@@ -175,10 +200,13 @@ def evaluate(policy, subject, evidence):
 
 
 class Collector:
-    def __init__(self, objects, repo):
+    def __init__(self, objects, repo, *, pinned_api=False):
         from multi_repo_github import local_env
 
-        self.git_env = dict(local_env(), GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="")
+        self.git_env = dict(local_env(), GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1",
+                            GIT_ALLOW_PROTOCOL="", GIT_GRAFT_FILE=os.devnull)
+        self.git_env.pop("GIT_SHALLOW_FILE", None)
+        self.pinned_api = pinned_api
         self.objects, self.repo = objects, repo
         self.deadline = time.monotonic() + 150
         self.requests = 0
@@ -199,7 +227,23 @@ class Collector:
     def api(self, *args):
         self.requests += 1
         require(self.requests <= 80, "Producer proof GitHub call limit exceeded.")
-        raw = self.read_command(("gh", "api", "--hostname", "github.com", *args))
+        command = ("gh", "api", "--hostname", "github.com")
+        if self.pinned_api and args[0] == "graphql":
+            from tempfile import NamedTemporaryFile
+
+            # gh only groups GraphQL variables automatically for the relative
+            # "graphql" endpoint. Supply the same query to an absolute URL.
+            fields = dict(field.split("=", 1) for field in args[2::2])
+            query = fields.pop("query")
+            with NamedTemporaryFile() as body:
+                body.write(json.dumps(dict(query=query, variables=fields)).encode("ascii"))
+                body.flush()
+                raw = self.read_command((*command, "https://api.github.com/graphql", "--method", "POST",
+                                         "--input", body.name))
+        else:
+            if self.pinned_api:
+                args = (*args[:-1], f"https://api.github.com/{args[-1]}")
+            raw = self.read_command((*command, *args))
         try:
             return json.loads(raw, object_pairs_hook=unique_object, parse_constant=invalid_constant)
         except (ValueError, RecursionError) as exc:
@@ -360,6 +404,16 @@ class Collector:
             runs[suite] = (run, latest, attempt, jobs, self.api(endpoint))
         return dict(checks=checks, runs=runs)
 
+    def collect(self, policy, subject):
+        evidence = self.git_evidence(policy, subject)
+        try:
+            evidence["host"] = self.host_evidence(subject, policy, evidence)
+        except ValueError as exc:
+            evidence["host"] = dict(error=f"Cannot collect GitHub producer evidence: {exc}")
+        except (OSError, KeyError, TypeError, AttributeError, RecursionError, ImportError):
+            evidence["host"] = dict(error="Cannot collect GitHub producer evidence: unavailable or incomplete response.")
+        return evidence
+
 
 def main(root, repo, repo_id, branch, policy_commit, target_ref, target, head, kind, input_path):
     try:
@@ -374,20 +428,14 @@ def main(root, repo, repo_id, branch, policy_commit, target_ref, target, head, k
         if kind == "head":
             require(data["head"]["sha"] == head, "The recorded head is not on this PR.")
             head_branch = data["head"]["ref"]
-            members = [dict(head=head, pr=data["number"], head_repo=data["head"]["repo"]["id"], reviewed=True)]
+            members = [dict(head=head, pr=data["number"], head_repo=data["head"]["repo"]["id"],
+                            created_at=data.get("created_at"), reviewed=True)]
         else:
             require(kind == "group", "Invalid producer subject.")
             head_branch, members = data["head_branch"], data["members"]
         subject = dict(kind=kind, repo=repo, repo_id=int(repo_id), head=head, head_branch=head_branch,
                        members=members, policy=policy_commit, target_ref=target_ref, target=target)
-        evidence = collector.git_evidence(policy, subject)
-        try:
-            evidence["host"] = collector.host_evidence(subject, policy, evidence)
-        except ValueError as exc:
-            evidence["host"] = dict(error=f"Cannot collect GitHub producer evidence: {exc}")
-        except (OSError, KeyError, TypeError, AttributeError, RecursionError, ImportError):
-            evidence["host"] = dict(error="Cannot collect GitHub producer evidence: unavailable or incomplete response.")
-        verdict = evaluate(policy, subject, evidence)
+        verdict = evaluate(policy, subject, collector.collect(policy, subject))
     except ValueError as exc:
         verdict = dict(version=1, result="hold", reason=str(exc))
     except (OSError, KeyError, TypeError, AttributeError, RecursionError, ImportError):

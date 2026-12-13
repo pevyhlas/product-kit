@@ -282,6 +282,23 @@ assert_not_contains "$OUTPUT" "H-1" "lifted hold no longer listed"
 assert_contains "$OUTPUT" "HOLD H-2 on P2 — waits on alex lifting it" "other hold still blocks"
 rm specs/records.md
 
+it "status reports the first hold even when the records exceed a pipe buffer"
+{
+    printf 'HOLD H-1 owner=alex scope=P1 since=2026-10-01 until=review complete — pause P1\n'
+    # Keep individual lines short while putting over 1 MiB after the first match.
+    awk 'BEGIN {
+        reason = sprintf("%1800s", "x")
+        gsub(/ /, "x", reason)
+        for (i = 2; i <= 641; i++)
+            printf "HOLD H-%d owner=alex scope=P2 since=2026-10-01 until=review complete — %s\n", i, reason
+    }'
+} > specs/records.md || exit 1
+run bash "$STATUS_SH"
+assert_eq 0 "$STATUS" "status succeeds with a large hold inventory"
+assert_eq '  HOLD H-1 on P1 — waits on alex lifting it' "$(sed -n '/^Longest pole$/{n;p;}' <<< "$OUTPUT")" \
+    "the first hold is still the longest pole"
+rm specs/records.md
+
 it "State diagnostics report missing, blank and duplicate fields at the open record"
 for fields in 'missing present' 'present missing' 'missing missing' 'present present' 'blank duplicate'; do
     read -r ws ns <<< "$fields"

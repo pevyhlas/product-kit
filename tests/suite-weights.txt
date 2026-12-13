@@ -35,14 +35,18 @@ test_lifecycle.sh                          27    41
 test_local_objects.sh                      19    87
 test_multi_repo_harness.sh                330   804
 test_multi_repo_parity.sh                  43   109
-test_new_change.sh                        119   186
+test_new_change.sh                        108   169
 test_new_change_linked.sh                   5     9
 test_optional_subsystems.sh                54   145
 test_outcome_progress.sh                   14    23
 test_pinned_source.sh                      72   239
 test_pr_finalization.sh                     4     -
-test_pr_review.sh                         304  1005
+# Split launcher suites: provisional weights until hosted timings are available.
+test_pr_review.sh                          40   120
+test_pr_review_decision.sh                100   280
 test_pr_review_diagnostic.sh                4     -
+test_pr_review_process.sh                 180   390
+test_pr_review_queue.sh                    75   215
 test_pr_state.sh                           14    17
 test_record_only_change.sh                  6    11
 test_record_signals.sh                     29    65
@@ -52,7 +56,7 @@ test_review_lenses.sh                      51   137
 test_review_onboarding.sh                  60   169
 test_review_package.sh                     10    32
 test_review_package_completion.sh          17    34
-test_review_package_inputs.sh             131   365
+test_review_package_inputs.sh             120   333
 test_review_package_lock.sh                 2     4
 test_review_package_lock_safety.sh          2     4
 test_review_package_rounds.sh              22    45
@@ -67,7 +71,7 @@ test_source_gate_shadow.sh                  1     1
 test_source_probe.sh                       55   295
 test_spec_navigation.sh                    21    50
 test_status.sh                             42    98
-test_upgrade_recovery.sh                  193   437
+test_upgrade_recovery.sh                  183   414
 test_version.sh                             0     -
 test_wiring.sh                              0     -
 test_workflow_contracts.sh                  0     -

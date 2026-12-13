@@ -1,6 +1,7 @@
 """Replay sanitized REST responses and exercise both installed host modes without network."""
 
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -380,7 +381,8 @@ class AInstalled(unittest.TestCase):
         kit.mkdir()
         for path in ("scripts", "commands", "workflows", "templates"):
             shutil.copytree(ROOT / path, kit / path)
-        new_files = ("review-onboarding.sh", "review_onboarding.py", "review_onboarding_github.py")
+        new_files = ("review-onboarding.sh", "review_onboarding.py", "review_onboarding_github.py",
+                     "review_onboarding_owner.py")
         for name in new_files:
             if (kit / "scripts" / name).is_file():
                 (kit / "scripts" / name).rename(work / name)
@@ -416,6 +418,7 @@ class AInstalled(unittest.TestCase):
         self.assertTrue(os.access(bin_dir / new_files[0], os.X_OK))
         self.assertTrue((bin_dir / new_files[1]).is_file())
         self.assertEqual((bin_dir / new_files[2]).exists(), not self.local)
+        self.assertEqual((bin_dir / new_files[3]).exists(), not self.local)
         self.assertFalse((self.project / POLICY).exists())
         sha = self.pin()
         result = self.cmd(self.project, BASH, ".prdkit/scripts/bash/check-adoption.sh",
@@ -484,6 +487,8 @@ class AInstalled(unittest.TestCase):
         self.assertEqual(observed["workflow_blob"], "4" + "f" * 39)
         self.assertEqual(observed["workflow_source_id"], repo_id)
         self.assertEqual(observed["producers"]["CI / test"]["checks"][0]["app_id"], 12345)
+        result = self.cmd(self.project, BASH, ".prdkit/scripts/bash/review-onboarding.sh", "owner", "--help")
+        self.assertIn(b"verify-receipt", result.stdout)
 
     def test_github_plan_uses_only_committed_regular_policy(self):
         self.install("github")
@@ -1257,6 +1262,541 @@ class GitHubReadback(unittest.TestCase):
                                      {"always", "pull_request", "exempt"})
                 if name == "no-pr-route":
                     self.assertFalse(observed["require_pull_request"])
+
+
+class OwnerReadback(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        self.addCleanup(sys.path.pop, 0)
+        from review_onboarding_github import project_protection
+        from review_onboarding_owner import arguments, artifact, artifact_digest, encoding, run
+        from review_checks import ACTIONS_APP
+
+        self.arguments, self.artifact, self.sha, self.encoding, self.run_owner = (
+            arguments, artifact, artifact_digest, encoding, run)
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.host = deepcopy(BASE)
+        self.declaration = json.loads((FIXTURES / "declaration-v2.json").read_bytes())
+        self.github = self.declaration["github"]
+        self.github.update(target="refs/heads/release/main", expected_bypass_actors=[])
+        self.repo_id = self.github["repository_id"]
+        self.old = self.github["recorded_review"]["sha"]
+        self.new = "72" * 20
+        opened = datetime.now(timezone.utc) + timedelta(seconds=30)
+        self.pr_created = opened.strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.earlier_run = (opened - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.run_started = (opened + timedelta(seconds=1)).isoformat()
+        self.host["repository"].update(id=self.repo_id, allow_auto_merge=False)
+        producer = self.declaration["producers"]["CI / test"]
+        producer["job"] = "CI / test"
+        aggregate = dict(producer, job="Aggregate", workflow=".github/workflows/aggregate.yml",
+                         paths=[".github/actions/aggregate/action.yml"])
+        self.declaration["producers"]["Aggregate"] = aggregate
+        self.objects = self.directory / "objects"
+        self.objects.mkdir()
+        self.git("init", "--quiet")
+        for row in (producer, aggregate):
+            for path in (row["workflow"], *row.get("paths", [])):
+                self.write_object(path, path + "\n")
+            row["sha"] = self.commit("pin aggregate workflow")
+        self.path_workflow = ".github/workflows/path-verification.yml"
+        self.write_object(self.path_workflow, "path verification\n")
+        self.path_pin = self.commit("pin path workflow")
+        self.write_object("README.md", "protected policy\n")
+        self.tip = self.commit("trusted policy")
+        self.write_object("outside.md", "unmatched contents\n")
+        self.outside_head = self.commit("pilot outside the route")
+        self.write_object("pilot.md", "pilot contents\n")
+        self.head = self.commit("pilot head")
+        self.write_object(aggregate["paths"][0], "different local source\n")
+        self.changed_dependency = self.commit("pilot changes a declared dependency")
+        self.write_object(aggregate["workflow"], "different workflow\n")
+        self.changed_workflow = self.commit("pilot changes a pinned workflow")
+        self.host["branch"]["commit"]["sha"] = self.tip
+        self.check_ids = {"CI / test": 151022415101, "Aggregate": 151023911758}
+        checks = dict.fromkeys(self.check_ids, ACTIONS_APP)
+        self.declaration["required_checks"] = dict.fromkeys(self.check_ids, f"app:{ACTIONS_APP}")
+        self.policy = dict(repo="example/project", branch="release/main", policy_sha=self.tip,
+                           required_checks=checks, conditional_checks={"checks": dict(checks), "paths": {}})
+        self.policy.update(project_protection(self.declaration, self.policy["repo"], self.policy["branch"], checks))
+        self.branch, self.review = v2_rules(self.declaration, self.repo_id)
+        self.branch["rules"][0]["parameters"]["required_status_checks"] = [
+            dict(context=name, integration_id=app) for name, app in checks.items()
+        ]
+        for rule, name in ((self.branch, "Direct branch"), (self.review, "Protected workflow")):
+            rule.update(name=name, updated_at="2026-01-01T00:00:00Z")
+            rule["conditions"]["ref_name"]["exclude"] = []
+        self.review["conditions"]["repository_id"]["repository_ids"] = [self.repo_id]
+        self.hold_data = artifact("hold", id="paused-42", repository=self.policy["repo"], branch=self.policy["branch"],
+                                  writers_held=True, open_cohort=False)
+        self.hold = self.save("hold", self.hold_data)
+
+    def git(self, *args):
+        return subprocess.check_output(["git", "-C", self.objects, *args], text=True).strip()
+
+    def write_object(self, path, text):
+        file = self.objects / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text, encoding="utf-8")
+
+    def commit(self, message):
+        self.git("add", "-A")
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "-c", "commit.gpgsign=false", "commit", "-qm", message)
+        return self.git("rev-parse", "HEAD")
+
+    def save(self, filename, data):
+        path = self.directory / filename
+        path.write_bytes(self.encoding(data))
+        return str(path)
+
+    def transport(self, branch, review, *, extra=(), open_prs=(), pilot=None, change=None):
+        rules = [row for row in (branch, review, *extra) if row is not None]
+        routes = setup(self.host, classic=False) + v2_tail([row for row in rules if row["enforcement"] == "active"])
+        routes += [response(f"{INDEX}/{row['id']}" if row["source_type"] == "Repository" else
+                            f"/orgs/example/rulesets/{row['id']}", row)
+                   for row in rules if row["enforcement"] != "active"]
+        routes.append(response(paged(INDEX, 1, "includes_parents=false&"),
+                               [summary(row) for row in rules if row["source_type"] == "Repository"]))
+        routes.append(response(paged(REPO + "/pulls", 1, "state=open&base=release%2Fmain&"),
+                               [dict(number=n, state="open", base=dict(ref=self.policy["branch"])) for n in open_prs]))
+
+        def git_tree(pin, blobs):
+            root = f"{REPO}/git"
+            tree, github, workflow = [hashlib.sha1(f"{pin}:{i}".encode()).hexdigest() for i in range(3)]
+            routes.extend([
+                response(f"{root}/commits/{pin}", dict(sha=pin, tree=dict(sha=tree))),
+                response(f"{root}/trees/{tree}", dict(sha=tree, truncated=False,
+                         tree=[dict(path=".github", sha=github, type="tree", mode="040000")])),
+                response(f"{root}/trees/{github}", dict(sha=github, truncated=False,
+                         tree=[dict(path="workflows", sha=workflow, type="tree", mode="040000")])),
+                response(f"{root}/trees/{workflow}", dict(sha=workflow, truncated=False, tree=[
+                    dict(path=path.rsplit("/", 1)[-1], sha=blob, type="blob", mode="100644")
+                    for path, blob in blobs.items()])),
+            ])
+
+        review_path = self.github["recorded_review"]["path"]
+        git_tree(self.old, {review_path: "61" * 20})
+        git_tree(self.new, {review_path: "62" * 20})
+        verified = {}
+        for row in self.policy["producers"].values():
+            verified[row["workflow"]] = self.git("rev-parse", f"{row['sha']}:{row['workflow']}")
+            git_tree(row["sha"], {row["workflow"]: verified[row["workflow"]]})
+        git_tree(self.tip, verified)
+        if pilot is not None:
+            attempt = pilot["review"]
+            routes.append(response(f"{REPO}/pulls/{pilot['pr']}", dict(
+                number=pilot["pr"], state="open", draft=False, auto_merge=None, mergeable=True,
+                created_at=self.pr_created,
+                mergeable_state="clean" if pilot["outcome"] == "pass" else "blocked",
+                base=dict(sha=self.tip, ref=self.policy["branch"], repo=dict(id=self.repo_id)),
+                head=dict(sha=pilot["head"], ref="pilot", repo=dict(full_name=self.policy["repo"], id=self.repo_id)))))
+            routes.append(response(f"{REPO}/actions/runs/{attempt['run']}", dict(
+                id=attempt["run"], run_attempt=attempt["attempt"], event="pull_request", path=review_path,
+                head_sha=pilot["head"], status="completed", conclusion="success" if pilot["outcome"] == "pass" else "failure",
+                pull_requests=[dict(number=pilot["pr"])],
+                created_at=self.pr_created, run_started_at=self.run_started)))
+        replies = {path: reply for _, path, reply in routes}
+        if change:
+            change(replies)
+
+        def get(method, path):
+            self.assertEqual(method, "GET")
+            self.assertIn(path, replies)
+            return replies[path]
+
+        return get
+
+    def producer_collector(self, pilot, change=None):
+        from review_checks import ACTIONS_APP, RUNS, SUITES, WORKFLOW
+        from review_producers import Collector
+
+        def connection(nodes):
+            return dict(nodes=nodes, totalCount=len(nodes), pageInfo=dict(hasNextPage=False, endCursor=None))
+
+        collector = Collector(str(self.objects), self.policy["repo"], pinned_api=True)
+        git_read = collector.read_command
+        repo = self.policy["repo"]
+        head = pilot["head"]
+        repository = dict(id=self.repo_id, full_name=repo)
+        suites, responses = [], {}
+        for index, (name, producer) in enumerate(self.policy["producers"].items(), 1):
+            suite, run_id, job_id, workflow_id = f"CS_{index}", 920 + index, 930 + index, 940 + index
+            check_id = self.check_ids[name]
+            suites.append(dict(id=suite, app=dict(databaseId=ACTIONS_APP)))
+            check = dict(id=f"CR_{index}", databaseId=check_id, name=name, status="COMPLETED", conclusion="SUCCESS")
+            responses[RUNS, suite] = dict(data=dict(node=dict(
+                id=suite, app=dict(databaseId=ACTIONS_APP), commit=dict(oid=head),
+                repository=dict(nameWithOwner=repo), checkRuns=connection([check]))))
+            responses[WORKFLOW, suite] = dict(data=dict(node=dict(
+                id=suite, workflowRun=dict(resourcePath=f"/{repo}/actions/runs/{run_id}"))))
+            attempt = dict(id=run_id, run_attempt=2, event="pull_request", head_sha=head, head_branch="pilot",
+                           created_at=self.pr_created, run_started_at=self.run_started,
+                           repository=repository, head_repository=repository, check_suite_node_id=suite,
+                           path=producer["workflow"], workflow_id=workflow_id, status="completed",
+                           pull_requests=[dict(number=pilot["pr"], head=dict(ref="pilot", repo=repository),
+                                               base=dict(ref=self.policy["branch"], repo=repository))])
+            endpoint = f"{REPO}/actions/runs/{run_id}"
+            responses[endpoint] = deepcopy(attempt)
+            responses[endpoint + "/attempts/2"] = attempt
+            responses[endpoint + "/jobs?filter=all&per_page=100"] = [dict(total_count=1, jobs=[dict(
+                id=job_id, run_id=run_id, run_attempt=2, head_sha=head, name=producer["job"],
+                status="completed", conclusion="success",
+                check_run_url=f"https://api.github.com{REPO}/check-runs/{check_id}")])]
+        responses[SUITES, head] = dict(data=dict(repository=dict(
+            nameWithOwner=repo, object=dict(oid=head, checkSuites=connection(suites)))))
+        if change:
+            change(responses)
+
+        def read(command, env=None):
+            if command[0] == "git":
+                return git_read(command, env)
+            self.assertEqual(command[:4], ("gh", "api", "--hostname", "github.com"))
+            if command[4] == "https://api.github.com/graphql":
+                self.assertEqual(command[5:8], ("--method", "POST", "--input"))
+                request = json.loads(Path(command[8]).read_bytes())
+                variables = request["variables"]
+                key = (request["query"], variables.get("suite", variables.get("head")))
+            else:
+                self.assertTrue(command[-1].startswith("https://api.github.com/"))
+                key = command[-1].removeprefix("https://api.github.com")
+                self.assertEqual(command[4:-1], ("--paginate", "--slurp") if "/jobs?" in key else ())
+            self.assertIn(key, responses)
+            return json.dumps(responses[key]).encode("ascii")
+
+        collector.read_command = read
+        return collector
+
+    def invoke(self, command, *args, transport=None, producer_collector=None):
+        options = self.arguments([command, "--repo", self.policy["repo"], "--policy-ref", self.policy["branch"],
+                                  "--hold", self.hold, *args])
+        return self.run_owner(options, self.policy, transport, producer_collector=producer_collector)
+
+    def plan(self, transport, *args):
+        from review_onboarding_github import readback
+
+        state, _, observed = readback(self.policy, transport)
+        self.assertIn(state, ("match", "mismatch"))
+        approved = self.invoke("plan", "--prestate", observed["snapshot_sha256"], *args, transport=transport)
+        self.assertEqual(approved["prestate"], observed["snapshot_sha256"])
+        return ("--plan", self.save("plan", approved), "--approved", self.sha(approved))
+
+    def test_create_and_lost_response_tabletop(self):
+        from review_onboarding_github import Unverifiable
+
+        self.policy["github"]["rulesets"] = dict(self.policy["github"]["rulesets"], branch=None)
+        prior = self.transport(None, self.review)
+        approved = self.plan(prior, "--create", self.branch["name"])
+        self.assertEqual(self.invoke("check", *approved, "--phase", "before", transport=prior)["hold"], "keep")
+        with self.assertRaisesRegex(Unverifiable, "Do not retry"):
+            self.invoke("check", *approved, "--phase", "after", transport=prior)
+        created = dict(deepcopy(self.branch), id=500)
+        created["rules"][0]["parameters"]["do_not_enforce_on_create"] = False
+        created["rules"][1]["parameters"]["allowed_merge_methods"] = ["merge", "squash", "rebase"]
+        ambiguous = self.transport(created, self.review, extra=[dict(created, id=501, enforcement="disabled")])
+        with self.assertRaisesRegex(Unverifiable, "Ambiguous create"):
+            self.invoke("check", *approved, "--phase", "after", transport=ambiguous)
+        after = self.transport(created, self.review)
+        accepted = self.invoke("check", *approved, "--phase", "after", transport=after)
+        self.assertEqual(accepted["rule_id"], 500)
+        restore = (*approved, "--applied", self.save("applied", accepted), "--post-approved", self.sha(accepted))
+        self.assertEqual(self.invoke("check", *restore, "--phase", "restore", transport=after)["state"], "restore")
+        drift = self.transport(dict(created, updated_at="2026-01-02T00:00:00Z"), self.review)
+        with self.assertRaisesRegex(Unverifiable, "generation is stale"):
+            self.invoke("check", *restore, "--phase", "restore", transport=drift)
+        different = self.transport(created, dict(self.review, updated_at="2026-01-02T00:00:00Z"))
+        with self.assertRaisesRegex(Unverifiable, "accompanied by drift"):
+            self.invoke("check", *approved, "--phase", "after", transport=different)
+        self.assertEqual(self.invoke("check", *restore, "--phase", "restored", transport=prior)["hold"], "keep")
+
+    def test_staged_activation_requires_hold_and_closed_cohort(self):
+        from review_onboarding_github import Unverifiable, readback
+
+        staged = dict(self.branch, enforcement="disabled")
+        prior = self.transport(staged, self.review)
+        _, _, observed = readback(self.policy, prior)
+        args = ("--activate", "branch", "--prestate", observed["snapshot_sha256"])
+        self.save("hold", dict(self.hold_data, writers_held=False))
+        with self.assertRaisesRegex(Unverifiable, "owner hold"):
+            self.invoke("plan", *args, transport=lambda *_: self.fail("read without hold"))
+        self.save("hold", self.hold_data)
+        with self.assertRaisesRegex(Unverifiable, "open cohort"):
+            self.invoke("plan", *args, transport=self.transport(staged, self.review, open_prs=[8]))
+        self.host["repository"]["allow_auto_merge"] = True
+        with self.assertRaisesRegex(Unverifiable, "auto-merge"):
+            self.invoke("plan", *args, transport=self.transport(staged, self.review))
+        self.host["repository"]["allow_auto_merge"] = False
+        approved = self.plan(prior, "--activate", "branch")
+        active = dict(self.branch, updated_at="2026-01-02T00:00:00Z")
+        accepted = self.invoke("check", *approved, "--phase", "after", transport=self.transport(active, self.review))
+        self.assertEqual(accepted["rule_id"], active["id"])
+
+    def test_repin_requires_effective_workflow_rule(self):
+        from review_onboarding_github import GitHub, Unverifiable, readback
+
+        active = self.plan(self.transport(self.branch, self.review), "--repin", self.new)
+        document = json.loads(Path(active[1]).read_bytes())
+        operation = document["operation"]
+        branch_only = response(paged(RULES, 1), applied(self.branch))
+
+        def omit_review(replies):
+            replies[branch_only[1]] = branch_only[2]
+
+        for mode in ("disabled", "evaluate", "active"):
+            with self.subTest(mode=mode):
+                transport = self.transport(self.branch, dict(self.review, enforcement=mode), change=omit_review)
+                state, findings, observed = readback(self.policy, transport)
+                self.assertEqual(state, "mismatch")
+                self.assertEqual([row["code"] for row in findings], ["missing-ruleset"])
+                with self.assertRaisesRegex(Unverifiable, "missing-ruleset"):
+                    self.invoke("plan", "--repin", self.new, "--prestate", observed["snapshot_sha256"],
+                                transport=transport)
+
+                # Reconstruct a plan issued before this fix, with a matching approved prestate.
+                prior = GitHub(self.policy, transport).owner_snapshot(operation)["owner"]
+                legacy = dict(document, prior=prior, prestate=prior["preview_sha256"],
+                              intended=dict(document["intended"], enforcement=mode))
+                with self.assertRaisesRegex(Unverifiable, "missing-ruleset"):
+                    self.invoke("check", "--plan", self.save("plan", legacy), "--approved", self.sha(legacy),
+                                "--phase", "before", transport=transport)
+
+        unknown = self.transport(self.branch, dict(self.review, enforcement=None))
+        _, _, observed = readback(self.policy, unknown)
+        with self.assertRaisesRegex(Unverifiable, "Ruleset evidence is incomplete"):
+            self.invoke("plan", "--repin", self.new, "--prestate", observed["snapshot_sha256"], transport=unknown)
+        self.save("plan", document)
+        with self.assertRaisesRegex(Unverifiable, "Ruleset evidence is incomplete"):
+            self.invoke("check", *active, "--phase", "before", transport=unknown)
+
+    def test_repin_and_consumed_pilot_attempts(self):
+        from review_onboarding import Invalid
+        from review_onboarding_github import Unverifiable
+        from review_onboarding_owner import read_artifact
+        from review_checks import RUNS, SUITES
+
+        prior = self.transport(self.branch, self.review)
+        approved = self.plan(prior, "--repin", self.new)
+        self.assertEqual(self.invoke("check", *approved, "--phase", "before", transport=prior)["hold"], "keep")
+        new_review = deepcopy(self.review)
+        new_review["rules"][0]["parameters"]["workflows"][0]["sha"] = self.new
+        new_review["updated_at"] = "2026-01-02T00:00:00Z"
+        accepted = self.invoke("check", *approved, "--phase", "after", transport=self.transport(self.branch, new_review))
+        checkpoint = ("--applied", self.save("applied", accepted), "--post-approved", self.sha(accepted))
+
+        def collect(pilot, change=None, producer_change=None):
+            return self.invoke("receipt", *approved, *checkpoint, "--pilot", self.save("pilot", pilot),
+                               transport=self.transport(self.branch, new_review, open_prs=[pilot["pr"]],
+                                                         pilot=pilot, change=change),
+                               producer_collector=self.producer_collector(pilot, producer_change))
+
+        review = dict(self.github["recorded_review"], sha=self.new, run=850, attempt=2)
+        review["repository"] = self.policy["repo"]
+        del review["source_repository"]
+        passed = self.artifact("pilot", pr=25, head=self.head, outcome="pass", review=review,
+                                checks=self.check_ids)
+        blocked = self.artifact("pilot", pr=26, head=self.head, outcome="blocked",
+                                 review=dict(review, run=851, attempt=1), checks=self.check_ids)
+        for pilot in (passed, blocked):
+            receipt = collect(pilot)
+            self.assertEqual(receipt["consumed"], {key: pilot["review"][key] for key in ("run", "attempt")})
+            self.assertEqual(receipt["subject"]["outcome"], pilot["outcome"])
+            self.assertEqual(receipt["source"]["review"]["sha"], self.new)
+            self.assertEqual(receipt["subject"]["policy_sha"], self.tip)
+            self.assertEqual(receipt["host"]["pilot"]["conclusion"], "success" if pilot is passed else "failure")
+            self.assertEqual(receipt["host"]["pilot"]["pr_created_at"], self.pr_created)
+            self.assertEqual(receipt["host"]["pilot"]["run_created_at"], self.pr_created)
+            proofs = receipt["source"]["producers"]
+            self.assertEqual({name: row["check"] for name, row in proofs.items()}, self.check_ids)
+            aggregate = proofs["Aggregate"]
+            expected = self.policy["producers"]["Aggregate"]
+            self.assertEqual((aggregate["sha"], aggregate["workflow"], aggregate["job_name"],
+                              aggregate["job"], aggregate["run"], aggregate["attempt"]),
+                             (expected["sha"], expected["workflow"], expected["job"], 932, 922, 2))
+            self.assertEqual(aggregate["sources"], {
+                path: ("100644", self.git("rev-parse", f"{self.tip}:{path}"))
+                for path in (expected["workflow"], *expected["paths"])
+            })
+            path = Path(self.save("receipt", receipt))
+            self.assertEqual(self.encoding(read_artifact(path, "receipt", self.sha(receipt))), path.read_bytes())
+            for old_or_incomplete in (dict(receipt, version=1),
+                                      dict(receipt, source=dict(receipt["source"], producers={}))):
+                self.save("receipt", old_or_incomplete)
+                with self.assertRaises(Invalid):
+                    read_artifact(path, "receipt", self.sha(old_or_incomplete))
+            self.save("receipt", receipt)
+            path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+            with self.assertRaises(Invalid):
+                read_artifact(path, "receipt", self.sha(receipt))
+
+        def reply(path, **facts):
+            def change(replies):
+                doc = json.loads(replies[path][1].split(b"\r\n\r\n")[1])
+                replies[path] = response(path, dict(doc, **facts))[2]
+            return change
+
+        with self.assertRaisesRegex(Unverifiable, "latest review attempt"):
+            collect(passed, reply(f"{REPO}/actions/runs/850", run_attempt=3))
+        with self.assertRaisesRegex(Unverifiable, "created before this PR opened"):
+            collect(passed, reply(f"{REPO}/actions/runs/850", created_at=self.earlier_run))
+        with self.assertRaisesRegex(Unverifiable, "invalid PR or workflow run created_at"):
+            collect(passed, reply(f"{REPO}/actions/runs/850", created_at="2026-01-01"))
+        with self.assertRaisesRegex(Unverifiable, "invalid PR or workflow run created_at"):
+            collect(passed, reply(f"{REPO}/pulls/25", created_at=None))
+        with self.assertRaisesRegex(Unverifiable, "reported pilot outcome"):
+            collect(blocked, reply(f"{REPO}/pulls/26", mergeable_state="clean"))
+        with self.assertRaisesRegex(Unverifiable, "consumed attempt and outcome"):
+            collect(blocked, reply(f"{REPO}/actions/runs/851", conclusion="success"))
+        with self.assertRaisesRegex(Invalid, "distinct check-run ID"):
+            collect(dict(passed, checks=dict(self.check_ids, Aggregate=self.check_ids["CI / test"])))
+        with self.assertRaisesRegex(Unverifiable, "checks applicable to the pilot"):
+            collect(dict(passed, checks=dict(self.check_ids, Aggregate=self.check_ids["Aggregate"] - 1)))
+
+        def wrong_publisher(host):
+            host[SUITES, self.head]["data"]["repository"]["object"]["checkSuites"]["nodes"][1]["app"] = (
+                dict(databaseId=42))
+            host[RUNS, "CS_2"]["data"]["node"]["app"] = dict(databaseId=42)
+
+        with self.assertRaisesRegex(Unverifiable, "Missing required Actions check: Aggregate"):
+            collect(passed, producer_change=wrong_publisher)
+        endpoint = f"{REPO}/actions/runs/922"
+
+        def reattributed_aggregate(host):
+            for path in (endpoint, endpoint + "/attempts/2"):
+                host[path]["created_at"] = self.earlier_run
+
+        with self.assertRaisesRegex(Unverifiable, "created before this PR opened"):
+            collect(passed, producer_change=reattributed_aggregate)
+        with self.assertRaisesRegex(Unverifiable, "workflow source or attempt"):
+            collect(passed, producer_change=lambda host: host[endpoint + "/attempts/2"].update(
+                path=self.policy["producers"]["CI / test"]["workflow"]))
+        with self.assertRaisesRegex(Unverifiable, "did not report a PR association"):
+            collect(passed, producer_change=lambda host: host[endpoint + "/attempts/2"].update(pull_requests=[]))
+        jobs = endpoint + "/jobs?filter=all&per_page=100"
+        with self.assertRaisesRegex(Unverifiable, "current check run"):
+            collect(passed, producer_change=lambda host: host[jobs][0]["jobs"][0].update(run_attempt=1))
+        with self.assertRaisesRegex(Unverifiable, "unsuccessful required job"):
+            collect(blocked, producer_change=lambda host: host[jobs][0]["jobs"][0].update(conclusion="failure"))
+        with self.assertRaisesRegex(Unverifiable, "differs from its aggregate pin"):
+            collect(dict(passed, head=self.changed_workflow))
+        with self.assertRaisesRegex(Unverifiable, "differ from the approved policy commit"):
+            collect(dict(blocked, head=self.changed_dependency))
+
+        # A shallow local snapshot cannot establish possible target bases.
+        shallow = self.objects / ".git" / "shallow"
+        shallow.write_text(self.tip + "\n")
+        try:
+            with self.assertRaisesRegex(Unverifiable, "non-shallow local Git repository"):
+                collect(passed)
+        finally:
+            shallow.unlink()
+
+        bad_pin = f"{REPO}/git/commits/{self.new}"
+        with self.assertRaisesRegex(Unverifiable, "Cannot bind"):
+            self.invoke("check", *approved, "--phase", "before",
+                        transport=self.transport(self.branch, self.review, change=reply(bad_pin, sha="f" * 40)))
+        aggregate_pin = self.policy["producers"]["Aggregate"]["sha"]
+        missing_commit = f"{REPO}/git/commits/{aggregate_pin}"
+        for phase, rule in (("before", self.review), ("after", new_review)):
+            with self.assertRaisesRegex(Unverifiable, "Cannot bind"):
+                self.invoke("check", *approved, "--phase", phase,
+                            transport=self.transport(self.branch, rule, change=reply(missing_commit, sha=self.old)))
+
+    def test_unprovable_producers_refuse_new_writes_but_preserve_recovery(self):
+        from review_checks import ACTIONS_APP
+        from review_onboarding import Invalid, digest
+        from review_onboarding_github import GitHub
+        from review_onboarding_owner import active_rule
+
+        valid_policy, valid_branch = deepcopy(self.policy), deepcopy(self.branch)
+        for case, message in (("external", "GitHub Actions.*Aggregate"),
+                              ("undeclared", "Missing producer declaration.*Path verification")):
+            with self.subTest(case=case):
+                self.policy, self.branch = deepcopy(valid_policy), deepcopy(valid_branch)
+                if case == "external":
+                    self.policy["required_checks"]["Aggregate"] = 13337
+                    self.policy["conditional_checks"]["checks"]["Aggregate"] = 13337
+                    self.branch["rules"][0]["parameters"]["required_status_checks"][1]["integration_id"] = 13337
+                else:
+                    conditional = self.policy["conditional_checks"]
+                    conditional["checks"]["Path verification"] = ACTIONS_APP
+                    conditional["paths"]["elsewhere/**"] = ["Path verification"]
+                staged = dict(self.branch, enforcement="disabled")
+                prior = self.transport(staged, self.review)
+                operation = dict(change="activate", role="branch")
+                snapshot = GitHub(self.policy, prior).owner_snapshot(operation)
+                state = snapshot["owner"]
+                # The previous owner flow could issue this exact plan.
+                legacy = self.artifact("plan", policy=digest(self.policy), hold=self.hold_data["id"],
+                                       operation=operation, prestate=state["preview_sha256"], prior=state,
+                                       intended=active_rule(self.policy, operation, snapshot), instructions={})
+                approved = ("--plan", self.save("plan", legacy), "--approved", self.sha(legacy))
+                with self.assertRaisesRegex(Invalid, message):
+                    self.invoke("plan", "--activate", "branch", "--prestate", legacy["prestate"], transport=prior)
+                with self.assertRaisesRegex(Invalid, message):
+                    self.invoke("check", *approved, "--phase", "before", transport=prior)
+
+                active = dict(self.branch, updated_at="2026-01-02T00:00:00Z")
+                after = self.transport(active, self.review)
+                applied = self.invoke("check", *approved, "--phase", "after", transport=after)
+                saved = (*approved, "--applied", self.save("applied", applied), "--post-approved", self.sha(applied))
+                self.assertEqual(self.invoke("check", *saved, "--phase", "restore", transport=after)["state"], "restore")
+                self.assertEqual(self.invoke("check", *saved, "--phase", "restored", transport=prior)["state"], "restored")
+                with self.assertRaisesRegex(Invalid, message):
+                    self.invoke("receipt", *saved, "--pilot", str(self.directory / "no-pilot"),
+                                transport=lambda *_: self.fail("read for unprovable pilot"))
+
+    def test_path_only_actions_bind_the_applicable_pilot_checks(self):
+        from review_checks import ACTIONS_APP
+        from review_onboarding import Invalid
+        from review_onboarding_github import Unverifiable, readback
+
+        name = "Path verification"
+        conditional = self.policy["conditional_checks"]
+        conditional["checks"][name] = ACTIONS_APP
+        conditional["paths"]["pilot.md"] = [name]
+        producer = dict(workflow=self.path_workflow, job=name, sha=self.path_pin,
+                        source="reviewed-delta", subjects=["head"])
+        self.policy["producers"][name] = producer
+        staged = dict(self.branch, enforcement="disabled")
+        prior = self.transport(staged, self.review)
+        _, _, observed = readback(self.policy, prior)
+        for invalid in (dict(producer, subjects=["group"]), {key: value for key, value in producer.items() if key != "sha"}):
+            self.policy["producers"][name] = invalid
+            with self.assertRaisesRegex(Invalid, "Path verification.*head producer pin"):
+                self.invoke("plan", "--activate", "branch", "--prestate", observed["snapshot_sha256"],
+                            transport=lambda *_: self.fail("read for invalid producer declaration"))
+        self.policy["producers"][name] = producer
+
+        planned = self.invoke("plan", "--activate", "branch", "--prestate", observed["snapshot_sha256"], transport=prior)
+        approved = ("--plan", self.save("plan", planned), "--approved", self.sha(planned))
+        self.assertEqual(self.invoke("check", *approved, "--phase", "before", transport=prior)["state"], "before")
+        active = dict(self.branch, updated_at="2026-01-02T00:00:00Z")
+        after = self.transport(active, self.review)
+        state, findings, _ = readback(self.policy, after)
+        self.assertEqual((state, [row["code"] for row in findings]),
+                         ("cannot-verify", ["producer-binding-unobservable"]))
+        applied = self.invoke("check", *approved, "--phase", "after", transport=after)
+        checkpoint = ("--applied", self.save("applied", applied), "--post-approved", self.sha(applied))
+        review = dict(self.policy["github"]["recorded_review"], run=850, attempt=2)
+        review["repository"] = review.pop("source_repository")
+        unconditional = dict(self.check_ids)
+        self.check_ids[name] = 151023911759
+        passed = self.artifact("pilot", pr=25, head=self.head, outcome="pass", review=review, checks=self.check_ids)
+        outside = dict(passed, head=self.outside_head, checks=unconditional)
+
+        def collect(pilot, producer_change=None):
+            return self.invoke("receipt", *approved, *checkpoint, "--pilot", self.save("pilot", pilot),
+                               transport=self.transport(active, self.review, open_prs=[pilot["pr"]], pilot=pilot),
+                               producer_collector=self.producer_collector(pilot, producer_change))
+
+        self.assertEqual(collect(passed)["source"]["producers"][name]["check"], self.check_ids[name])
+        self.assertEqual(collect(outside)["source"]["producers"].keys(), unconditional.keys())
+        for pilot in (dict(passed, checks=unconditional), dict(outside, checks=self.check_ids)):
+            with self.assertRaisesRegex(Unverifiable, "checks applicable to the pilot"):
+                collect(pilot)
+        jobs = f"{REPO}/actions/runs/923/jobs?filter=all&per_page=100"
+        with self.assertRaisesRegex(Unverifiable, "unsuccessful required job for Path verification"):
+            collect(passed, lambda host: host[jobs][0]["jobs"][0].update(conclusion="failure"))
 
 
 if __name__ == "__main__":

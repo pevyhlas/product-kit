@@ -214,6 +214,9 @@ alongside the reviewed plan SHA-256. Differences show their source; unavailable 
 evidence reports a UTC timestamp and `cannot-verify`. Version 1 readback and `host: none`
 onboarding continue without hosted projection fields.
 
+For direct protection changes and producer `sha` pins, see
+[paused owner setup and pilot receipts](github-setup.md).
+
 ### Verify the producer for a reviewed head or group
 
 The trusted review launcher uses the committed v2 projection after the existing native review
@@ -229,15 +232,17 @@ launcher uses Git to verify the declared source files across possible target tip
 merge bases with the PR head. If a target commit changed, added or deleted a source, update
 the branch from the protected target and re-run. If a rename could bring unrelated target
 changes into a newly added source or move it to another path, the verdict holds and names
-the affected paths. The mutable merge ref and the PR association's base SHA are not
-execution evidence. A `merge_group` attempt uses the recorded group commit from the shared
-binding directly.
+the affected paths. The live merge ref and both nested PR association SHAs (`head.sha`
+and `base.sha`) are mutable. Direct proof uses the attempt's recorded top-level `head_sha`.
+A `merge_group` attempt uses the recorded group commit from the shared binding directly.
 
 Direct proof also requires GitHub to report one matching PR association on the attempt,
 including the head repository and branch and the target repository and branch. GitHub can
-omit this association for forks, in which case the verdict holds even if the producer job
-succeeded. The launcher takes a single snapshot. If it ran before the producer jobs
-finished, re-run the required review after they complete.
+omit this association for forks or change it when a branch is reused. The workflow run's
+original `created_at` must be at or after the PR's `created_at`; a later rerun does not
+change that bound. The timestamp rules out older runs, and the other identity checks still
+apply. Missing or invalid evidence holds the verdict. The launcher takes a single snapshot.
+If it ran before the producer jobs finished, re-run the required review after they complete.
 
 Without trusted project input coverage, the launcher requires every applicable old-policy
 check. Projects can pin an input coverage adapter with `coverage_adapter` (`version: 1`,
@@ -891,9 +896,10 @@ contained regular Git blob (100644 or 100755) from W; no symlink/gitlink or cand
 Exclude BASH_ENV, ENV, SHELLOPTS, BASHOPTS, exported BASH_FUNC_* functions, loader/language injection,
 caller proxies, credential helpers and **all** inherited GIT_* variables. Unsetting them in an
 already-started poisoned shell is too late. The launcher's later defensive sanitization is not
-this constructor. Install gh, jq, Git and core tools in trusted host tool locations, not the
-workspace, caller bin directory, user configuration or gh extensions. Deliver the credential only
-ephemerally; never a publisher write token, persisted login or credential-bearing URL.
+this constructor. Install gh, jq, Git, and core tools in trusted host tool
+locations, not the workspace, caller bin directory, user configuration or gh extensions. Deliver
+the credential only ephemerally; never a publisher write token, persisted login or credential-bearing
+URL.
 
 No candidate checkout/build/artifact execution, self-hosted runner, mutable W source or
 `pull_request_target`. Any bootstrap action must be pinned to its reviewed full commit SHA with a
