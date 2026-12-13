@@ -43,6 +43,7 @@ change by change.
 
 ### Fixed
 
+- The review launcher keeps Bash job-control diagnostics private even when they occur before a guard starts. A guard must still verify its process group before running work ([#403](https://github.com/pevyhlas/product-kit/issues/403)).
 - The required PR review launcher continues supervising shutdown after a stalled process inventory, even during startup or process-group cancellation. The launcher bounds each reply read, verifies that its probe groups have retired, and retains scratch if cleanup cannot be verified.
 - `status.sh` keeps reporting the longest pole and the ten oldest unmerged branches when their input exceeds a pipe buffer, instead of failing with a broken pipe (#397).
 - The installation source probe limits Git packing to one thread so a valid source commit can be fetched under the verifier's memory limit on high-core-count hosts (#398).
