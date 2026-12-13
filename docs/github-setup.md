@@ -18,10 +18,18 @@ admission. The helper uses GitHub CLI for readback and does not store credential
    This is the owner's attestation that other writers are held. The helper independently
    reads the repository's auto-merge setting, effective queue rule and open PR inventory.
    Keep the hold active through readback and the pilot.
-2. The committed v2 policy must declare the exact protected workflow and every
-   required check as a `head` producer. Add `sha` to each producer: the reviewed commit in
-   the target repository containing that producer's workflow file. Each file is compared
-   with its own pin on the trusted policy tip and, for the pilot, on the PR head.
+2. The committed v2 policy must declare the exact protected review workflow. Every
+   unconditional aggregate check and every check routed through the version 2 path
+   map to GitHub Actions must have an explicit `head` producer with an Actions App
+   binding (`15368`). Declare producers only for these checks. Other Apps can supply path
+   checks enforced by the review workflow; they cannot supply unconditional aggregates or
+   declared producers in owner setup.
+   `owner plan` and `check --phase before` refuse these unsupported configurations.
+   Add `sha` to each producer: the reviewed commit in the target repository containing
+   that producer's workflow file. Each file is compared
+   with its own pin on the trusted policy tip and in the proven pilot result. Also declare
+   local source dependencies in `paths`; those files must match the approved policy commit
+   in the pilot.
    GitHub status rules supply check names and App IDs; they do not supply these source
    pins. The workflow source and pins need Contents read access. Retain the
    [ruleset detail access](ci-gates.md#project-a-github-protection-policy-version-2)
@@ -43,7 +51,10 @@ admission. The helper uses GitHub CLI for readback and does not store credential
    `github.rulesets.branch` to `null` until GitHub allocates
    the ID; keep the organization workflow rule effective. Activation changes one staged
    rule from Disabled or Evaluate to Active; re-pin leaves the rule active. The resulting
-   protection must match the v2 projection.
+   protection must match the GitHub registration in the v2 projection. The preview
+   still reports that GitHub cannot show a branch-rule binding for a path-only
+   producer. The owner checks allow that finding for explicitly declared Actions
+   producers routed by the committed path map; the pilot must prove those that apply.
 
 Review the plan's prior and intended settings, then independently retain the SHA-256
 of `plan.json` (including its final LF). Storage for the owner artifacts should be
@@ -64,7 +75,9 @@ After a timeout, lost response, or interruption, keep the hold and use `after` r
 only. A uniquely matching create binds the ID GitHub assigned; ambiguous names, mixed
 state, drift, and an apparently unchanged prestate leave the outcome unresolved. An
 earlier `before` pass is single-use owner evidence; do not use it to retry the write.
-Two stable reads help detect drift but do not lock GitHub settings.
+Two stable reads help detect drift but do not lock GitHub settings. If a previously
+approved operation now fails the producer requirements for a new write, its approved
+artifacts can still be used for `after` readback and authorized restoration.
 
 Retain the digest of the accepted `applied.json` independently. If the owner separately
 approves restoration, run `--phase restore` with the original arguments plus
@@ -83,29 +96,31 @@ review workflow (for example, revoke an approval and rerun all jobs on the same 
 Check that a stale green attempt cannot satisfy the PR, and that recovery uses a fresh
 attempt. Record the consumed source and attempt.
 
-In the PR's **Checks** view for the current head, open each required aggregate result's
-details. Follow that result to its job and workflow file at the revision used by the run.
-Confirm the check-run ID, job and workflow path, and compare the executed workflow file
-with the file at the approved producer commit. Record the check-run ID and matching
-producer as an owner attestation. If GitHub's views cannot establish which review
-attempt or source the PR consumed, or which producer ran a required check, keep the hold.
+In the PR's **Checks** view for the current head, record the check-run ID of each
+unconditional aggregate and each Actions producer required for the pilot by the landing
+gate's path and source rules. Include exactly this set of check names in `checks`.
+Every selected check must succeed in both pilots. For the blocked pilot, GitHub must
+report the PR as blocked and the consumed review attempt as failed.
+Use a trusted, non-shallow clone with the exact pilot head and protected target history
+available locally. Readback does not fetch objects. The receipt uses the
+[shared producer proof](ci-gates.md#verify-the-producer-for-a-reviewed-head-or-group)
+to bind the selected check IDs to their workflow, job, run, attempt and source files.
+The producer runs and the consumed review run must have been created at or after the
+pilot PR opened. A later rerun cannot qualify a run created before the PR.
+If GitHub's views cannot establish which review attempt or source the PR consumed, or
+the producer evidence is incomplete or changes during readback, keep the hold.
 
 For each pilot, save the observation as canonical JSON. This is its shape in editable form
 (replace all sample IDs, paths and SHA values):
 
 ```json
 {
-  "kind": "pilot", "version": 1, "pr": 42, "head": "PR_HEAD_SHA", "outcome": "pass",
+  "kind": "pilot", "version": 2, "pr": 42, "head": "PR_HEAD_SHA", "outcome": "pass",
   "review": {
     "repository": "owner/workflows", "path": ".github/workflows/review.yml",
     "sha": "REGISTERED_REVIEW_SHA", "run": 4242, "attempt": 2
   },
-  "owner_attested_producers": {
-    "Verification": {
-      "id": 942, "sha": "VERIFICATION_PRODUCER_SHA",
-      "workflow": ".github/workflows/verify.yml", "job": "verify"
-    }
-  }
+  "checks": {"Verification": 151022415101}
 }
 ```
 
@@ -118,13 +133,12 @@ bash "$onboarding" owner receipt "${target[@]}" "${approved[@]}" \
 bash "$onboarding" owner verify-receipt receipt.json --sha256 RECEIPT_FILE_SHA256
 ```
 
-`verify-receipt` checks the canonical bytes against an independently retained digest.
-It does not repeat host reads or establish who supplied an observation. The receipt
-records the owner's consumed-attempt observation and `source.owner_attested_producers`
-separately from GitHub readback. Readback confirms the check ID, App, name, head and
-result, and compares workflow file bytes with the pin. The link from a check run to
-its producer comes from the owner's attestation. A receipt records the result for
-that subject and time.
+`verify-receipt` checks the canonical version 2 bytes against an independently retained
+digest. It does not repeat host reads or establish who supplied an observation. The
+receipt retains the owner's observation of which review attempt the protected PR consumed.
+`source.producers` records the separately proven check identities, source files and
+approved workflow pins for that subject and time. Version 1 receipts contain owner
+attestations for the producers; they cannot establish this binding.
 
 After a create or re-pin, reconcile the allocated ID or new pin into the committed v2
 policy under the hold. A new policy tip requires fresh readback; use the protected PR

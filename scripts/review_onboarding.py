@@ -194,7 +194,7 @@ def onboarding_declaration(raw, *, hosted, require_v2):
                 missing = {"required_checks", "github", "producers"} - obj.keys()
                 require(not missing, "invalid-declaration",
                         f"Version 2 is missing required fields: {', '.join(sorted(missing))}", OPT_IN)
-                require(set(obj) == {"version", "required_checks", "github", "producers"},
+                require(set(obj) <= {"version", "required_checks", "github", "producers", "coverage_adapter"},
                         "invalid-declaration", "Version 2 has unknown fields", OPT_IN)
                 require(raw == (canonical(obj) + "\n").encode("ascii"), "invalid-declaration",
                         "Version 2 requires canonical JSON (sorted keys, compact, ASCII escapes, one final LF)", OPT_IN)

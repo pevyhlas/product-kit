@@ -9,6 +9,7 @@ import re
 import tempfile
 
 from review_check_map import positive_id, unique_object, valid_name
+from review_checks import ACTIONS_APP
 from review_onboarding import (CommittedPolicy, Invalid, NotConfigured, Once, Parser,
                                build_plan, canonical, digest, options, require)
 from review_onboarding_github import (MAX_BYTES, GitHub, Unverifiable, evidence, fields, github_transport,
@@ -20,10 +21,11 @@ ARTIFACTS = {
     "hold": ("id", "repository", "branch", "writers_held", "open_cohort"),
     "plan": ("policy", "hold", "operation", "prestate", "prior", "intended", "instructions"),
     "applied": ("approved_plan", "poststate", "rule_id", "observed_at"),
-    "pilot": ("pr", "head", "outcome", "review", "owner_attested_producers"),
+    "pilot": ("pr", "head", "outcome", "review", "checks"),
     "receipt": ("approved_plan", "prestate", "poststate", "hold", "subject", "source", "rulesets",
                 "consumed", "host", "observed_at"),
 }
+ARTIFACT_VERSIONS = {"pilot": 2, "receipt": 2}
 SHA256 = re.compile(r"[0-9a-f]{64}")
 INSTRUCTIONS = {
     "activate": "In GitHub, switch only the indicated ruleset to Active; preserve its other settings.",
@@ -38,7 +40,7 @@ INSTRUCTIONS = {
 
 
 def artifact(kind, **facts):
-    document = dict(version=1, kind=kind, **facts)
+    document = dict(version=ARTIFACT_VERSIONS.get(kind, 1), kind=kind, **facts)
     if kind == "receipt":
         validate_receipt(document)
     return document
@@ -56,6 +58,19 @@ def is_digest(value):
     return isinstance(value, str) and SHA256.fullmatch(value)
 
 
+def valid_producer(name, row):
+    return (fields(row, ("name", "app", "workflow", "workflow_id", "job", "job_name", "suite", "run",
+                         "attempt", "event", "check", "sha", "sources"))
+            and row["name"] == name and row["app"] == ACTIONS_APP and row["event"] == "pull_request"
+            and immutable_pin(row["sha"])
+            and all(positive_id(row[key]) for key in ("workflow_id", "job", "run", "attempt", "check"))
+            and all(valid_name(row[key]) for key in ("workflow", "job_name", "suite"))
+            and isinstance(row["sources"], dict) and row["workflow"] in row["sources"]
+            and all(valid_name(path) and isinstance(entry, (tuple, list)) and len(entry) == 2
+                    and entry[0] in ("100644", "100755") and immutable_pin(entry[1])
+                    for path, entry in row["sources"].items()))
+
+
 def validate_receipt(document):
     subject, source, consumed = (document[key] for key in ("subject", "source", "consumed"))
     require(all(is_digest(document[key]) for key in ("approved_plan", "prestate", "poststate"))
@@ -67,15 +82,14 @@ def validate_receipt(document):
             and fields(document["rulesets"], ("branch", "recorded_review"))
             and all(map(positive_id, document["rulesets"].values()))
             and fields(consumed, ("run", "attempt")) and all(map(positive_id, consumed.values()))
-             and fields(source, ("review", "owner_attested_producers"))
+             and fields(source, ("review", "producers"))
             and fields(source["review"], ("repository", "repository_id", "path", "sha", "blob", "run", "attempt"))
             and positive_id(source["review"]["repository_id"])
             and all(immutable_pin(source["review"][key]) for key in ("sha", "blob"))
             and all(source["review"][key] == value for key, value in consumed.items())
-             and isinstance(source["owner_attested_producers"], dict) and source["owner_attested_producers"]
-            and all(fields(row, ("id", "sha", "workflow", "job")) and positive_id(row["id"])
-                    and immutable_pin(row["sha"]) and valid_name(row["workflow"]) and valid_name(row["job"])
-                     for row in source["owner_attested_producers"].values())
+             and isinstance(source["producers"], dict) and source["producers"]
+             and all(valid_producer(name, row) for name, row in source["producers"].items())
+             and len({row["check"] for row in source["producers"].values()}) == len(source["producers"])
             and fields(document["host"], ("pilot", "protection")),
             "invalid-receipt", "Receipt lacks bound subject, source, rules, consumed attempt or host evidence")
 
@@ -85,9 +99,10 @@ def read_artifact(path, kind, expected=None):
         raw = stream.read(MAX_BYTES + 1)
     require(len(raw) <= MAX_BYTES, "invalid-artifact", f"{kind} exceeds the byte limit")
     document = json.loads(raw.decode("ascii"), object_pairs_hook=unique_object, parse_constant=invalid_constant)
+    version = ARTIFACT_VERSIONS.get(kind, 1)
     require(fields(document, ("kind", "version", *ARTIFACTS[kind])) and document["kind"] == kind
-            and type(document["version"]) is int and document["version"] == 1 and raw == encoding(document),
-            "invalid-artifact", f"Expected canonical version 1 {kind} JSON")
+            and type(document["version"]) is int and document["version"] == version and raw == encoding(document),
+            "invalid-artifact", f"Expected canonical version {version} {kind} JSON")
     require(expected is None or expected == artifact_digest(document), "digest-mismatch",
             f"The {kind} digest does not match the reviewed bytes")
     if kind == "receipt":
@@ -155,6 +170,32 @@ def active_rule(plan, operation, snapshot):
     return intended
 
 
+def path_actions(plan):
+    conditional = plan["conditional_checks"]
+    return {name for checks in conditional["paths"].values() for name in checks
+            if conditional["checks"][name] == ACTIONS_APP}
+
+
+def require_producer_policy(plan):
+    required = plan["required_checks"]
+    producers = plan["producers"]
+    apps = plan["conditional_checks"]["checks"]
+    unsupported = {name for name, app in required.items() if app != ACTIONS_APP}
+    unsupported.update(name for name in producers if apps.get(name) != ACTIONS_APP)
+    require(not unsupported, "invalid-policy",
+            "Owner setup requires GitHub Actions for aggregate checks and declared producers: "
+            + ", ".join(sorted(unsupported)))
+    expected = required.keys() | path_actions(plan)
+    missing, extra = expected - producers.keys(), producers.keys() - expected
+    require(not missing, "invalid-policy",
+            f"Missing producer declaration for required or path-routed Actions checks: {', '.join(sorted(missing))}")
+    require(not extra, "invalid-policy",
+            f"Owner setup producers must be required or path-routed: {', '.join(sorted(extra))}")
+    for name, row in producers.items():
+        require("head" in row["subjects"] and "sha" in row, "invalid-policy",
+                f"{name!r} needs a head producer pin (sha) for owner setup")
+
+
 def require_protection(plan, snapshot, target=None, operation=None):
     """Compare GitHub's effective inventory, or project the one intended change."""
     if target is not None:
@@ -167,8 +208,13 @@ def require_protection(plan, snapshot, target=None, operation=None):
             plan["github"]["rulesets"]["branch"] = rule_id
         snapshot["rulesets"][f"ruleset:{scope}:{source}:{rule_id}"] = dict(
             id=rule_id, scope=scope, rules=target["rules"], bypass=target["bypass"])
-    state, findings, _ = protection_diff(plan, snapshot)
-    if state != "match":
+    _, findings, _ = protection_diff(plan, snapshot)
+    # Branch rules cannot represent path routing. The pilot proves each
+    # applicable Actions producer with the same routing as the landing gate.
+    conditional = path_actions(plan)
+    findings = [row for row in findings
+                if row["code"] != "producer-binding-unobservable" or row["source"] not in conditional]
+    if findings:
         raise Unverifiable("effective-protection", canonical(findings), "protection-drift")
 
 
@@ -250,13 +296,10 @@ def pilot_valid(plan, approved, pilot):
             and fields(consumed, (*review, "run", "attempt")) and positive_id(consumed["run"])
             and positive_id(consumed["attempt"]) and all(consumed[key] == value for key, value in review.items()),
             "invalid-pilot", "Pilot must identify the exact head, outcome and consumed review source, run and attempt")
-    checks = pilot["owner_attested_producers"]
-    require(fields(checks, plan["producers"]) and all(
-        fields(row, ("id", "sha", "workflow", "job")) and positive_id(row["id"])
-        and all(row[key] == plan["producers"][name][key] for key in ("sha", "workflow", "job"))
-        for name, row in checks.items()) and len({row["id"] for row in checks.values()}) == len(checks),
-        "invalid-pilot", "Owner-attested producers must bind each aggregate check to its own check run, "
-        "workflow, job and approved pin")
+    checks = pilot["checks"]
+    require(fields(checks, plan["required_checks"], plan["producers"]) and all(map(positive_id, checks.values()))
+            and len(set(checks.values())) == len(checks),
+            "invalid-pilot", "Identify each required aggregate check and any applicable path checks by distinct check-run ID")
 
 
 def arguments(argv):
@@ -289,18 +332,17 @@ def arguments(argv):
     return parser.parse_args(argv)
 
 
-def run(args, policy, transport=None):
+def run(args, policy, transport=None, *, producer_collector=None):
     require("github" in policy and policy["github"]["queue"] is None and not policy["expected_bypass_actors"]
             and policy["github"]["rulesets"]["branch"] != policy["github"]["rulesets"]["recorded_review"],
             "invalid-policy", "Owner setup requires a direct v2 policy with distinct rulesets and no bypass")
-    require(policy["producers"].keys() == policy["required_checks"].keys() and all(
-        "head" in row["subjects"] and "sha" in row and policy["conditional_checks"]["checks"][name]
-        == policy["required_checks"][name] for name, row in policy["producers"].items()), "invalid-policy",
-        "Each required aggregate check needs its own head producer pin and matching App binding")
+    phase = getattr(args, "phase", "after")
+    # Recovery still checks the exact approved operation and observed settings.
+    if args.command in ("plan", "receipt") or phase == "before":
+        require_producer_policy(policy)
     hold = read_artifact(args.hold, "hold")
     owner_hold(policy, hold)
     applied = pilot = None
-    phase = getattr(args, "phase", "after")
     if args.command == "plan":
         operation = (dict(change="activate", role=args.activate) if args.activate else
                      dict(change="repin", role="recorded_review", sha=args.repin) if args.repin is not None else
@@ -323,7 +365,7 @@ def run(args, policy, transport=None):
     require(transport is not None, "missing-runtime", "Install GitHub CLI for owner readback")
     host = GitHub(policy, transport)
     snapshot = stable_snapshot(host, lambda bound_repo_id=None: host.owner_snapshot(
-        operation, pilot=pilot, bound_repo_id=bound_repo_id))
+        operation, pilot=pilot, producer_collector=producer_collector, bound_repo_id=bound_repo_id))
     evidence(snapshot["owner_type"] == "Organization", host.repo_endpoint,
              "Direct setup requires organization-scoped workflow enforcement")
     evidence(all(row["policy_blob"] == row["expected_blob"] for row in snapshot["owner"]["producer_pins"].values()),
@@ -351,11 +393,12 @@ def run(args, policy, transport=None):
                         subject=dict(repository=policy["repo"], repository_id=snapshot["repo_id"],
                                      branch=policy["branch"], policy_sha=policy["policy_sha"],
                                      pr=pilot["pr"], head=pilot["head"], outcome=pilot["outcome"]),
-                         source=dict(review=dict(pilot["review"], repository_id=snapshot["workflow_source_id"],
-                                                 blob=snapshot["owner"]["review_pins"][pilot["review"]["sha"]]),
-                                     owner_attested_producers=pilot["owner_attested_producers"]),
-                        consumed=dict(run=live["run"], attempt=live["attempt"]),
-                        host=dict(pilot=live, protection=snapshot["owner"]), observed_at=observed_at())
+                          source=dict(review=dict(pilot["review"], repository_id=snapshot["workflow_source_id"],
+                                                  blob=snapshot["owner"]["review_pins"][pilot["review"]["sha"]]),
+                                      producers=live["producers"]),
+                         consumed=dict(run=live["run"], attempt=live["attempt"]),
+                         host=dict(pilot={key: value for key, value in live.items() if key != "producers"},
+                                   protection=snapshot["owner"]), observed_at=observed_at())
     if phase == "after":
         return artifact("applied", approved_plan=args.approved, poststate=digest(snapshot["owner"]),
                         rule_id=snapshot["target_id"], observed_at=observed_at())
@@ -375,8 +418,14 @@ def main(bash, directory, argv):
                 require(sha is None or SHA256.fullmatch(sha), "invalid-options", f"Expected a SHA-256 {name} digest")
             opts = options([f"--policy-ref={args.policy_ref}", f"--repo={args.repo}", "--require-v2"])
             with tempfile.TemporaryDirectory(prefix="prdkit-review-owner-") as work:
-                policy = build_plan(CommittedPolicy(bash, directory, Path(work)), opts)
-            result = run(args, policy)
+                reader = CommittedPolicy(bash, directory, Path(work))
+                policy = build_plan(reader, opts)
+            collector = None
+            if args.command == "receipt":
+                from review_producers import Collector
+
+                collector = Collector(reader.root, policy["repo"], pinned_api=True)
+            result = run(args, policy, producer_collector=collector)
         status = 0
     except Unverifiable as exc:
         result = dict(state="cannot-verify", hold="keep", finding=exc.finding, observed_at=observed_at())

@@ -44,11 +44,11 @@ def github_api(*args):
     return json.loads(page.stdout.decode("utf-8"), object_pairs_hook=unique_object)
 
 
-def graphql(query, fields):
+def graphql(query, fields, api=github_api):
     args = ["graphql", "-f", f"query={query}"]
     for name, value in fields.items():
         args.extend(("-f", f"{name}={value}"))
-    response = github_api(*args)
+    response = api(*args)
     require(isinstance(response, dict) and response.get("errors", []) == [], "GitHub API returned errors")
     return response["data"]
 
@@ -85,18 +85,18 @@ def pages(get_page):
         require(nodes and cursor is not None and len(seen_nodes) < total, "non-advancing page")
 
 
-def check_runs(repo, head):
+def check_runs(repo, head, api=github_api):
     owner, name = repo.split("/")
 
     def suites_page(cursor):
-        repository = graphql(SUITES, dict(owner=owner, name=name, head=head, **cursor))["repository"]
+        repository = graphql(SUITES, dict(owner=owner, name=name, head=head, **cursor), api)["repository"]
         require(repository["nameWithOwner"].lower() == repo.lower(), "repository changed")
         commit = repository["object"]
         check_head(commit["oid"], head)
         return commit["checkSuites"]
 
     def runs_page(suite, app, cursor):
-        node = graphql(RUNS, dict(suite=suite, **cursor))["node"]
+        node = graphql(RUNS, dict(suite=suite, **cursor), api)["node"]
         check_head(node["commit"]["oid"], head)
         require(node["id"] == suite and node["repository"]["nameWithOwner"].lower() == repo.lower()
                 and valid_app_id(node["app"]["databaseId"]) and node["app"]["databaseId"] == app,
@@ -124,39 +124,47 @@ def check_runs(repo, head):
         raise ValueError(f"{PAGES_ERROR}: {exc}") from exc
 
 
+def workflow_run_id(repo, suite, api=github_api):
+    node = graphql(WORKFLOW, {"suite": suite}, api)["node"]
+    require(node["id"] == suite, "check suite identity changed")
+    # WorkflowRun.databaseId is a GraphQL Int; current workflow run IDs exceed its range.
+    repo_path = re.escape(repo.lower())
+    workflow = re.fullmatch(rf"/{repo_path}/actions/runs/([1-9][0-9]*)",
+                            node["workflowRun"]["resourcePath"].lower())
+    require(workflow is not None, "invalid workflow run path")
+    return int(workflow[1])
+
+
+def workflow_jobs(repo, run_id, api=github_api):
+    endpoint = f"repos/{repo}/actions/runs/{run_id}/jobs?filter=all&per_page=100"
+    job_pages = api("--paginate", "--slurp", endpoint)
+    require(isinstance(job_pages, list) and job_pages, "missing jobs pages")
+    total = job_pages[0]["total_count"]
+    require(type(total) is int and total >= 0, "invalid jobs count")
+    repo_path = re.escape(repo.lower())
+    check_url = re.compile(rf"https://api\.github\.com/repos/{repo_path}/check-runs/([1-9][0-9]*)")
+    job_ids = set()
+    jobs = {}
+    for page in job_pages:
+        require(type(page["total_count"]) is int and page["total_count"] == total
+                and isinstance(page["jobs"], list), "inconsistent jobs page")
+        for job in page["jobs"]:
+            job_id, attempt = job["id"], job["run_attempt"]
+            require(positive_id(job["run_id"]) and job["run_id"] == run_id
+                    and positive_id(job_id) and job_id not in job_ids
+                    and positive_id(attempt), "inconsistent job identity or attempt")
+            check = check_url.fullmatch(job["check_run_url"].lower())
+            require(check is not None and int(check[1]) not in jobs, "invalid or repeated check run URL")
+            job_ids.add(job_id)
+            jobs[int(check[1])] = job
+    require(len(jobs) == total, "incomplete jobs listing")
+    return jobs
+
+
 def workflow_attempts(repo, suite):
     """Map check-run IDs to attempts using the complete jobs listing, or return no evidence."""
     try:
-        node = graphql(WORKFLOW, {"suite": suite})["node"]
-        require(node["id"] == suite, "check suite identity changed")
-        # WorkflowRun.databaseId is a GraphQL Int; current workflow run IDs exceed its range.
-        repo_path = re.escape(repo.lower())
-        workflow = re.fullmatch(rf"/{repo_path}/actions/runs/([1-9][0-9]*)",
-                                node["workflowRun"]["resourcePath"].lower())
-        require(workflow is not None, "invalid workflow run path")
-        run_id = int(workflow[1])
-        endpoint = f"repos/{repo}/actions/runs/{run_id}/jobs?filter=all&per_page=100"
-        job_pages = github_api("--paginate", "--slurp", endpoint)
-        require(isinstance(job_pages, list) and job_pages, "missing jobs pages")
-        total = job_pages[0]["total_count"]
-        require(type(total) is int and total >= 0, "invalid jobs count")
-        check_url = re.compile(rf"https://api\.github\.com/repos/{repo_path}/check-runs/([1-9][0-9]*)")
-        job_ids = set()
-        attempts = {}
-        for page in job_pages:
-            require(type(page["total_count"]) is int and page["total_count"] == total
-                    and isinstance(page["jobs"], list), "inconsistent jobs page")
-            for job in page["jobs"]:
-                job_id, attempt = job["id"], job["run_attempt"]
-                require(positive_id(job["run_id"]) and job["run_id"] == run_id
-                        and positive_id(job_id) and job_id not in job_ids
-                        and positive_id(attempt), "inconsistent job identity or attempt")
-                check = check_url.fullmatch(job["check_run_url"].lower())
-                require(check is not None and int(check[1]) not in attempts, "invalid or repeated check run URL")
-                job_ids.add(job_id)
-                attempts[int(check[1])] = attempt
-        require(len(attempts) == total, "incomplete jobs listing")
-        return attempts
+        return {check: job["run_attempt"] for check, job in workflow_jobs(repo, workflow_run_id(repo, suite)).items()}
     except (ValueError, KeyError, TypeError, AttributeError, OSError, RecursionError, subprocess.TimeoutExpired):
         return {}
 

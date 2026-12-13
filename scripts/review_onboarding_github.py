@@ -840,7 +840,7 @@ class GitHub:
             snapshot["producer_pins"] = self.producer_pins()
         return snapshot
 
-    def owner_snapshot(self, operation, *, pilot=None, bound_repo_id=None):
+    def owner_snapshot(self, operation, *, pilot=None, producer_collector=None, bound_repo_id=None):
         self.owner_readback = True
         snapshot = self.snapshot(bound_repo_id)
         preview = digest(snapshot["records"])
@@ -910,10 +910,12 @@ class GitHub:
                  "An open cohort remains; only the selected pilot may be open during receipt collection")
         snapshot.update(owner=state, target_id=rule_id)
         if pilot is not None:
-            snapshot["pilot"] = self.pilot_observation(pilot, state)
+            snapshot["pilot"] = self.pilot_observation(pilot, state, producer_collector)
         return snapshot
 
-    def pilot_observation(self, pilot, state):
+    def pilot_observation(self, pilot, state, producer_collector):
+        from review_producers import require_pr_run_creation
+
         pr_path = f"{self.repo_endpoint}/pulls/{pilot['pr']}"
         pr, _ = self.get(pr_path)
         evidence(isinstance(pr, dict) and isinstance(pr.get("base"), dict) and
@@ -926,7 +928,7 @@ class GitHub:
         evidence(base.get("sha") == self.plan["policy_sha"] and base.get("ref") == self.plan["branch"]
                  and isinstance(base_repo, dict) and positive_id(base_repo.get("id"))
                  and base_repo["id"] == state["repository"]
-                 and head.get("sha") == pilot["head"] and isinstance(head_repo, dict)
+                 and head.get("sha") == pilot["head"] and valid_name(head.get("ref")) and isinstance(head_repo, dict)
                  and isinstance(head_repo.get("full_name"), str) and re.fullmatch(REPO, head_repo["full_name"])
                  and head_repo["full_name"].split("/")[1] not in {".", ".."} and positive_id(head_repo.get("id")),
                  pr_path, "Pilot head, target or repository differs")
@@ -950,25 +952,56 @@ class GitHub:
                  len(linked) == 1 and isinstance(linked[0], dict) and positive_id(linked[0].get("number"))
                  and linked[0]["number"] == pilot["pr"]),
                  run_path, "Review run is associated with a different or ambiguous PR")
-        checks = {}
-        for name, row in pilot["owner_attested_producers"].items():
-            path = f"{self.repo_endpoint}/check-runs/{row['id']}"
-            check, _ = self.get(path)
-            app = check.get("app") if isinstance(check, dict) else None
-            evidence(isinstance(app, dict) and valid_app_id(app.get("id")) and app["id"] == self.plan["required_checks"][name]
-                     and positive_id(check.get("id")) and check["id"] == row["id"] and check.get("name") == name
-                     and check.get("head_sha") == pilot["head"] and check.get("status") == "completed"
-                     and check.get("conclusion") == "success", path,
-                     "Aggregate check does not bind to its expected App, name, head and successful result")
-            pin = state["producer_pins"][name]
-            head_blob = self.pinned_workflow(dict(source_repository=head_repo["full_name"].lower(),
-                                                 path=pin["path"], sha=pilot["head"]), store=False)
-            evidence(head_blob == pin["expected_blob"], path, "Pilot workflow content differs from its aggregate pin")
-            checks[name] = dict(id=row["id"], app=app["id"], head_blob=head_blob)
+        pr_created_at, run_created_at = pr.get("created_at"), run.get("created_at")
+        try:
+            require_pr_run_creation(pr_created_at, run_created_at)
+        except ValueError as exc:
+            raise Unverifiable(run_path, str(exc)) from exc
+        producers = self.pilot_producers(pr_path, pilot, pr, state, producer_collector)
         facts = dict(pr=pilot["pr"], head=pilot["head"], head_repo_id=head_repo["id"], target=base["sha"],
                      merge_state=merge_state, run=run["id"], attempt=run["run_attempt"], conclusion=run["conclusion"],
-                     run_started_at=run["run_started_at"], checks=checks)
+                     pr_created_at=pr_created_at, run_created_at=run_created_at,
+                     run_started_at=run["run_started_at"], producers=producers)
         return self.record(pr_path, "pilot", **facts)
+
+    def pilot_producers(self, pr_path, pilot, pr, state, collector):
+        from review_producers import bind_producers
+
+        evidence(collector is not None, pr_path, "Pilot producer proof requires local Git history")
+        target = self.plan["policy_sha"]
+        conditional = self.plan["conditional_checks"]
+        policy = dict(self.plan, paths=conditional["paths"], apps=conditional["checks"])
+        head = pr["head"]
+        subject = dict(kind="head", repo=self.repo, repo_id=state["repository"], head=pilot["head"],
+                       head_branch=head["ref"], members=[dict(head=pilot["head"], pr=pilot["pr"],
+                                                               head_repo=head["repo"]["id"], created_at=pr.get("created_at"))],
+                       policy=target, target=target, target_ref=self.plan["github"]["target"])
+        try:
+            evidence(collector.git("rev-parse", "--is-shallow-repository") == b"false\n", pr_path,
+                     "Pilot producer proof requires a non-shallow local Git repository")
+            for commit in (pilot["head"], target):
+                evidence(collector.git("cat-file", "-t", commit) == b"commit\n", pr_path,
+                         "Pilot heads and protected policy must be local Git commits")
+            observations = collector.collect(policy, subject)
+        except ValueError as exc:
+            raise Unverifiable(pr_path, f"Cannot collect pilot producer evidence: {exc}") from exc
+        # A blocked pilot has no native approval. Independently prove that its
+        # aggregates succeeded from the protected source and exact attempts.
+        binding = bind_producers(policy, subject, observations)
+        evidence(binding["result"] == "pass", pr_path, binding.get("reason"))
+        producers = {row["name"]: row for row in binding["checks"]}
+        proven = {name: row["check"] for name, row in producers.items()}
+        evidence(proven == pilot["checks"], pr_path,
+                 f"Selected check runs do not match the proven Actions checks applicable to the pilot: {canonical(proven)}")
+        for name, row in producers.items():
+            pin = state["producer_pins"][name]
+            sources = row["sources"]
+            evidence(sources[pin["path"]][1] == pin["expected_blob"], pr_path,
+                     f"Pilot workflow for {name} differs from its aggregate pin")
+            evidence(all(entry == observations["trees"][target][path] for path, entry in sources.items()),
+                     pr_path, f"Pilot producer sources for {name} differ from the approved policy commit")
+            row["sha"] = pin["sha"]
+        return producers
 
 
 def inventory(plan, snapshot):
@@ -1094,7 +1127,7 @@ def project_protection(declaration, repo, branch, bound_checks):
     producers = {}
     for name, row in rows.items():
         require(name in bound_checks, f"producers[{name!r}] must name an exact check in review-checks.json")
-        require(fields(row, ("workflow", "job", "subjects", "source"), ("sha",))
+        require(fields(row, ("workflow", "job", "subjects", "source"), ("sha", "paths"))
                 and workflow_path(row["workflow"]) and valid_name(row["job"]) and row["source"] == "reviewed-delta",
                 f"producers[{name!r}] requires a workflow, job, subjects and reviewed-delta source")
         require("sha" not in row or immutable_pin(row["sha"]),
@@ -1104,11 +1137,27 @@ def project_protection(declaration, repo, branch, bound_checks):
                 and all(subject in ("head", "group") for subject in subjects) and len(set(subjects)) == len(subjects),
                 f"producers[{name!r}].subjects requires distinct head or group values")
         producers[name] = dict(row, subjects=sorted(subjects))
+        if "paths" in row:
+            paths = row["paths"]
+            require(isinstance(paths, list) and paths and all(
+                valid_name(path) and "\\" not in path and
+                not ({"", ".", "..", ".git"} & set(path.lower().split("/"))) for path in paths
+            ) and len(set(paths)) == len(paths) and row["workflow"] not in paths,
+                f"producers[{name!r}].paths requires distinct repository-relative file paths")
+            producers[name]["paths"] = sorted(paths)
 
     protection = {key: github[key] for key in ("repository_id", "rulesets")}
     protection.update(repository=repo, target=target, queue=queue,
                       recorded_review=dict(review, source_repository=repo if source == "self" else source.lower()))
-    return dict(github=protection, producers=producers, expected_bypass_actors=actors)
+    projected = dict(github=protection, producers=producers, expected_bypass_actors=actors)
+    if "coverage_adapter" in declaration:
+        adapter = declaration["coverage_adapter"]
+        require(fields(adapter, ("version", "sha256")) and type(adapter["version"]) is int
+                and adapter["version"] == 1 and isinstance(adapter["sha256"], str)
+                and re.fullmatch(r"[a-f0-9]{64}", adapter["sha256"]) and len(set(adapter["sha256"])) > 1,
+                "coverage_adapter requires version 1 and a non-sentinel SHA-256 pin")
+        projected["coverage_adapter"] = adapter
+    return projected
 
 
 def workflow_matches(row, desired, source_id):

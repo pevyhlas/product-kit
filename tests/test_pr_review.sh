@@ -6,6 +6,59 @@ source "$TESTS_DIR/pr-review-launcher-fixture.sh" || exit 1
 
 bindings "$HEAD_SHA"
 
+it 'v2 binds reviewed CI bytes to the exact attempt even after a non-producer target update'
+producer_fixture="$TESTS_DIR/pr-review-producer-cases.py"
+git checkout -q --detach "$BASE" || exit 1
+mkdir -p .github/{workflows,actions/verify} || exit 1
+printf 'original\n' > .github/workflows/verify.yml
+printf 'local source\n' > .github/actions/verify/action.yml
+python3 -IB "$producer_fixture" policy > .prdkit/memory/review-onboarding.json || exit 1
+printf '%s\n' '{"version":2,"checks":{"Verification":"app:15368"},"paths":{}}' > .prdkit/memory/review-checks.json
+git add -A && git commit -qm 'protect the v2 producer policy' || exit 1
+producer_base="$(git rev-parse HEAD)"
+printf 'target only\n' > target-only.txt
+git add target-only.txt && git commit -qm 'advance only a non-producer path' || exit 1
+git branch -f main HEAD || exit 1
+git checkout -q --detach "$producer_base" || exit 1
+printf 'reviewed\n' > .github/workflows/verify.yml
+mkdir -p specs/changes
+printf '# Change: 001-carrier\n\n**Tier**: T1\n\n## State\n\n**Step**: review\n' > specs/changes/001-carrier.md
+git add -A && git commit -qm 'reviewed workflow edit' || exit 1
+producer_head="$(git rev-parse HEAD)"
+bindings "$producer_head" feat/producer
+for producer_control in substituted wrong-pr missing-association earlier-run valid; do
+    python3 -IB "$producer_fixture" stub "$GH_STUB_DIR" "$producer_head" head feat/producer "$producer_control" || exit 1
+    launch
+    assert_eq pass "$(jq -r .native.result "$FIX/stdout")" "old-policy approvals pass for $producer_control"
+    if [ "$producer_control" = valid ]; then
+        assert_eq 0 "$STATUS" "$OUTPUT"
+        assert_eq '["pass",101,3,151022415101]' "$(jq -c '[.producers.result,.producers.checks[0].run,.producers.checks[0].attempt,.producers.checks[0].check]' "$FIX/stdout")"
+    else
+        assert_eq 1 "$STATUS" "$producer_control is held: $OUTPUT"
+        assert_eq '["producer-proof","hold"]' "$(jq -c '[.error.code,.producers.result]' "$FIX/stdout")"
+        case "$producer_control" in
+            missing-association)
+                assert_contains "$(jq -r '.producers.reason' "$FIX/stdout")" 'GitHub did not report a PR association' ;;
+            earlier-run)
+                assert_contains "$(jq -r '.producers.reason' "$FIX/stdout")" 'created before this PR opened' ;;
+        esac
+    fi
+done
+git checkout -q --detach main || exit 1
+printf 'target changed producer input\n' > .github/actions/verify/action.yml
+git add .github/actions/verify/action.yml && git commit -qm 'advance a declared source on the target' || exit 1
+git branch -f main HEAD || exit 1
+bindings "$producer_head" feat/producer
+launch
+assert_eq 1 "$STATUS" "target producer drift: $OUTPUT"
+assert_contains "$(jq -r '.producers.reason' "$FIX/stdout")" 'update the branch and re-run'
+git branch -f main "$BASE" && git checkout -q feat/carrier || exit 1
+bindings "$HEAD_SHA"
+
+it 'one pure replay accepts reviewed producer edits and refuses incomplete or substituted head/group evidence'
+run python3 -IB "$producer_fixture" replay "$PK_ROOT/scripts"
+assert_eq 0 "$STATUS" "$OUTPUT"
+
 it 'the registered workflow must supply a valid policy branch'
 POLICY_REF='' launch
 assert_eq 2 "$STATUS"

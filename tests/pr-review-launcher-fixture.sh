@@ -30,6 +30,8 @@ use_gh_stub || exit 1
 FIX="$(mktemp -d)" || exit 1
 track_tmp "$FIX"
 mkdir "$FIX/bin" "$FIX/scratch" || exit 1
+producer_helper="$PK_ROOT/scripts/review_producers.py"
+if [ -f "$producer_helper" ]; then cp "$producer_helper" "$FIX/review_producers.py" || exit 1; fi
 REAL_GIT="$(command -v git)"
 REAL_RM="$(command -v rm)"
 REAL_BASH=/bin/bash

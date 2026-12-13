@@ -150,6 +150,8 @@ queue_fixture_case() {
             first="$owner_head"; group="$owner_group"; first_branch=feat/record-update ;;
         preview) policy="$preview_policy" ;;
         invalid-native) policy="$invalid_policy" ;;
+        producer)
+            policy="$producer_policy"; queue_target="$producer_policy"; first="$producer_queue_head"; group="$producer_group" ;;
     esac
     case "$name" in
         carry) policy="$carry_policy" ;;
@@ -517,5 +519,35 @@ assert_eq 1 "$STATUS"
 assert_eq '["bootstrap","queue-runtime",null]' "$(jq -c '[.error.stage,.error.code,.group]' "$FIX/stdout")"
 assert_eq 'check-pr-review: bootstrap queue-runtime' "$(cat "$FIX/stderr")"
 assert_scratch_clean "$SCRATCH_BEFORE"
+
+it 'v2 binds the recorded group commit through the same review launcher and evaluator'
+producer_fixture="$TESTS_DIR/pr-review-producer-cases.py"
+git checkout -q --detach "$queue_policy" || exit 1
+mkdir -p .github/{workflows,actions/verify} || exit 1
+printf 'original\n' > .github/workflows/verify.yml
+printf 'local source\n' > .github/actions/verify/action.yml
+python3 -IB "$producer_fixture" policy | jq -cS '.github.queue={method:"MERGE",strategy:"ALLGREEN",max_members:1}' \
+    > .prdkit/memory/review-onboarding.json
+printf '%s\n' '{"version":2,"checks":{"Verification":"app:15368"},"paths":{}}' > .prdkit/memory/review-checks.json
+producer_policy="$(queue_commit 'protected producer policy for the default branch')" || exit 1
+printf 'reviewed\n' > .github/workflows/verify.yml
+producer_queue_head="$(queue_commit 'reviewed workflow change on the member')" || exit 1
+producer_group="$(queue_apply "$producer_policy" "$producer_queue_head")" || exit 1
+group_branch=main
+for producer_control in substituted valid; do
+    queue_fixture_case producer || exit 1
+    python3 -IB "$producer_fixture" stub "$queue_fixture" "$group" group "${queue_ref#refs/heads/}" \
+        "$producer_control" || exit 1
+    invoke_queue
+    assert_eq pass "$(jq -r '.group.members[0].native.result' "$FIX/stdout")" "old-policy member approval for $producer_control"
+    if [ "$producer_control" = valid ]; then
+        assert_eq 0 "$STATUS" "$OUTPUT"
+        assert_eq '["pass","merge_group",3,151022415101]' \
+            "$(jq -c '[.group.producers.result,.group.producers.checks[0].event,.group.producers.checks[0].attempt,.group.producers.checks[0].check]' "$FIX/stdout")"
+    else
+        assert_eq 1 "$STATUS" "$OUTPUT"
+        assert_eq '["producer-proof","hold"]' "$(jq -c '[.error.code,.group.producers.result]' "$FIX/stdout")"
+    fi
+done
 
 finish

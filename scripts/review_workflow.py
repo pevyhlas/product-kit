@@ -14,6 +14,7 @@ import textwrap
 WORKFLOW = ".github/workflows/prdkit-review.yml"
 LAUNCHER = "scripts/check-pr-review.sh"
 QUEUE_HELPER = "scripts/merge_queue.py"
+PRODUCER_HELPER = "scripts/review_producers.py"
 
 
 def hold(reason):
@@ -52,15 +53,18 @@ def trusted_launcher(root, env, source, commit, blob, queue):
         hold("launcher-blob-mismatch")
     path = root / "check-pr-review.sh"
     path.write_bytes(git("cat-file", "blob", blob))
+    helpers = [(PRODUCER_HELPER, "producer-helper-mismatch")]
     if queue:
-        # The group helper comes from the same immutable commit and sits beside the launcher.
+        helpers.append((QUEUE_HELPER, "queue-helper-mismatch"))
+    for source_path, error in helpers:
+        # Helpers come from the same immutable commit and sit beside the launcher.
         helper = re.fullmatch(
-            rb"100(?:644|755) blob ([0-9a-f]{40})\t" + re.escape(QUEUE_HELPER.encode()) + rb"\0",
-            git("ls-tree", "-z", commit, "--", QUEUE_HELPER),
+            rb"100(?:644|755) blob ([0-9a-f]{40})\t" + re.escape(source_path.encode()) + rb"\0",
+            git("ls-tree", "-z", commit, "--", source_path),
         )
         if not helper:
-            hold("queue-helper-mismatch")
-        (root / "merge_queue.py").write_bytes(git("cat-file", "blob", helper[1].decode("ascii")))
+            hold(error)
+        (root / Path(source_path).name).write_bytes(git("cat-file", "blob", helper[1].decode("ascii")))
     return path
 
 

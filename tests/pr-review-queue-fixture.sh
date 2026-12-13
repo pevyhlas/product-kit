@@ -105,10 +105,10 @@ queue_pr() { # number, head, branch, optional review overrides
     local GH_STUB_DIR="$queue_fixture"
     local number="$1" h="$2" branch="$3" approval="${4:-}"
     local extra
-    extra="$(jq -cn --arg ref "$branch" --arg tip "$queue_target" --argjson n "$number" '
+    extra="$(jq -cn --arg ref "$branch" --arg target "$group_branch" --arg tip "$queue_target" --argjson n "$number" '
         {node_id:("PR-"+($n|tostring)),draft:false,merged:false,
          head:{ref:$ref,repo:{id:42,full_name:"owner/repo"}},
-         base:{ref:"integration/review",sha:$tip,repo:{id:42,full_name:"owner/repo"}}}')" || return 1
+         base:{ref:$target,sha:$tip,repo:{id:42,full_name:"owner/repo"}}}')" || return 1
     fx_pr "$number" "$h" "$extra" || return 1
     printf '[]\n' > "$GH_STUB_DIR/reviews/$number.json"
     fx_review "$number" 'Queue fixture review.' "$approval"
@@ -174,9 +174,9 @@ queue_transport_policy() { # preview, invalid or hanging
 }
 
 queue_event() {
-    jq -n --arg ref "$queue_ref" --arg g "$group" --arg base "$queue_target" '
+    jq -n --arg ref "$queue_ref" --arg g "$group" --arg base "$queue_target" --arg target "$group_branch" '
         {action:"checks_requested",repository:{id:42,full_name:"owner/repo"},
-         merge_group:{base_ref:"refs/heads/integration/review",base_sha:$base,head_ref:$ref,head_sha:$g}}' > "$FIX/event"
+         merge_group:{base_ref:("refs/heads/"+$target),base_sha:$base,head_ref:$ref,head_sha:$g}}' > "$FIX/event"
 }
 
 queue_publish() { # policy SHA, queue tail number, first and second member SHAs
