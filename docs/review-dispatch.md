@@ -1,0 +1,201 @@
+# Prepare independent review briefs
+
+Use `review_dispatch.py` for an open, same-repository GitHub PR with a change
+record at its head. The PR gate's selector must choose that record. For
+multi-repository specs, use the manual procedure. One invocation builds one [review package](review-packages.md)
+and a brief for each required lens. It reads GitHub; it does not post reviews,
+start workflows, push commits or authorize merging.
+
+## Before dispatch
+
+Run from the root of a trusted full checkout with the installed GitHub adapter,
+Python 3.11+, Git, `gh` and `jq`. Use the trusted installation and operator
+configuration, never scripts supplied by a PR. Fetch origin first. The default,
+target and PR tracking refs must match their live tips. Use a single GitHub
+origin with the same fetch and push URL and a current `origin/HEAD`.
+
+The trusted default branch supplies the review registry, issuer policy,
+`review-lenses` and `review-path-policy`. Configure explicit lens requirements
+for the paths or tiers you dispatch, and map `design` for T3. The helper uses
+the [gate's structure preview](ci-gates.md#review-check--check-reviewsh)
+and the onboarding policy reader. It refuses to guess which reviewer to send
+when the policy leaves the choice open.
+
+Put exactly one `[T1]` marker in the title and one `T1` or `tier:T1` label on
+a T1 PR, substituting the record's **declared** tier. The computed floor can
+raise the **effective** tier and add lenses. Fix a structurally invalid record
+before requesting review.
+
+## Trusted inputs
+
+Use a private directory outside the checkout, controlled by the coordinator.
+Keep one change's worker history across rebases, squashes and new rounds.
+Both inputs are UTF-8, at most 1 MiB each, with unique JSON keys.
+
+`assignments.json` binds each required lens to a worker, a mapped publishing
+account, a runner or model and an exclusive UTC expiry. Use the opaque GraphQL
+PR node ID (`gh pr view 42 --json id --jq .id`), not the PR number in its
+place. For example, for a policy requiring `code`:
+
+```json
+{
+  "repo": "owner/project",
+  "number": 42,
+  "pr_id": "PR_example",
+  "change": "001-example",
+  "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "lenses": {
+    "code": {
+      "worker": "reader-2",
+      "publisher": "bot:1234",
+      "runner": "review-runner",
+      "valid_until": "2027-01-01T12:00:00Z"
+    }
+  }
+}
+```
+
+The coordinator verifies the actual worker and publisher identities. Use
+distinct publishers other than the PR author and owners, compared by numeric
+account ID. The worker must have one reviewer registration in the committed
+registry. For an ephemeral worker outside the registry, add `"reviewer":
+"code"` to its assignment to bind the runtime ID to a registered reviewer.
+The helper checks both names against exclusions. Use the actual runtime ID for
+the ledger and `--worker`, the registered identity for the scaffold.
+Worker IDs are canonical
+lowercase names or numbers, up to 96 characters; dots, underscores and hyphens
+are allowed after the first character. A shared account does not identify a
+worker. Keep a configured runner consistent with its trusted tier map.
+
+`001-example.jsonl` is the project's **append-only** change record. Enforce
+append-only access at the source. Supply every row, including earlier
+revisions. Write one LF-terminated JSON object per line, for example:
+
+```jsonl
+{"change":"001-example","kind":"maker","worker":"builder-1","sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"Builder","email":"builder@example.org","coauthors":{"Contributor <other@example.org>":"writer-3"}}
+{"change":"001-example","kind":"patch-only","worker":"helper-4"}
+{"change":"001-example","kind":"read-only-prep","worker":"reader-1"}
+{"change":"001-example","kind":"input-author","worker":"writer-5"}
+```
+
+Record one primary maker per PR-side commit, **including merges**. Verify the
+worker independently. Author name and email must match Git exactly. Map each
+`Co-authored-by` value to its actual worker in `coauthors`; omit that object
+if there are none. A trailer never establishes who did the work. Record other
+contributors even if they made no commit. All those workers are excluded.
+Unknown commit makers produce `UNATTRIBUTED` diagnostics and block dispatch.
+An empty exclusion list produces a warning.
+
+## Build and hand off
+
+```bash
+git fetch origin
+python3 -IB -X utf8 .prdkit/scripts/bash/review_dispatch.py 001-example 42 \
+  --repo owner/project --inputs "$private_directory"
+```
+
+Use `--since FULL_SHA` for a previously reviewed head. The package always
+retains the full patch. Only a [proven direct base merge](base-merges.md)
+from that SHA can invite a confirmation round. For proven imports only,
+attributions for base-side commits compare author email alone. A squash,
+rewrite or unproven merge requires full review even with a focused delta.
+
+The command reports a `round-N/dispatch/` directory, the exact head and a
+SHA-256 digest per lens. Retain the digests **outside reviewer write access**.
+Each read-only `LENS.txt` has a `.sha256` sidecar. A sidecar is for detecting
+copy errors; a writer who can replace both files can also replace the hash.
+Copy the package with the trusted prompt, relevant policy, acceptance evidence
+and report instructions. Give shell-less reviewers the verified artifacts
+directly. Keep reviewer access read-only and use a separate report channel.
+
+Branch requirements and path checks from `review-checks.json` are timestamped
+observations at the head. `NOT_STARTED` means no matching branch result was
+found. Pending or failed checks remain visible.
+If the head, target, policy, labels, title or inputs change during preparation,
+the command withholds briefs. Discard any unissued package, refresh the
+observations and reassess. **A target advance alone does not require updating
+the PR branch.** Check the live binding again before delivery, and use the
+existing [report and submission procedure](../workflows/review.md#github-evidence-and-submission).
+
+## Assign work on an open PR
+
+For a follow-up task, give the maker a separate brief. In a protected file
+outside the checkout, use the same `repo`, `number`, `pr_id`, `change` and
+`head` as for review. Replace `lenses` with these top-level fields:
+
+- `target` and `policy`: full target and default-branch SHAs.
+- `worker`, `runner` and `valid_until`: verified maker assignment and expiry.
+- `kind`: `implementation` or `base-update`.
+- `task`: a single line of work, including the confirmed blocker for an update.
+
+```bash
+handoff=.prdkit/scripts/bash/review_handoff.py
+python3 -IB -X utf8 "$handoff" maker-brief "$private_directory/job.json" --out "$new_job"
+```
+
+Keep the returned digest separately. This checks the selected change and
+current tips, then issues instructions. Only the authorized lead can decide
+to perform a [required base update](base-merges.md). Record the worker in the
+change history even if they only provided input. There is no lock-file name
+filter: path rules such as `**` apply to preview and prerelease files too.
+
+## Prepare a maker row
+
+The coordinator can turn a verified maker report into a candidate JSONL row.
+Supply `change`, `worker`, `sha` and optional `coauthors` as above, without
+`kind`, `name` or `email`. Those fields and the stable patch ID come from the
+helper. Review the worker attribution before appending the output. A Git author
+or a matching patch ID alone cannot establish which worker made the commit.
+
+```bash
+python3 -IB -X utf8 "$handoff" maker-row "$private_directory/maker.json"
+```
+
+## Set up the reviewer
+
+Run the handoff commands as the coordinator in a trusted, dedicated checkout.
+Use the digest saved at dispatch, the authenticated worker ID and the original
+inputs. Supply that worker's verified history in a separate JSON file, e.g.
+`{"worker":"reader-2","commits":[]}` for a worker known to have no commits.
+Include full commit IDs from earlier work even after a rewrite. A missing
+inventory is not an empty inventory.
+
+```bash
+python3 -IB -X utf8 "$handoff" review-setup "$brief" \
+  --sha256 "$expected" --worker reader-2 --inputs "$private_directory" \
+  --own "$private_directory/reader-2.json" --out "$new_worktree"
+```
+
+The command checks the brief, sidecar, package, assignments, worker history
+and live PR. It fetches the exact commit into `FETCH_HEAD`, checks its merge
+base and refuses a worker with matching commits or patches. It creates a new
+detached worktree outside the checkout, refuses sparse entries and removes write permissions. File
+modes guard against accidents; a file owner can change them. Give the worker
+a separate read-only view with no access to the shared Git directory, private
+inputs or credentials. Use only a successful setup receipt. After a late
+refusal, discard the unissued worktree before trying again.
+
+## Return a report
+
+Use `review-report.sh scaffold` for the assigned registry name and range in
+the trusted checkout. Keep the original in private storage. Use the resolved
+`Model` as the assignment's `runner`. The report must retain the scaffold
+header and put `Lens: code` (or its assigned lens) on line 10. Supply a
+separate new output directory outside the package.
+
+```bash
+python3 -IB -X utf8 "$handoff" review-deliver "$returned_report" "$brief" \
+  --sha256 "$expected" --worker reader-2 --inputs "$private_directory" \
+  --own "$private_directory/reader-2.json" \
+  --scaffold "$private_directory/code.original" --out "$new_delivery"
+```
+
+Delivery checks the worker's current commit and patch inventory even for
+artifact-only review. Submit the report in UTF-8. The command uses
+`review-report.sh lint --strict` with the original scaffold
+and trusted rigor to check the verdict and recompute the counts. It rechecks
+the binding and seals the verified bytes. Only pass the successful JSON receipt
+to the poster. The poster must independently match the publishing account,
+current PR ID, live head, report digest and header, and submit on the receipt's
+`commit_id`. The helper does not publish. If no tier map or trusted rigor is
+available, use the manual report procedure.

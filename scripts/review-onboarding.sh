@@ -17,6 +17,26 @@ onboarding_policy_io() {
             [ -n "$blob" ] || return 5
             _spec_history_git "$root" cat-file blob "$blob" ;;
         host) install_manifest_host "$1" ;;
+        dispatch)
+            # shellcheck disable=SC2034 # select_carrier reads these dynamically scoped bindings.
+            local objects="$root" target="$2" head="$3" head_branch="$4" topology registry identity runtime
+            root="$1"; shift 4
+            topology="$(install_manifest_spec_root "$root/manifest" github)" || return 1
+            [ -z "$topology" ] || { echo 'Dispatch needs a single-repository change.' >&2; return 1; }
+            registry="$(review_registry < "$root/path-registry")" || return 1
+            while [ "$#" -gt 0 ]; do
+                identity="$1"; runtime="$2"; shift 2
+                [ "$(review_eligibility "$registry" "$identity")" = reviewer ] ||
+                    { echo "Expected one registered reviewer for $identity." >&2; return 1; }
+                if [ "$identity" != "$runtime" ]; then
+                    [ "$(review_eligibility "$registry" "$runtime")" = unregistered ] ||
+                        { echo "Worker $runtime conflicts with a registry identity." >&2; return 1; }
+                fi
+            done
+            source "$dir/check-pr-review.sh" || return 1
+            set -eo pipefail
+            export LC_ALL=C
+            select_carrier "$dir" ;;
         section)
             review_path_config "$root" "$1" "$2" &&
                 verify_lf_file "$2/path-config" allow-empty ;;

@@ -13,6 +13,8 @@ change by change.
 
 ### Added
 
+- Prepare one review package and read-only per-lens briefs for the live PR head with `review_dispatch.py`. [Review dispatch](docs/review-dispatch.md) checks worker exclusions, maker attribution, tier consistency, trusted lens obligations and assignment expiry, and includes the required checks observed on that SHA ([#378](https://github.com/pevyhlas/product-kit/issues/378)).
+- `review_handoff.py` prepares maker briefs and attribution rows, checks reviewer patch overlap before creating a detached worktree and seals linted reports for the exact-head poster.
 - Check an existing base merge or explicitly create one required update with `review_merge.py`. See [When a reviewed PR needs a base update](docs/base-merges.md) for the read-only check, trusted lead identity and expected-head push ([#381](https://github.com/pevyhlas/product-kit/issues/381)).
 
 ### Changed (breaking)

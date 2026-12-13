@@ -16,6 +16,87 @@
 # Trust the registered launcher, pre-shell setup and runner. A hostile writer on the
 # runner or a caller controlling shell startup is outside this script's boundary.
 # shellcheck disable=SC2329,SC2016 # trap/callbacks; positional arguments expanded in the bounded Bash.
+
+# Shared with the installed dispatch command. Sourcing exposes only the local
+# selector, never the workflow entry point, a host verdict or a network read.
+sha() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; } # GitHub's native SHA-1 commit format
+capture_file() { # destination command... (selector data, not Git object storage)
+    local destination="$1" rc; shift
+    if "$@" | head -c 4194304 > "$destination"; then rc=0; else rc=$?; fi
+    [ "$(wc -c < "$destination")" -lt 4194304 ] || return 1
+    return "$rc"
+}
+select_carrier() { # trusted policy directory
+    local trusted_dir="$1"
+    local start path id bases introduced_count modified="" blob tasks named="" at
+    bases="$(git -C "$objects" merge-base --all "$target" "$head")" || return 1
+    sha "$bases" || return 1 # exactly one complete merge base; embedded newline is invalid
+    start="$bases"
+    if [ -n "$topology" ]; then printf '%s\n' "$start" > "$root/selected-start" || return 1; fi
+    # A change-ID branch selects its own record when that record is at H or S, or S..H adds it
+    # (closed on the branch). Without one the name grants nothing: select as for any branch.
+    if is_change_id "$head_branch"; then
+        named="specs/changes/$head_branch.md"
+        for at in "$head" "$start"; do
+            capture_file "$root/named" git -C "$objects" ls-tree -z --name-only "$at" -- "$named" || return 1
+            if [ -s "$root/named" ]; then printf '%s\n' "$head_branch"; return 0; fi
+        done
+    fi
+    # Capability failure is fatal. --full-history includes side branches; combined diffs include
+    # merge-created additions, but not imports from a parent. NUL paths never enter line parsing.
+    capture_file "$root/net" git -C "$objects" diff --no-renames --no-ext-diff --no-textconv --diff-filter=A \
+        --name-only -z "$start" "$head" -- specs/changes/ || return 1
+    capture_file "$root/history" git -C "$objects" log --full-history --diff-merges=combined --no-renames --no-ext-diff \
+        --no-textconv --diff-filter=A --name-only -z --format= "$start..$head" \
+        -- specs/changes/ || return 1
+    capture_file "$root/baseline" git -C "$objects" ls-tree -r -z --name-only "$start" -- specs/changes/ || return 1
+    : > "$root/existing"; : > "$root/introduced"
+    while IFS= read -r -d '' path; do
+        case "$path" in specs/changes/*.md)
+            id="${path#specs/changes/}"; id="${id%.md}"
+            if is_change_id "$id"; then printf '%s\n' "$id" >> "$root/existing"; fi ;;
+        esac
+    done < "$root/baseline"
+    cat "$root/net" "$root/history" > "$root/additions" || return 1
+    while IFS= read -r -d '' path; do
+        if [ -n "$named" ] && [ "$path" = "$named" ]; then printf '%s\n' "$head_branch"; return 0; fi
+        case "$path" in specs/changes/*.md)
+            id="${path#specs/changes/}"; id="${id%.md}"
+            if is_change_id "$id" && ! grep -qxF "$id" "$root/existing"; then
+                printf '%s\n' "$id" >> "$root/introduced"
+            fi ;;
+        esac
+    done < "$root/additions"
+    sort -u "$root/introduced" > "$root/unique" || return 1
+    introduced_count="$(wc -l < "$root/unique")" || return 1
+    if [ "$introduced_count" -eq 1 ]; then cat "$root/unique"; return; fi
+
+    # With renames reported as additions and deletions, M selects only same-path changes;
+    # a mode-only change keeps its blob and is not a modification.
+    capture_file "$root/modified" git -C "$objects" diff --no-renames --no-ext-diff --no-textconv --diff-filter=M \
+        --raw --no-abbrev -z "$start" "$head" -- specs/changes/ || return 1
+    while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
+        read -r _ _ old_blob new_blob _ <<< "$meta" || return 1
+        [ "$old_blob" != "$new_blob" ] || continue
+        case "$path" in specs/changes/*.md)
+            id="${path#specs/changes/}"; id="${id%.md}"
+            if is_change_id "$id"; then
+                [ -z "$modified" ] || return 1
+                modified="$id"
+            fi ;;
+        esac
+    done < "$root/modified"
+    [ -n "$modified" ] || return 1
+    # Use the policy-bound reader on the committed merge-base record, within the selection budget.
+    source "$trusted_dir/spec-lib.sh" || return 1
+    blob="$(_spec_regular_blob_at "$objects" "$start" "specs/changes/$modified.md")" || return 1
+    [ -n "$blob" ] || return 1
+    git -C "$objects" cat-file blob "$blob" > "$root/record" || return 1
+    tasks="$(spec_specified_tasks "$root/record")" || return 1
+    [ "$tasks" != - ] || return 1
+    printf '%s\n' "$modified"
+}
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then return 0; fi
 set -euo pipefail
 
 # Fixed fresh-host tool locations, never the workspace/caller's PATH. Test transports instrument
@@ -472,12 +553,6 @@ collect_operation() {
 }
 
 # No inherited file-size limit constrains Git packs or native working files.
-capture_file() { # destination command... (selector data, not Git object storage)
-    local destination="$1" rc; shift
-    if "$@" | head -c 4194304 > "$destination"; then rc=0; else rc=$?; fi
-    [ "$(wc -c < "$destination")" -lt 4194304 ] || return 1
-    return "$rc"
-}
 start_guard() { # launched asynchronously; exec preserves the job's leader PID
     local control="$1"; shift
     # Only the selected control FD and (for work) the failure writer cross exec.
@@ -562,7 +637,6 @@ api() { # endpoint output
     bounded 120 "$2" "$root/api.err" gh api --hostname github.com "$1" || refuse binding host-unavailable
     one_object "$2" || refuse binding host-json
 }
-sha() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; } # GitHub's native SHA-1 commit format
 branch() {
     [[ "$1" != *[[:cntrl:]]* ]] && [ "$1" != HEAD ] &&
         git check-ref-format "refs/heads/$1" >/dev/null 2>&1
@@ -848,76 +922,6 @@ case "$path_route" in
 esac
 }
 
-select_carrier() { # trusted policy directory
-    local trusted_dir="$1"
-    local start path id bases introduced_count modified="" blob tasks named="" at
-    bases="$(git -C "$objects" merge-base --all "$target" "$head")" || return 1
-    sha "$bases" || return 1 # exactly one complete merge base; embedded newline is invalid
-    start="$bases"
-    if [ -n "$topology" ]; then printf '%s\n' "$start" > "$root/selected-start" || return 1; fi
-    # A change-ID branch selects its own record when that record is at H or S, or S..H adds it
-    # (closed on the branch). Without one the name grants nothing: select as for any branch.
-    if is_change_id "$head_branch"; then
-        named="specs/changes/$head_branch.md"
-        for at in "$head" "$start"; do
-            capture_file "$root/named" git -C "$objects" ls-tree -z --name-only "$at" -- "$named" || return 1
-            if [ -s "$root/named" ]; then printf '%s\n' "$head_branch"; return 0; fi
-        done
-    fi
-    # Capability failure is fatal. --full-history includes side branches; combined diffs include
-    # merge-created additions, but not imports from a parent. NUL paths never enter line parsing.
-    capture_file "$root/net" git -C "$objects" diff --no-renames --no-ext-diff --no-textconv --diff-filter=A \
-        --name-only -z "$start" "$head" -- specs/changes/ || return 1
-    capture_file "$root/history" git -C "$objects" log --full-history --diff-merges=combined --no-renames --no-ext-diff \
-        --no-textconv --diff-filter=A --name-only -z --format= "$start..$head" \
-        -- specs/changes/ || return 1
-    capture_file "$root/baseline" git -C "$objects" ls-tree -r -z --name-only "$start" -- specs/changes/ || return 1
-    : > "$root/existing"; : > "$root/introduced"
-    while IFS= read -r -d '' path; do
-        case "$path" in specs/changes/*.md)
-            id="${path#specs/changes/}"; id="${id%.md}"
-            if is_change_id "$id"; then printf '%s\n' "$id" >> "$root/existing"; fi ;;
-        esac
-    done < "$root/baseline"
-    cat "$root/net" "$root/history" > "$root/additions" || return 1
-    while IFS= read -r -d '' path; do
-        if [ -n "$named" ] && [ "$path" = "$named" ]; then printf '%s\n' "$head_branch"; return 0; fi
-        case "$path" in specs/changes/*.md)
-            id="${path#specs/changes/}"; id="${id%.md}"
-            if is_change_id "$id" && ! grep -qxF "$id" "$root/existing"; then
-                printf '%s\n' "$id" >> "$root/introduced"
-            fi ;;
-        esac
-    done < "$root/additions"
-    sort -u "$root/introduced" > "$root/unique" || return 1
-    introduced_count="$(wc -l < "$root/unique")" || return 1
-    if [ "$introduced_count" -eq 1 ]; then cat "$root/unique"; return; fi
-
-    # With renames reported as additions and deletions, M selects only same-path changes;
-    # a mode-only change keeps its blob and is not a modification.
-    capture_file "$root/modified" git -C "$objects" diff --no-renames --no-ext-diff --no-textconv --diff-filter=M \
-        --raw --no-abbrev -z "$start" "$head" -- specs/changes/ || return 1
-    while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
-        read -r _ _ old_blob new_blob _ <<< "$meta" || return 1
-        [ "$old_blob" != "$new_blob" ] || continue
-        case "$path" in specs/changes/*.md)
-            id="${path#specs/changes/}"; id="${id%.md}"
-            if is_change_id "$id"; then
-                [ -z "$modified" ] || return 1
-                modified="$id"
-            fi ;;
-        esac
-    done < "$root/modified"
-    [ -n "$modified" ] || return 1
-    # Use the policy-bound reader on the committed merge-base record, within the selection budget.
-    source "$trusted_dir/spec-lib.sh" || return 1
-    blob="$(_spec_regular_blob_at "$objects" "$start" "specs/changes/$modified.md")" || return 1
-    [ -n "$blob" ] || return 1
-    git -C "$objects" cat-file blob "$blob" > "$root/record" || return 1
-    tasks="$(spec_specified_tasks "$root/record")" || return 1
-    [ "$tasks" != - ] || return 1
-    printf '%s\n' "$modified"
-}
 # With a spec topology, one unindented `Change: org/repo:N` line in the bound PR body selects an
 # external carrier. The trusted reader parses the body already read with the receiving credential.
 carrier_declaration() { # before|after; sets declared to none or external <org/repo:N>

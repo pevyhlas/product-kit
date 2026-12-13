@@ -46,7 +46,8 @@ assert_file "$PROJ/.prdkit/scripts/bash/role-digest.sh"
 assert_contains "$(cat "$PROJ/.prdkit/.manifest")" '.prdkit/scripts/bash/role-digest.sh' 'role digest participates in installation integrity'
 for file in pr-state.sh ci-wait.sh pr-facts-runtime.sh pr-facts.py facts.sh facts.py \
     review_checks.py review_check_map.py review_path_policy.py merge_queue.py review_producers.py \
-    review_merge.py review_merge_equivalence.py review-delivery.sh review_delivery.py \
+    review_merge.py review_merge_equivalence.py review_dispatch.py review_dispatch_host.py review_provenance.py review_handoff.py \
+    review-delivery.sh review_delivery.py \
     review-onboarding.sh review_onboarding.py review_onboarding_github.py review_onboarding_owner.py \
     spec_topology.py multi_repo_github.py; do
     assert_file "$PROJ/.prdkit/scripts/bash/$file"
@@ -151,7 +152,7 @@ expected=0
 for file in "$PROJ"/.product-kit/commands/*.md "$PROJ"/.product-kit/workflows/*.md "$PROJ"/.product-kit/templates/*.md \
     "$PROJ"/.product-kit/scripts/*.sh \
     "$PROJ"/.product-kit/scripts/{pr-facts,facts,record_signals,review_checks,review_check_map,review_path_policy,review_onboarding,review_onboarding_github,review_onboarding_owner,review_delivery,spec_topology,multi_repo_github,merge_queue,review_producers}.py \
-    "$PROJ"/.product-kit/scripts/{review_merge,review_merge_equivalence}.py \
+    "$PROJ"/.product-kit/scripts/{review_merge,review_merge_equivalence,review_dispatch,review_dispatch_host,review_provenance,review_handoff}.py \
     "$PROJ"/.product-kit/scripts/{agents-section,outcome-checkpoint}.md \
     "$PROJ"/.product-kit/scripts/template-residue.tsv; do
     case "$(basename "$file")" in

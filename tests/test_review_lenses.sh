@@ -14,6 +14,10 @@ cat >> "$registry" <<'EOF'
 |---|---|
 | code | reviewer |
 | design | reviewer |
+| code-reader | reviewer |
+| design-reader | reviewer |
+| 1000 | reviewer |
+| 9007199254740992 | reviewer |
 | implementation | maker |
 | duplicate | reviewer |
 | duplicate | reviewer |
@@ -286,7 +290,7 @@ it 'ambiguous, invalid and hidden registrations cannot qualify an approving acco
 tier T1; review APPROVED 1001
 policy '- review-lenses: code=bot:1001'; gate
 assert_eq 0 "$STATUS" 'same account qualifies with one visible reviewer registration'
-for identity in duplicate dual unclear hidden fenced; do
+for identity in duplicate dual unclear hidden fenced 1e3 9007199254740993; do
     policy "- review-lenses: $identity=bot:1001"; gate
     assert_eq 1 "$STATUS" "$identity cannot qualify the approval"
     assert_contains "$OUTPUT" "area '$identity' must name one eligible reviewer"
@@ -425,5 +429,14 @@ for state in APPROVED COMMENTED CHANGES_REQUESTED; do
         assert_eq "$expected" "$STATUS" "$state with body: $body"
         assert_eq "$expected_output" "$OUTPUT" "$state JSON independent of review body"
     done
+done
+
+it 'dispatch uses the installed gate and package builder on a diverged target'
+printf '%s\n' '- Rigor: full' | trusted_edit "$ref" .prdkit/memory/constitution.md || exit 1
+policy "$separate" '- review-path-policy: {"paths":[{"glob":"**","min_tier":"T3","require":["code"]}]}'
+tier T1
+for suite in review_provenance_cases review_dispatch_host_cases review_dispatch_cases; do
+    run python3 -IB -X utf8 "$TESTS_DIR/$suite.py"
+    assert_eq 0 "$STATUS" "$suite: $OUTPUT"
 done
 finish
