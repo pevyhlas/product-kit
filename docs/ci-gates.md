@@ -845,12 +845,12 @@ that capability does not make GitHub dispatch them to W.
 
 #### Refresh the required verdict
 
-1. After **any submitted review or dismissal**, the reviewer/dismisser alerts the
+1. After **any submitted, edited or dismissed review**, the reviewer alerts the
    merge owner and requests a **full rerun** of W. If they lack repository write
    access, the owner does it. Use the PR's required workflow details to select
    the **latest run of W for this PR, target and current head H**. Check W's trusted
-   source and its recorded event `pull_request.number` and `pull_request.head.sha`
-   against the live PR. Do not select a run by job name or branch alone.
+   source and its recorded event `pull_request.number`, `pull_request.head.sha`
+   and `pull_request.base.ref` against the live PR. Do not select a run by job name or branch alone.
 2. With the operator's existing access, use **Re-run all jobs** on that run or
    `gh run rerun RUN_ID --repo OWNER/REPO` ([GitHub instructions][rerun]).
    A rerun uses the original event SHA/ref and original actor's privileges. W
@@ -863,6 +863,32 @@ that capability does not make GitHub dispatch them to W.
    host pass on the still-current H and target. If the head/target changed, the
    event no longer binds, the run cannot be rerun, or the ruleset still accepts an
    earlier green result, **hold the merge**. Never waive a failed or missing run.
+
+The [installed review workflow](https://github.com/pevyhlas/product-kit/blob/main/workflows/review.md#github-required-workflow-refresh-and-land)
+links an optional `pull_request_review` signal and trusted `workflow_run` pilot. The
+signal has no write access. The worker runs from the protected default branch, binds the
+signal to one same-repository PR/head/target, then matches the active immutable review
+registration to the executed workflow file and latest attempt. GitHub may update a
+run's PR association, even when a new PR reuses the same branch and head SHA. The
+worker requires the signal and review run to have been created after the live PR.
+An attempt's later start time cannot qualify an older run. If timestamps are
+missing, disagree, or leave the order unclear, use the manual review procedure.
+This check establishes chronology only. The worker also checks the run's own head SHA and requires
+the current PR binding and a complete, empty base-ref-change timeline. A retarget or
+unavailable history requires manual review; an advance of the same target branch
+does not. If the protected tip moves during a read, the worker can update its local
+view of that one ref and re-read the policy using the initial checkout's code.
+It reads no signal artifacts and does not rerun application CI.
+
+On the protected pilot, compare both runs to their original events with the worker's
+token and check that GitHub exposes retarget history. Duplicate coverage requires the
+kit recipe's one `review` job to succeed in the newer attempt, after the signal.
+Verify that the PR consumes the refreshed attempt. An unavailable or failed attempt
+is a hold.
+If a review arrives during an older attempt, wait for that attempt to stop and
+refresh manually. Coordinate manual reruns with the worker: GitHub's rerun endpoint
+identifies the run, and the worker's attempt check is a read. A lost signal still
+requires the pre-merge refresh above.
 
 **Threat model: a pass is a snapshot.** Dismissal after the last live review read
 (even before the job finishes) can leave a stale green check until a rerun.

@@ -273,6 +273,57 @@ required checks. A receiving PR that declares `Change: org/repo:N` passes `org/r
 the checked SHA (`--match-head-commit`).
 Without `--pr` a successful structural preview exits 3 and cannot authorize merge.
 
+### GitHub required workflow: refresh and land
+
+Keep the PR head when another PR lands and the active gates still accept it. If the
+target tip moved during a read, discard that snapshot and re-read. A new head or a
+different target branch needs its own binding. Act on the actual blocker:
+
+| What the PR or gate reports | Next action |
+|---|---|
+| Draft | Ask the owner whether to mark it ready. |
+| Required owner approval missing | Ask the configured owner to approve the exact current SHA. |
+| Independent approval or required lens missing | Ask an independent publisher to review the current SHA. For a required lens, choose a publisher mapped to that area. An owner approval cannot fill this role. |
+| Required check pending | Wait for that check on the current SHA. |
+| Review changed | Refresh only the registered review workflow as described below. |
+| Conflict, strict host rule or invalidated evidence | Resolve the named conflict or follow the named rule, producer or policy diagnostic. |
+| Evidence unavailable | Inspect the named binding or attempt before proceeding. |
+
+After review submission, edit or dismissal, use **Re-run all jobs** on the latest
+registered review run for this PR, target branch and head. Check the original event:
+GitHub can associate an older run with a later PR that reuses a branch. If you cannot
+verify the binding, hold the merge. Keep this manual path
+for forks, any retarget (even back to the original branch), missing or ambiguous
+bindings and unavailable automation. The optional
+[signal](https://github.com/pevyhlas/product-kit/blob/main/examples/prdkit-review-signal.yml)
+and [trusted refresh](https://github.com/pevyhlas/product-kit/blob/main/examples/prdkit-review-refresh.yml)
+recipes use the v2 declaration and the protected default branch. Before adopting
+them, verify on a protected pilot that the signal and required run bind to their
+original PR events and that the merge box consumes the refreshed attempt.
+See [Refresh the required verdict](https://github.com/pevyhlas/product-kit/blob/main/docs/ci-gates.md#refresh-the-required-verdict).
+
+Immediately before landing, repeat the full review rerun, wait for the new attempt
+and verify the PR's merge box consumes that attempt on the current head and target.
+A run is a snapshot; concurrent dismissal can make it stale. With explicit merge
+authority, the operator can then run this from a trusted checkout with the current
+`origin` policy ref and the same GitHub access used for v2 registration readback:
+
+```bash
+bash .prdkit/scripts/bash/review-delivery.sh --repo OWNER/REPO --policy-ref main land PR_NUMBER --head SHA
+```
+
+The helper requires a live v2 registration match with no bypass and no queue.
+It relies on GitHub's required gates and submits one squash of that SHA with the
+PR title and body. Coordinate with anyone who can retarget the PR: GitHub's
+squash request guards the head SHA, and the target binding is a read.
+
+The public preview cannot verify registration for a producer required only by path
+(`producer-binding-unobservable`), even if the owner has separate protected pilot
+proof. For that or another registration the helper cannot verify, use the manual
+pre-merge recheck on an owner-verified lane. Hold if the latest consumed attempt
+or applicable producer evidence cannot be proven. If landing is ambiguous, read
+the PR and merge commit in GitHub before taking another action.
+
 ## Closing
 
 A PR-scoped change closes in that same PR when its required acceptance and review pass, or by
