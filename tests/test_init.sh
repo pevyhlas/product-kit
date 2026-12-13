@@ -148,7 +148,7 @@ assert_contains "$(cat "$PROJ/.prdkit/.manifest")" "version: $(cat "$PK_ROOT/VER
 expected=0
 for file in "$PROJ"/.product-kit/commands/*.md "$PROJ"/.product-kit/workflows/*.md "$PROJ"/.product-kit/templates/*.md \
     "$PROJ"/.product-kit/scripts/*.sh \
-    "$PROJ"/.product-kit/scripts/{pr-facts,facts,record_signals,review_checks,review_check_map,review_path_policy,review_onboarding,review_onboarding_github,spec_topology,multi_repo_github,merge_queue}.py \
+    "$PROJ"/.product-kit/scripts/{pr-facts,facts,record_signals,review_checks,review_check_map,review_path_policy,review_onboarding,review_onboarding_github,spec_topology,multi_repo_github,merge_queue,review_producers}.py \
     "$PROJ"/.product-kit/scripts/{agents-section,outcome-checkpoint}.md \
     "$PROJ"/.product-kit/scripts/template-residue.tsv; do
     case "$(basename "$file")" in
