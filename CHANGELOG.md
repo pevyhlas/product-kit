@@ -17,6 +17,7 @@ change by change.
 
 ### Added
 
+- GitHub direct review setup can plan one owner-applied ruleset activation, ruleset creation, or re-pin of an effective review workflow. It can check the held prestate, read back the result, and record protected pilot receipts with owner attestations for the consumed review attempt and aggregate check producers. See `docs/github-setup.md`.
 - The test runner can overlap the suites of a shard (`--jobs N`) and ends with a per-suite wall-time table, longest first, that CI also writes to the job summary. Shards balance on refreshed timings. See `CONTRIBUTING.md`.
 - GitHub review onboarding version 2 previews the immutable review workflow, required check/App bindings, and other effective branch rules using GitHub's applied rules and bypass actors from each ruleset's source. The read-only preview reports a snapshot digest and dated unknowns.
 - `close-change.sh --before-review --pr <url> <id> "<log text>"` closes a single-PR change before its final review, after the same structural checks and without the host approval requirement. CI and the final review then run once on the head that holds the close, and fix commits after the close keep passing the gate. The after-approval mode is unchanged. See `workflows/review.md`.
