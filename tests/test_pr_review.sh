@@ -78,6 +78,9 @@ instrument() {
         -e "/^set -euo pipefail/a\\
 printf '%s\\\\n' \"\\\$BASH_VERSION\" > \"$FIX/interpreter\"
 " \
+        -e '/^probe_group() {/a\
+    export phase operation role work
+' \
         "$PK_ROOT/scripts/check-pr-review.sh" > "$FIX/launcher"
 }
 instrument

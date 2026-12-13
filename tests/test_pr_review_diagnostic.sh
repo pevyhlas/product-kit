@@ -438,21 +438,26 @@ assert_eq 0 "$STATUS"
 assert_eq '' "$OUTPUT" 'retired ID receives no control request, even if readiness was published'
 stalled_probe() (
     source "$FIX/group-view"
+    # Keep the legacy reply channel available when these tests run at the merge base.
     unit_cmd mkfifo "$FIX/stalled-inventory"
     exec 8<>"$FIX/stalled-inventory"
     local state="" probe_ok=true
+    export release_inventory="$FIX/release-inventory"
     group_view() {
-        # Do not produce any result until the controller has returned.
-        while [ ! -f "$FIX/release-inventory" ]; do sleep 0.1; done
-        printf 'gone\n'
+        if [ "$1" = 20 ]; then
+            # An incomplete probe may already have written a positive result.
+            printf 'gone\n'
+            while [ ! -f "$release_inventory" ]; do sleep 0.1; done
+        else
+            printf 'busy\n'
+        fi
     }
     if probe_group 20 1; then return 1; fi
-    : > "$FIX/release-inventory"
-    IFS= read -r -t 5 state <&8 || return 1
-    [ "$state" = gone ] && ! probe_group 20 1
+    : > "$release_inventory"
+    probe_group 21 1 && [ "$state" = busy ]
 )
 run stalled_probe
-assert_eq 0 "$STATUS" 'a stalled inventory times out without accepting any later response'
+assert_eq 0 "$STATUS" 'a stalled inventory times out and only the fresh response is accepted'
 kernel_probe() (
     source "$FIX/group-view"
     guarded_pgids=(20 30)

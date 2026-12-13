@@ -562,11 +562,13 @@ bound_gate . hidden-member
 # groups. The real kernel probe must still see the surviving member.
 awk '
     /^group_view\(\) {/ {
-        print "ps() {"
-        print "    if [ \"$phase\" = native ]; then"
-        print "        command ps \"$@\" | awk -v g=\"$work\" '\''$2 != g || $1 == g'\''"
-        print "    else command ps \"$@\"; fi"
-        print "}"
+        print
+        print "    ps() {"
+        print "        if [ \"$phase\" = native ]; then"
+        print "            command ps \"$@\" | awk -v g=\"$work\" '\''$2 != g || $1 == g'\''"
+        print "        else command ps \"$@\"; fi"
+        print "    }"
+        next
     }
     { print }
 ' "$FIX/launcher" > "$FIX/injected"
@@ -590,13 +592,45 @@ if [[ "$MEMBER" =~ ^[1-9][0-9]*$ ]]; then kill -TERM "$MEMBER" 2>/dev/null || :;
 "$REAL_RM" -rf "$FIX/scratch/"*
 restore_control
 
-for shutdown in clean survivor threaded ambiguous; do
+cat > "$FIX/stall-inventory" <<'STALL'
+mode=$1 fixture=$2; shift 2
+printf '%s\n' "$$" >> "$fixture/probe-pids"
+case "$mode" in
+    stalled-once) delay=4 ;;
+    stalled-budget) delay=18 ;;
+    late-answer)
+        # A positive inventory at the start of the first probe would authorize
+        # KILL if it leaked into a later probe. Fresh inventories are ambiguous.
+        command ps "$@" > "$fixture/old-inventory" || exit 1
+        for n in {1..50}; do
+            [ ! -f "$fixture/fresh-inventory" ] || break
+            sleep 0.1
+        done
+        cat "$fixture/old-inventory"
+        exit ;;
+esac
+sleep "$delay" &
+printf '%s\n' "$!" >> "$fixture/probe-children"
+wait "$!"
+exec ps "$@"
+STALL
+
+for shutdown in clean survivor threaded ambiguous stalled-once stalled-budget late-answer; do
     it "one owned KILL; bounded verification for $shutdown"
     rm -f "$FIX/stubborn" "$FIX/group" "$FIX/remove-attempted" "$FIX/live-at-remove" "$FIX/signal-trace"
+    rm -f "$FIX/probe-pids" "$FIX/probe-children" "$FIX/old-inventory" "$FIX/fresh-inventory" "$FIX/verification-probe"
     bound_gate . stubborn
     awk -v dir="$FIX" -v mode="$shutdown" '
         /^    work=\$!/ {
             print "    [ \"$phase\" != native ] || : > \"$operation/native\""
+        }
+        /^stop_guard\(\) {/ && mode == "stalled-budget" {
+            print
+            print "    local verification_probe; export verification_probe=false"
+            next
+        }
+        /^    end=\$\(\(SECONDS\+5\)\)/ && mode == "stalled-budget" {
+            print "    verification_probe=true"
         }
         /^[[:blank:]]+kill -(TERM|KILL) / {
             print "            if [ -f \"$op/native\" ] && [ \"$role\" = work ]; then"
@@ -605,19 +639,46 @@ for shutdown in clean survivor threaded ambiguous; do
             print "            fi"
         }
         /^group_view\(\) {/ && mode == "threaded" {
+            print
             print "ps() {"
             print "    command ps \"$@\" || return 1"
             print "    if [ -f \"$operation/native\" ] && grep -q -- \"^-KILL \" \"" dir "/signal-trace\"; then"
             print "        printf \"99999999 %s Zl\\n\" \"$work\""
             print "    fi"
             print "}"
+            next
         }
         /^group_view\(\) {/ && mode == "ambiguous" {
+            print
             print "ps() {"
             print "    if [ -f \"$operation/native\" ]; then"
             print "        command ps \"$@\" | awk -v leader=\"$work\" '\''$1 == leader {$3=\"Zl\"} { print }'\''"
             print "    else command ps \"$@\"; fi"
             print "}"
+            next
+        }
+        /^group_view\(\) {/ && mode ~ /^(stalled-once|stalled-budget|late-answer)$/ {
+            print
+            print "ps() {"
+            print "    if [ \"$phase\" = native ] && [ \"$role\" = work ] && [ -f \"$operation/work.grace\" ]; then"
+            if (mode == "late-answer") {
+                print "        if [ -f \"" dir "/probe-pids\" ]; then"
+                print "            : > \"" dir "/fresh-inventory\""
+                print "            sleep 0.3"
+                print "            command ps \"$@\" | awk -v leader=\"$work\" '\''$1 == leader {$3=\"Zl\"} {print}'\''"
+                print "            return"
+                print "        fi"
+            }
+            if (mode == "stalled-once") {
+                print "        if [ -f \"" dir "/probe-pids\" ]; then command ps \"$@\"; return; fi"
+            }
+            if (mode == "stalled-budget") {
+                print "        if $verification_probe; then : > \"" dir "/verification-probe\"; fi"
+            }
+            print "        /bin/bash \"" dir "/stall-inventory\" " mode " \"" dir "\" \"$@\""
+            print "    else command ps \"$@\"; fi"
+            print "}"
+            next
         }
         { print }
     ' "$FIX/launcher" > "$FIX/injected"
@@ -659,14 +720,38 @@ for shutdown in clean survivor threaded ambiguous; do
     assert_eq 1 "$(jq -s length "$FIX/stdout")" 'one complete refusal after repeated catchable signals'
     assert_eq refused "$(jq -r .launcher "$FIX/stdout")"
     GROUP="$(cat "$FIX/group")"
-    if [ "$shutdown" = ambiguous ]; then
-        run test ! -e "$FIX/signal-trace"
-        assert_eq 0 "$STATUS" 'an unconfirmed leader is neither signalled nor waited for'
-    else
-        assert_eq "-TERM $GROUP"$'\n'"-KILL $GROUP" "$(cat "$FIX/signal-trace")" \
-            'only the live native leader signals; nothing sends another signal after KILL'
-    fi
-    if [ "$shutdown" = clean ]; then
+    case "$shutdown" in
+        ambiguous)
+            run test ! -e "$FIX/signal-trace"
+            assert_eq 0 "$STATUS" 'an unconfirmed leader is neither signalled nor waited for' ;;
+        stalled-budget|late-answer)
+            assert_eq "-TERM $GROUP" "$(cat "$FIX/signal-trace")" \
+                'without fresh positive evidence, no signal follows TERM' ;;
+        *)
+            assert_eq "-TERM $GROUP"$'\n'"-KILL $GROUP" "$(cat "$FIX/signal-trace")" \
+                'only the live native leader signals; nothing sends another signal after KILL' ;;
+    esac
+    case "$shutdown" in
+        stalled-once|stalled-budget|late-answer)
+            assert_file "$FIX/probe-pids"
+            if [ "$shutdown" = stalled-budget ]; then
+                assert_file "$FIX/verification-probe" 'a persistent stall also reaches the verification budget'
+            elif [ "$shutdown" = late-answer ]; then
+                assert_file "$FIX/old-inventory"
+                assert_file "$FIX/fresh-inventory" 'a later inventory ran without consuming the old positive answer'
+            fi
+            if [ "$shutdown" != late-answer ]; then assert_file "$FIX/probe-children"; fi
+            for inventory_record in "$FIX/probe-pids" "$FIX/probe-children"; do
+                [ -f "$inventory_record" ] || continue
+                while IFS= read -r inventory_pid; do
+                    if ! assert_terminated "$inventory_pid" 'stalled inventory process does not outlive teardown'; then
+                        # Clean up known fixture children when run against the unfixed launcher.
+                        kill -KILL "$inventory_pid" 2>/dev/null || :
+                    fi
+                done < "$inventory_record"
+            done ;;
+    esac
+    if [ "$shutdown" = clean ] || [ "$shutdown" = stalled-once ]; then
         assert_eq native "$(jq -r .error.stage "$FIX/stdout")"
         assert_eq interrupted "$(jq -r .error.code "$FIX/stdout")"
         assert_eq null "$(jq -r .native_exit "$FIX/stdout")" 'KILL interrupted status relay; do not invent an exit'
@@ -687,7 +772,7 @@ for shutdown in clean survivor threaded ambiguous; do
         assert_eq 0 "$STATUS" 'failed verification never attempts scratch deletion'
         run test "$ELAPSED" -ge 8
         assert_eq 0 "$STATUS" 'verification waited after the signal instead of treating the remaining row as dead'
-        if [ "$shutdown" = survivor ] || [ "$shutdown" = ambiguous ]; then
+        if [[ "$shutdown" =~ ^(survivor|ambiguous|stalled-budget|late-answer)$ ]]; then
             run test -n "$(live_group "$GROUP")"
             assert_eq 0 "$STATUS" 'the actual running member survived the refusal'
             # Test-only cleanup of known stubborn fixture processes.

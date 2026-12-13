@@ -305,22 +305,37 @@ group_view() {
         }
     '
 }
-probe_group() { # pid timeout (whole seconds, supported by Bash 3.2)
-    # One private inventory channel per operation. If ps or awk stalls, stop
-    # using this channel; a delayed answer must not be read as a later snapshot.
-    $probe_ok || return 1
-    (
-        exec 3<&- 4<&- 5<&- 7<&- 9>&-
-        exec >&8 8>&-
-        if state="$(group_view "$1")"; then
-            printf '%s\n' "$state"
-        else
-            printf 'unconfirmed\n'
-        fi
-    ) &
-    if IFS= read -r -t "$2" state <&8; then return 0; fi
-    probe_ok=false
-    return 1
+probe_group() { # pid timeout
+    state="$(
+        exec 3<&- 4<&- 5<&- 7<&- 8<&- 9>&-
+        # Keep the helper in the pinned launcher blob and reuse the inventory parser.
+        exec python3 -ISB - "$1" "$2" "$(declare -f group_view)" <<'PY'
+import os
+import signal
+import subprocess
+import sys
+
+pid, timeout, group_view = sys.argv[1:]
+command = ["/bin/bash", "--noprofile", "--norc", "-o", "pipefail", "-c",
+           group_view + '\ngroup_view "$1"', "_", pid]
+# A fresh pipe per probe isolates late replies. A separate session keeps the
+# inventory pipeline outside the guarded groups and lets us retire it as a unit.
+with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                      start_new_session=True) as probe:
+    try:
+        answer, _ = probe.communicate(timeout=float(timeout))
+    except subprocess.TimeoutExpired:
+        # The child has not been reaped, so its PGID cannot have been reused.
+        try:
+            os.killpg(probe.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        sys.exit(1)
+    if probe.returncode:
+        sys.exit(1)
+    sys.stdout.buffer.write(answer)
+PY
+    )"
 }
 guard_request() {
     # Linux and Darwin let a FIFO opened read/write hold both endpoints. Only
@@ -339,8 +354,11 @@ stop_guard() { # role pid control-fd
         if [ -f "$operation/$role.ready" ]; then ready=true; fi
         remaining=$((end-SECONDS))
         [ "$remaining" -gt 0 ] || break
-        if [ "$remaining" -gt 3 ]; then remaining=3; fi
-        probe_group "$pid" "$remaining" || break
+        # A full three-second probe could consume everything left after the
+        # five-second TERM grace. Leave time for a fresh inventory if one stalls.
+        if [ "$sent" = term ]; then remaining=1
+        elif [ "$remaining" -gt 3 ]; then remaining=3; fi
+        probe_group "$pid" "$remaining" || state=unconfirmed
         [ "$SECONDS" -lt "$end" ] || break
         case "$state:$sent" in
             gone:*) return 0 ;;
@@ -370,8 +388,8 @@ stop_guard() { # role pid control-fd
         remaining=$((end-SECONDS))
         [ "$remaining" -gt 0 ] || break
         if [ "$remaining" -gt 3 ]; then remaining=3; fi
-        probe_group "$pid" "$remaining" || break
-        if [ "$state" = gone ]; then return 0; fi
+        if probe_group "$pid" "$remaining" && [ "$SECONDS" -lt "$end" ] &&
+            [ "$state" = gone ]; then return 0; fi
         sleep 0.1
     done
     : > "$operation/$role.sealed"
@@ -399,7 +417,7 @@ guard_exited_before_ready() { # role pid
     return 0
 }
 collect_operation() {
-    local i pgid role shutdown_ok=true out_status err_status probe_ok=true notice
+    local i pgid role shutdown_ok=true out_status err_status notice
     for pgid in "$work" "$reader_out" "$reader_err"; do
         if [ -n "$pgid" ]; then guarded_pgids+=("$pgid"); fi
     done
@@ -462,10 +480,10 @@ bounded() { # seconds output error command...
     bounded_exit=null; bounded_limit=""
     operation="$(mktemp -d "$root/op.XXXXXXXX")" || refuse cleanup cleanup-failed
     mkfifo "$operation/work.control" "$operation/out.control" "$operation/err.control" \
-        "$operation/out.pipe" "$operation/err.pipe" "$operation/inventory" "$operation/work.failure" ||
+        "$operation/out.pipe" "$operation/err.pipe" "$operation/work.failure" ||
         refuse cleanup cleanup-failed
     exec 3<>"$operation/work.control" 4<>"$operation/out.control" 5<>"$operation/err.control" \
-        8<>"$operation/inventory" 9<>"$operation/work.failure"
+        9<>"$operation/work.failure"
     exec 7<"$operation/work.failure" # the duplex opener above holds the write end during setup
     # Traps only queue cancellation. They cannot retire partially registered groups.
     set -m # give each async guard its own PGID (also on Bash 3.2)
