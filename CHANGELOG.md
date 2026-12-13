@@ -11,6 +11,14 @@ change by change.
 
 ## [Unreleased]
 
+## [3.10.0] — 2026-12-13 — faster gate tests and checks for changed records
+
+### Adoption
+
+- See `docs/adoption.md` for the checks you can replace with kit helpers. Compare both passing and blocked cases on the same inputs before removing a local helper. Keep project-specific builds, data checks and release steps.
+- With Python 3.11 or newer, compare a PR's merge base and head with `python3 -IB -X utf8 .prdkit/scripts/bash/record_signals.py diff "$base" "$head"`. This checks the committed files, including older text in an edited record. Use `--state-limit N` for the State reading budget and `--task-pointers` to flag commit or review references on task lines.
+- When another PR lands, check the existing head first. If only review evidence needs refreshing, refresh the registered review workflow. Count reruns on the same head separately from builds on new sync commits. Compare time to merge and total job minutes per merged PR.
+
 ### Added
 
 - `record_signals.py diff BASE HEAD` checks changed committed records for hygiene findings, including NUL, bare CR, fences and HTML blocks. It limits diff and record reads, supports a configurable State budget and can flag task-line evidence pointers ([#382](https://github.com/pevyhlas/product-kit/issues/382)).
