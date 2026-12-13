@@ -313,41 +313,45 @@ distance() { # rev -> "<commits on the default branch not deployed> <deployed co
 }
 
 # --- Longest pole ---------------------------------------------------------------------------
+# Drain each pipeline even after selecting a row, so pipefail reports genuine producer errors.
 pole=""; pole_waits=""
-stalled="$(printf '%s\n' "$detailed_changes" | awk -F '\037' '$12 != "" { print $11 "\037" $1 "\037" $12 "\037" ($18 != "" ? "the owner" : $5) }' | sort -t "$SEP" -k1,1nr | head -1)"
+stalled="$(printf '%s\n' "$detailed_changes" | awk -F '\037' '$12 != "" { print $11 "\037" $1 "\037" $12 "\037" ($18 != "" ? "the owner" : $5) }' |
+    sort -t "$SEP" -k1,1nr | awk 'NR == 1')"
 if [ -n "$stalled" ]; then
     IFS="$SEP" read -r att cid items_stalled waits <<< "$stalled"
     pole="$cid acceptance $items_stalled (stalled, up to $att attempts)"
     pole_waits="${waits:-an owner decision on the alternatives note}"
 fi
 if [ -z "$pole" ]; then
-    waiting="$(printf '%s\n' "$detailed_changes" | awk -F '\037' '$18 != "" || ($5 != "" && tolower($5) != "nothing") { print ($3 == "" ? "9999-99-99" : $3) "\037" $1 "\037" ($18 != "" ? "the owner" : $5) }' | sort | head -1)"
+    waiting="$(printf '%s\n' "$detailed_changes" | awk -F '\037' '$18 != "" || ($5 != "" && tolower($5) != "nothing") { print ($3 == "" ? "9999-99-99" : $3) "\037" $1 "\037" ($18 != "" ? "the owner" : $5) }' |
+        sort | awk 'NR == 1')"
     if [ -n "$waiting" ]; then
         IFS="$SEP" read -r _ cid waits <<< "$waiting"
         pole="$cid"; pole_waits="$waits"
     fi
 fi
 if [ -z "$pole" ]; then
-    hold="$(printf '%s' "$holds" | awk -F '\037' '$1 == "HOLD" { print; exit }')"
+    hold="$(printf '%s' "$holds" | awk -F '\037' '!found && $1 == "HOLD" { print; found = 1 }')"
     if [ -n "$hold" ]; then
         IFS="$SEP" read -r _ hid hwho hscope _ _ _ _ <<< "$hold"
         pole="HOLD $hid on $hscope"; pole_waits="$hwho lifting it"
     fi
 fi
 if [ -z "$pole" ]; then
-    question="$(printf '%s\n' "$inbox" | awk -F '\037' '$4 == "open" { print $2 "\037" $5; exit }')"
+    question="$(printf '%s\n' "$inbox" | awk -F '\037' '!found && $4 == "open" { print $2 "\037" $5; found = 1 }')"
     if [ -n "$question" ]; then
         IFS="$SEP" read -r qdate qwords <<< "$question"
         pole="inbox item of $qdate: $qwords"; pole_waits="the owner"
     fi
 fi
 if [ -z "$pole" ]; then
-    oldest="$(printf '%s\n' "$changes" | awk -F '\037' 'NF { print ($3 == "" ? "9999-99-99" : $3) "\037" $1 }' | sort | head -1)"
+    oldest="$(printf '%s\n' "$changes" | awk -F '\037' 'NF { print ($3 == "" ? "9999-99-99" : $3) "\037" $1 }' |
+        sort | awk 'NR == 1')"
     if [ -n "$oldest" ]; then pole="${oldest#*"$SEP"}"; pole_waits="nothing recorded"; fi
 fi
 
 if [ -z "$pole" ]; then
-    pending="$(printf '%s\n' "$inbox" | awk -F '\037' '$4 == "processing" || $4 == "unknown" { print $5; exit }')"
+    pending="$(printf '%s\n' "$inbox" | awk -F '\037' '!found && ($4 == "processing" || $4 == "unknown") { print $5; found = 1 }')"
     if [ -n "$pending" ]; then pole="inbox reconciliation: $pending"; pole_waits="the agent processing recorded direction"; fi
 fi
 
@@ -558,7 +562,7 @@ elif [ -z "$in_flight" ]; then printf '  No other open changes.\n'
 else render_changes "$in_flight"; fi
 if [ -n "$branches" ]; then
     printf '  Unmerged branches (oldest first):\n'
-    printf '%s\n' "$branches" | head -10 | awk -F '\037' 'NF { printf "    %s (last commit %s%s)\n", $1, $2, ($3 == "yes" ? ", possibly squash-merged" : "") }'
+    printf '%s\n' "$branches" | awk -F '\037' 'NR <= 10 && NF { printf "    %s (last commit %s%s)\n", $1, $2, ($3 == "yes" ? ", possibly squash-merged" : "") }'
 fi
 specified_changes="$(awk -F "$SEP" '$NF != ""' <<< "$detailed_changes")"
 if [ -n "$specified_changes" ]; then
