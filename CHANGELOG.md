@@ -11,10 +11,19 @@ change by change.
 
 ## [Unreleased]
 
+## [3.9.0] — 2026-12-13 — verified review workflows, direct landing and faster CI
+
+### Adoption
+
+- For a single-PR change, use `close-change.sh --before-review` to put the close on the head you send for final review. When another PR lands, check the actual blocker before updating your branch. A missing approval or stale review does not call for a new build.
+- To adopt the GitHub v2 review gate, declare the required producers and their local dependencies under the existing protections. Preview registration from a trusted checkout. Follow `docs/github-setup.md` for a paused direct cutover; upgrading the kit does not change repository settings.
+- Before enabling review refresh, use a protected pilot to verify the event bindings and the attempt GitHub consumes after dismissal and re-approval. Keep the final manual review refresh. The direct squash helper requires an explicit operator request and a verified registration with no bypass or queue.
+
 ### Changed
 
+- The change workflow describes two delivery modes: full delivery and spec first. Approval follows the tier policy in both; review guidance covers bounded delegation. Existing records keep working without migration.
 - `CI (macOS)` runs two portability shards on pull requests and the full four-shard plan weekly and on demand. The test runner checks suite classifications before running, and native CI verifies a small reviewed tool-option surface alongside real platform regressions ([#391](https://github.com/pevyhlas/product-kit/issues/391)).
-- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown files outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change, a non-regular-file entry, an oversized diff or a classifier failure runs every shard (#389).
+- `CI (macOS)` no longer runs for pushes to main. A Linux classifier reports the changed-path count and whether a PR changes only regular Markdown files outside `.github/`. Only that explicit docs-only result lets `portable helpers (macOS)` accept skipped shards. Other changes, non-regular files, oversized diffs and classifier failures run both PR shards (#389).
 
 ### Added
 
@@ -31,10 +40,6 @@ change by change.
 - A shadow-only source workflow runs a PR's ordinary installer in a bounded, offline container and independently verifies its exact install bundle. The verdict is advisory and appears in the run summary. See `docs/self-hosting.md`.
 - The maintainer probe can hand off a fresh install as a bounded Git bundle. The trusted verifier checks the history, exact source pin and install inventory without checking out the bundled tree. See `docs/self-hosting.md`.
 - The maintainer self-development probe runs an already-under-review candidate installer as the maintainer in a disposable consumer. The trusted checkout verifies the committed pin and installation profile without executing the candidate's installed checker for the verdict. This compatibility probe is not a sandbox. The adoption checker accepts `--repo <consumer-root>` and includes the installation profile in its strict JSON result. See `docs/self-hosting.md`.
-
-### Changed
-
-- The change workflow describes two delivery modes: full delivery and spec first. Approval follows the tier policy in both; review guidance covers bounded delegation. Existing records keep working without migration.
 
 ### Fixed
 
