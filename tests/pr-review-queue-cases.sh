@@ -105,10 +105,10 @@ queue_pr() { # number, head, branch, optional review overrides
     local GH_STUB_DIR="$queue_fixture"
     local number="$1" h="$2" branch="$3" approval="${4:-}"
     local extra
-    extra="$(jq -cn --arg ref "$branch" --arg tip "$queue_target" --argjson n "$number" '
+    extra="$(jq -cn --arg ref "$branch" --arg target "$group_branch" --arg tip "$queue_target" --argjson n "$number" '
         {node_id:("PR-"+($n|tostring)),draft:false,merged:false,
          head:{ref:$ref,repo:{id:42,full_name:"owner/repo"}},
-         base:{ref:"integration/review",sha:$tip,repo:{id:42,full_name:"owner/repo"}}}')" || return 1
+         base:{ref:$target,sha:$tip,repo:{id:42,full_name:"owner/repo"}}}')" || return 1
     fx_pr "$number" "$h" "$extra" || return 1
     printf '[]\n' > "$GH_STUB_DIR/reviews/$number.json"
     fx_review "$number" 'Queue fixture review.' "$approval"
@@ -261,9 +261,9 @@ head41_record="$queue_fixture/pulls/41.json"
 native_marker='query PrdkitReviews'
 
 queue_event() {
-    jq -n --arg ref "$queue_ref" --arg g "$group" --arg base "$queue_target" '
+    jq -n --arg ref "$queue_ref" --arg g "$group" --arg base "$queue_target" --arg target "$group_branch" '
         {action:"checks_requested",repository:{id:42,full_name:"owner/repo"},
-         merge_group:{base_ref:"refs/heads/integration/review",base_sha:$base,head_ref:$ref,head_sha:$g}}' > "$FIX/event"
+         merge_group:{base_ref:("refs/heads/"+$target),base_sha:$base,head_ref:$ref,head_sha:$g}}' > "$FIX/event"
 }
 
 queue_fixture_case() {
@@ -315,6 +315,8 @@ queue_fixture_case() {
         preview) policy="$preview_policy" ;;
         invalid-native) policy="$invalid_policy" ;;
         hanging) policy="$hanging_policy" ;;
+        producer)
+            policy="$producer_policy"; queue_target="$producer_policy"; first="$producer_queue_head"; group="$producer_group" ;;
     esac
     case "$name" in
         carry) policy="$carry_policy" ;;
@@ -745,4 +747,35 @@ for interruption in signal timeout; do
     assert_eq '[null,"preview"]' "$(jq -c '.group.members[0] | [.native_exit,.native.result]' "$FIX/stdout")"
     assert_terminated "$(cat "$FIX/queue-descendant")" "$interruption terminates descendant"
     assert_scratch_clean "$SCRATCH_BEFORE"
+done
+
+it 'v2 binds the recorded group commit through the same review launcher and evaluator'
+instrument
+producer_fixture="$TESTS_DIR/pr-review-producer-cases.py"
+git checkout -q --detach "$queue_policy" || exit 1
+mkdir -p .github/{workflows,actions/verify} || exit 1
+printf 'original\n' > .github/workflows/verify.yml
+printf 'local source\n' > .github/actions/verify/action.yml
+python3 -IB "$producer_fixture" policy | jq -cS '.github.queue={method:"MERGE",strategy:"ALLGREEN",max_members:1}' \
+    > .prdkit/memory/review-onboarding.json
+printf '%s\n' '{"version":2,"checks":{"Verification":"app:15368"},"paths":{}}' > .prdkit/memory/review-checks.json
+producer_policy="$(queue_commit 'protected producer policy for the default branch')" || exit 1
+printf 'reviewed\n' > .github/workflows/verify.yml
+producer_queue_head="$(queue_commit 'reviewed workflow change on the member')" || exit 1
+producer_group="$(queue_apply "$producer_policy" "$producer_queue_head")" || exit 1
+group_branch=main
+for producer_control in substituted valid; do
+    queue_fixture_case producer || exit 1
+    python3 -IB "$producer_fixture" stub "$queue_fixture" "$group" group "${queue_ref#refs/heads/}" \
+        "$producer_control" || exit 1
+    invoke_queue
+    assert_eq pass "$(jq -r '.group.members[0].native.result' "$FIX/stdout")" "old-policy member approval for $producer_control"
+    if [ "$producer_control" = valid ]; then
+        assert_eq 0 "$STATUS" "$OUTPUT"
+        assert_eq '["pass","merge_group",3]' \
+            "$(jq -c '[.group.producers.result,.group.producers.checks[0].event,.group.producers.checks[0].attempt]' "$FIX/stdout")"
+    else
+        assert_eq 1 "$STATUS" "$OUTPUT"
+        assert_eq '["producer-proof","hold"]' "$(jq -c '[.error.code,.group.producers.result]' "$FIX/stdout")"
+    fi
 done

@@ -17,6 +17,7 @@ change by change.
 
 ### Added
 
+- The trusted v2 review gate binds required GitHub Actions results to the reviewed producer files, workflow run, attempt and job for direct PR heads and merge groups. See `docs/ci-gates.md`.
 - The test runner can overlap the suites of a shard (`--jobs N`) and ends with a per-suite wall-time table, longest first, that CI also writes to the job summary. Shards balance on refreshed timings. See `CONTRIBUTING.md`.
 - GitHub review onboarding version 2 previews the immutable review workflow, required check/App bindings, and other effective branch rules using GitHub's applied rules and bypass actors from each ruleset's source. The read-only preview reports a snapshot digest and dated unknowns.
 - `close-change.sh --before-review --pr <url> <id> "<log text>"` closes a single-PR change before its final review, after the same structural checks and without the host approval requirement. CI and the final review then run once on the head that holds the close, and fix commits after the close keep passing the gate. The after-approval mode is unchanged. See `workflows/review.md`.

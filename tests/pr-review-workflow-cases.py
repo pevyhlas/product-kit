@@ -88,12 +88,16 @@ git("init", "--quiet")
 )
 helper = "scripts/merge_queue.py"
 shutil.copyfile(kit / helper, source / helper)
+producer = "scripts/review_producers.py"
+shutil.copyfile(kit / producer, source / producer)
 w_sha = commit("reviewed workflow and launcher")
 l_blob = git("rev-parse", f"{w_sha}:{launcher}")
 
 # The same launcher blob without its group helper.
 (source / helper).unlink()
 nohelper_sha = commit("helper removed")
+(source / producer).unlink()
+noproducer_sha = commit("producer helper removed")
 
 # Advance the source branch to a symlink; only the selected SHA still has the regular blob.
 (source / launcher).unlink()
@@ -205,6 +209,8 @@ refuses("launcher-blob-mismatch", LAUNCHER_BLOB=later_blob)
 refuses("launcher-blob-mismatch", LAUNCHER_BLOB=later_blob, GITHUB_WORKFLOW_SHA=later_sha,
         GITHUB_WORKFLOW_REF=f"owner/workflows/{workflow}@{later_sha}")
 refuses("event-binding", GITHUB_REPOSITORY="fork/repo")
+refuses("producer-helper-mismatch", GITHUB_WORKFLOW_SHA=noproducer_sha,
+        GITHUB_WORKFLOW_REF=f"owner/workflows/{workflow}@{noproducer_sha}")
 refuses("missing-read-token-or-policy-branch", READ_TOKEN="")
 refuses("missing-read-token-or-policy-branch", POLICY_BRANCH="")
 result = refuses("launcher-refused", started=True, POLICY_BRANCH="integration")

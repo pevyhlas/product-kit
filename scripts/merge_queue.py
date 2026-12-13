@@ -683,6 +683,25 @@ class QueueRun:
         fresh = self.members(self.prefix(live, members), members)
         self.prove(fresh, target, live)
 
+    def prove_producers(self, members, selections, target, policy):
+        if not (self.root / "onboarding").is_file():
+            return
+        subject = self.root / "producer-subject.json"
+        subject.write_text(json.dumps(dict(
+            head_branch=self.head_ref.removeprefix("refs/heads/"),
+            members=[dict(head=member.entry.head, start=start, step=member.step, reviewed=True)
+                     for member, (_, start, _) in zip(members, selections)],
+        )), encoding="ascii")
+        try:
+            rc, raw = self.command(*self.worker_args("producers", self.policy_branch, policy,
+                                                   self.base_ref, target, self.head, "group", subject), cap=180)
+        except (OSError, OperationLimit):
+            raise Refusal("native", "producer-proof") from None
+        if raw:
+            self.group["producers"] = read_json(raw, "producer-proof", "native")
+            self.save_group()
+        require(rc == 0, "producer-proof", "native")
+
     def run(self):
         self.read_event()
         self.save_phase("fetch")
@@ -711,6 +730,8 @@ class QueueRun:
         self.save_phase("binding")
         self.prove_deltas(members, selections, target, path_policy)
         passed = self.evaluate(members, selections, target, policy, path_policy, topology)
+        if passed:
+            self.prove_producers(members, selections, target, policy)
         self.save_phase("binding")
         self.rebind(context, queue_id, members)
         return passed

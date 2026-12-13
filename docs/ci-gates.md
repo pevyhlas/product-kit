@@ -141,7 +141,7 @@ editable form:
 ```json
 {
   "version": 2,
-  "required_checks": {"Verification": "app:12345"},
+  "required_checks": {"Verification": "app:15368"},
   "github": {
     "repository": "OWNER/NAME",
     "repository_id": 1001,
@@ -157,7 +157,7 @@ editable form:
   "producers": {
     "Verification": {
       "workflow": ".github/workflows/verify.yml",
-      "job": "verify",
+      "job": "Verify result",
       "subjects": ["head"],
       "source": "reviewed-delta"
     }
@@ -173,7 +173,10 @@ and `max_members`, for example `{"method":"SQUASH","strategy":"ALLGREEN","max_me
 Omitting it projects `queue: null`. Use `group` as a producer subject when the workflow also
 produces the check for merge groups. Version 2 requires a committed
 `.prdkit/memory/review-checks.json` **version 2** with an exact name and
-[App binding](review-packages.md#path-to-check-map) for every named producer.
+[App binding](review-packages.md#path-to-check-map) for every named producer. Use `15368` for
+GitHub Actions and set `job` to the exact Actions job display name. Optional producer `paths`
+list additional repository-relative source files, such as local reusable workflows and local
+actions. The proof covers the workflow and the files declared there.
 
 Write the declaration as sorted, compact JSON with ASCII escapes and one final LF:
 
@@ -201,15 +204,38 @@ actors the preview reports `cannot-verify`.
 The v2 baseline expects the declared bypass list on each named ruleset, zero additional
 native approvals, and no extra approval, review, or up-to-date-branch requirement. Additional
 effective rules (including classic protection and stricter inherited rules) show up as drift,
-as do missing rules. An omitted queue means the direct route. A status context proves only the
-registered App binding; it does not identify a producer's workflow, job, or run. A named producer
-whose binding is only path-conditional has no equivalent branch-rules registration to verify
-and yields `cannot-verify`.
+as do missing rules. An omitted queue means the direct route. The registration preview reads
+status contexts and App bindings. A producer whose binding is only path-conditional has no
+equivalent branch-rules registration and yields `cannot-verify`.
 
 The v2 result includes the effective rules and, for complete stable reads, a snapshot SHA-256
 alongside the reviewed plan SHA-256. Differences show their source; unavailable or changing
 evidence reports a UTC timestamp and `cannot-verify`. Version 1 readback and `host: none`
 onboarding continue without hosted projection fields.
+
+### Verify the producer for a reviewed head or group
+
+The trusted review launcher uses the committed v2 projection after the existing native review
+passes. It binds required Actions results to the declared workflow path, unique job, check
+suite, run, current attempt and event. A producer edit must satisfy the old policy, including
+its approvals and checks. A group must contain the exact reviewed member deltas; land a
+producer or policy edit in its own group. The launcher reports the proven source entries and
+host identities with the verdict.
+
+**Trust assumption:** the protected target is never force-pushed. GitHub records the PR head
+on a `pull_request` attempt but does not record its synthetic execution merge commit. The
+launcher checks the attempt's PR association and uses Git to prove the declared source files
+were unchanged throughout the protected target range from the head's unique merge base. It
+also checks earlier possible merge bases at the boundary of that range. If a target commit
+changed, added or deleted a source, update the branch from the protected target and re-run.
+The mutable merge ref and the PR association's base SHA are not execution evidence. A
+`merge_group` attempt uses the recorded group commit from the shared binding directly.
+
+Without trusted project input coverage, the launcher requires every applicable old-policy
+check. Projects can pin an input coverage adapter with `coverage_adapter` (`version: 1`,
+`sha256` of the reviewed adapter). Trusted integrations can supply its version- and
+digest-bound output for the exact subject to the same evaluator. The stock launcher does not
+execute project adapters or accept coverage from candidate code or artifacts.
 
 ## PR and CI evidence
 
@@ -736,8 +762,8 @@ builds and baseline CI in their own workflows.
 
 1. From a reviewed Product-Kit checkout, render the workflow with
    `python3 scripts/review_workflow.py --render`. Save the output in the workflow source
-   repository at `.github/workflows/prdkit-review.yml`; place the kit's direct launcher
-   there at `scripts/check-pr-review.sh`.
+   repository at `.github/workflows/prdkit-review.yml`; copy `scripts/check-pr-review.sh`,
+   `scripts/review_producers.py`, and `scripts/merge_queue.py` into that repository's `scripts/`.
 2. In the generated YAML, set `WORKFLOW_SOURCE` to the public GitHub workflow repository,
    `REVIEW_REPOSITORY` to the repository whose PRs it gates, and `POLICY_BRANCH` to that
    repository's protected default branch. Set `LAUNCHER_BLOB` to the reviewed launcher's
@@ -748,10 +774,10 @@ builds and baseline CI in their own workflows.
 
 The workflow triggers on `pull_request` and `merge_group: checks_requested`. The constructor
 routes each event to the launcher's PR or group mode with the same source pin, environment
-allowlist, token handling and policy-branch binding, and any other event is a `HOLD`. For a
-group it also installs the validated regular blob `scripts/merge_queue.py` from the same
-commit beside the launcher. Turning a merge queue on or off needs no change to the registered
-workflow.
+allowlist, token handling and policy-branch binding, and any other event is a `HOLD`. It
+installs the validated producer helper from the same commit beside the launcher, and does
+the same for `scripts/merge_queue.py` on a group event. Turning a merge queue on or off needs
+no change to the registered workflow.
 
 The job starts the embedded Python constructor directly with the hosted runner's system
 Python (3.11+). It fetches the workflow commit into a private, checkout-free object store
@@ -766,8 +792,8 @@ grants these read scopes:
 | --- | --- |
 | `contents: read` | Fetching the reviewed repository's bound commits and reading the head ref's push activity where the token has access. |
 | `pull-requests: read` | Reading PR identity, state, and submitted reviews. |
-| `checks: read` | Enumerating check suites and runs for version 2 path checks. |
-| `actions: read` | Reading workflow run jobs to identify the latest attempt when a version 2 path check was retried by GitHub Actions. |
+| `checks: read` | Enumerating suites and check runs for version 2 path checks and producer proof. |
+| `actions: read` | Reading workflow runs, their current attempts and jobs for verification. |
 
 The recipe includes the path-check scopes so enabling a version 2 check map on the
 protected policy branch does not require rendering and registering a new workflow.

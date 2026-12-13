@@ -28,6 +28,7 @@ work=""; reader_out=""; reader_err=""
 guarded_pgids=()
 finishing=false; pending_signal=""; groups_verified=true
 native=null; native_exit=null; transport=refused; status=1; policy_error=""
+producer_field=""
 capture_error=""
 deadline=$((SECONDS+600))
 queue=false; group=null
@@ -132,10 +133,11 @@ finish() {
                 "$phase" "$error_code" "$group"
         fi
     elif [ "$transport" = complete ]; then
-        printf '{"launcher":"complete","error":null,"native_exit":%s,"native":%s}\n' "$native_exit" "$native"
+        printf '{"launcher":"complete","error":null,"native_exit":%s,"native":%s%s}\n' \
+            "$native_exit" "$native" "$producer_field"
     else
-        printf '{"launcher":"refused","error":{"stage":"%s","code":"%s"},"native_exit":%s,"native":%s}\n' \
-            "$phase" "$error_code" "$native_exit" "$native"
+        printf '{"launcher":"refused","error":{"stage":"%s","code":"%s"},"native_exit":%s,"native":%s%s}\n' \
+            "$phase" "$error_code" "$native_exit" "$native" "$producer_field"
     fi
     exit "$status"
 }
@@ -165,10 +167,9 @@ case "${repository#*/}" in .|..|*.git) refuse bootstrap usage 2 ;; esac
 [ -n "$event" ] && [ -f "$event" ] && [ ! -L "$event" ] || refuse bootstrap usage 2
 case "$event" in /*) ;; *) event="$PWD/$event" ;; esac
 case "${GITHUB_EVENT_NAME:-}" in pull_request|pull_request_review|merge_group) ;; *) refuse bootstrap context ;; esac
-if $queue; then
-    launcher_dir="${BASH_SOURCE[0]%/*}"
-    case "${BASH_SOURCE[0]}" in /*) ;; */*) launcher_dir="$PWD/$launcher_dir" ;; *) launcher_dir="$PWD" ;; esac
-else
+launcher_dir="${BASH_SOURCE[0]%/*}"
+case "${BASH_SOURCE[0]}" in /*) ;; */*) launcher_dir="$PWD/$launcher_dir" ;; *) launcher_dir="$PWD" ;; esac
+if ! $queue; then
     [ "${GITHUB_REPOSITORY:-}" = "$repository" ] &&
         [[ "${GITHUB_REPOSITORY_ID:-}" =~ ^[1-9][0-9]*$ ]] || refuse bootstrap context
 fi
@@ -658,7 +659,7 @@ extract() {
         # Older trusted checkers may not have these modules.
         case "$file" in review_checks.py|review_check_map.py|review_path_policy.py|record_signals.py|manifest-host-lib.sh)
             if ! $queue && [ -z "$entry" ]; then continue; fi ;;
-            spec_topology.py|multi_repo_github.py)
+            spec_topology.py|multi_repo_github.py|review_onboarding.py|review_onboarding_github.py)
                 [ -n "$entry" ] || continue ;;
         esac
         read -r mode kind blob path <<< "$entry"
@@ -679,16 +680,30 @@ extract_manifest() {
             git -C "$objects" cat-file blob "$blob" > "$objects/.prdkit/.manifest" || return 1
     fi
 }
+extract_onboarding() {
+    local entry mode kind blob path size
+    entry="$(git -C "$objects" ls-tree "$policy" -- .prdkit/memory/review-onboarding.json)" || return 1
+    [ -n "$entry" ] || return 0
+    read -r mode kind blob path <<< "$entry"
+    case "$mode:$kind:$path" in
+        100644:blob:.prdkit/memory/review-onboarding.json|100755:blob:.prdkit/memory/review-onboarding.json) ;;
+        *) return 1 ;;
+    esac
+    size="$(git -C "$objects" cat-file -s "$blob")" || return 1
+    [[ "$size" =~ ^[0-9]{1,7}$ ]] && [ "$size" -lt 4194304 ] || return 1
+    git -C "$objects" cat-file blob "$blob" > "$root/onboarding" &&
+        extract review_onboarding.py review_onboarding_github.py
+}
 extract_review_closure() {
     extract check-review.sh common.sh spec-lib.sh spec-navigation-lib.sh review-policy-lib.sh \
         github-reviews-lib.sh review_checks.py review_check_map.py review_path_policy.py record_signals.py \
         manifest-host-lib.sh spec_topology.py multi_repo_github.py &&
-        extract_manifest
+        extract_manifest && extract_onboarding
 }
 extract_closure() {
     if $queue; then "$@"; return; fi
     bounded 120 "$root/extract.out" "$root/extract.err" /bin/bash --noprofile --norc -euc \
-        "$(declare -f extract extract_manifest extract_review_closure)"$'\n''queue=false; objects="$1"; policy="$2"; root="$3"; shift 3; "$@"' \
+        "$(declare -f extract extract_manifest extract_onboarding extract_review_closure)"$'\n''queue=false; objects="$1"; policy="$2"; root="$3"; shift 3; "$@"' \
         _ "$objects" "$policy" "$root" "$@"
 }
 setup_policy() {
@@ -918,6 +933,26 @@ check_signal
 validate_native
 }
 
+producer_arguments() {
+    [ -f "$launcher_dir/review_producers.py" ] && [ ! -L "$launcher_dir/review_producers.py" ] || return 1
+    producer_args=(python3 -I -B -X utf8 "$launcher_dir/review_producers.py"
+        "$root" "$repository" "$GITHUB_REPOSITORY_ID" "$@")
+}
+
+producers_pr() {
+    [ -f "$root/onboarding" ] && [ "$native_exit" -eq 0 ] || return 0
+    producer_arguments "$policy_ref" "$policy" "refs/heads/$target_branch" "$target" "$head" \
+        head "$root/before.pr" || refuse native producer-runtime
+    if bounded 180 "$root/producers.json" "$root/producers.err" "${producer_args[@]}"; then
+        :
+    fi
+    if [ -s "$root/producers.json" ]; then
+        one_object "$root/producers.json" || refuse native producer-proof
+        producer_field=",\"producers\":$(cat "$root/producers.json")"
+    fi
+    [ "$bounded_exit" -eq 0 ] || refuse native producer-proof
+}
+
 validate_native() {
 jq -e '
     (.problems|type) == "array" and (.authority|type) == "string" and
@@ -1043,8 +1078,9 @@ if $queue; then
     # Its children stay in the Python operation's supervised process group.
     {
         printf 'trusted_dir=%q\n' "$trusted_dir"
-        declare -f init_objects setup_policy extract extract_manifest extract_review_closure extract_closure \
-            sha branch jq capture_file select_carrier native_arguments validate_native
+        printf 'launcher_dir=%q\n' "$launcher_dir"
+        declare -f init_objects setup_policy extract extract_manifest extract_onboarding extract_review_closure extract_closure \
+            sha branch jq capture_file select_carrier native_arguments validate_native producer_arguments
         cat <<'QUEUE_WORKER'
 set -euo pipefail
 queue=true
@@ -1077,6 +1113,9 @@ case "$action" in
             native_exit="$6"; native_file="$7"; root="$8"
             validate_native
         fi ;;
+    producers)
+        producer_arguments "$@" || refuse native producer-runtime
+        exec "${producer_args[@]}" ;;
     *) exit 1 ;;
 esac
 QUEUE_WORKER
@@ -1110,6 +1149,7 @@ fetch_pr
 setup_policy
 select_pr
 native_pr
+producers_pr
 phase=binding
 read_bindings after
 cmp -s "$root/before.binding" "$root/after.binding" || refuse binding context-moved

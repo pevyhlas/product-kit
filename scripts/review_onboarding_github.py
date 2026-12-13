@@ -919,7 +919,7 @@ def project_protection(declaration, repo, branch, bound_checks):
     producers = {}
     for name, row in rows.items():
         require(name in bound_checks, f"producers[{name!r}] must name an exact check in review-checks.json")
-        require(fields(row, ("workflow", "job", "subjects", "source"))
+        require(fields(row, ("workflow", "job", "subjects", "source"), ("paths",))
                 and workflow_path(row["workflow"]) and valid_name(row["job"]) and row["source"] == "reviewed-delta",
                 f"producers[{name!r}] requires a workflow, job, subjects and reviewed-delta source")
         subjects = row["subjects"]
@@ -927,11 +927,27 @@ def project_protection(declaration, repo, branch, bound_checks):
                 and all(subject in ("head", "group") for subject in subjects) and len(set(subjects)) == len(subjects),
                 f"producers[{name!r}].subjects requires distinct head or group values")
         producers[name] = dict(row, subjects=sorted(subjects))
+        if "paths" in row:
+            paths = row["paths"]
+            require(isinstance(paths, list) and paths and all(
+                valid_name(path) and "\\" not in path and
+                not ({"", ".", "..", ".git"} & set(path.lower().split("/"))) for path in paths
+            ) and len(set(paths)) == len(paths) and row["workflow"] not in paths,
+                f"producers[{name!r}].paths requires distinct repository-relative file paths")
+            producers[name]["paths"] = sorted(paths)
 
     protection = {key: github[key] for key in ("repository_id", "rulesets")}
     protection.update(repository=repo, target=target, queue=queue,
                       recorded_review=dict(review, source_repository=repo if source == "self" else source.lower()))
-    return dict(github=protection, producers=producers, expected_bypass_actors=actors)
+    projected = dict(github=protection, producers=producers, expected_bypass_actors=actors)
+    if "coverage_adapter" in declaration:
+        adapter = declaration["coverage_adapter"]
+        require(fields(adapter, ("version", "sha256")) and type(adapter["version"]) is int
+                and adapter["version"] == 1 and isinstance(adapter["sha256"], str)
+                and re.fullmatch(r"[a-f0-9]{64}", adapter["sha256"]) and len(set(adapter["sha256"])) > 1,
+                "coverage_adapter requires version 1 and a non-sentinel SHA-256 pin")
+        projected["coverage_adapter"] = adapter
+    return projected
 
 
 def workflow_matches(row, desired, source_id):
