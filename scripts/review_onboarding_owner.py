@@ -20,7 +20,7 @@ ARTIFACTS = {
     "hold": ("id", "repository", "branch", "writers_held", "open_cohort"),
     "plan": ("policy", "hold", "operation", "prestate", "prior", "intended", "instructions"),
     "applied": ("approved_plan", "poststate", "rule_id", "observed_at"),
-    "pilot": ("pr", "head", "outcome", "review", "checks"),
+    "pilot": ("pr", "head", "outcome", "review", "owner_attested_producers"),
     "receipt": ("approved_plan", "prestate", "poststate", "hold", "subject", "source", "rulesets",
                 "consumed", "host", "observed_at"),
 }
@@ -67,15 +67,15 @@ def validate_receipt(document):
             and fields(document["rulesets"], ("branch", "recorded_review"))
             and all(map(positive_id, document["rulesets"].values()))
             and fields(consumed, ("run", "attempt")) and all(map(positive_id, consumed.values()))
-            and fields(source, ("review", "checks"))
+             and fields(source, ("review", "owner_attested_producers"))
             and fields(source["review"], ("repository", "repository_id", "path", "sha", "blob", "run", "attempt"))
             and positive_id(source["review"]["repository_id"])
             and all(immutable_pin(source["review"][key]) for key in ("sha", "blob"))
             and all(source["review"][key] == value for key, value in consumed.items())
-            and isinstance(source["checks"], dict) and source["checks"]
+             and isinstance(source["owner_attested_producers"], dict) and source["owner_attested_producers"]
             and all(fields(row, ("id", "sha", "workflow", "job")) and positive_id(row["id"])
                     and immutable_pin(row["sha"]) and valid_name(row["workflow"]) and valid_name(row["job"])
-                    for row in source["checks"].values())
+                     for row in source["owner_attested_producers"].values())
             and fields(document["host"], ("pilot", "protection")),
             "invalid-receipt", "Receipt lacks bound subject, source, rules, consumed attempt or host evidence")
 
@@ -148,7 +148,6 @@ def active_rule(plan, operation, snapshot):
                  "Activation requires a staged ruleset")
         intended["enforcement"] = "active"
     else:
-        require_protection(plan, snapshot, prior)
         row, = intended["rules"][0]["parameters"]["workflows"]
         row["sha"] = operation["sha"]
         if "ref" in row:
@@ -156,17 +155,18 @@ def active_rule(plan, operation, snapshot):
     return intended
 
 
-def require_protection(plan, snapshot, target, operation=None):
-    """Run the same projection comparator with the one approved delta substituted."""
-    plan = deepcopy(plan)
-    snapshot = dict(snapshot, rulesets=dict(snapshot["rulesets"]))
-    rule_id, scope, source = target["identity"]
-    if operation and operation["change"] == "repin":
-        plan["github"]["recorded_review"]["sha"] = operation["sha"]
-    if operation and operation["change"] == "create":
-        plan["github"]["rulesets"]["branch"] = rule_id
-    snapshot["rulesets"][f"ruleset:{scope}:{source}:{rule_id}"] = dict(
-        id=rule_id, scope=scope, rules=target["rules"], bypass=target["bypass"])
+def require_protection(plan, snapshot, target=None, operation=None):
+    """Compare GitHub's effective inventory, or project the one intended change."""
+    if target is not None:
+        plan = deepcopy(plan)
+        snapshot = dict(snapshot, rulesets=dict(snapshot["rulesets"]))
+        rule_id, scope, source = target["identity"]
+        if operation["change"] == "repin":
+            plan["github"]["recorded_review"]["sha"] = operation["sha"]
+        if operation["change"] == "create":
+            plan["github"]["rulesets"]["branch"] = rule_id
+        snapshot["rulesets"][f"ruleset:{scope}:{source}:{rule_id}"] = dict(
+            id=rule_id, scope=scope, rules=target["rules"], bypass=target["bypass"])
     state, findings, _ = protection_diff(plan, snapshot)
     if state != "match":
         raise Unverifiable("effective-protection", canonical(findings), "protection-drift")
@@ -250,12 +250,13 @@ def pilot_valid(plan, approved, pilot):
             and fields(consumed, (*review, "run", "attempt")) and positive_id(consumed["run"])
             and positive_id(consumed["attempt"]) and all(consumed[key] == value for key, value in review.items()),
             "invalid-pilot", "Pilot must identify the exact head, outcome and consumed review source, run and attempt")
-    checks = pilot["checks"]
+    checks = pilot["owner_attested_producers"]
     require(fields(checks, plan["producers"]) and all(
         fields(row, ("id", "sha", "workflow", "job")) and positive_id(row["id"])
         and all(row[key] == plan["producers"][name][key] for key in ("sha", "workflow", "job"))
         for name, row in checks.items()) and len({row["id"] for row in checks.values()}) == len(checks),
-        "invalid-pilot", "Each aggregate check must identify its own check run, workflow, job and approved pin")
+        "invalid-pilot", "Owner-attested producers must bind each aggregate check to its own check run, "
+        "workflow, job and approved pin")
 
 
 def arguments(argv):
@@ -327,6 +328,8 @@ def run(args, policy, transport=None):
              "Direct setup requires organization-scoped workflow enforcement")
     evidence(all(row["policy_blob"] == row["expected_blob"] for row in snapshot["owner"]["producer_pins"].values()),
              "aggregate-pins", "A trusted policy workflow differs from its declared producer pin")
+    if operation["change"] == "repin" and (args.command == "plan" or phase == "before"):
+        require_protection(policy, snapshot)
     if args.command == "plan":
         prior = snapshot["owner"]
         evidence(prior["preview_sha256"] == args.prestate, "prestate", "The v2 preview snapshot changed")
@@ -348,9 +351,9 @@ def run(args, policy, transport=None):
                         subject=dict(repository=policy["repo"], repository_id=snapshot["repo_id"],
                                      branch=policy["branch"], policy_sha=policy["policy_sha"],
                                      pr=pilot["pr"], head=pilot["head"], outcome=pilot["outcome"]),
-                        source=dict(review=dict(pilot["review"], repository_id=snapshot["workflow_source_id"],
-                                                blob=snapshot["owner"]["review_pins"][pilot["review"]["sha"]]),
-                                    checks=pilot["checks"]),
+                         source=dict(review=dict(pilot["review"], repository_id=snapshot["workflow_source_id"],
+                                                 blob=snapshot["owner"]["review_pins"][pilot["review"]["sha"]]),
+                                     owner_attested_producers=pilot["owner_attested_producers"]),
                         consumed=dict(run=live["run"], attempt=live["attempt"]),
                         host=dict(pilot=live, protection=snapshot["owner"]), observed_at=observed_at())
     if phase == "after":

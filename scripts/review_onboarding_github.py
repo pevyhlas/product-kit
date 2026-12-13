@@ -951,7 +951,7 @@ class GitHub:
                  and linked[0]["number"] == pilot["pr"]),
                  run_path, "Review run is associated with a different or ambiguous PR")
         checks = {}
-        for name, row in pilot["checks"].items():
+        for name, row in pilot["owner_attested_producers"].items():
             path = f"{self.repo_endpoint}/check-runs/{row['id']}"
             check, _ = self.get(path)
             app = check.get("app") if isinstance(check, dict) else None

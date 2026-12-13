@@ -17,7 +17,7 @@ change by change.
 
 ### Added
 
-- GitHub direct review setup can plan one owner-applied ruleset activation, create, or review workflow re-pin, check the held prestate and read back the result, and record protected pilot receipts bound to the consumed run attempt. See `docs/github-setup.md`.
+- GitHub direct review setup can plan one owner-applied ruleset activation, ruleset creation, or re-pin of an effective review workflow. It can check the held prestate, read back the result, and record protected pilot receipts with owner attestations for the consumed review attempt and aggregate check producers. See `docs/github-setup.md`.
 - GitHub review onboarding version 2 previews the immutable review workflow, required check/App bindings, and other effective branch rules using GitHub's applied rules and bypass actors from each ruleset's source. The read-only preview reports a snapshot digest and dated unknowns.
 - `close-change.sh --before-review --pr <url> <id> "<log text>"` closes a single-PR change before its final review, after the same structural checks and without the host approval requirement. CI and the final review then run once on the head that holds the close, and fix commits after the close keep passing the gate. The after-approval mode is unchanged. See `workflows/review.md`.
 - CI producers can use the review workflow's membership proof to bind a GitHub merge group. A trusted job hands off the binding and digest for the current run and attempt. Producers verify it against the live queue before fetching exact objects and recheck it after their jobs. See `docs/ci-gates.md`.

@@ -38,8 +38,9 @@ admission. The helper uses GitHub CLI for readback and does not store credential
    ```
 
    Use `--activate recorded_review` for the staged organization rule, `--repin COMMIT`
-   for an active workflow rule, or `--create UNIQUE_NAME` for a new repository branch
-   ruleset. For creation, set `github.rulesets.branch` to `null` until GitHub allocates
+   for a workflow rule GitHub reports as active and effective on the target branch, or
+   `--create UNIQUE_NAME` for a new repository branch ruleset. For creation, set
+   `github.rulesets.branch` to `null` until GitHub allocates
    the ID; keep the organization workflow rule effective. Activation changes one staged
    rule from Disabled or Evaluate to Active; re-pin leaves the rule active. The resulting
    protection must match the v2 projection.
@@ -80,9 +81,14 @@ PR details, verify the registered workflow's source and which run and attempt th
 actually consumes on the current head. Test a passing PR and one blocked by the required
 review workflow (for example, revoke an approval and rerun all jobs on the same head).
 Check that a stale green attempt cannot satisfy the PR, and that recovery uses a fresh
-attempt. Record the consumed source and the actual required aggregate check IDs and
-their independently verified source pins. If the host views do not establish which
-attempt or source the PR consumed, keep the hold.
+attempt. Record the consumed source and attempt.
+
+In the PR's **Checks** view for the current head, open each required aggregate result's
+details. Follow that result to its job and workflow file at the revision used by the run.
+Confirm the check-run ID, job and workflow path, and compare the executed workflow file
+with the file at the approved producer commit. Record the check-run ID and matching
+producer as an owner attestation. If GitHub's views cannot establish which review
+attempt or source the PR consumed, or which producer ran a required check, keep the hold.
 
 For each pilot, save the observation as canonical JSON. This is its shape in editable form
 (replace all sample IDs, paths and SHA values):
@@ -94,7 +100,7 @@ For each pilot, save the observation as canonical JSON. This is its shape in edi
     "repository": "owner/workflows", "path": ".github/workflows/review.yml",
     "sha": "REGISTERED_REVIEW_SHA", "run": 4242, "attempt": 2
   },
-  "checks": {
+  "owner_attested_producers": {
     "Verification": {
       "id": 942, "sha": "VERIFICATION_PRODUCER_SHA",
       "workflow": ".github/workflows/verify.yml", "job": "verify"
@@ -113,9 +119,12 @@ bash "$onboarding" owner verify-receipt receipt.json --sha256 RECEIPT_FILE_SHA25
 ```
 
 `verify-receipt` checks the canonical bytes against an independently retained digest.
-It does not repeat host reads or establish who supplied an observation. In the receipt,
-the owner-supplied consumption evidence is separate from the observed GitHub PR,
-run and checks. A receipt records the result for that subject and time.
+It does not repeat host reads or establish who supplied an observation. The receipt
+records the owner's consumed-attempt observation and `source.owner_attested_producers`
+separately from GitHub readback. Readback confirms the check ID, App, name, head and
+result, and compares workflow file bytes with the pin. The link from a check run to
+its producer comes from the owner's attestation. A receipt records the result for
+that subject and time.
 
 After a create or re-pin, reconcile the allocated ID or new pin into the committed v2
 policy under the hold. A new policy tip requires fresh readback; use the protected PR

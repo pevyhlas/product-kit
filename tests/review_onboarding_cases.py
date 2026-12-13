@@ -1357,7 +1357,7 @@ class OwnerReadback(unittest.TestCase):
                 head_sha=self.head, status="completed", conclusion="success" if pilot["outcome"] == "pass" else "failure",
                 pull_requests=[dict(number=pilot["pr"])],
                 run_started_at=self.run_started)))
-            for name, check in pilot["checks"].items():
+            for name, check in pilot["owner_attested_producers"].items():
                 routes.append(response(f"{REPO}/check-runs/{check['id']}", dict(
                     id=check["id"], name=name, status="completed", head_sha=self.head, conclusion="success",
                     app=dict(id=self.policy["required_checks"][name]))))
@@ -1436,6 +1436,43 @@ class OwnerReadback(unittest.TestCase):
         accepted = self.invoke("check", *approved, "--phase", "after", transport=self.transport(active, self.review))
         self.assertEqual(accepted["rule_id"], active["id"])
 
+    def test_repin_requires_effective_workflow_rule(self):
+        from review_onboarding_github import GitHub, Unverifiable, readback
+
+        active = self.plan(self.transport(self.branch, self.review), "--repin", self.new)
+        document = json.loads(Path(active[1]).read_bytes())
+        operation = document["operation"]
+        branch_only = response(paged(RULES, 1), applied(self.branch))
+
+        def omit_review(replies):
+            replies[branch_only[1]] = branch_only[2]
+
+        for mode in ("disabled", "evaluate", "active"):
+            with self.subTest(mode=mode):
+                transport = self.transport(self.branch, dict(self.review, enforcement=mode), change=omit_review)
+                state, findings, observed = readback(self.policy, transport)
+                self.assertEqual(state, "mismatch")
+                self.assertEqual([row["code"] for row in findings], ["missing-ruleset"])
+                with self.assertRaisesRegex(Unverifiable, "missing-ruleset"):
+                    self.invoke("plan", "--repin", self.new, "--prestate", observed["snapshot_sha256"],
+                                transport=transport)
+
+                # Reconstruct a plan issued before this fix, with a matching approved prestate.
+                prior = GitHub(self.policy, transport).owner_snapshot(operation)["owner"]
+                legacy = dict(document, prior=prior, prestate=prior["preview_sha256"],
+                              intended=dict(document["intended"], enforcement=mode))
+                with self.assertRaisesRegex(Unverifiable, "missing-ruleset"):
+                    self.invoke("check", "--plan", self.save("plan", legacy), "--approved", self.sha(legacy),
+                                "--phase", "before", transport=transport)
+
+        unknown = self.transport(self.branch, dict(self.review, enforcement=None))
+        _, _, observed = readback(self.policy, unknown)
+        with self.assertRaisesRegex(Unverifiable, "Ruleset evidence is incomplete"):
+            self.invoke("plan", "--repin", self.new, "--prestate", observed["snapshot_sha256"], transport=unknown)
+        self.save("plan", document)
+        with self.assertRaisesRegex(Unverifiable, "Ruleset evidence is incomplete"):
+            self.invoke("check", *active, "--phase", "before", transport=unknown)
+
     def test_repin_and_consumed_pilot_attempts(self):
         from review_onboarding import Invalid
         from review_onboarding_github import Unverifiable
@@ -1443,6 +1480,7 @@ class OwnerReadback(unittest.TestCase):
 
         prior = self.transport(self.branch, self.review)
         approved = self.plan(prior, "--repin", self.new)
+        self.assertEqual(self.invoke("check", *approved, "--phase", "before", transport=prior)["hold"], "keep")
         new_review = deepcopy(self.review)
         new_review["rules"][0]["parameters"]["workflows"][0]["sha"] = self.new
         new_review["updated_at"] = "2026-01-02T00:00:00Z"
@@ -1459,14 +1497,17 @@ class OwnerReadback(unittest.TestCase):
         review = dict(self.github["recorded_review"], sha=self.new, run=850, attempt=2)
         review["repository"] = self.policy["repo"]
         del review["source_repository"]
-        passed = self.artifact("pilot", pr=25, head=self.head, outcome="pass", review=review, checks=checks)
+        passed = self.artifact("pilot", pr=25, head=self.head, outcome="pass", review=review,
+                               owner_attested_producers=checks)
         blocked = self.artifact("pilot", pr=26, head=self.head, outcome="blocked",
-                                review=dict(review, run=851, attempt=1), checks=checks)
+                                review=dict(review, run=851, attempt=1), owner_attested_producers=checks)
         for pilot in (passed, blocked):
             receipt = collect(pilot)
             self.assertEqual(receipt["consumed"], {key: pilot["review"][key] for key in ("run", "attempt")})
             self.assertEqual(receipt["subject"]["outcome"], pilot["outcome"])
             self.assertEqual(receipt["source"]["review"]["sha"], self.new)
+            self.assertEqual(receipt["source"]["owner_attested_producers"], checks)
+            self.assertEqual(receipt["host"]["pilot"]["checks"]["Aggregate"]["id"], checks["Aggregate"]["id"])
             path = Path(self.save("receipt", receipt))
             self.assertEqual(self.encoding(read_artifact(path, "receipt", self.sha(receipt))), path.read_bytes())
             path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
@@ -1488,7 +1529,11 @@ class OwnerReadback(unittest.TestCase):
         for pin in ("0" * 40, checks["CI / test"]["sha"]):
             wrong = dict(checks, Aggregate=dict(checks["Aggregate"], sha=pin))
             with self.assertRaisesRegex(Invalid, "own check run"):
-                collect(dict(passed, checks=wrong))
+                collect(dict(passed, owner_attested_producers=wrong))
+        # Same check ID, App, name and head as the passing receipt, but a different attested workflow.
+        wrong = dict(checks, Aggregate=dict(checks["Aggregate"], workflow=checks["CI / test"]["workflow"]))
+        with self.assertRaisesRegex(Invalid, "Owner-attested producers"):
+            collect(dict(passed, owner_attested_producers=wrong))
         bad_pin = f"{REPO}/git/commits/{self.new}"
         with self.assertRaisesRegex(Unverifiable, "Cannot bind"):
             self.invoke("check", *approved, "--phase", "before",
