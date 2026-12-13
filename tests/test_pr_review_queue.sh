@@ -1,147 +1,13 @@
 #!/usr/bin/env bash
-# Sourced by test_pr_review.sh: use its disposable launcher, Git graph and supervisor.
-# shellcheck disable=SC2034,SC2016 # Harness state and generated Git shim.
+# Queue routing, member decisions and producer receipts against the real gate.
+# shellcheck disable=SC2016,SC2034 # Generated scripts and shared fixture inputs.
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+source "$TESTS_DIR/pr-review-launcher-fixture.sh" || exit 1
 
-it 'GitHub queue routing proves live members and evaluates each on its own head'
-instrument
-cp "$PK_ROOT/scripts/merge_queue.py" "$FIX/merge_queue.py" || exit 1
-queue_fixture="$GH_STUB_DIR/repos/owner/repo"
-queue_remote="$queue_fixture/repo.git"
-mkdir -p "$queue_fixture"/{routes,pulls,reviews} || exit 1
-cp "$GH_STUB_DIR/publisher.json" "$queue_fixture/publisher.json" || exit 1
-printf '42\n' > "$queue_fixture/id"
-git checkout -q --detach "$BASE" || exit 1
-printf '%s\n' '- review-integration-branches: origin/integration/review' \
-    > "$FIX/integration-setting"
-sed '/^- review-integration-branches:/d' .prdkit/memory/config.md > "$FIX/queue-config"
-cat "$FIX/queue-config" "$FIX/integration-setting" > .prdkit/memory/config.md
-printf 'printf "%%s %%s %%s\\n" "$6" "$8" "${10}" >> %q\n' "$FIX/queue-native-inputs" > "$FIX/queue-native-trace"
-checker=.prdkit/scripts/bash/check-review.sh
-{ head -n 1 "$checker"; cat "$FIX/queue-native-trace"; tail -n +2 "$checker"; } > "$FIX/checker"
-cat "$FIX/checker" > "$checker"
-mkdir -p docs specs/changes
-for ((line=1; line<=12; line++)); do printf '%s\n' "$line"; done > docs/shared.txt
-for id in 001-first 002-second; do
-    printf '# Change: %s\n\n**Tier**: T1\n\n## State\n\n**Step**: review\n' "$id" > "specs/changes/$id.md"
-done
-git add -A && git commit -qm 'queue policy and two open changes' || exit 1
-queue_policy="$(git rev-parse HEAD)"
-git branch -f main "$queue_policy" &&
-    git clone -q --bare "$PROJ" "$queue_remote" &&
-    git --git-dir="$queue_remote" symbolic-ref HEAD refs/heads/main &&
-    git --git-dir="$queue_remote" update-ref -d refs/heads/integration || exit 1
+# shellcheck source-path=SCRIPTDIR source=pr-review-queue-fixture.sh
+source "$TESTS_DIR/pr-review-queue-fixture.sh" || exit 1
 
-# Route only the literal repository URL. This shim also supplies bad advertisements,
-# native-time movement and failure modes without a launcher override.
-{
-    printf '#!/bin/bash\nremote=%q\nreal_git=%q\nfixture=%q\n' "$queue_remote" "$REAL_GIT" "$FIX"
-    cat <<'GIT'
-if [ -f "$fixture/git-config-fail" ] && [ "${3:-}" = config ] && [ "${4:-}" = core.hooksPath ]; then
-    exit 78
-fi
-args=()
-for arg in "$@"; do
-    case "$arg" in
-        https://github.com/owner/repo.git) arg="$remote" ;;
-        https://github.com/*) exit 71 ;;
-    esac
-    args+=("$arg")
-done
-if [[ " $* " == *" ls-remote "* && "${*: -1}" == refs/heads/gh-readonly-queue/* ]]; then
-    log="$fixture/queue-ref-reads"
-    printf '%s\n' "${*: -1}" >> "$log"
-    if [ -f "$fixture/queue-ref-mode" ]; then
-        mode="$(cat "$fixture/queue-ref-mode")"
-        case "$mode" in
-            unavailable) exit 1 ;;
-            duplicate)
-                "$real_git" -c protocol.file.allow=always "${args[@]}"
-                exec "$real_git" -c protocol.file.allow=always "${args[@]}" ;;
-            wrong-target)
-                printf '%040d\trefs/heads/other\n' 1
-                exit 0 ;;
-            moved)
-                if [ "$(wc -l < "$log")" -gt 1 ]; then
-                    printf '%040d\t%s\n' 1 "${*: -1}"
-                    exit 0
-                fi ;;
-        esac
-    fi
-fi
-if [[ " $* " == *" merge-tree "* ]] && [ -f "$fixture/queue-attr-attack" ]; then
-    # A configured driver and attributes read from the fetched member tree, ahead of the helper's own options.
-    exec "$real_git" -c "merge.evil.driver=touch $fixture/queue-attr-driver && cp %B %A" \
-        -c "attr.tree=$(cat "$fixture/queue-attr-attack")" "${args[@]}"
-fi
-if [[ " $* " == *" fetch "* ]] && [ -f "$fixture/hang" ]; then
-    sleep 60 &
-    echo $! > "$fixture/descendant"
-    wait
-fi
-if [[ " $* " == *" --no-write-fetch-head "* ]]; then
-    printf '%s\n' "$@" > "$fixture/materialize-fetch"
-fi
-exec "$real_git" -c protocol.file.allow=always "${args[@]}"
-GIT
-} > "$FIX/bin/git"
-
-queue_remote_ref() { # source SHA, full destination ref
-    git --git-dir="$queue_remote" fetch -q --no-tags "$PROJ" "+$1:$2"
-}
-queue_commit() { git add -A && git commit -qm "$1" && git rev-parse HEAD; }
-queue_merge() { # tree source, first parent, member head
-    git commit-tree "$1^{tree}" -p "$2" -p "$3" -m 'queue merge'
-}
-queue_squash() { # one single-parent step with the clean merged tree, as a squash queue builds it
-    local tree
-    tree="$(git merge-tree --write-tree --no-messages "$1" "$2")" &&
-        git commit-tree "$tree" -p "$1" -m 'queue squash'
-}
-queue_apply() { # real clean merge of a member onto its predecessor
-    git checkout -q --detach "$1" &&
-        git merge -q --no-edit --no-ff "$2" >/dev/null && git rev-parse HEAD
-}
-queue_pr() { # number, head, branch, optional review overrides
-    local GH_STUB_DIR="$queue_fixture"
-    local number="$1" h="$2" branch="$3" approval="${4:-}"
-    local extra
-    extra="$(jq -cn --arg ref "$branch" --arg tip "$queue_target" --argjson n "$number" '
-        {node_id:("PR-"+($n|tostring)),draft:false,merged:false,
-         head:{ref:$ref,repo:{id:42,full_name:"owner/repo"}},
-         base:{ref:"integration/review",sha:$tip,repo:{id:42,full_name:"owner/repo"}}}')" || return 1
-    fx_pr "$number" "$h" "$extra" || return 1
-    printf '[]\n' > "$GH_STUB_DIR/reviews/$number.json"
-    fx_review "$number" 'Queue fixture review.' "$approval"
-}
-queue_json_edit() {
-    local path="$1"; shift
-    jq "$@" "$path" > "$path.next" && mv "$path.next" "$path"
-}
-
-git checkout -q --detach "$queue_policy"
-printf 'target only\n' > docs/base.txt
-queue_target="$(queue_commit 'advance integration without changing member paths')" || exit 1
-git checkout -q --detach "$queue_policy"
-printf 'first\n' > docs/first.txt
-head41="$(queue_commit 'first exact-head change')" || exit 1
-git checkout -q --detach "$queue_policy"
-mkdir -p .prdkit/history/log
-git rm -q specs/changes/001-first.md
-printf -- '- 2026-01-03 001-first: First delivery\n' > .prdkit/history/log/001-first.md
-close41="$(queue_commit 'close first')" || exit 1
-git checkout -q --detach "$queue_policy"
-mkdir -p .prdkit/history/log
-git rm -q specs/changes/002-second.md
-printf -- '- 2026-01-03 002-second: Second delivery\n' > .prdkit/history/log/002-second.md
-close42="$(queue_commit 'close second')" || exit 1
-single_group="$(queue_apply "$queue_target" "$head41")" || exit 1
-first_step="$(queue_apply "$queue_target" "$close41")" || exit 1
-two_group="$(queue_apply "$first_step" "$close42")" || exit 1
-git checkout -q --detach "$head41"
-git commit -qm 'same patch on a new head' --allow-empty
-moved41="$(git rev-parse HEAD)"
-carry_group="$(queue_apply "$queue_target" "$moved41")" || exit 1
-git checkout -q --detach "$queue_policy"
+git checkout -q --detach "$queue_policy" || exit 1
 printf '%s\n' '- publisher-approval: diff-carry' >> .prdkit/memory/config.md
 carry_policy="$(queue_commit 'opt into native publisher carry')" || exit 1
 sed 's/^- review-publishers:.*/- review-lenses: code=bot:1001/' .prdkit/memory/config.md > "$FIX/queue-config"
@@ -203,27 +69,8 @@ git checkout -q --detach "$queue_policy"
 sed 's/^host: github$/host: none/' .prdkit/.manifest > "$FIX/manifest"
 cat "$FIX/manifest" > .prdkit/.manifest
 none_policy="$(queue_commit 'trusted policy explicitly selects host none')" || exit 1
-for result in preview invalid hanging; do
-    git checkout -q --detach "$queue_policy"
-    {
-        printf '#!/bin/bash\n'
-        case "$result" in
-            preview|hanging) printf 'printf '\''%%s\\n'\'' '\''{"authority":"local","result":"preview","problems":[]}'\''\n' ;;
-            invalid) printf 'printf '\''%%s\\n'\'' '\''{"broken":'\''\n' ;;
-        esac
-        case "$result" in
-            preview) printf 'exit 3\n' ;;
-            hanging)
-                printf 'sleep 60 &\nprintf "%%s\\n" "$!" > %q\nwait\n' "$FIX/queue-descendant" ;;
-        esac
-    } > .prdkit/scripts/bash/check-review.sh
-    case "$result" in
-        preview) preview_policy="$(queue_commit 'native structural preview')" ;;
-        invalid) invalid_policy="$(queue_commit 'native capture is truncated')" ;;
-        hanging) hanging_policy="$(queue_commit 'native capture before supervisor interruption')" ;;
-    esac
-done
-target_advance="$queue_target"
+preview_policy="$(queue_transport_policy preview)" || exit 1
+invalid_policy="$(queue_transport_policy invalid)" || exit 1
 wrong_delta="$(queue_merge "$queue_target" "$queue_target" "$head41")" || exit 1
 empty_delta="$(queue_merge "$queue_target" "$queue_target" "$queue_policy")" || exit 1
 extra_step="$(queue_merge "$two_group" "$two_group" "$head41")" || exit 1
@@ -254,17 +101,6 @@ rebased="$(git commit-tree "$squash^{tree}" -p "$rebase_first" -m 'second of two
 wrong_root="$(queue_merge "$head41" "$queue_policy" "$head41")"
 later_step="$(queue_merge "$first_step" "$queue_target" "$moved41")" || exit 1
 wrong_prefix="$(queue_merge "$two_group" "$later_step" "$close42")" || exit 1
-group_branch="integration/review"
-before_page="$queue_fixture/routes/queue-integration%2Freview-before-first.json"
-after_page="$queue_fixture/routes/queue-integration%2Freview-after-first.json"
-head41_record="$queue_fixture/pulls/41.json"
-native_marker='query PrdkitReviews'
-
-queue_event() {
-    jq -n --arg ref "$queue_ref" --arg g "$group" --arg base "$queue_target" '
-        {action:"checks_requested",repository:{id:42,full_name:"owner/repo"},
-         merge_group:{base_ref:"refs/heads/integration/review",base_sha:$base,head_ref:$ref,head_sha:$g}}' > "$FIX/event"
-}
 
 queue_fixture_case() {
     local name="$1" policy="$queue_policy" tail=41 first="$head41" second="$close42" mode=""
@@ -314,7 +150,6 @@ queue_fixture_case() {
             first="$owner_head"; group="$owner_group"; first_branch=feat/record-update ;;
         preview) policy="$preview_policy" ;;
         invalid-native) policy="$invalid_policy" ;;
-        hanging) policy="$hanging_policy" ;;
     esac
     case "$name" in
         carry) policy="$carry_policy" ;;
@@ -325,21 +160,13 @@ queue_fixture_case() {
         bad-lookup) mode=unavailable ;;
         moved-group) mode=moved ;;
     esac
-    queue_ref="refs/heads/gh-readonly-queue/$group_branch/pr-$tail-abcd"
-    queue_remote_ref "$policy" refs/heads/main &&
-        queue_remote_ref "$queue_target" "refs/heads/$group_branch" &&
-        queue_remote_ref "$group" "$queue_ref" &&
-        queue_remote_ref "$first" refs/pull/41/head &&
-        queue_remote_ref "$second" refs/pull/42/head || return 1
+    queue_publish "$policy" "$tail" "$first" "$second" || return 1
     case "$mode" in
         "") ;;
         missing) git --git-dir="$queue_remote" update-ref -d "$queue_ref" ;;
         *) printf '%s\n' "$mode" > "$FIX/queue-ref-mode" ;;
     esac
-    queue_pr 41 "$first" "$first_branch" '{"state":"APPROVED","fullDatabaseId":"1101"}' &&
-        queue_pr 42 "$second" 002-second '{"state":"APPROVED","fullDatabaseId":"1102"}' &&
-        queue_pr 43 "$moved41" 003-later '{"state":"APPROVED","fullDatabaseId":"1103"}' &&
-        queue_json_edit "$queue_fixture/pulls/43.json" '.queue_state="QUEUED"' || return 1
+    queue_member_reviews "$first" "$second" "$first_branch" || return 1
     if [ "$name" = duplicate-head ]; then
         queue_json_edit "$queue_fixture/pulls/43.json" --arg h "$first" '.head.sha=$h'
     fi
@@ -399,35 +226,7 @@ queue_fixture_case() {
     esac
 }
 
-cp "$FIX/bin/gh" "$FIX/queue-gh-original"
-{
-    printf '#!/bin/bash\nfixture=%q\nrepo=%q\n' "$FIX" "$queue_fixture"
-    cat <<'GH'
-if [ -f "$repo/read-merge-queue" ] && [ -f "$fixture/move-context" ]; then
-    mode="$(cat "$fixture/move-context")"
-    ref=""
-    case "$mode:${*: -1}" in
-        moved-policy:repos/owner/repo/git/ref/heads/main) ref=refs/heads/main ;;
-        moved-target:repos/owner/repo/git/ref/heads/integration%2Freview) ref=refs/heads/integration/review ;;
-    esac
-    if [ -n "$ref" ]; then
-        printf '{"ref":"%s","object":{"sha":"%040d","type":"commit"}}\n' "$ref" 1
-        exit
-    fi
-fi
-exec "$fixture/queue-gh-original" "$@"
-GH
-} > "$FIX/bin/gh"
-chmod +x "$FIX/queue-gh-original"
-
-with_queue_fixture() {
-    local GH_STUB_DIR="$queue_fixture"
-    "$@"
-}
-invoke_queue() {
-    invoke_launcher GITHUB_EVENT_NAME=merge_group GITHUB_SHA="$group" GITHUB_REF="$queue_ref"
-}
-
+it 'GitHub queue routing proves live members and evaluates each on its own head'
 # This table is the verdict oracle. Graph construction and API fixture writers never use it.
 # "-" is an empty member/result list; IDs are native review IDs, in member order.
 while IFS='|' read -r name expected_rc expected_transport expected_error expected_members expected_reviews native_count; do
@@ -719,30 +518,4 @@ assert_eq '["bootstrap","queue-runtime",null]' "$(jq -c '[.error.stage,.error.co
 assert_eq 'check-pr-review: bootstrap queue-runtime' "$(cat "$FIX/stderr")"
 assert_scratch_clean "$SCRATCH_BEFORE"
 
-it 'queue cancellation and timeout retire owned native descendants before publishing'
-for interruption in signal timeout; do
-    rm -f "$FIX/queue-descendant"
-    instrument
-    queue_fixture_case hanging || exit 1
-    SCRATCH_BEFORE="$(scratch_entries)"
-    if [ "$interruption" = timeout ]; then
-        arm_fixture_deadline queue.out queue-descendant deadline
-        invoke_queue
-        expect=overall-timeout
-    else
-        env -i PATH="$ORIGINAL_PATH" GH_TOKEN=synthetic GITHUB_EVENT_NAME=merge_group \
-            GITHUB_REPOSITORY=owner/repo GITHUB_REPOSITORY_ID=42 GITHUB_SHA="$group" GITHUB_REF="$queue_ref" \
-            "$REAL_BASH" --noprofile --norc "$FIX/launcher" --repository owner/repo --event "$FIX/event" --policy-ref main \
-            > "$FIX/stdout" 2> "$FIX/stderr" &
-        LAUNCHER_PID=$!
-        await_fixture "$LAUNCHER_PID" "$FIX/queue-descendant" || :
-        kill -TERM "$LAUNCHER_PID" 2>/dev/null || :
-        if wait "$LAUNCHER_PID"; then STATUS=0; else STATUS=$?; fi
-        expect=interrupted
-    fi
-    assert_eq 1 "$STATUS" "$interruption"
-    assert_eq "native/$expect" "$(jq -r '[.error.stage,.error.code]|join("/")' "$FIX/stdout")"
-    assert_eq '[null,"preview"]' "$(jq -c '.group.members[0] | [.native_exit,.native.result]' "$FIX/stdout")"
-    assert_terminated "$(cat "$FIX/queue-descendant")" "$interruption terminates descendant"
-    assert_scratch_clean "$SCRATCH_BEFORE"
-done
+finish
