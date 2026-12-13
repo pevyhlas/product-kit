@@ -618,57 +618,54 @@ wait "$!"
 exec ps "$@"
 STALL
 
-cat > "$FIX/late-reap.py" <<'PY'
-import time
-
-class LateReap(subprocess.Popen):
-    stalled = False
-
-    def communicate(self, *args, **kwargs):
-        try:
-            return super().communicate(*args, **kwargs)
-        except subprocess.TimeoutExpired:
-            self.stalled = True
-            raise
-
-    def wait(self, timeout=None):
-        if not self.stalled:
-            return super().wait(timeout=timeout)
-        # SIGKILL is real; inject a late reap at the wait boundary, without
-        # relying on a kernel I/O stall or leaving an unkillable test process.
-        with open(reap_trace, "w") as trace:
-            print("unbounded" if timeout is None else "bounded", file=trace)
-        if timeout is None:
-            time.sleep(6)
-            return super().wait()
-        time.sleep(timeout)
-        raise subprocess.TimeoutExpired(self.args, timeout)
-
-subprocess.Popen = LateReap
-PY
-
-for shutdown in clean survivor threaded ambiguous stalled-once stalled-budget late-answer group-term late-reap; do
+for shutdown in clean survivor threaded ambiguous stalled-once stalled-budget late-answer group-term late-reap startup-stall probe-survivor; do
     it "one owned KILL; bounded verification for $shutdown"
     rm -f "$FIX/stubborn" "$FIX/group" "$FIX/remove-attempted" "$FIX/live-at-remove" "$FIX/signal-trace"
     rm -f "$FIX/probe-pids" "$FIX/probe-children" "$FIX/old-inventory" "$FIX/fresh-inventory" "$FIX/verification-probe"
-    rm -f "$FIX/group-term-sent" "$FIX/reap-trace"
+    rm -f "$FIX/group-term-sent" "$FIX/reap-trace" "$FIX/probe-pgid" "$FIX/startup-entered"
     bound_gate . stubborn
     awk -v dir="$FIX" -v mode="$shutdown" '
         /^    work=\$!/ {
             print "    [ \"$phase\" != native ] || : > \"$operation/native\""
         }
-        /^stop_guard\(\) {/ && mode ~ /^(stalled-budget|group-term|late-reap)$/ {
+        /^stop_guard\(\) {/ && mode ~ /^(stalled-budget|group-term|late-reap|startup-stall|probe-survivor)$/ {
             print
             print "    local verification_probe; export verification_probe=false"
             if (mode == "group-term") print "    export fixture_launcher=$$"
             next
         }
-        /^    end=\$\(\(SECONDS\+5\)\)/ && mode ~ /^(stalled-budget|group-term|late-reap)$/ {
+        /^    end=\$\(\(SECONDS\+5\)\)/ && mode ~ /^(stalled-budget|group-term|late-reap|startup-stall|probe-survivor)$/ {
             print "    verification_probe=true"
         }
-        /^pid, timeout, group_view = sys.argv/ && mode == "late-reap" {
-            print "reap_trace = \"" dir "/reap-trace\""
-            print "exec(open(\"" dir "/late-reap.py\").read())"
+        /^        set \+m # All descendants/ && mode ~ /^(startup-stall|probe-survivor)$/ {
+            # Block the first verification job before starting the inventory.
+            # With no peer opening this FIFO, only a signal can retire the job.
+            print "        if [ \"$phase:$role:$verification_probe\" = native:work:true ] && [ ! -f \"" dir "/probe-pgid\" ]; then"
+            print "            : > \"" dir "/startup-entered\""
+            print "            : < \"$root/probe.hold\""
+            print "        fi"
+        }
+        /^    builtin kill -KILL -- "-\$pgid"/ && mode ~ /^(late-reap|startup-stall|probe-survivor)$/ {
+            print "    if [ \"$phase:$role:$verification_probe\" = native:work:true ] && [ ! -f \"" dir "/probe-pgid\" ]; then"
+            print "        printf \"%s\\n\" \"$pgid\" > \"" dir "/probe-pgid\""
+            if (mode == "probe-survivor") {
+                # Simulate SIGKILL not taking effect. Keep the actual job group
+                # alive until after the launcher has emitted its verdict.
+                print "    else"
+                print
+                print "    fi"
+                next
+            }
+            print "    fi"
+        }
+        /^        builtin kill -0 -- "-\$pgid"/ && mode == "late-reap" {
+            # SIGKILL is real. Simulate the kernel still seeing the group on
+            # the first check after the fresh gone, then let it check normally.
+            print "        if [ -f \"" dir "/probe-pgid\" ] && [ ! -f \"" dir "/reap-trace\" ] &&"
+            print "            [ \"$pgid\" = \"$(cat \"" dir "/probe-pgid\")\" ]; then"
+            print "            : > \"" dir "/reap-trace\""
+            print "            return 1"
+            print "        fi"
         }
         /^[[:blank:]]+kill -(TERM|KILL) / {
             print "            if [ -f \"$op/native\" ] && [ \"$role\" = work ]; then"
@@ -707,6 +704,13 @@ for shutdown in clean survivor threaded ambiguous stalled-once stalled-budget la
             print "    fi"
             print "    command ps \"$@\""
             print "}"
+            next
+        }
+        /^group_view\(\) {/ && mode ~ /^(startup-stall|probe-survivor)$/ {
+            print
+            print "    if [ \"$phase:$role:$verification_probe\" = native:work:true ]; then"
+            print "        : > \"" dir "/fresh-inventory\""
+            print "    fi"
             next
         }
         /^group_view\(\) {/ && mode ~ /^(stalled-once|stalled-budget|late-answer)$/ {
@@ -801,7 +805,7 @@ for shutdown in clean survivor threaded ambiguous stalled-once stalled-budget la
                 if [ "$shutdown" = group-term ]; then
                     assert_file "$FIX/group-term-sent" 'TERM reached the isolated launcher group during the first verification scan'
                 else
-                    assert_eq bounded "$(cat "$FIX/reap-trace")" 'the late leader is waited for only within the probe budget'
+                    assert_file "$FIX/reap-trace" 'a late reap is checked again within the verification budget'
                 fi
             fi
             if [ "$shutdown" != late-answer ]; then assert_file "$FIX/probe-children"; fi
@@ -814,8 +818,26 @@ for shutdown in clean survivor threaded ambiguous stalled-once stalled-budget la
                     fi
                 done < "$inventory_record"
             done ;;
+        startup-stall|probe-survivor)
+            assert_file "$FIX/startup-entered" 'probe stalled before it could start the inventory'
+            assert_file "$FIX/probe-pgid" 'launcher recorded the probe job group'
+            assert_file "$FIX/fresh-inventory" 'a new inventory ran after the startup stall'
+            probe_pgid="$(cat "$FIX/probe-pgid" 2>/dev/null)"
+            if [[ "$probe_pgid" =~ ^[1-9][0-9]*$ ]]; then
+                if [ "$shutdown" = startup-stall ]; then
+                    run builtin kill -0 -- "-$probe_pgid"
+                    assert_eq 1 "$STATUS" 'launcher retired the startup-stalled probe group'
+                else
+                    run builtin kill -0 -- "-$probe_pgid"
+                    assert_eq 0 "$STATUS" 'the stalled probe group is still live at the verdict'
+                    builtin kill -KILL -- "-$probe_pgid" 2>/dev/null || :
+                fi
+            fi
+            assert_group_gone "$GROUP" 'the guarded workload is gone despite the startup stall'
+            run test "$ELAPSED" -lt 14
+            assert_eq 0 "$STATUS" 'the startup stall does not extend the stop and verification budgets' ;;
     esac
-    if [[ "$shutdown" =~ ^(clean|stalled-once|group-term)$ ]]; then
+    if [[ "$shutdown" =~ ^(clean|stalled-once|group-term|late-reap|startup-stall)$ ]]; then
         assert_eq native "$(jq -r .error.stage "$FIX/stdout")"
         assert_eq interrupted "$(jq -r .error.code "$FIX/stdout")"
         assert_eq null "$(jq -r .native_exit "$FIX/stdout")" 'KILL interrupted status relay; do not invent an exit'
@@ -839,12 +861,10 @@ for shutdown in clean survivor threaded ambiguous stalled-once stalled-budget la
         if [[ "$shutdown" =~ ^(survivor|ambiguous|stalled-budget|late-answer)$ ]]; then
             run test -n "$(live_group "$GROUP")"
             assert_eq 0 "$STATUS" "$shutdown: the actual running member survived the refusal"
-        elif [ "$shutdown" = late-reap ]; then
-            assert_group_gone "$GROUP" 'a fresh gone for the guarded group cannot confirm the stalled probe was reaped'
         fi
     fi
     case "$shutdown" in
-        survivor|ambiguous|stalled-once|stalled-budget|late-answer|group-term|late-reap)
+        survivor|ambiguous|stalled-once|stalled-budget|late-answer|group-term|late-reap|startup-stall|probe-survivor)
             # Also retire the stubborn fixture when a stall case fails on the merge base.
             for member in $(live_group "$GROUP"); do kill -KILL "$member" 2>/dev/null || :; done ;;
     esac

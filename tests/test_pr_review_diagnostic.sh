@@ -430,7 +430,7 @@ retired_probe() (
     : > "$FIX/work.ready"
     probe_group() { state=gone; }
     guard_request() { printf 'stale request %s\n' "$*"; return 1; }
-    operation="$FIX"
+    operation="$FIX"; probe_pgids=(); guarded_pgids=()
     stop_guard work 20 3
 )
 run retired_probe
@@ -440,7 +440,7 @@ it 'KILL requires a busy inventory started after observing grace'
 grace_during_probe() (
     source "$FIX/group-view"
     local probes=0
-    operation="$FIX"
+    operation="$FIX"; probe_pgids=(); guarded_pgids=()
     : > "$operation/work.ready"
     probe_group() {
         probes=$((probes+1))
@@ -462,7 +462,9 @@ stalled_probe() (
     # Keep the legacy reply channel available when these tests run at the merge base.
     unit_cmd mkfifo "$FIX/stalled-inventory"
     exec 8<>"$FIX/stalled-inventory"
-    local state="" probe_ok=true
+    unit_cmd mkfifo "$FIX/probe.hold" "$FIX/probe.1" "$FIX/probe.2"
+    local state="" probe_ok=true root="$FIX" probe_attempt=0
+    local probe_pgids=()
     export release_inventory="$FIX/release-inventory"
     group_view() {
         if [ "$1" = 20 ]; then
@@ -482,6 +484,7 @@ assert_eq 0 "$STATUS" 'a stalled inventory times out and only the fresh response
 kernel_probe() (
     source "$FIX/group-view"
     guarded_pgids=(20 30)
+    root="$FIX"
     builtin() {
         [ "$*" = 'kill -0 -- -20' ] || [ "$*" = 'kill -0 -- -30' ] || return 2
         if [ "$4" = -20 ]; then printf 'kill: (-20) - No such process\n' >&2; return 1; fi
@@ -489,7 +492,7 @@ kernel_probe() (
         return "$probe_status"
     }
     local probe_status="$1" probe_result="$2"
-    groups_empty
+    groups_empty "${guarded_pgids[@]}"
 )
 run kernel_probe 1 'No such process'
 assert_eq 0 "$STATUS" 'only ESRCH on every recorded group permits deletion'
@@ -506,13 +509,17 @@ check_guard_signals() {
     /cat .*group-guard.*GUARD/ {in_guard=1}
     /^GUARD$/ {in_guard=0}
     /^guard_exited_before_ready\(\)/ {in_startup=1}
-    /^}/ {in_startup=0}
+    /^probe_group\(\)/ {in_probe=1}
+    /^groups_empty\(\)/ {in_check=1}
+    /^}/ {in_startup=in_probe=in_check=0}
     /^[[:blank:]]*(kill|wait)[[:blank:]]/ {
         if (!in_guard || $1 != "kill" || $4 != "\"-$$\"") bad=1
         signals++
     }
     /builtin kill/ {
-        if ($0 == "        if diagnostic=\"$(builtin kill -0 -- \"-$pgid\" 2>&1)\"; then") next
+        if (in_check && ($0 == "        if diagnostic=\"$(builtin kill -0 -- \"-$pgid\" 2>&1)\"; then" ||
+            $0 == "        builtin kill -0 -- \"-$pgid\" 2>\"$root/group-check.err\" && return 1")) next
+        if (in_probe && $0 == "    builtin kill -KILL -- \"-$pgid\" 2>/dev/null || :") next
         if (in_startup && ($0 == "    if builtin kill -0 -- \"$pid\" 2>/dev/null; then return 1; fi" ||
             $0 == "    if diagnostic=\"$(builtin kill -0 -- \"$pid\" 2>&1)\"; then return 1; else rc=$?; fi")) next
         bad=1
@@ -521,7 +528,7 @@ check_guard_signals() {
 ' "$1"
 }
 run check_guard_signals "$FIX/launcher"
-assert_eq 0 "$STATUS" 'only the executing group leader may signal; launcher never waits on a PID'
+assert_eq 0 "$STATUS" 'only the guard signals its workload; the launcher may kill its own probe and never waits on a PID'
 unit_write "$FIX/unsafe-launcher" sed '/^    if builtin kill -0 -- "\$pid" /s/$/; builtin kill -TERM -- "$pid"/' "$FIX/launcher"
 run check_guard_signals "$FIX/unsafe-launcher"
 assert_eq 1 "$STATUS" 'an extra nonzero signal on a probe line is rejected (the mutant is never executed)'

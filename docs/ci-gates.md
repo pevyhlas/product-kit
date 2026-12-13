@@ -856,7 +856,7 @@ contained regular Git blob (100644 or 100755) from W; no symlink/gitlink or cand
 Exclude BASH_ENV, ENV, SHELLOPTS, BASHOPTS, exported BASH_FUNC_* functions, loader/language injection,
 caller proxies, credential helpers and **all** inherited GIT_* variables. Unsetting them in an
 already-started poisoned shell is too late. The launcher's later defensive sanitization is not
-this constructor. Install gh, jq, Git, Python 3.11 or newer, and core tools in trusted host tool
+this constructor. Install gh, jq, Git, and core tools in trusted host tool
 locations, not the workspace, caller bin directory, user configuration or gh extensions. Deliver
 the credential only ephemerally; never a publisher write token, persisted login or credential-bearing
 URL.
