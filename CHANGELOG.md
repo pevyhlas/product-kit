@@ -11,6 +11,10 @@ change by change.
 
 ## [Unreleased]
 
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown files outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change, a non-regular-file entry, an oversized diff or a classifier failure runs every shard (#389).
+
 ### Added
 
 - `close-change.sh --before-review --pr <url> <id> "<log text>"` closes a single-PR change before its final review, after the same structural checks and without the host approval requirement. CI and the final review then run once on the head that holds the close, and fix commits after the close keep passing the gate. The after-approval mode is unchanged. See `workflows/review.md`.
