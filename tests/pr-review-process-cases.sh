@@ -775,11 +775,14 @@ for shutdown in clean survivor threaded ambiguous stalled-once stalled-budget la
         if [[ "$shutdown" =~ ^(survivor|ambiguous|stalled-budget|late-answer)$ ]]; then
             run test -n "$(live_group "$GROUP")"
             assert_eq 0 "$STATUS" 'the actual running member survived the refusal'
-            # Test-only cleanup of known stubborn fixture processes.
-            for member in $(live_group "$GROUP"); do kill -KILL "$member" 2>/dev/null || :; done
         fi
-        "$REAL_RM" -rf "$FIX/scratch/"*
     fi
+    case "$shutdown" in
+        survivor|ambiguous|stalled-once|stalled-budget|late-answer)
+            # Also retire the stubborn fixture when stalled-once fails on the merge base.
+            for member in $(live_group "$GROUP"); do kill -KILL "$member" 2>/dev/null || :; done ;;
+    esac
+    if [ "$shutdown" != clean ]; then "$REAL_RM" -rf "$FIX/scratch/"*; fi
     run test "$ELAPSED" -lt 20
     assert_eq 0 "$STATUS" 'teardown remains bounded despite repeated signals'
     restore_control
