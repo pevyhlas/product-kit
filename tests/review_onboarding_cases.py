@@ -1,7 +1,6 @@
 """Replay sanitized REST responses and exercise both installed host modes without network."""
 
 from copy import deepcopy
-from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -11,9 +10,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 
-ROOT, BASH = Path(sys.argv.pop(1)).resolve(), sys.argv.pop(1)
+ROOT, BASH = Path(__file__).resolve().parents[1], "/bin/bash"
 FIXTURES = Path(__file__).parent / "fixtures" / "review-onboarding"
 PLAN_OUTCOMES = json.loads((FIXTURES / "plan-expectations.json").read_bytes())
 API_OUTCOMES = json.loads((FIXTURES / "expectations.json").read_bytes())
@@ -27,6 +27,7 @@ POLICY = ".prdkit/memory/review-onboarding.json"
 CONFIG = ".prdkit/memory/config.md"
 MAP = ".prdkit/memory/review-checks.json"
 MANIFEST = ".prdkit/.manifest"
+OBSERVED_AT = "2026-12-13T10:00:00+00:00"
 DECLARATION = {"version": 1, "required_checks": {"CI / test": "app:12345"}}
 APP_MAP = {"version": 2, "checks": DECLARATION["required_checks"], "paths": {"src/**": ["CI / test"]}}
 OVERLAP = {"paths": [{"glob": "docs/**", "min_tier": "T1", "require": ["code"]},
@@ -311,6 +312,11 @@ def traces():
 
 
 class AInstalled(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.seeds = Path(cls.enterClassContext(tempfile.TemporaryDirectory())).resolve()
+        cls.installed = {}
+
     def cmd(self, root, *args, check=True, **kwargs):
         return subprocess.run(args, cwd=root, env=self.env, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, check=check, **kwargs)
@@ -365,18 +371,31 @@ class AInstalled(unittest.TestCase):
         return report
 
     def install(self, host):
-        self.local = host == "none"
+        if host not in self.installed:
+            seed = Path(tempfile.mkdtemp(dir=self.seeds))
+            self.use_project(seed, host)
+            self.create_installed_project(host)
+            self.installed[host] = seed / "project"
         work = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.use_project(work, host)
+        shutil.copytree(self.installed[host], self.project, symlinks=True)
+
+    def use_project(self, work, host):
+        self.local = host == "none"
         self.project = work / "project"
-        self.project.mkdir()
         tools = work / "tools"
         tools.mkdir()
         self.transport_calls = work / "transport-called"
         gh = tools / "gh"
         gh.write_text(f'#!/bin/sh\n: > "{self.transport_calls}"\nexit 91\n')
         gh.chmod(0o755)
-        self.env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}", GIT_ALLOW_PROTOCOL="",
-                        GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        self.env = dict(env, PATH=f"{tools}:{os.environ['PATH']}", GIT_ALLOW_PROTOCOL="",
+                         GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+
+    def create_installed_project(self, host):
+        self.project.mkdir()
+        work = self.project.parent
         kit = self.project / ".product-kit"
         kit.mkdir()
         for path in ("scripts", "commands", "workflows", "templates"):
@@ -427,7 +446,7 @@ class AInstalled(unittest.TestCase):
         status = json.loads(result.stdout)
         self.assertEqual((status["source_verification"], status["source_revision"]), ("verified", pin))
 
-    def test_installed_github_readback_uses_pinned_transport(self):
+    def test_installed_v1_readback_uses_absolute_github_endpoint(self):
         self.install("github")
         self.write(CONFIG, self.policy(OVERLAP))
         self.write(POLICY, DECLARATION)
@@ -466,7 +485,7 @@ class AInstalled(unittest.TestCase):
         ])
         return readback
 
-    def test_installed_v2_preview(self):
+    def test_installed_v2_routes_readback_and_owner_cli(self):
         self.install("github")
         self.write(CONFIG, self.policy(OVERLAP))
         raw = (FIXTURES / "declaration-v2.json").read_bytes()
@@ -556,28 +575,17 @@ class AInstalled(unittest.TestCase):
         self.pin()
         self.assertEqual(self.evaluate("legacy-map")["plan"]["conditional_checks"]["kind"], "evidence-only")
 
-    def test_local_and_malformed_policy(self):
+    def test_local_requires_regular_readable_opt_in_from_git_objects(self):
         self.install("none")
         self.evaluate("opt-out")
         self.write(CONFIG, self.policy(OVERLAP))
-        bad_declarations = [
-            b'{"version":1,"version":1,"required_checks":{"CI":"app:1"}}',
-            b'{"version":1,"required_checks":{"CI":"app:1","CI":"app:1"}}',
-            b'{"version":1,"required_checks":{"CI":"app:1","ci":"app:1"}}',
-            b'{"version":1,"required_checks":{"CI":"app:1"},"bypass_actors":[]}',
-            b'{"version":NaN,"required_checks":{"CI":"app:1"}}',
-            b'{"version":true,"required_checks":{"CI":"app:1"}}',
-            b'{"version":1.0,"required_checks":{"CI":"app:1"}}',
-            b'{"version":1,"required_checks":{"\xff":"app:1"}}',
-            b'{"version":1,"required_checks":{}}',
-        ] + [dict(version=1, required_checks={"CI": app}) for app in
-             ("app:0", "app:-1", "app:2147483648", "app:01", "123", True)]
-        for item in bad_declarations:
-            with self.subTest(declaration=item):
-                self.write(POLICY, item)
-                self.pin()
-                self.evaluate("invalid-declaration")
+        self.write(POLICY, b'{"version":1,"version":1,"required_checks":{"CI / test":"app:12345"}}\n')
+        self.pin()
+        # A valid worktree declaration cannot hide the malformed committed blob.
         self.write(POLICY, DECLARATION)
+        invalid = self.evaluate("invalid-declaration")
+        self.assertIsNone(invalid["plan"])
+        self.assertEqual(invalid["readback"]["findings"][0]["source"], POLICY)
         self.pin()
         plan = self.evaluate("local")
         self.assertEqual(plan["plan"]["policy_ref"], "refs/heads/main")
@@ -610,7 +618,7 @@ class AInstalled(unittest.TestCase):
         (self.project / ".git/objects" / blob[:2] / blob[2:]).unlink()
         self.evaluate("unreadable-opt-in")
 
-    def test_v2_offline_projection_and_refusals(self):
+    def test_installed_v2_projection_matches_writer_and_v1_output(self):
         self.install("github")
         self.write(CONFIG, self.policy(OVERLAP).replace(b"- publisher-approval: diff-carry\n", b""))
         raw = (FIXTURES / "declaration-v2.json").read_bytes()
@@ -621,19 +629,11 @@ class AInstalled(unittest.TestCase):
         self.assertEqual(rendered, raw)
         self.write(MAP, APP_MAP)
 
-        def rejected(*messages, args=("--require-v2",)):
-            report = self.evaluate("invalid-declaration", *args)
-            self.assertIsNone(report["plan"])
-            finding, = report["readback"]["findings"]
-            self.assertEqual(finding["source"], POLICY)
-            for message in messages:
-                self.assertIn(message, finding["message"])
-
-        rejected("No committed version", "github", "producers")
+        self.evaluate("invalid-declaration", "--require-v2")
         self.write(POLICY, DECLARATION)
         self.pin()
         legacy = self.evaluate("committed-only")["plan"]
-        rejected("Version 1", "github", "producers")
+        self.evaluate("invalid-declaration", "--require-v2")
         self.write(POLICY, raw)
         self.pin()
         report = self.evaluate("committed-only", "--require-v2")
@@ -660,17 +660,113 @@ class AInstalled(unittest.TestCase):
         self.assertIn("GitHub protection policy:", self.evaluate("committed-only", text=True))
         self.evaluate("wrong-digest", "--readback", "a" * 64)
 
+    def test_local_does_not_require_hosted_projection(self):
+        self.install("none")
+        self.evaluate("opt-out", "--require-v2")
+        self.write(CONFIG, self.policy(None))
+        self.write(POLICY, DECLARATION)
+        self.pin()
+        self.evaluate("local", "--require-v2")
+        self.write(POLICY, dict(DECLARATION, version=2))
+        self.pin()
+        plan = self.evaluate("local", "--require-v2")["plan"]
+        self.assertNotIn("github", plan)
+        self.assertNotIn("producers", plan)
+
+    def test_github_reads_committed_issuer_registry_and_host(self):
+        self.install("github")
+        self.write(POLICY, DECLARATION)
+        self.write(CONFIG, self.policy(None))
+        self.pin()
+        self.evaluate("invalid-policy")
+        self.write(CONFIG, self.policy(OVERLAP, owner="user:<numeric owner id>"))
+        self.pin()
+        self.evaluate("invalid-issuers")
+        self.write(CONFIG, self.policy(OVERLAP))
+        self.write(".prdkit/memory/agents.md", b"## Review registry\n| Identity | Role |\n|---|---|\n"
+                   b"| code | maker |\n| design | reviewer |\n")
+        self.pin()
+        self.evaluate("ineligible-lens")
+        self.write(MANIFEST, b"host: other\n")
+        self.pin()
+        report = self.evaluate("unsupported-host")
+        self.assertIn("Unsupported Product-Kit host", report["readback"]["findings"][0]["message"])
+
+
+class OnboardingDeclaration(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        self.addCleanup(sys.path.pop, 0)
+
+    def plan(self, raw, *, check_map=APP_MAP, require_v2=True):
+        from review_onboarding import CommittedPolicy, build_plan, options
+
+        tip = "1a" * 20
+        blobs = {POLICY: raw, MAP: (compact(check_map) + "\n").encode()}
+
+        def blob(sha, path):
+            self.assertEqual(sha, tip)
+            return blobs[path]
+
+        reader = Mock(spec=CommittedPolicy)
+        reader.select.return_value = ("github", "refs/remotes/origin/main", tip)
+        reader.blob.side_effect = blob
+        reader.host.return_value = "github"
+        reader.repo.return_value = "example/project"
+        args = options(["--repo", "example/project", "--policy-ref", "main",
+                        *(["--require-v2"] if require_v2 else [])])
+        # Installed tests exercise the shell's reviewer-policy extraction.
+        with patch("review_onboarding.review_policy", return_value={}):
+            return build_plan(reader, args)
+
+    def test_malformed_v1_declarations(self):
+        from review_onboarding import Invalid, onboarding_declaration
+
+        bad_declarations = [
+            b'{"version":1,"version":1,"required_checks":{"CI":"app:1"}}',
+            b'{"version":1,"required_checks":{"CI":"app:1","CI":"app:1"}}',
+            b'{"version":1,"required_checks":{"CI":"app:1","ci":"app:1"}}',
+            b'{"version":1,"required_checks":{"CI":"app:1"},"bypass_actors":[]}',
+            b'{"version":NaN,"required_checks":{"CI":"app:1"}}',
+            b'{"version":true,"required_checks":{"CI":"app:1"}}',
+            b'{"version":1.0,"required_checks":{"CI":"app:1"}}',
+            b'{"version":1,"required_checks":{"\xff":"app:1"}}',
+            b'{"version":1,"required_checks":{}}',
+        ] + [(compact(dict(version=1, required_checks={"CI": app})) + "\n").encode() for app in
+             ("app:0", "app:-1", "app:2147483648", "app:01", "123", True)]
+        for raw in bad_declarations:
+            with self.subTest(declaration=raw):
+                with self.assertRaises(Invalid) as rejected:
+                    onboarding_declaration(raw, hosted=False, require_v2=False)
+                self.assertEqual(rejected.exception.finding["code"], "invalid-declaration")
+
+    def test_v2_projection_refuses_invalid_or_noncanonical_declarations(self):
+        from review_onboarding import Invalid
+
+        raw = (FIXTURES / "declaration-v2.json").read_bytes()
+        declaration = json.loads(raw)
+
+        def encoded(value):
+            return (compact(value) + "\n").encode()
+
+        def rejected(data, *messages, **kwargs):
+            with self.assertRaises(Invalid) as refusal:
+                self.plan(data, **kwargs)
+            finding = refusal.exception.finding
+            self.assertEqual((finding["code"], finding["source"]), ("invalid-declaration", POLICY))
+            for message in messages:
+                self.assertIn(message, finding["message"])
+
+        rejected(None, "No committed version", "github", "producers")
+        rejected(encoded(DECLARATION), "Version 1", "github", "producers")
         queued = deepcopy(declaration)
         queue = {"method": "SQUASH", "strategy": "ALLGREEN", "max_members": 1}
         queued["github"].update(queue=queue, expected_bypass_actors=[])
         queued["github"]["recorded_review"]["source_repository"] = "Example/Workflow-Source"
-        self.write(POLICY, queued)
-        self.pin()
-        projected = self.evaluate("committed-only")["plan"]
+        projected = self.plan(encoded(queued))
         self.assertEqual(projected["github"]["queue"], queue)
         self.assertEqual(projected["github"]["recorded_review"]["source_repository"], "example/workflow-source")
         self.assertEqual(projected["expected_bypass_actors"], [])
-
         for path, replacement in (
             (("version",), 3), (("version",), True), (("github",), None),
             (("github", "repository"), "other/project"), (("github", "target"), "refs/heads/other"),
@@ -696,64 +792,21 @@ class AInstalled(unittest.TestCase):
                 for part in path[:-1]:
                     field = field[part]
                 field[path[-1]] = replacement
-                self.write(POLICY, invalid)
-                self.pin()
                 if path == ("version",):
-                    rejected(f"Version {replacement!r}", "github", "producers")
+                    rejected(encoded(invalid), f"Version {replacement!r}", "github", "producers")
                 else:
-                    rejected("Version 2")
-        self.write(POLICY, {"version": 2, "required_checks": DECLARATION["required_checks"]})
-        self.pin()
-        rejected("Version 2 is missing required fields: github, producers")
+                    rejected(encoded(invalid), "Version 2")
+        rejected(encoded({"version": 2, "required_checks": DECLARATION["required_checks"]}),
+                 "Version 2 is missing required fields: github, producers")
         reordered = {"version": 2} | declaration
         noncanonical = (raw[:-1], raw[:-1] + b"\r\n", raw.replace(b"\\u00e9", "é".encode()),
                         (json.dumps(declaration, indent=2) + "\n").encode(),
                         (json.dumps(reordered, separators=(",", ":")) + "\n").encode())
         for spelling in noncanonical:
             with self.subTest(spelling=spelling):
-                self.write(POLICY, spelling)
-                self.pin()
-                rejected("canonical JSON", args=())
-        self.write(POLICY, b'{"version":2,' + raw[1:])
-        self.pin()
-        rejected("duplicate JSON key", args=())
-
-        self.write(POLICY, raw)
-        self.write(MAP, {"src/**": ["CI / test"]})
-        self.pin()
-        rejected("review-checks.json version 2")
-
-    def test_local_does_not_require_hosted_projection(self):
-        self.install("none")
-        self.evaluate("opt-out", "--require-v2")
-        self.write(CONFIG, self.policy(None))
-        self.write(POLICY, DECLARATION)
-        self.pin()
-        self.evaluate("local", "--require-v2")
-        self.write(POLICY, dict(DECLARATION, version=2))
-        self.pin()
-        plan = self.evaluate("local", "--require-v2")["plan"]
-        self.assertNotIn("github", plan)
-        self.assertNotIn("producers", plan)
-
-    def test_github_issuer_registry_and_unsupported_host(self):
-        self.install("github")
-        self.write(POLICY, DECLARATION)
-        self.write(CONFIG, self.policy(None))
-        self.pin()
-        self.evaluate("invalid-policy")
-        self.write(CONFIG, self.policy(OVERLAP, owner="user:<numeric owner id>"))
-        self.pin()
-        self.evaluate("invalid-issuers")
-        self.write(CONFIG, self.policy(OVERLAP))
-        self.write(".prdkit/memory/agents.md", b"## Review registry\n| Identity | Role |\n|---|---|\n"
-                   b"| code | maker |\n| design | reviewer |\n")
-        self.pin()
-        self.evaluate("ineligible-lens")
-        self.write(MANIFEST, b"host: other\n")
-        self.pin()
-        report = self.evaluate("unsupported-host")
-        self.assertIn("Unsupported Product-Kit host", report["readback"]["findings"][0]["message"])
+                rejected(spelling, "canonical JSON", require_v2=False)
+        rejected(b'{"version":2,' + raw[1:], "duplicate JSON key", require_v2=False)
+        rejected(raw, "review-checks.json version 2", check_map={"src/**": ["CI / test"]})
 
 
 class GitHubReadback(unittest.TestCase):
@@ -761,6 +814,7 @@ class GitHubReadback(unittest.TestCase):
     def setUpClass(cls):
         sys.path.insert(0, str(ROOT / "scripts"))
         cls.addClassCleanup(sys.path.pop, 0)
+        cls.enterClassContext(patch("review_onboarding_github.observed_at", return_value=OBSERVED_AT))
 
     def test_v2_parity_with_native_readers(self):
         from review_checks import names_for_path, parse_map
@@ -1272,6 +1326,8 @@ class OwnerReadback(unittest.TestCase):
         from review_onboarding_owner import arguments, artifact, artifact_digest, encoding, run
         from review_checks import ACTIONS_APP
 
+        for module in ("review_onboarding_owner", "review_onboarding_github"):
+            self.enterContext(patch(f"{module}.observed_at", return_value=OBSERVED_AT))
         self.arguments, self.artifact, self.sha, self.encoding, self.run_owner = (
             arguments, artifact, artifact_digest, encoding, run)
         self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -1282,36 +1338,37 @@ class OwnerReadback(unittest.TestCase):
         self.repo_id = self.github["repository_id"]
         self.old = self.github["recorded_review"]["sha"]
         self.new = "72" * 20
-        opened = datetime.now(timezone.utc) + timedelta(seconds=30)
-        self.pr_created = opened.strftime("%Y-%m-%dT%H:%M:%SZ")
-        self.earlier_run = (opened - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        self.run_started = (opened + timedelta(seconds=1)).isoformat()
+        self.pr_created = "2026-12-13T10:00:29Z"
+        self.earlier_run = "2026-12-12T10:00:29Z"
+        self.run_started = "2026-12-13T10:00:30+00:00"
         self.host["repository"].update(id=self.repo_id, allow_auto_merge=False)
         producer = self.declaration["producers"]["CI / test"]
         producer["job"] = "CI / test"
         aggregate = dict(producer, job="Aggregate", workflow=".github/workflows/aggregate.yml",
                          paths=[".github/actions/aggregate/action.yml"])
         self.declaration["producers"]["Aggregate"] = aggregate
-        self.objects = self.directory / "objects"
-        self.objects.mkdir()
-        self.git("init", "--quiet")
-        for row in (producer, aggregate):
-            for path in (row["workflow"], *row.get("paths", [])):
-                self.write_object(path, path + "\n")
-            row["sha"] = self.commit("pin aggregate workflow")
+        # Observed trees for the protected pins and linear pilot histories.
+        producer["sha"], aggregate["sha"], self.path_pin, self.tip, self.outside_head, self.head, \
+            self.changed_dependency, self.changed_workflow = (f"{index:02x}" * 20 for index in range(0xa1, 0xa9))
         self.path_workflow = ".github/workflows/path-verification.yml"
-        self.write_object(self.path_workflow, "path verification\n")
-        self.path_pin = self.commit("pin path workflow")
-        self.write_object("README.md", "protected policy\n")
-        self.tip = self.commit("trusted policy")
-        self.write_object("outside.md", "unmatched contents\n")
-        self.outside_head = self.commit("pilot outside the route")
-        self.write_object("pilot.md", "pilot contents\n")
-        self.head = self.commit("pilot head")
-        self.write_object(aggregate["paths"][0], "different local source\n")
-        self.changed_dependency = self.commit("pilot changes a declared dependency")
-        self.write_object(aggregate["workflow"], "different workflow\n")
-        self.changed_workflow = self.commit("pilot changes a pinned workflow")
+        sources = {path: ("100644", hashlib.sha1(path.encode()).hexdigest())
+                   for row in (producer, aggregate) for path in (row["workflow"], *row.get("paths", []))}
+        sources[self.path_workflow] = ("100644", "21" * 20)
+        workflow, dependency = aggregate["workflow"], aggregate["paths"][0]
+        changed = sources | {dependency: ("100644", "22" * 20)}
+        self.trees = {
+            producer["sha"]: {producer["workflow"]: sources[producer["workflow"]]},
+            aggregate["sha"]: {workflow: sources[workflow], dependency: sources[dependency]},
+            self.path_pin: {self.path_workflow: sources[self.path_workflow]},
+            self.tip: sources, self.outside_head: sources, self.head: sources,
+            self.changed_dependency: changed,
+            self.changed_workflow: changed | {workflow: ("100644", "23" * 20)},
+        }
+        self.deltas = {
+            self.outside_head: {"outside.md"}, self.head: {"outside.md", "pilot.md"},
+            self.changed_dependency: {"outside.md", "pilot.md", dependency},
+            self.changed_workflow: {"outside.md", "pilot.md", dependency, workflow},
+        }
         self.host["branch"]["commit"]["sha"] = self.tip
         self.check_ids = {"CI / test": 151022415101, "Aggregate": 151023911758}
         checks = dict.fromkeys(self.check_ids, ACTIONS_APP)
@@ -1330,20 +1387,6 @@ class OwnerReadback(unittest.TestCase):
         self.hold_data = artifact("hold", id="paused-42", repository=self.policy["repo"], branch=self.policy["branch"],
                                   writers_held=True, open_cohort=False)
         self.hold = self.save("hold", self.hold_data)
-
-    def git(self, *args):
-        return subprocess.check_output(["git", "-C", self.objects, *args], text=True).strip()
-
-    def write_object(self, path, text):
-        file = self.objects / path
-        file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(text, encoding="utf-8")
-
-    def commit(self, message):
-        self.git("add", "-A")
-        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-                 "-c", "commit.gpgsign=false", "commit", "-qm", message)
-        return self.git("rev-parse", "HEAD")
 
     def save(self, filename, data):
         path = self.directory / filename
@@ -1380,7 +1423,7 @@ class OwnerReadback(unittest.TestCase):
         git_tree(self.new, {review_path: "62" * 20})
         verified = {}
         for row in self.policy["producers"].values():
-            verified[row["workflow"]] = self.git("rev-parse", f"{row['sha']}:{row['workflow']}")
+            verified[row["workflow"]] = self.trees[row["sha"]][row["workflow"]][1]
             git_tree(row["sha"], {row["workflow"]: verified[row["workflow"]]})
         git_tree(self.tip, verified)
         if pilot is not None:
@@ -1407,15 +1450,14 @@ class OwnerReadback(unittest.TestCase):
 
         return get
 
-    def producer_collector(self, pilot, change=None):
+    def producer_collector(self, pilot, change=None, *, shallow=False):
         from review_checks import ACTIONS_APP, RUNS, SUITES, WORKFLOW
         from review_producers import Collector
 
         def connection(nodes):
             return dict(nodes=nodes, totalCount=len(nodes), pageInfo=dict(hasNextPage=False, endCursor=None))
 
-        collector = Collector(str(self.objects), self.policy["repo"], pinned_api=True)
-        git_read = collector.read_command
+        collector = Collector(str(self.directory / "unused-git"), self.policy["repo"], pinned_api=True)
         repo = self.policy["repo"]
         head = pilot["head"]
         repository = dict(id=self.repo_id, full_name=repo)
@@ -1448,9 +1490,23 @@ class OwnerReadback(unittest.TestCase):
         if change:
             change(responses)
 
+        def history(candidate, target):
+            self.assertEqual((candidate, target), (head, self.tip))
+            return self.tip, {self.tip: self.tip}
+
+        def changed(start, end):
+            self.assertEqual((start, end), (self.tip, head))
+            return self.deltas[end]
+
         def read(command, env=None):
             if command[0] == "git":
-                return git_read(command, env)
+                self.assertEqual(command[:3], ("git", "-C", collector.objects))
+                args = command[3:]
+                if args == ("rev-parse", "--is-shallow-repository"):
+                    return b"true\n" if shallow else b"false\n"
+                self.assertEqual(args[:2], ("cat-file", "-t"))
+                self.assertIn(args[2], (head, self.tip))
+                return b"commit\n"
             self.assertEqual(command[:4], ("gh", "api", "--hostname", "github.com"))
             if command[4] == "https://api.github.com/graphql":
                 self.assertEqual(command[5:8], ("--method", "POST", "--input"))
@@ -1465,6 +1521,9 @@ class OwnerReadback(unittest.TestCase):
             return json.dumps(responses[key]).encode("ascii")
 
         collector.read_command = read
+        collector.history = history
+        collector.changed = changed
+        collector.tree = lambda commit, paths: {path: self.trees[commit].get(path) for path in paths}
         return collector
 
     def invoke(self, command, *args, transport=None, producer_collector=None):
@@ -1583,11 +1642,11 @@ class OwnerReadback(unittest.TestCase):
         accepted = self.invoke("check", *approved, "--phase", "after", transport=self.transport(self.branch, new_review))
         checkpoint = ("--applied", self.save("applied", accepted), "--post-approved", self.sha(accepted))
 
-        def collect(pilot, change=None, producer_change=None):
+        def collect(pilot, change=None, producer_change=None, *, shallow=False):
             return self.invoke("receipt", *approved, *checkpoint, "--pilot", self.save("pilot", pilot),
                                transport=self.transport(self.branch, new_review, open_prs=[pilot["pr"]],
                                                          pilot=pilot, change=change),
-                               producer_collector=self.producer_collector(pilot, producer_change))
+                               producer_collector=self.producer_collector(pilot, producer_change, shallow=shallow))
 
         review = dict(self.github["recorded_review"], sha=self.new, run=850, attempt=2)
         review["repository"] = self.policy["repo"]
@@ -1613,7 +1672,7 @@ class OwnerReadback(unittest.TestCase):
                               aggregate["job"], aggregate["run"], aggregate["attempt"]),
                              (expected["sha"], expected["workflow"], expected["job"], 932, 922, 2))
             self.assertEqual(aggregate["sources"], {
-                path: ("100644", self.git("rev-parse", f"{self.tip}:{path}"))
+                 path: self.trees[self.tip][path]
                 for path in (expected["workflow"], *expected["paths"])
             })
             path = Path(self.save("receipt", receipt))
@@ -1682,13 +1741,8 @@ class OwnerReadback(unittest.TestCase):
             collect(dict(blocked, head=self.changed_dependency))
 
         # A shallow local snapshot cannot establish possible target bases.
-        shallow = self.objects / ".git" / "shallow"
-        shallow.write_text(self.tip + "\n")
-        try:
-            with self.assertRaisesRegex(Unverifiable, "non-shallow local Git repository"):
-                collect(passed)
-        finally:
-            shallow.unlink()
+        with self.assertRaisesRegex(Unverifiable, "non-shallow local Git repository"):
+            collect(passed, shallow=True)
 
         bad_pin = f"{REPO}/git/commits/{self.new}"
         with self.assertRaisesRegex(Unverifiable, "Cannot bind"):
@@ -1800,4 +1854,5 @@ class OwnerReadback(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    ROOT, BASH = Path(sys.argv.pop(1)).resolve(), sys.argv.pop(1)
     unittest.main(verbosity=2)

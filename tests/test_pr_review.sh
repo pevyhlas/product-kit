@@ -6,7 +6,7 @@ source "$TESTS_DIR/pr-review-launcher-fixture.sh" || exit 1
 
 bindings "$HEAD_SHA"
 
-it 'v2 binds reviewed CI bytes to the exact attempt even after a non-producer target update'
+it 'v2 launcher binds the fetched head and target to the reviewed workflow blob and exact attempt'
 producer_fixture="$TESTS_DIR/pr-review-producer-cases.py"
 git checkout -q --detach "$BASE" || exit 1
 mkdir -p .github/{workflows,actions/verify} || exit 1
@@ -26,24 +26,23 @@ printf '# Change: 001-carrier\n\n**Tier**: T1\n\n## State\n\n**Step**: review\n'
 git add -A && git commit -qm 'reviewed workflow edit' || exit 1
 producer_head="$(git rev-parse HEAD)"
 bindings "$producer_head" feat/producer
-for producer_control in substituted wrong-pr missing-association earlier-run valid; do
-    python3 -IB "$producer_fixture" stub "$GH_STUB_DIR" "$producer_head" head feat/producer "$producer_control" || exit 1
-    launch
-    assert_eq pass "$(jq -r .native.result "$FIX/stdout")" "old-policy approvals pass for $producer_control"
-    if [ "$producer_control" = valid ]; then
-        assert_eq 0 "$STATUS" "$OUTPUT"
-        assert_eq '["pass",101,3,151022415101]' "$(jq -c '[.producers.result,.producers.checks[0].run,.producers.checks[0].attempt,.producers.checks[0].check]' "$FIX/stdout")"
-    else
-        assert_eq 1 "$STATUS" "$producer_control is held: $OUTPUT"
-        assert_eq '["producer-proof","hold"]' "$(jq -c '[.error.code,.producers.result]' "$FIX/stdout")"
-        case "$producer_control" in
-            missing-association)
-                assert_contains "$(jq -r '.producers.reason' "$FIX/stdout")" 'GitHub did not report a PR association' ;;
-            earlier-run)
-                assert_contains "$(jq -r '.producers.reason' "$FIX/stdout")" 'created before this PR opened' ;;
-        esac
-    fi
-done
+python3 -IB "$producer_fixture" stub "$GH_STUB_DIR" "$producer_head" head feat/producer valid || exit 1
+launch
+assert_eq pass "$(jq -r .native.result "$FIX/stdout")" 'old-policy approvals pass'
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq '["pass",101,3,151022415101]' "$(jq -c '[.producers.result,.producers.checks[0].run,.producers.checks[0].attempt,.producers.checks[0].check]' "$FIX/stdout")"
+assert_eq "$(git rev-parse "$producer_head:.github/workflows/verify.yml")" \
+    "$(jq -r '.producers.checks[0].sources[".github/workflows/verify.yml"][1]' "$FIX/stdout")"
+
+it 'v2 launcher rejects a run predating the PR even after reassociation'
+python3 -IB "$producer_fixture" stub "$GH_STUB_DIR" "$producer_head" head feat/producer earlier-run || exit 1
+launch
+assert_eq 1 "$STATUS" "earlier run: $OUTPUT"
+assert_eq '["pass","producer-proof","hold"]' "$(jq -c '[.native.result,.error.code,.producers.result]' "$FIX/stdout")"
+assert_contains "$(jq -r '.producers.reason' "$FIX/stdout")" 'created before this PR opened'
+python3 -IB "$producer_fixture" stub "$GH_STUB_DIR" "$producer_head" head feat/producer valid || exit 1
+
+it 'v2 launcher propagates producer hold when the fetched target advances a producer path'
 git checkout -q --detach main || exit 1
 printf 'target changed producer input\n' > .github/actions/verify/action.yml
 git add .github/actions/verify/action.yml && git commit -qm 'advance a declared source on the target' || exit 1
@@ -51,11 +50,12 @@ git branch -f main HEAD || exit 1
 bindings "$producer_head" feat/producer
 launch
 assert_eq 1 "$STATUS" "target producer drift: $OUTPUT"
+assert_eq '["pass","producer-proof","hold"]' "$(jq -c '[.native.result,.error.code,.producers.result]' "$FIX/stdout")"
 assert_contains "$(jq -r '.producers.reason' "$FIX/stdout")" 'update the branch and re-run'
 git branch -f main "$BASE" && git checkout -q feat/carrier || exit 1
 bindings "$HEAD_SHA"
 
-it 'one pure replay accepts reviewed producer edits and refuses incomplete or substituted head/group evidence'
+it 'producer replay covers host decisions; real Git proves rename, tree, delta and merge-base observations'
 run python3 -IB "$producer_fixture" replay "$PK_ROOT/scripts"
 assert_eq 0 "$STATUS" "$OUTPUT"
 

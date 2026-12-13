@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import unittest
 
 
 WORKFLOW = ".github/workflows/verify.yml"
@@ -21,7 +22,7 @@ PR_CREATED = "2026-01-01T00:00:00Z"
 EARLIER_RUN = "2025-12-31T23:59:59Z"
 
 
-def records(head, kind, branch, head_repo=42):
+def records(head, kind, branch, head_repo=42, substitution="valid"):
     event = "pull_request" if kind == "head" else "merge_group"
     repository = dict(id=42, full_name=REPO)
     check = dict(id="CR_verification", databaseId=CHECK_ID, name=CHECK,
@@ -29,17 +30,12 @@ def records(head, kind, branch, head_repo=42):
     attempt = dict(id=101, repository=repository, head_repository=dict(id=head_repo), check_suite_node_id=SUITE,
                    event=event, path=WORKFLOW, head_branch=branch, head_sha=head,
                    workflow_id=102, run_attempt=3, status="completed",
-                    pull_requests=[dict(number=7, head=dict(ref=branch, repo=dict(id=head_repo)),
-                                         base=dict(ref="main", repo=repository, sha="mutable-not-used"))])
+                   pull_requests=[dict(number=7, head=dict(ref=branch, repo=dict(id=head_repo)),
+                                        base=dict(ref="main", repo=repository, sha="mutable-not-used"))])
     if kind == "head":
         attempt.update(created_at=PR_CREATED, run_started_at="2026-01-01T01:00:00Z")
     job = dict(id=421987654321, run_id=101, run_attempt=3, head_sha=head, name=CHECK, status="completed",
                conclusion="success", check_run_url=f"https://api.github.com/repos/{REPO}/check-runs/{CHECK_ID}")
-    return check, attempt, job
-
-
-def stub(root, head, kind, branch, substitution):
-    check, attempt, job = records(head, kind, branch)
     if substitution == "substituted":
         attempt["path"] = ".github/workflows/impostor.yml"
     if substitution == "wrong-pr":
@@ -47,8 +43,12 @@ def stub(root, head, kind, branch, substitution):
     if substitution == "missing-association":
         attempt["pull_requests"] = []
     if substitution == "earlier-run":
-        # The host now reports this PR's association and head, even for the older run.
         attempt["created_at"] = EARLIER_RUN
+    return check, attempt, job
+
+
+def stub(root, head, kind, branch, substitution):
+    check, attempt, job = records(head, kind, branch, substitution=substitution)
     directory = Path(root)
     (directory / "check-suites").mkdir(exist_ok=True)
     (directory / "check-suites" / f"{head}.json").write_text(json.dumps({
@@ -73,13 +73,191 @@ def declaration():
                                        subjects=["head", "group"], source="reviewed-delta")})
 
 
-def evidence_cases(scripts):
-    sys.path.insert(0, scripts)
+def protected_policy():
+    return dict(declaration(), apps={CHECK: 15368}, paths={}, required_checks={CHECK: 15368})
+
+
+def subject_for(kind, start, head, target, recorded_head, head_repo=42):
+    branch = HEAD_BRANCH if kind == "head" else "gh-readonly-queue/main/pr-7-a"
+    member = dict(start=start, head=recorded_head, reviewed=True, change="007-producer",
+                  step=head, pr=7, head_repo=head_repo)
+    if kind == "head":
+        member["created_at"] = PR_CREATED
+    return dict(kind=kind, repo=REPO, repo_id=42, target_ref=TARGET_REF, target=target,
+                head=head, head_branch=branch, policy=target, members=[member])
+
+
+def host_for(subject, head_repo=42, substitution="valid"):
+    check, attempt, job = records(subject["head"], subject["kind"], subject["head_branch"], head_repo, substitution)
+    return dict(checks=[(SUITE, 15368, check)],
+                runs={SUITE: (101, deepcopy(attempt), attempt, {CHECK_ID: job}, deepcopy(attempt))})
+
+
+def fake_case(kind="head", *, head_repo=42):
+    start, head, target, group, workflow, dependency, reviewed = (f"{i:02x}" * 20 for i in range(10, 17))
+    before = {WORKFLOW: ("100644", workflow), DEPENDENCY: ("100644", dependency)}
+    after = before | {WORKFLOW: ("100644", reviewed)}
+    subject = subject_for(kind, start, head if kind == "head" else group, target, head, head_repo)
+    delta = {WORKFLOW.encode(): (b"100644", b"100644", workflow.encode(), reviewed.encode())}
+    evidence = dict(version=1, base=start, history=[start, target], rename_overlap=None,
+                    trees={start: before.copy(), head: after.copy(), target: before.copy(), group: after.copy()},
+                    changed_paths={WORKFLOW}, deltas=[(delta, delta.copy())], host=host_for(subject, head_repo))
+    return subject, evidence
+
+
+class ProducerReplay(unittest.TestCase):
+    def assert_hold(self, subject, evidence, reason, policy=None):
+        from review_producers import evaluate
+
+        result = evaluate(protected_policy() if policy is None else policy, subject, evidence)
+        self.assertEqual(result["result"], "hold", result)
+        self.assertIn(reason, result["reason"])
+
+    def test_exact_head_and_group_run_attempt_job_and_source(self):
+        from review_producers import evaluate
+
+        policy = protected_policy()
+        for kind, event in (("head", "pull_request"), ("group", "merge_group")):
+            with self.subTest(kind=kind):
+                subject, evidence = fake_case(kind)
+                result = evaluate(policy, subject, evidence)
+                self.assertEqual(result["result"], "pass", result)
+                proof, = result["checks"]
+                self.assertEqual((proof["event"], proof["run"], proof["attempt"], proof["check"]),
+                                 (event, 101, 3, CHECK_ID))
+                self.assertEqual(proof["sources"], evidence["trees"][subject["head"]])
+
+            subject, evidence = fake_case(kind)
+            evidence["host"] = host_for(subject, substitution="substituted")
+            self.assert_hold(subject, evidence, "workflow source")
+            for record, changes, reason in [
+                (2, {"path": ".github/workflows/substitute.yml"}, "workflow source"),
+                (4, {"run_attempt": 4}, "attempt"),
+            ]:
+                with self.subTest(kind=kind, changes=changes):
+                    subject, evidence = fake_case(kind)
+                    evidence["host"]["runs"][SUITE][record].update(changes)
+                    self.assert_hold(subject, evidence, reason)
+            subject, evidence = fake_case(kind)
+            evidence["host"]["runs"][SUITE][3][CHECK_ID]["name"] = "Unrelated job"
+            self.assert_hold(subject, evidence, "required job")
+            subject, evidence = fake_case(kind)
+            evidence["host"]["checks"][0][2]["databaseId"] %= 2**32
+            self.assert_hold(subject, evidence, "Cannot match the check run to an Actions job")
+            subject, evidence = fake_case(kind)
+            subject["members"][0]["reviewed"] = False
+            self.assert_hold(subject, evidence, "old-policy approval")
+
+    def test_coverage_adapter_cannot_waive_required_checks(self):
+        from review_producers import evaluate
+
+        for kind in ("head", "group"):
+            with self.subTest(kind=kind):
+                subject, evidence = fake_case(kind)
+                evidence["coverage"] = dict(adapter=dict(version=1, sha256="12" * 32), subject=subject, checks=[])
+                self.assert_hold(subject, evidence, "Unverified input coverage adapter")
+                pinned = dict(protected_policy(), coverage_adapter=dict(version=1, sha256="ab" * 32))
+                self.assert_hold(subject, evidence, "Unverified input coverage adapter", pinned)
+                evidence["coverage"]["adapter"] = pinned["coverage_adapter"]
+                self.assertEqual(evaluate(pinned, subject, evidence)["result"], "pass")
+                evidence["host"]["checks"] = []
+                self.assert_hold(subject, evidence, "Missing required Actions check", pinned)
+        conditional = dict(protected_policy(), paths={WORKFLOW: ["Path verification"]},
+                           apps={CHECK: 15368, "Path verification": 15368})
+        subject, evidence = fake_case()
+        self.assert_hold(subject, evidence,
+                         "Missing producer declaration for required Actions check Path verification", conditional)
+
+    def test_pr_association_requires_exact_pr_repository_and_target(self):
+        from review_producers import evaluate
+
+        subject, evidence = fake_case(head_repo=12345)
+        self.assertEqual(evaluate(protected_policy(), subject, evidence)["result"], "pass")
+        for control, reason in (("wrong-pr", "not associated with this PR"),
+                                ("missing-association", "GitHub did not report a PR association")):
+            subject, evidence = fake_case()
+            evidence["host"] = host_for(subject, substitution=control)
+            self.assert_hold(subject, evidence, reason)
+        for change, reason in [
+            (lambda attempt: attempt["pull_requests"][0].update(number=999), "not associated with this PR"),
+            (lambda attempt: attempt.update(pull_requests=[]), "GitHub did not report a PR association"),
+            (lambda attempt: attempt.pop("pull_requests"), "GitHub did not report a PR association"),
+            (lambda attempt: attempt["pull_requests"][0]["base"].update(ref="release"), "not associated with this PR"),
+            (lambda attempt: attempt["pull_requests"][0]["head"]["repo"].update(id=54321), "not associated with this PR"),
+            (lambda attempt: attempt["pull_requests"].append(dict(number=999)), "ambiguous PR association"),
+        ]:
+            with self.subTest(refusal=reason):
+                subject, evidence = fake_case(head_repo=12345)
+                change(evidence["host"]["runs"][SUITE][2])
+                self.assert_hold(subject, evidence, reason)
+        evidence["host"] = dict(error="Producer proof GitHub call limit exceeded.")
+        self.assert_hold(subject, evidence, "GitHub call limit")
+        subject, evidence = fake_case()
+        subject["members"][0]["head"] = evidence["base"]
+        self.assert_hold(subject, evidence, "recorded head")
+
+    def test_pr_lifetime_uses_original_run_not_later_attempt(self):
+        from review_producers import evaluate
+
+        subject, evidence = fake_case()
+        evidence["host"] = host_for(subject, substitution="earlier-run")
+        # A later attempt can have its own created_at even on a reassociated run.
+        run = evidence["host"]["runs"][SUITE]
+        run[2]["created_at"] = "2026-01-01T01:00:01Z"
+        self.assert_hold(subject, evidence, "created before this PR opened")
+        for timestamp in (None, "2026-01-01T00:00:00", "2026-02-31T00:00:00Z"):
+            for record in (run[1], run[4]):
+                record["created_at"] = timestamp
+            self.assert_hold(subject, evidence, "invalid PR or workflow run created_at")
+        run[4]["created_at"] = "2026-01-01T00:00:01Z"
+        self.assert_hold(subject, evidence, "run creation time changed")
+        run[1]["created_at"] = run[4]["created_at"]
+        self.assertEqual(evaluate(protected_policy(), subject, evidence)["result"], "pass")
+        del subject["members"][0]["created_at"]
+        self.assert_hold(subject, evidence, "invalid PR or workflow run created_at")
+
+    def test_target_or_prior_tip_producer_drift_holds_before_host_proof(self):
+        from review_producers import UPDATE
+
+        for location in ("current target", "past target tip"):
+            for entry in (None, ("100644", "ab" * 20)):
+                with self.subTest(location=location, entry=entry):
+                    subject, evidence = fake_case()
+                    tip = subject["target"]
+                    if location == "past target tip":
+                        tip = "bc" * 20
+                        evidence["trees"][tip] = evidence["trees"][subject["target"]].copy()
+                        evidence["history"].append(tip)
+                    evidence["trees"][tip][DEPENDENCY] = entry
+                    evidence["host"] = dict(error="fixture host unavailable")
+                    self.assert_hold(subject, evidence, UPDATE)
+
+    def test_group_rejects_replaced_deltas_and_combined_producer_edits(self):
+        subject, evidence = fake_case("group")
+        own, applied = evidence["deltas"][0]
+        evidence["deltas"][0] = (own, applied | {b"extra.txt": next(iter(applied.values()))})
+        self.assert_hold(subject, evidence, "differs from the delta applied")
+
+        subject, evidence = fake_case("group")
+        first = subject["members"][0]
+        next_group = "bc" * 20
+        subject["members"].append(dict(first, start=first["step"], head=next_group, step=next_group,
+                                       change="008-other"))
+        subject["head"] = next_group
+        own, applied = evidence["deltas"][0]
+        unrelated = {b"ordinary.txt": next(iter(applied.values()))}
+        evidence["deltas"].append((unrelated, unrelated.copy()))
+        self.assert_hold(subject, evidence, "own merge group")
+
+
+def git_cases():
     from review_producers import Collector, UPDATE, evaluate
 
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
-        env = dict(os.environ, GIT_AUTHOR_NAME="Fixture", GIT_COMMITTER_NAME="Fixture",
+        clean_env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        env = dict(clean_env, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="",
+                   GIT_AUTHOR_NAME="Fixture", GIT_COMMITTER_NAME="Fixture",
                    GIT_AUTHOR_EMAIL="fixture@example.invalid", GIT_COMMITTER_EMAIL="fixture@example.invalid")
 
         def git(*args):
@@ -125,89 +303,19 @@ def evidence_cases(scripts):
         target_add = commit("added a source on target")
         unrelated = tree_commit(protected)
         collector = Collector(str(root), REPO)
-        pending = declaration()
-        policy = dict(pending, apps={CHECK: 15368}, paths={}, required_checks={CHECK: 15368})
+        policy = protected_policy()
 
-        def case(kind, subject_head, target, recorded_head=head, old_policy=policy, head_repo=42):
-            branch = HEAD_BRANCH if kind == "head" else "gh-readonly-queue/main/pr-7-a"
-            subject = dict(kind=kind, repo=REPO, repo_id=42, target_ref=TARGET_REF, target=target,
-                           head=subject_head, head_branch=branch, policy=target,
-                            members=[dict(start=start, head=recorded_head, reviewed=True, change="007-producer",
-                                          step=subject_head, pr=7, head_repo=head_repo)])
-            if kind == "head":
-                subject["members"][0]["created_at"] = PR_CREATED
+        def case(kind, subject_head, target, recorded_head=head, old_policy=policy):
+            subject = subject_for(kind, start, subject_head, target, recorded_head)
             evidence = collector.git_evidence(old_policy, subject)
-            check, attempt, job = records(subject_head, kind, branch, head_repo)
-            evidence["host"] = dict(checks=[(SUITE, 15368, check)],
-                                    runs={SUITE: (101, deepcopy(attempt), attempt, {CHECK_ID: job}, deepcopy(attempt))})
+            evidence["host"] = host_for(subject)
             return subject, evidence
 
         def holds(subject, evidence, reason, old_policy=policy):
             result = evaluate(old_policy, subject, evidence)
             assert result["result"] == "hold" and reason in result["reason"], result
 
-        for kind, sha in (("head", head), ("group", group)):
-            subject, evidence = case(kind, sha, protected)
-            result = evaluate(policy, subject, evidence)
-            assert result["result"] == "pass", result
-            assert result["checks"][0]["run"] == 101 and result["checks"][0]["attempt"] == 3, result
-            assert result["checks"][0]["check"] == CHECK_ID, result
-            assert set(result["checks"][0]["sources"]) == {WORKFLOW, DEPENDENCY}, result
-            fingerprint = collector.tree(sha, [WORKFLOW])[WORKFLOW]
-            assert result["checks"][0]["sources"][WORKFLOW] == fingerprint, result
-            changed = deepcopy(evidence)
-            changed["host"]["runs"][SUITE][3][CHECK_ID]["name"] = "Unrelated job"
-            holds(subject, changed, "required job")
-            changed = deepcopy(evidence)
-            changed["host"]["checks"][0][2]["databaseId"] %= 2**32
-            holds(subject, changed, "Cannot match the check run to an Actions job")
-            changed = deepcopy(evidence)
-            changed["host"]["runs"][SUITE][2]["path"] = ".github/workflows/substitute.yml"
-            holds(subject, changed, "workflow source")
-            changed = deepcopy(evidence)
-            changed["host"]["runs"][SUITE][4]["run_attempt"] = 4
-            holds(subject, changed, "attempt")
-            changed = deepcopy(evidence)
-            changed["coverage"] = dict(adapter=dict(version=1, sha256="12" * 32), subject=subject, checks=[])
-            holds(subject, changed, "Unverified input coverage adapter")
-            pinned = dict(policy, coverage_adapter=dict(version=1, sha256="ab" * 32))
-            holds(subject, changed, "Unverified input coverage adapter", pinned)
-            changed["coverage"]["adapter"] = pinned["coverage_adapter"]
-            assert evaluate(pinned, subject, changed)["result"] == "pass"
-            changed["host"]["checks"] = []
-            holds(subject, changed, "Missing required Actions check", pinned)
-            unreviewed = deepcopy(subject)
-            unreviewed["members"][0]["reviewed"] = False
-            holds(unreviewed, evidence, "old-policy approval")
-
-        subject, evidence = case("head", head, protected)
-        changed = deepcopy(evidence)
-        run = changed["host"]["runs"][SUITE]
-        for record in (run[1], run[2], run[4]):
-            record["created_at"] = EARLIER_RUN
-        holds(subject, changed, "created before this PR opened")
-
-        for timestamp in (None, "2026-01-01T00:00:00", "2026-02-31T00:00:00Z"):
-            changed = deepcopy(evidence)
-            run = changed["host"]["runs"][SUITE]
-            for record in (run[1], run[4]):
-                record["created_at"] = timestamp
-            holds(subject, changed, "invalid PR or workflow run created_at")
-        incomplete = deepcopy(subject)
-        del incomplete["members"][0]["created_at"]
-        holds(incomplete, evidence, "invalid PR or workflow run created_at")
-        changed = deepcopy(evidence)
-        changed["host"]["runs"][SUITE][4]["created_at"] = "2026-01-01T00:00:01Z"
-        holds(subject, changed, "run creation time changed")
-        for record in changed["host"]["runs"][SUITE][1:3]:
-            record["created_at"] = "2026-01-01T00:00:01Z"
-        assert evaluate(policy, subject, changed)["result"] == "pass"
-
-        conditional = dict(policy, paths={WORKFLOW: ["Path verification"]},
-                           apps={CHECK: 15368, "Path verification": 15368})
-        subject, evidence = case("head", head, protected, old_policy=conditional)
-        holds(subject, evidence, "Missing producer declaration for required Actions check Path verification", conditional)
-
+        # A real merge carries the target edit through a file rename.
         git("checkout", "-q", "--detach", start)
         (root / DEPENDENCY).unlink()
         write("ordinary.txt", "local action before its move\n" * 10)
@@ -224,12 +332,14 @@ def evidence_cases(scripts):
         subject, evidence = case("head", rename_head, rename_target, recorded_head=rename_head)
         holds(subject, evidence, f"rename may affect {DEPENDENCY}")
 
+        # A target rename with no overlap must not prevent the reviewed rename.
         git("checkout", "-q", "--detach", rename_base)
         git("mv", "readme.old", "readme.new")
         unrelated_move = commit("rename an unrelated file on target")
         subject, evidence = case("head", rename_head, unrelated_move, recorded_head=rename_head)
         assert evaluate(policy, subject, evidence)["result"] == "pass"
 
+        # Moving a directory on the target can relocate a new producer path.
         git("checkout", "-q", "--detach", rename_base)
         sibling = str(Path(DEPENDENCY).with_name("README.md"))
         write(sibling, "action docs\n")
@@ -242,30 +352,18 @@ def evidence_cases(scripts):
         subject, evidence = case("head", directory_head, directory_target, recorded_head=directory_head)
         holds(subject, evidence, f"rename may affect {DEPENDENCY}")
 
-        subject, evidence = case("head", head, protected)
-        evidence["host"]["runs"][SUITE][2]["pull_requests"][0]["number"] = 999
-        holds(subject, evidence, "not associated with this PR")
-        subject, evidence = case("head", head, protected, head_repo=12345)
-        assert evaluate(policy, subject, evidence)["result"] == "pass"
-        changed = deepcopy(evidence)
-        changed["host"]["runs"][SUITE][2]["pull_requests"] = []
-        holds(subject, changed, "GitHub did not report a PR association")
-        del changed["host"]["runs"][SUITE][2]["pull_requests"]
-        holds(subject, changed, "GitHub did not report a PR association")
-        changed = deepcopy(evidence)
-        changed["host"]["runs"][SUITE][2]["pull_requests"][0]["base"]["ref"] = "release"
-        holds(subject, changed, "not associated with this PR")
-        changed = deepcopy(evidence)
-        changed["host"]["runs"][SUITE][2]["pull_requests"][0]["head"]["repo"]["id"] = 54321
-        holds(subject, changed, "not associated with this PR")
-        changed = deepcopy(evidence)
-        changed["host"]["runs"][SUITE][2]["pull_requests"].append(dict(number=999))
-        holds(subject, changed, "ambiguous PR association")
-        evidence["host"] = dict(error="Producer proof GitHub call limit exceeded.")
-        holds(subject, evidence, "GitHub call limit")
+        # Compare the group's applied delta to the advanced target, excluding its README edit.
+        subject, evidence = case("group", group, protected)
+        result = evaluate(policy, subject, evidence)
+        assert result["result"] == "pass", result
+        proof, = result["checks"]
+        assert (proof["event"], proof["run"], proof["attempt"], proof["check"]) == (
+            "merge_group", 101, 3, CHECK_ID), proof
+        assert proof["sources"] == {
+            path: ("100644", git("rev-parse", f"{group}:{path}")) for path in (WORKFLOW, DEPENDENCY)
+        }, proof
 
-        subject, evidence = case("head", head, protected, recorded_head=start)
-        holds(subject, evidence, "recorded head")
+        # Real raw deltas distinguish extra group edits from reviewed member edits.
         subject, evidence = case("group", extra_group, protected)
         holds(subject, evidence, "differs from the delta applied")
         git("checkout", "-q", "--detach", protected)
@@ -279,6 +377,7 @@ def evidence_cases(scripts):
         subject["members"].append(dict(start=protected, head=other, step=combined, reviewed=True, change="008-other"))
         holds(subject, collector.git_evidence(policy, subject), "own merge group")
 
+        # Raw Git modes distinguish a kit gitlink and installed helper from a review record.
         for path in (".prdkit/scripts/bash/check-review.sh", ".product-kit", ".prdkit/history/log/003-closed.md"):
             git("checkout", "-q", "--detach", protected)
             if path == ".product-kit":
@@ -301,6 +400,7 @@ def evidence_cases(scripts):
             else:
                 holds(subject, evidence, "own merge group")
 
+        # Tree reads detect changed, missing, added and restored source blobs across target history.
         for tip in (target_edit, target_delete, target_revert):
             subject, evidence = case("head", head, tip)
             evidence["host"] = dict(error="Producer proof GitHub call limit exceeded.")
@@ -309,6 +409,15 @@ def evidence_cases(scripts):
         changed["producers"][CHECK]["paths"].append(extra_source)
         subject, evidence = case("head", head, target_add, old_policy=changed)
         holds(subject, evidence, UPDATE, changed)
+        # A non-shallow clone and an explicit shallow boundary yield different Git observations.
+        assert collector.git("rev-parse", "--is-shallow-repository") == b"false\n"
+        shallow = root / ".git" / "shallow"
+        shallow.write_text(start + "\n")
+        try:
+            assert collector.git("rev-parse", "--is-shallow-repository") == b"true\n"
+        finally:
+            shallow.unlink()
+        # Disconnected real histories cannot yield a unique merge base.
         try:
             collector.history(head, unrelated)
         except ValueError as exc:
@@ -340,5 +449,12 @@ if __name__ == "__main__":
         print(json.dumps(declaration(), sort_keys=True, separators=(",", ":"), ensure_ascii=True))
     elif mode == "stub":
         stub(*args)
+    elif mode == "replay":
+        scripts, = args
+        sys.path.insert(0, scripts)
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(ProducerReplay)
+        if not unittest.TextTestRunner().run(suite).wasSuccessful():
+            sys.exit(1)
+        git_cases()
     else:
-        evidence_cases(*args)
+        raise SystemExit(f"Unknown producer fixture mode: {mode}")

@@ -11,6 +11,15 @@ change by change.
 
 ## [Unreleased]
 
+### Added
+
+- `record_signals.py diff BASE HEAD` checks changed committed records for hygiene findings, including NUL, bare CR, fences and HTML blocks. It limits diff and record reads, supports a configurable State budget and can flag task-line evidence pointers ([#382](https://github.com/pevyhlas/product-kit/issues/382)).
+- `python3 -IB tests/review_gate_fast.py` runs review and record decision tests without starting Git or Bash. The standalone suites retain the installed, Git-object and process integration checks.
+
+### Changed
+
+- The test runner accounts for `--jobs` when balancing suites across CI shards. Use the same worker count when listing and running each shard.
+
 ## [3.9.0] — 2026-12-13 — verified review workflows, direct landing and faster CI
 
 ### Adoption

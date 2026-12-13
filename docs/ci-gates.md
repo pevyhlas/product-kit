@@ -1232,6 +1232,42 @@ need branch ancestry. Fetch full history (for example, use
 `actions/checkout` with `fetch-depth: 0`) for the separate history-based "Closed without
 a log entry" check.
 
+### Check changed records
+
+Run the installed checker with Python 3.11 or newer and two commits available in the local repository:
+
+```bash
+python3 -I -B -X utf8 .prdkit/scripts/bash/record_signals.py diff "$base" "$head"
+```
+
+Choose the exact commit IDs or refs to compare (for a topic branch, typically its merge base and
+proposed head). `--repo DIR` selects a different repository. The check reads the committed postimages of
+added, modified and type-changed `specs/changes/*.md` records. A rename is a deletion and an
+addition. Unchanged records, nested files, and deletions are out of scope, so a delete-only range
+passes. Staged and worktree contents do not enter the check; Git does not fetch missing objects.
+
+The check reuses Doctor's task, review narrative, task heading and State rules. Set
+`--state-limit N` in the invocation to change the default 50 reading lines (`0` disables this
+budget). `--task-pointers` also flags hexadecimal commit IDs of 7–64 characters and review
+references such as `#12` and `/pull/12` on checkbox or numbered task bullets in `## Tasks`. This
+option is off by default. Keep the task outcome on the line and move review and delivery evidence
+to its own home.
+
+An edited legacy record can now fail for content that Doctor skips or does not recognize: a NUL
+byte, a bare CR, a code fence, an HTML block opener or a multiline comment opened away from column
+zero. The check treats fence markers and block-looking HTML conservatively, including after list
+and quote markers and at indentation used for code. Use plain record text and put examples in
+the evidence. Column-zero comments and single-line inline comments are allowed. On a column-zero
+comment's closing line, only spaces or tabs may follow the first `-->`; put other text on a
+separate line. LF and CRLF both preserve physical finding line numbers.
+
+A clean check is silent and exits `0`. Findings and read failures print a reason and exit `1`;
+invalid arguments exit `2`. For each range, Git reads share a 10-second deadline and the raw record
+inventory is capped at 512 KiB and 128 postimages. Each record must be a regular UTF-8 blob within
+128 KiB, 2,000 physical lines and 256 backtick characters. If a limit is exceeded, shorten the
+record or check a smaller range. A missing commit or blob must be made available locally before
+retrying.
+
 ### Change-record thresholds
 
 The optional `record-max-age-days` and `record-max-merged-prs` settings in `.prdkit/memory/config.md`

@@ -97,14 +97,17 @@ userland on pull requests. Weekly and manual runs use the
 A small Linux `classify` job skips the native shards when every changed path is a Markdown file
 (`*.md`, regular non-executable files, at most 500 entries) and none is under `.github/`; `portable helpers (macOS)` then reports success because
 the classifier said docs-only, never because shards were merely skipped or cancelled. Any
-other change, a classifier failure or an unreadable diff runs both PR shards. Shards use
-[recorded suite timings](tests/suite-weights.txt) for balancing, always include untimed suites
-from their input list. Each job overlaps the suites of its shard (`--jobs N`; suites use private
-temporary directories) and ends with a table of per-suite wall time, longest first, also written
-to the job summary, so a slowdown shows up as a number. Refresh the weights from that table.
-Locally, `bash tests/run.sh` still runs everything, one suite at a time; `bash tests/run.sh --shard 1/2 --list` previews a shard (add `--native`
-for the full macOS list or `--native-pr` for PR coverage). When macOS runner slots are busy, shards start in waves, so total
-workflow time can exceed the longest shard's run time.
+other change, a classifier failure or an unreadable diff runs both PR shards. The shard planner
+uses [recorded suite timings](tests/suite-weights.txt) to balance the longest-first queue across
+`--jobs` worker slots per shard. Untimed suites still get a default weight. Each shard runs its
+queue with up to that many suites at once (suites use private temporary directories). Refresh
+the weights from the per-suite wall-time table in the log or job summary.
+Locally, `bash tests/run.sh` still runs everything, one suite at a time.
+Use `bash tests/run.sh --jobs 4 --shard 1/2 --list` to preview a Linux CI shard,
+or use `--jobs 3` with `--native-pr --shard 1/2` or `--native --shard 1/4` for macOS.
+Use the same worker count for every shard and for both listing and running its plan.
+When macOS runner slots are busy, shards start in waves, so total workflow time can exceed the
+longest shard's run time.
 
 Pushing a new commit to a pull request cancels older runs of each CI workflow for that
 pull request. Other pull requests, pushes to main and manually dispatched runs are not

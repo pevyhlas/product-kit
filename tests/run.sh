@@ -4,9 +4,10 @@
 #
 # Usage: bash tests/run.sh [-v] [--native|--native-pr] [--shard K/N] [--jobs J] [--list]
 # --native runs the full macOS plan; --native-pr runs the portability plan.
-# --list prints the plan without running it.
+# --list prints the selected suites in queue order without running them.
 # --jobs J runs up to J suites at once (default 1, serial). Suites own private temp directories,
 # so they are parallel-safe; each suite's output is buffered and printed whole when it ends.
+# Use the same --jobs value for every shard of a plan and when listing it.
 # After the run, a per-suite wall-time table (slowest first) is printed and, when
 # GITHUB_STEP_SUMMARY is set, appended to it so speed regressions are visible in CI.
 
@@ -59,17 +60,20 @@ weighted_order() {
 }
 
 shard_plan() {
-    # Assign to the lowest-index lightest bin; unvisited bins are empty, so only the first
-    # of them can win a tie.
+    # Place the longest-first queue on virtual workers, numbered by shard and then worker.
+    # A tie keeps the lowest index. Unused workers have zero load, so only the first
+    # unused worker needs to be considered, even for a very large shard count.
     weighted_order |
-        awk -v wanted="$shard" -v bins="$shards" '
+        awk -v wanted="$shard" -v shards="$shards" -v workers="$jobs" '
+            BEGIN { slots = shards * workers }
             {
                 best = 1
-                for (i = 2; i <= bins && i <= used + 1; i++)
+                for (i = 2; i <= slots && i <= used + 1; i++)
                     if (load[i] < load[best]) best = i
                 if (best > used) used = best
                 load[best] += $1
-                if (best == wanted) print substr($0, index($0, "\t") + 1)
+                if (int((best - 1) / workers) + 1 == wanted)
+                    print substr($0, index($0, "\t") + 1)
             }
         '
 }
@@ -77,6 +81,8 @@ shard_plan() {
 suites="$(python3 -I "$TESTS_DIR/lib/native_surface.py" plan "$mode")" || exit 1
 if [ -n "$shard" ]; then
     suites="$(printf '%s\n' "$suites" | shard_plan)" || exit 1
+elif [ "$jobs" -gt 1 ]; then
+    suites="$(printf '%s\n' "$suites" | weighted_order | awk -F'\t' 'NF > 1 { print $2 }')" || exit 1
 fi
 if "$list"; then
     [ -z "$suites" ] || printf '%s\n' "$suites"
@@ -122,12 +128,11 @@ else
     # when its suite ends or the runner is interrupted: TERM, a bounded wait until the
     # group is empty, then KILL for whatever remains.
     state="$(mktemp -d "${TMPDIR:-/tmp}/prdkit-run.XXXXXX")" || exit 1
-    order="$(printf '%s\n' "$suites" | weighted_order | awk -F'\t' 'NF > 1 { print $2 }')"
     queue=(); queue_len=0
     while IFS= read -r name; do
         [ -n "$name" ] || continue
         queue[queue_len]=$name; queue_len=$((queue_len+1))
-    done <<< "$order"
+    done <<< "$suites"
     pid_of=(); start_of=(); running=""; nrunning=0; next=0
     group_alive() { kill -0 -- "-$1" 2>/dev/null; }
     signal_group() { kill "-$1" -- "-$2" 2>/dev/null || :; }
