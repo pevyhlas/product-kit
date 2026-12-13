@@ -211,6 +211,8 @@ alongside the reviewed plan SHA-256. Differences show their source; unavailable 
 evidence reports a UTC timestamp and `cannot-verify`. Version 1 readback and `host: none`
 onboarding continue without hosted projection fields.
 
+For direct protection changes, see [paused owner setup and pilot receipts](github-setup.md).
+
 ## PR and CI evidence
 
 ```bash

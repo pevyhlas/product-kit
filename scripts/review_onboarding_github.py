@@ -508,8 +508,11 @@ class GitHub:
         if self.v2 and repo["id"] != self.plan["github"]["repository_id"]:
             raise Unverifiable(self.repo_endpoint, "Live repository ID does not bind to the plan", "live-binding")
         repository = self.record(self.repo_endpoint, "repository", id=repo["id"], full_name=repo["full_name"].lower(),
-                                 default_branch=repo["default_branch"], owner=owner["login"].lower(),
-                                 owner_type=owner["type"])
+                                  default_branch=repo["default_branch"], owner=owner["login"].lower(),
+                                  owner_type=owner["type"])
+        if getattr(self, "owner_readback", False):
+            evidence(repo.get("allow_auto_merge") is False, self.repo_endpoint,
+                     "Admission hold requires GitHub auto-merge to be off")
         branch, _ = self.get(self.branch_endpoint)
         if not (isinstance(branch, dict) and branch.get("name") == self.plan["branch"]):
             raise Unverifiable(self.branch_endpoint, "Live branch name does not bind to the plan", "live-binding")
@@ -725,6 +728,12 @@ class GitHub:
             mode = caller_bypass_mode(detail, endpoint)
             actors = ruleset_bypass(detail.get("bypass_actors"), endpoint, owner_type)
             bypass_consistent(actors, mode, endpoint)
+            if getattr(self, "owner_readback", False):
+                settings = self.owner_rule(detail, endpoint, owner_type)
+                evidence(settings["identity"] == (ruleset_id, kind, name) and
+                         settings["target"] == "branch" and settings["rules"] == sorted_rows(rules),
+                         endpoint, "Ruleset settings disagree with its applied branch rules")
+                self.owner_rules[ruleset_id] = settings
             self.record(endpoint, kind.lower(), bypass=actors)
             label = f"ruleset:{kind}:{name}:{ruleset_id}"
             rulesets[label] = dict(id=ruleset_id, scope=kind, rules=sorted_rows(rules), bypass=actors)
@@ -743,20 +752,37 @@ class GitHub:
         self.record(endpoint, "workflow-source", id=obj["id"], full_name=name)
         return obj["id"]
 
-    def pinned_workflow(self, desired):
+    def owner_rule(self, document, endpoint, owner_type):
+        facts = self.ruleset_document(document, endpoint, owner_type, detail=True)
+        evidence(valid_name(document.get("name")) and isinstance(document.get("conditions"), dict)
+                 and valid_name(document.get("updated_at")) and "bypass" in facts,
+                 endpoint, "Ruleset name, targeting, generation or bypass actors are unavailable")
+        # Caller access is not part of the ruleset generation.
+        facts.pop("caller_bypass", None)
+        return dict(facts, name=document["name"], conditions=document["conditions"],
+                    updated_at=document["updated_at"],
+                    rules=sorted_rows(branch_rule(row, endpoint, v2=True) for row in document["rules"]))
+
+    def pinned_workflow(self, desired, *, store=True):
+        def git_object(endpoint):
+            if endpoint not in self.git_objects:
+                self.git_objects[endpoint], _ = self.get(endpoint)
+            return self.git_objects[endpoint]
+
         root = f"/repos/{desired['source_repository']}/git"
         pin = desired["sha"]
         endpoint = f"{root}/commits/{pin}"
-        commit, _ = self.get(endpoint)
+        commit = git_object(endpoint)
         tree = commit.get("tree") if isinstance(commit, dict) else None
         evidence(isinstance(tree, dict) and immutable_pin(tree.get("sha")) and commit.get("sha") == pin,
                  endpoint, "Cannot bind the declared workflow pin to a commit and tree")
-        self.record(endpoint, "workflow-commit", sha=pin, tree=tree["sha"])
+        if store:
+            self.record(endpoint, "workflow-commit", sha=pin, tree=tree["sha"])
         oid = tree["sha"]
         parts = desired["path"].split("/")
         for i, part in enumerate(parts):
             endpoint = f"{root}/trees/{oid}"
-            tree, _ = self.get(endpoint)
+            tree = git_object(endpoint)
             evidence(isinstance(tree, dict) and tree.get("sha") == oid and tree.get("truncated") is False and
                      isinstance(tree.get("tree"), list) and all(isinstance(row, dict) for row in tree["tree"]),
                      endpoint, "Cannot read the complete pinned workflow tree")
@@ -766,11 +792,28 @@ class GitHub:
             evidence(len(rows) == 1 and rows[0].get("type") == kind and rows[0].get("mode") in modes and
                      immutable_pin(rows[0].get("sha")), endpoint, "Pin does not establish a regular workflow file")
             oid = rows[0]["sha"]
-            self.record(endpoint, "workflow-tree", path=part, sha=oid, mode=rows[0]["mode"])
+            if store:
+                self.record(endpoint, "workflow-tree", path=part, sha=oid, mode=rows[0]["mode"])
         return oid
+
+    def producer_pins(self):
+        pins = {}
+        for name, row in self.plan["producers"].items():
+            if "sha" not in row:
+                continue
+            desired = dict(source_repository=self.repo, path=row["workflow"], sha=row["sha"])
+            blob = self.pinned_workflow(desired, store=False)
+            current = (blob if row["sha"] == self.plan["policy_sha"] else
+                       self.pinned_workflow(dict(desired, sha=self.plan["policy_sha"]), store=False))
+            pins[name] = dict(sha=row["sha"], path=row["workflow"], expected_blob=blob, policy_blob=current)
+        if pins:
+            self.record(self.repo_endpoint + "#producer-pins", "producer-pins", pins=pins)
+        return pins
 
     def snapshot(self, bound_repo_id=None):
         self.records = {}
+        self.owner_rules = {}
+        self.git_objects = {}
         repository, branch = self.binding(bound_repo_id)
         owner_type = repository["owner_type"]
         classic = self.classic(owner_type, branch)
@@ -794,7 +837,138 @@ class GitHub:
                                  for row in rule["parameters"]["workflows"]]
                     if any(workflow_matches(row, desired, source_id) for row in workflows):
                         snapshot["workflow_blob"] = self.pinned_workflow(desired)
+            snapshot["producer_pins"] = self.producer_pins()
         return snapshot
+
+    def owner_snapshot(self, operation, *, pilot=None, bound_repo_id=None):
+        self.owner_readback = True
+        snapshot = self.snapshot(bound_repo_id)
+        preview = digest(snapshot["records"])
+        evidence(not any(rule["type"] == "merge_queue" for rs in snapshot["rulesets"].values()
+                         for rule in rs["rules"]), self.branch_rules, "Admission hold requires merge queue off")
+        # Inventory repository rulesets including inactive and off-target creates. Never infer absence from 404.
+        def index_rule(document, endpoint):
+            row = self.ruleset_document(document, endpoint, snapshot["owner_type"])
+            evidence(valid_name(document.get("name")) and "target" in row, endpoint,
+                     "Repository ruleset index is missing a name or target")
+            row.pop("caller_bypass", None)
+            return dict(row, name=document["name"], updated_at=document.get("updated_at"))
+
+        index = {}
+        for row in self.paged(self.index, index_rule, parent_query="includes_parents=false&"):
+            rule_id, scope, _ = row["identity"]
+            evidence(scope == "Repository" and rule_id not in index, self.index, "Ambiguous repository ruleset index")
+            index[rule_id] = row
+        role = operation["role"]
+        rule_id = self.plan["github"]["rulesets"][role]
+        if operation["change"] == "create":
+            # Names are also read for inactive and non-applying rules; the applied rules alone cannot prove uniqueness.
+            matches = [row["identity"][0] for row in index.values()
+                       if row["name"].casefold() == operation["name"].casefold()]
+            evidence(len(matches) <= 1, self.index, "Ambiguous create: more than one ruleset has the operation name")
+            rule_id = matches[0] if matches else None
+        present = role == "recorded_review" or rule_id in index
+        if present and rule_id not in self.owner_rules:
+            root = f"/orgs/{self.owner}/rulesets" if role == "recorded_review" else self.index
+            endpoint = f"{root}/{rule_id}"
+            detail, _ = self.get(endpoint)
+            self.owner_rules[rule_id] = self.owner_rule(detail, endpoint, snapshot["owner_type"])
+        target = self.owner_rules.get(rule_id) if present else None
+        if role == "branch" and target is not None:
+            row = index[rule_id]
+            evidence(all(row[key] == target.get(key) for key in ("identity", "name", "target", "enforcement")),
+                     self.index, "Repository ruleset index and detail disagree")
+        if operation["change"] == "create" and target is not None:
+            evidence(target["name"] == operation["name"], self.index, "Create marker does not bind to its ruleset")
+
+        review = self.plan["github"]["recorded_review"]
+        pins = {review["sha"]: self.pinned_workflow(review, store=False)}
+        if operation["change"] == "repin":
+            pin = operation["sha"]
+            pins[pin] = self.pinned_workflow(dict(review, sha=pin), store=False)
+        self.record(self.repo_endpoint + "#owner", "owner", allow_auto_merge=False,
+                    rulesets=list(self.owner_rules.values()), review_pins=pins)
+        state = dict(preview_sha256=preview, repository=snapshot["repo_id"], source=snapshot["workflow_source_id"],
+                     classic=snapshot["classic_settings"], effective=snapshot["rulesets"],
+                     rules=[self.owner_rules[key] for key in sorted(self.owner_rules)],
+                     index=[index[key] for key in sorted(index)], target=target,
+                     review_pins=pins, producer_pins=snapshot["producer_pins"], allow_auto_merge=False)
+
+        def pr_number(row, endpoint):
+            base = row.get("base")
+            number = row.get("number")
+            evidence(isinstance(base, dict) and base.get("ref") == self.plan["branch"]
+                     and row.get("state") == "open" and positive_id(number), endpoint,
+                     "Open pull request does not bind to the target")
+            return number
+
+        endpoint = self.repo_endpoint + "/pulls"
+        branch = quote(self.plan["branch"], safe="")
+        cohort = list(self.paged(endpoint, pr_number, parent_query=f"state=open&base={branch}&"))
+        evidence(len(cohort) == len(set(cohort)), endpoint, "Repeated open pull request")
+        evidence(cohort == ([] if pilot is None else [pilot["pr"]]), endpoint,
+                 "An open cohort remains; only the selected pilot may be open during receipt collection")
+        snapshot.update(owner=state, target_id=rule_id)
+        if pilot is not None:
+            snapshot["pilot"] = self.pilot_observation(pilot, state)
+        return snapshot
+
+    def pilot_observation(self, pilot, state):
+        pr_path = f"{self.repo_endpoint}/pulls/{pilot['pr']}"
+        pr, _ = self.get(pr_path)
+        evidence(isinstance(pr, dict) and isinstance(pr.get("base"), dict) and
+                 isinstance(pr.get("head"), dict) and positive_id(pr.get("number"))
+                 and pr["number"] == pilot["pr"] and pr.get("state") == "open"
+                 and pr.get("draft") is False and "auto_merge" in pr and pr["auto_merge"] is None,
+                 pr_path, "Pilot is not an open, non-draft PR with auto-merge off")
+        base, head = pr["base"], pr["head"]
+        base_repo, head_repo = base.get("repo"), head.get("repo")
+        evidence(base.get("sha") == self.plan["policy_sha"] and base.get("ref") == self.plan["branch"]
+                 and isinstance(base_repo, dict) and positive_id(base_repo.get("id"))
+                 and base_repo["id"] == state["repository"]
+                 and head.get("sha") == pilot["head"] and isinstance(head_repo, dict)
+                 and isinstance(head_repo.get("full_name"), str) and re.fullmatch(REPO, head_repo["full_name"])
+                 and head_repo["full_name"].split("/")[1] not in {".", ".."} and positive_id(head_repo.get("id")),
+                 pr_path, "Pilot head, target or repository differs")
+        pass_expected = pilot["outcome"] == "pass"
+        merge_state = "clean" if pass_expected else "blocked"
+        evidence(pr.get("mergeable") is True and pr.get("mergeable_state") == merge_state, pr_path,
+                 "GitHub PR merge state does not establish the reported pilot outcome")
+        review = pilot["review"]
+        run_path = f"{self.repo_endpoint}/actions/runs/{review['run']}"
+        run, _ = self.get(run_path)
+        evidence(isinstance(run, dict) and positive_id(run.get("id")) and run["id"] == review["run"]
+                 and positive_id(run.get("run_attempt")) and run["run_attempt"] == review["attempt"]
+                 and run.get("event") == "pull_request"
+                 and run.get("path") in (review["path"], f"{review['repository']}/{review['path']}@{review['sha']}")
+                 and run.get("head_sha") == pilot["head"] and run.get("status") == "completed"
+                 and run.get("conclusion") == ("success" if pass_expected else "failure")
+                 and valid_name(run.get("run_started_at")), run_path,
+                 "GitHub's latest review attempt does not bind to the reported consumed attempt and outcome")
+        linked = run.get("pull_requests")
+        evidence(isinstance(linked, list) and (not linked or
+                 len(linked) == 1 and isinstance(linked[0], dict) and positive_id(linked[0].get("number"))
+                 and linked[0]["number"] == pilot["pr"]),
+                 run_path, "Review run is associated with a different or ambiguous PR")
+        checks = {}
+        for name, row in pilot["owner_attested_producers"].items():
+            path = f"{self.repo_endpoint}/check-runs/{row['id']}"
+            check, _ = self.get(path)
+            app = check.get("app") if isinstance(check, dict) else None
+            evidence(isinstance(app, dict) and valid_app_id(app.get("id")) and app["id"] == self.plan["required_checks"][name]
+                     and positive_id(check.get("id")) and check["id"] == row["id"] and check.get("name") == name
+                     and check.get("head_sha") == pilot["head"] and check.get("status") == "completed"
+                     and check.get("conclusion") == "success", path,
+                     "Aggregate check does not bind to its expected App, name, head and successful result")
+            pin = state["producer_pins"][name]
+            head_blob = self.pinned_workflow(dict(source_repository=head_repo["full_name"].lower(),
+                                                 path=pin["path"], sha=pilot["head"]), store=False)
+            evidence(head_blob == pin["expected_blob"], path, "Pilot workflow content differs from its aggregate pin")
+            checks[name] = dict(id=row["id"], app=app["id"], head_blob=head_blob)
+        facts = dict(pr=pilot["pr"], head=pilot["head"], head_repo_id=head_repo["id"], target=base["sha"],
+                     merge_state=merge_state, run=run["id"], attempt=run["run_attempt"], conclusion=run["conclusion"],
+                     run_started_at=run["run_started_at"], checks=checks)
+        return self.record(pr_path, "pilot", **facts)
 
 
 def inventory(plan, snapshot):
@@ -887,8 +1061,9 @@ def project_protection(declaration, repo, branch, bound_checks):
             "github.repository and github.target must match origin and the trusted policy branch")
     require(positive_id(github["repository_id"]), "github.repository_id must be a positive integer")
     rulesets = github["rulesets"]
-    require(fields(rulesets, ("branch", "recorded_review")) and all(map(positive_id, rulesets.values())),
-            "github.rulesets requires positive integer branch and recorded_review IDs")
+    require(fields(rulesets, ("branch", "recorded_review")) and positive_id(rulesets["recorded_review"])
+            and (rulesets["branch"] is None or positive_id(rulesets["branch"])),
+            "github.rulesets requires positive integer IDs (branch may be null before owner-led creation)")
 
     review = github["recorded_review"]
     require(fields(review, ("source_repository", "path", "sha")),
@@ -919,9 +1094,11 @@ def project_protection(declaration, repo, branch, bound_checks):
     producers = {}
     for name, row in rows.items():
         require(name in bound_checks, f"producers[{name!r}] must name an exact check in review-checks.json")
-        require(fields(row, ("workflow", "job", "subjects", "source"))
+        require(fields(row, ("workflow", "job", "subjects", "source"), ("sha",))
                 and workflow_path(row["workflow"]) and valid_name(row["job"]) and row["source"] == "reviewed-delta",
                 f"producers[{name!r}] requires a workflow, job, subjects and reviewed-delta source")
+        require("sha" not in row or immutable_pin(row["sha"]),
+                f"producers[{name!r}].sha must be a non-sentinel 40-digit lowercase hex pin")
         subjects = row["subjects"]
         require(isinstance(subjects, list) and subjects
                 and all(subject in ("head", "group") for subject in subjects) and len(set(subjects)) == len(subjects),
@@ -1008,25 +1185,38 @@ def protection_diff(plan, snapshot):
                                  message="GitHub branch rules cannot verify a path-conditional-only producer binding."))
         observed["producers"][name] = dict(
             expected_app=check_apps[name], checks=[row for row in observed["checks"] if row["context"] == name])
+        pin = snapshot.get("producer_pins", {}).get(name)
+        if pin:
+            observed["producers"][name]["pin"] = pin
+            diff("producer-pin", name, "Trusted policy workflow content differs from the declared producer pin",
+                 pin["expected_blob"], pin["policy_blob"])
     observed.update(effective_rulesets=snapshot["rulesets"], snapshot_sha256=digest(snapshot["records"]),
                     workflow_source_id=source_id, workflow_blob=snapshot.get("workflow_blob"))
     state = "cannot-verify" if unknowns else "mismatch" if findings else "match"
     return state, sorted_rows(findings + unknowns), observed
 
 
+def stable_snapshot(host, read):
+    snapshot = read()
+    if snapshot["records"] != read(snapshot["repo_id"])["records"]:
+        raise Unverifiable(host.repo_endpoint, "GitHub settings or binding changed during readback; retry",
+                           "snapshot-changed")
+    return snapshot
+
+
+def github_transport():
+    executable = shutil.which("gh")
+    return GhTransport(executable) if executable else None
+
+
 def readback(plan, transport=None):
     version_two = "github" in plan
+    transport = transport if transport is not None else github_transport()
     if transport is None:
-        executable = shutil.which("gh")
-        if not executable:
-            return "invalid", [dict(code="missing-runtime", message="Install GitHub CLI for GitHub readback.")], None
-        transport = GhTransport(executable)
+        return "invalid", [dict(code="missing-runtime", message="Install GitHub CLI for GitHub readback.")], None
     host = GitHub(plan, transport)
     try:
-        snapshot = host.snapshot()
-        if snapshot["records"] != host.snapshot(snapshot["repo_id"])["records"]:
-            raise Unverifiable(host.repo_endpoint, "GitHub settings or binding changed during readback; retry",
-                               "snapshot-changed")
+        snapshot = stable_snapshot(host, host.snapshot)
         return protection_diff(plan, snapshot) if version_two else inventory(plan, snapshot)
     except Unverifiable as exc:
         if version_two:
