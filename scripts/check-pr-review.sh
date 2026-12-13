@@ -25,7 +25,7 @@ export PATH LC_ALL=C LANG=C
 umask 077
 phase=bootstrap; error_code=""; root=""; operation=""
 work=""; reader_out=""; reader_err=""
-guarded_pgids=()
+guarded_pgids=(); probe_pgids=(); probe_attempt=0
 finishing=false; pending_signal=""; groups_verified=true
 native=null; native_exit=null; transport=refused; status=1; policy_error=""
 capture_error=""
@@ -51,18 +51,16 @@ groups_empty() {
     local pgid diagnostic
     # A ps inventory can miss a fork/exit handoff. Probe the kernel directly;
     # signal 0 cannot harm a reused group, but it must prevent deletion.
-    for pgid in ${guarded_pgids[@]+"${guarded_pgids[@]}"}; do
-        if diagnostic="$(builtin kill -0 -- "-$pgid" 2>&1)"; then
-            return 1
-        else
-            # Bash reports ESRCH and EPERM with the same exit status. Only
-            # the C-locale ESRCH diagnostic proves the group no longer exists.
-            [ "$?" -eq 1 ] && [[ "$diagnostic" == *"kill: (-$pgid) - No such process" ]] || return 1
-        fi
+    for pgid in "$@"; do
+        # Bash reports ESRCH and EPERM with the same exit status. Only the
+        # C-locale ESRCH diagnostic proves the group no longer exists.
+        builtin kill -0 -- "-$pgid" 2>"$root/group-check.err" && return 1
+        [ "$?" -eq 1 ] && IFS= read -r diagnostic < "$root/group-check.err" &&
+            [[ "$diagnostic" == *"kill: (-$pgid) - No such process" ]] || return 1
     done
 }
 remove_scratch() {
-    groups_empty || return 1
+    groups_empty ${guarded_pgids[@]+"${guarded_pgids[@]}"} ${probe_pgids[@]+"${probe_pgids[@]}"} || return 1
     if [ -n "$root" ] && { ! rm -rf -- "$root" || [ -e "$root" ]; }; then return 1; fi
 }
 finish() {
@@ -74,7 +72,7 @@ finish() {
     # Queue, rather than default or exit on, repeated catchable signals during teardown.
     trap 'request_signal interrupted' INT TERM HUP
     trap 'request_signal overall-timeout' USR1
-    [ -z "$operation" ] || collect_operation 2>>"$root/guard.err" || groups_verified=false
+    [ -z "$operation" ] || collect_operation || groups_verified=false
     # Cancellation can arrive after the native gate produced complete JSON.
     # Keep that diagnostic after verified cleanup without inventing a native exit.
     if [ -n "$capture_error" ]; then
@@ -305,22 +303,36 @@ group_view() {
         }
     '
 }
-probe_group() { # pid timeout (whole seconds, supported by Bash 3.2)
-    # One private inventory channel per operation. If ps or awk stalls, stop
-    # using this channel; a delayed answer must not be read as a later snapshot.
-    $probe_ok || return 1
+probe_group() { # pid timeout
+    local reply pgid answer answered=false
+    probe_attempt=$((probe_attempt+1))
+    reply="$root/probe.$probe_attempt"
+    # Each attempt in this operation gets a distinct FIFO. Open both ends
+    # so opening and reading it cannot wait for the child's startup or exit.
+    [ -p "$reply" ] && exec 8<>"$reply" || return 1
+    set -m
     (
-        exec 3<&- 4<&- 5<&- 7<&- 9>&-
-        exec >&8 8>&-
-        if state="$(group_view "$1")"; then
-            printf '%s\n' "$state"
+        exec 3<&- 4<&- 5<&- 6>&- 7<&- 8<&- 9>&-
+        set +m # All descendants, including the inventory pipeline, stay in this group.
+        # Publish only a completed inventory. Both the scan and the reply open
+        # run in the background job and can stall without blocking the launcher.
+        if answer="$(group_view "$1")"; then
+            printf '%s\n' "$answer" > "$reply"
         else
-            printf 'unconfirmed\n'
+            printf 'unconfirmed\n' > "$reply"
         fi
-    ) &
-    if IFS= read -r -t "$2" state <&8; then return 0; fi
-    probe_ok=false
-    return 1
+        # No writer opens this FIFO. Keep the leader (and its PGID) owned
+        # through retirement even if the inventory has already replied.
+        : < "$root/probe.hold"
+    ) </dev/null >/dev/null 2>/dev/null &
+    pgid=$!
+    # Catchable traps only queue cancellation, including between spawn and registration.
+    probe_pgids+=("$pgid")
+    set +m
+    if IFS= read -r -t "$2" state <&8; then answered=true; fi
+    builtin kill -KILL -- "-$pgid" 2>/dev/null || :
+    exec 8>&-
+    $answered
 }
 guard_request() {
     # Linux and Darwin let a FIFO opened read/write hold both endpoints. Only
@@ -329,21 +341,27 @@ guard_request() {
     printf '%s\n' "$1" >&"$2"
 }
 stop_guard() { # role pid control-fd
-    local role="$1" pid="$2" fd="$3" state="" sent="" i end ready remaining
+    local role="$1" pid="$2" fd="$3" state="" sent="" i end ready grace remaining gone=false
     [ -n "$pid" ] || return 0
     end=$((SECONDS+8))
     for ((i=0; i<80 && SECONDS<end; i++)); do
-        # Observe registration before the snapshot, never combine a pre-launch
-        # "alone" snapshot with a readiness file that appeared during the scan.
+        # Observe readiness and grace before the snapshot. A file that appears
+        # mid-scan cannot authorize release or KILL based on an earlier state.
         ready=false
         if [ -f "$operation/$role.ready" ]; then ready=true; fi
         remaining=$((end-SECONDS))
         [ "$remaining" -gt 0 ] || break
-        if [ "$remaining" -gt 3 ]; then remaining=3; fi
-        probe_group "$pid" "$remaining" || break
+        # A full three-second probe could consume everything left after the
+        # five-second TERM grace. Leave time for a fresh inventory if one stalls.
+        grace=false
+        if [ "$sent" = term ]; then
+            remaining=1
+            if [ -f "$operation/$role.grace" ]; then grace=true; fi
+        elif [ "$remaining" -gt 3 ]; then remaining=3; fi
+        probe_group "$pid" "$remaining" || state=unconfirmed
         [ "$SECONDS" -lt "$end" ] || break
         case "$state:$sent" in
-            gone:*) return 0 ;;
+            gone:*) gone=true; break ;;
             alone:|alone:term)
                 if $ready; then
                     guard_request release "$fd" || break
@@ -355,25 +373,35 @@ stop_guard() { # role pid control-fd
                     sent=term
                 fi ;;
             busy:term)
-                if [ -f "$operation/$role.grace" ]; then
+                if $grace; then
                     guard_request kill "$fd" || break
                     break
                 fi ;;
         esac
         sleep 0.1
     done
-    # After release or KILL, there are no more signal requests; never call a
-    # blocking wait. Require the guard and every live member to be absent from
-    # fresh inventories, otherwise refuse and retain the scratch that they may use.
+    # After release or KILL, there are no more signal requests. Require a
+    # fresh gone and kernel confirmation that every probe group has retired.
+    # After gone, let Bash reap without launching any more inventory jobs.
     end=$((SECONDS+5))
     for ((i=0; i<50 && SECONDS<end; i++)); do
-        remaining=$((end-SECONDS))
-        [ "$remaining" -gt 0 ] || break
-        if [ "$remaining" -gt 3 ]; then remaining=3; fi
-        probe_group "$pid" "$remaining" || break
-        if [ "$state" = gone ]; then return 0; fi
+        if ! $gone; then
+            remaining=$((end-SECONDS))
+            [ "$remaining" -gt 0 ] || break
+            if [ "$remaining" -gt 3 ]; then remaining=3; fi
+            if probe_group "$pid" "$remaining" && [ "$SECONDS" -lt "$end" ] &&
+                [ "$state" = gone ]; then gone=true; fi
+        fi
+        if $gone && groups_empty ${probe_pgids[@]+"${probe_pgids[@]}"}; then
+            probe_pgids=()
+            return 0
+        fi
         sleep 0.1
     done
+    # Preserve the unverified IDs and refuse this cleanup even if other roles
+    # subsequently verify. Still give those roles their own shutdown budgets.
+    guarded_pgids+=(${probe_pgids[@]+"${probe_pgids[@]}"})
+    probe_pgids=()
     : > "$operation/$role.sealed"
     return 1
 }
@@ -399,7 +427,10 @@ guard_exited_before_ready() { # role pid
     return 0
 }
 collect_operation() {
-    local i pgid role shutdown_ok=true out_status err_status probe_ok=true notice
+    local i pgid role shutdown_ok=true out_status err_status notice
+    # A function-scoped redirect lets Bash save the public stderr on an
+    # arbitrary fd inherited by subshells. Use an explicit fd the probe closes.
+    exec 6>&2 2>>"$root/guard.err" || return 1
     for pgid in "$work" "$reader_out" "$reader_err"; do
         if [ -n "$pgid" ]; then guarded_pgids+=("$pgid"); fi
     done
@@ -434,9 +465,9 @@ collect_operation() {
     err_status="$(guard_status err 2>/dev/null)" || err_status=missing
     if [ "$out_status:$err_status" != 0:0 ]; then capture_error="${capture_error:-capture-failed}"; fi
     if [ -e "$operation/overflow" ]; then bounded_limit=overflow; fi
-    exec 3>&- 4>&- 5>&- 7<&- 8>&- 9>&-
+    exec 2>&6 3>&- 4>&- 5>&- 6>&- 7<&- 8>&- 9>&-
     operation=""; work=""; reader_out=""; reader_err=""
-    $shutdown_ok
+    $shutdown_ok && $groups_verified
 }
 
 # No inherited file-size limit constrains Git packs or native working files.
@@ -460,12 +491,20 @@ bounded() { # seconds output error command...
     shift 3
     check_signal
     bounded_exit=null; bounded_limit=""
+    # Provision all reply paths before starting guarded work: three guards,
+    # each with at most 80 stop and 50 verification attempts. A subsequent
+    # operation can reuse these paths only after all prior groups and their
+    # open pipe endpoints are gone.
+    if [ ! -p "$root/probe.hold" ]; then
+        mkfifo "$root/probe.hold" "$root"/probe.{1..390} || refuse cleanup cleanup-failed
+    fi
+    probe_attempt=0
     operation="$(mktemp -d "$root/op.XXXXXXXX")" || refuse cleanup cleanup-failed
     mkfifo "$operation/work.control" "$operation/out.control" "$operation/err.control" \
-        "$operation/out.pipe" "$operation/err.pipe" "$operation/inventory" "$operation/work.failure" ||
+        "$operation/out.pipe" "$operation/err.pipe" "$operation/work.failure" ||
         refuse cleanup cleanup-failed
     exec 3<>"$operation/work.control" 4<>"$operation/out.control" 5<>"$operation/err.control" \
-        8<>"$operation/inventory" 9<>"$operation/work.failure"
+        9<>"$operation/work.failure"
     exec 7<"$operation/work.failure" # the duplex opener above holds the write end during setup
     # Traps only queue cancellation. They cannot retire partially registered groups.
     set -m # give each async guard its own PGID (also on Bash 3.2)
@@ -496,7 +535,7 @@ bounded() { # seconds output error command...
         if [ "$SECONDS" -ge "$end" ]; then bounded_limit=timeout; break; fi
         sleep 0.05
     done
-    collect_operation 2>>"$root/guard.err" || { groups_verified=false; refuse cleanup cleanup-failed; }
+    collect_operation || { groups_verified=false; refuse cleanup cleanup-failed; }
     [ -z "$capture_error" ] || refuse "$phase" "$capture_error"
     check_signal
     case "$bounded_limit" in overflow) return 125 ;; timeout) return 124 ;; esac

@@ -33,8 +33,8 @@ python3 -I tests/lib/states.py build ./state-example cleanup ./scripts 701 9 dir
 Neither the generator nor its Bash helper is installed in consumer projects.
 
 `test_review_gate.sh` exercises the native approval rule, exact SHA, trusted account IDs,
-review supersession and fail-closed pagination. `test_pr_review.sh` exercises the trusted
-all-PR launcher with the real gate.
+review supersession and fail-closed pagination. The `test_pr_review*.sh` launcher suites cover
+PR bindings, native decisions and carrier selection, process supervision, and merge queues.
 
 Host-adapter tests use `use_gh_stub` from `tests/lib.sh`; it installs `tests/gh-stub.sh`
 as `gh` on `PATH` and selects an isolated `GH_STUB_DIR`. The stub never invokes the real host.
@@ -68,7 +68,7 @@ reproduce the duplicate number; synchronization markers avoid a scheduler-depend
 | Current-source consumer installation, repeated upgrades, customization and source-less helpers | consumer_smoke |
 | Change bounds: constraints, non-goals and qualities in scope for a change's parts and journeys, ranges, later-stage items | bounds |
 | Explicit lifecycle orders, whole multiword names, transitions, invalid classifications, single-file canon and upgrade preservation | lifecycle |
-| Merge gate: record format, trusted reviewer areas and native exact-head approvals | check_review, review_record_format, review_lenses, review_gate, pr_review |
+| Merge gate: record format, trusted reviewer areas and native exact-head approvals | check_review, review_record_format, review_lenses, review_gate, pr_review, pr_review_decision, pr_review_process, pr_review_queue |
 | PR evidence: native-review snapshots, complete required-check inventory, exact-head confirmation and opt-in reruns | pr_state |
 | Immutable review packages and bounded round allocation | review_package |
 | Remote checkpoint observation | delivery_checkpoint |
