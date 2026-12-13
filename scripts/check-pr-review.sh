@@ -196,6 +196,11 @@ export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_GLOBAL=/dev/
 export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_TERMINAL_PROMPT=0
 export GIT_ATTR_NOSYSTEM=1 GIT_OPTIONAL_LOCKS=0
 for tool in git gh jq; do command -v "$tool" >/dev/null || refuse bootstrap tools; done
+# Verify the inventory supervisor can start before launching any guarded work.
+if ! python3 -ISB -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+    printf '%s\n' 'check-pr-review: process supervision requires Python 3.11 or newer.' >&2
+    refuse bootstrap tools
+fi
 # Parser diagnostics may quote input. Keep them private too; public stderr is phase/code only.
 jq() { command jq "$@" 2>>"$root/json.err"; }
 
