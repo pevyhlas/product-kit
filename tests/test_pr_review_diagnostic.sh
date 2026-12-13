@@ -436,6 +436,27 @@ retired_probe() (
 run retired_probe
 assert_eq 0 "$STATUS"
 assert_eq '' "$OUTPUT" 'retired ID receives no control request, even if readiness was published'
+it 'KILL requires a busy inventory started after observing grace'
+grace_during_probe() (
+    source "$FIX/group-view"
+    local probes=0
+    operation="$FIX"
+    : > "$operation/work.ready"
+    probe_group() {
+        probes=$((probes+1))
+        case "$probes" in
+            1) state=busy ;;
+            2) : > "$operation/work.grace"; state=busy ;;
+            *) state=gone ;;
+        esac
+    }
+    guard_request() { printf '%s\n' "$1"; }
+    stop_guard work 20 3
+)
+run grace_during_probe
+assert_eq 0 "$STATUS"
+assert_eq term "$OUTPUT" 'a positive snapshot begun before grace does not authorize KILL'
+it 'a stalled probe cannot supply the next inventory'
 stalled_probe() (
     source "$FIX/group-view"
     # Keep the legacy reply channel available when these tests run at the merge base.

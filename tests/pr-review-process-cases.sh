@@ -726,7 +726,7 @@ for shutdown in clean survivor threaded ambiguous stalled-once stalled-budget la
             assert_eq 0 "$STATUS" 'an unconfirmed leader is neither signalled nor waited for' ;;
         stalled-budget|late-answer)
             assert_eq "-TERM $GROUP" "$(cat "$FIX/signal-trace")" \
-                'without fresh positive evidence, no signal follows TERM' ;;
+                "$shutdown: without fresh positive evidence, no signal follows TERM" ;;
         *)
             assert_eq "-TERM $GROUP"$'\n'"-KILL $GROUP" "$(cat "$FIX/signal-trace")" \
                 'only the live native leader signals; nothing sends another signal after KILL' ;;
@@ -774,7 +774,7 @@ for shutdown in clean survivor threaded ambiguous stalled-once stalled-budget la
         assert_eq 0 "$STATUS" 'verification waited after the signal instead of treating the remaining row as dead'
         if [[ "$shutdown" =~ ^(survivor|ambiguous|stalled-budget|late-answer)$ ]]; then
             run test -n "$(live_group "$GROUP")"
-            assert_eq 0 "$STATUS" 'the actual running member survived the refusal'
+            assert_eq 0 "$STATUS" "$shutdown: the actual running member survived the refusal"
         fi
     fi
     case "$shutdown" in
