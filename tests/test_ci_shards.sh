@@ -311,7 +311,7 @@ for platform in linux native; do
     else
         workflow="$PK_ROOT/.github/workflows/ci-macos.yml"
         matrix=native-shards; ids='[1, 2, 3, 4]'; count=4; image=macos-15; ceiling=90
-        gate=portable-helpers-macos; check_name='portable helpers (macOS)'; deps='[native-shards]'
+        gate=portable-helpers-macos; check_name='portable helpers (macOS)'; deps='[classify, native-shards]'
         jobs=3; suite_command='/bin/bash tests/run.sh --native --jobs 3 --shard "${{ matrix.shard }}/4"'
     fi
     matrix_body="$(job_body "$workflow" "$matrix")"
@@ -319,12 +319,21 @@ for platform in linux native; do
     assert_eq "    name: $check_name" "$(printf '%s\n' "$gate_body" | grep '^    name:')" "$platform required check name"
     assert_eq "    needs: $deps" "$(printf '%s\n' "$gate_body" | grep '^    needs:')" "$platform aggregate needs every lane"
     assert_eq '    if: ${{ always() }}' "$(printf '%s\n' "$gate_body" | grep -E '^[[:space:]]*(- )?if:' || true)" "$platform aggregate always runs"
-    assert_not_contains "$matrix_body" 'if:' "$platform matrix is unconditional"
+    if [ "$platform" = native ]; then
+        # A classifier that published true and then failed must still run every shard.
+        assert_eq "    if: \${{ !cancelled() && !(needs.classify.result == 'success' && needs.classify.outputs.docs-only == 'true') }}" \
+            "$(printf '%s\n' "$matrix_body" | grep -E '^[[:space:]]*if:')" "native shards skip only when classify succeeded and said docs-only"
+        assert_contains "$matrix_body" '    needs: [classify]' "native shards wait for the classifier"
+    else
+        assert_not_contains "$matrix_body" 'if:' "$platform matrix is unconditional"
+    fi
     assert_contains "$matrix_body" "    runs-on: $image" "$platform uses its native hosted image"
     assert_contains "$matrix_body" "    timeout-minutes: $ceiling" "$platform retains its timeout ceiling"
     assert_contains "$matrix_body" "      fail-fast: false" "$platform does not cancel siblings after a failure"
     assert_contains "$matrix_body" "        shard: $ids" "$platform declares every shard"
-    assert_not_contains "$matrix_body" '    needs:' "$platform matrix has no prerequisite"
+    if [ "$platform" = linux ]; then
+        assert_not_contains "$matrix_body" '    needs:' "$platform matrix has no prerequisite"
+    fi
     assert_contains "$matrix_body" "$suite_command" "$platform calls the correct runner and shard"
     assert_contains "$matrix_body" '        id: suite' "$platform identifies the suite step"
     assert_contains "$matrix_body" 'export HOME="$scratch/home" TMPDIR="$scratch/tmp"' "$platform sets isolated shard fixture paths"
@@ -387,6 +396,97 @@ for platform in linux native; do
             assert_eq 1 "$STATUS" "$platform aggregate rejects ${keys[i]}='$rejected'"
         done
     done
+done
+
+it "the macOS aggregate accepts skipped shards only for a successful docs-only classification"
+gate_body="$(job_body "$PK_ROOT/.github/workflows/ci-macos.yml" portable-helpers-macos)"
+gate_script="$(printf '%s\n' "$gate_body" | step_run)"
+skipped_ok() { # classify result, docs-only output, matrix result
+    aggregate CLASSIFY_RESULT="$1" DOCS_ONLY="$2" MATRIX_RESULT="$3" SHARD_1= SHARD_2= SHARD_3= SHARD_4=
+}
+skipped_ok success true skipped
+assert_eq 0 "$STATUS" "docs-only skips pass"
+for row in success:false:skipped success::skipped failure:true:skipped cancelled:true:skipped skipped:true:skipped \
+    success:true:failure success:true:cancelled success:true:success ::skipped; do
+    IFS=: read -r c d m <<< "$row"
+    skipped_ok "$c" "$d" "$m"
+    assert_eq 1 "$STATUS" "skipped shards rejected (classify='$c' docs-only='$d' matrix='$m')"
+done
+all_ok() { aggregate CLASSIFY_RESULT="$1" DOCS_ONLY="$2" MATRIX_RESULT=success SHARD_1=success SHARD_2=success SHARD_3=success SHARD_4=success; }
+all_ok skipped ""
+assert_eq 0 "$STATUS" "a manual run (classify skipped) passes on four green shards"
+all_ok failure ""
+assert_eq 0 "$STATUS" "a failed classify still passes when every shard ran green"
+
+it "the classifier fails closed and accepts only Markdown outside .github/"
+classify_script="$(job_body "$PK_ROOT/.github/workflows/ci-macos.yml" classify | step_run classify)"
+[ -n "$classify_script" ] || _no "the classifier must have a run block"
+origin="$fixture/classify-origin"
+git init -q "$origin" || exit 1
+(
+    cd "$origin" || exit 1
+    git config user.email t@example.com; git config user.name t
+    mkdir -p docs .github scripts
+    echo a > README.md; echo a > docs/a.md; echo a > scripts/a.sh; echo a > .github/a.md; echo a > b.mdx
+    git add -A; git commit -q -m base
+)
+base_sha="$(git -C "$origin" rev-parse HEAD)"
+classify_case() { # label expected [-x setup-command] path... ; edits each path in a clone, then classifies it
+    local label="$1" expected="$2" setup="" work out; shift 2
+    if [ "${1:-}" = -x ]; then setup="$2"; shift 2; fi
+    work="$fixture/classify-$label"
+    git clone -q "$origin" "$work" || exit 1
+    for f in "$@"; do mkdir -p "$work/$(dirname "$f")"; echo "$label" >> "$work/$f"; done
+    (cd "$work" && git config user.email t@example.com && git config user.name t \
+        && { [ -z "$setup" ] || eval "$setup"; } && git add -A && git commit -q --allow-empty -m change) || exit 1
+    out="$fixture/classify-$label.out"; : > "$out"
+    printf '%s\n' "$classify_script" > "$work/step.sh"
+    (cd "$work" && env -i PATH="${CLASSIFY_PATH:-$PATH}" BASE_SHA="${CLASSIFY_BASE:-$base_sha}" GITHUB_SHA="$(git rev-parse HEAD)" \
+        GITHUB_OUTPUT="$out" SHIM_MODE="${SHIM_MODE:-}" SHIM_RAW="${SHIM_RAW:-}" TMPDIR="$fixture" bash -e step.sh > "$out.log" 2>&1) || true
+    assert_eq "$expected" "$(cat "$out")" "classify $label"
+    assert_contains "$(cat "$out.log")" "changed-paths=" "classify $label logs its decision"
+}
+classify_case md docs-only=true README.md docs/a.md docs/new.md
+classify_case spaces docs-only=true "docs/with space.md"
+classify_case newline-md docs-only=true -x 'printf x > "$(printf "docs/a\nb.md")"'
+classify_case newline-other docs-only=false -x 'printf x > "$(printf "docs/a.md\nb")"'
+classify_case code docs-only=false README.md scripts/a.sh
+classify_case mdx docs-only=false b.mdx
+classify_case github-md docs-only=false README.md .github/a.md
+classify_case workflow docs-only=false .github/workflows/ci-macos.yml
+classify_case empty docs-only=false
+classify_case symlink docs-only=false -x 'ln -s README.md docs/link.md'
+classify_case gitlink docs-only=false -x 'git update-index --add --cacheinfo 160000,'"$base_sha"',docs/sub.md'
+classify_case exec-mode docs-only=false -x 'chmod +x README.md'
+classify_case overlimit docs-only=false -x 'mkdir -p many; for n in $(seq 1 501); do : > many/f$n.md; done'
+classify_case atlimit docs-only=true -x 'mkdir -p many; for n in $(seq 1 500); do : > many/f$n.md; done'
+CLASSIFY_BASE=0000000000000000000000000000000000000000 classify_case badbase docs-only=false README.md
+# A diff that cannot be parsed or read must fail closed: git is shimmed for the diff step only.
+shim="$fixture/shim"; mkdir -p "$shim"
+real_git="$(command -v git)"
+cat > "$shim/git" <<SHIM
+#!/bin/sh
+case "\$1" in
+    diff) case "\$SHIM_MODE" in garbage) printf 'garbage' ;; truncated) printf ':100644 100644 a b M\0' ;; raw) printf "\$SHIM_RAW" ;; *) exit 3 ;; esac; exit \${SHIM_EXIT:-0} ;;
+    *) exec "$real_git" "\$@" ;;
+esac
+SHIM
+chmod +x "$shim/git"
+# Exact status and mode pairs only: the allowlist is A 000000>100644, D 100644>000000, M 100644>100644.
+raw_case() { SHIM_MODE=raw SHIM_RAW="$3" CLASSIFY_PATH="$shim:$PATH" classify_case "raw-$1" "$2" README.md; }
+Z='\0'
+raw_case ok-m docs-only=true ":100644 100644 a b M${Z}x.md${Z}"
+raw_case ok-a docs-only=true ":000000 100644 a b A${Z}x.md${Z}"
+raw_case ok-d docs-only=true ":100644 000000 a b D${Z}x.md${Z}"
+raw_case status-x docs-only=false ":100644 100644 a b X${Z}x.md${Z}"
+raw_case status-t docs-only=false ":100644 100644 a b T${Z}x.md${Z}"
+raw_case status-u docs-only=false ":100644 100644 a b U${Z}x.md${Z}"
+raw_case status-r docs-only=false ":100644 100644 a b R100${Z}x.md${Z}"
+raw_case m-absent docs-only=false ":000000 000000 a b M${Z}x.md${Z}"
+raw_case a-wrong-modes docs-only=false ":100644 100644 a b A${Z}x.md${Z}"
+raw_case d-wrong-modes docs-only=false ":000000 100644 a b D${Z}x.md${Z}"
+for mode in garbage truncated readerror; do
+    SHIM_MODE=$mode CLASSIFY_PATH="$shim:$PATH" classify_case "parse-$mode" docs-only=false README.md
 done
 
 finish

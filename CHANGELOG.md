@@ -11,11 +11,17 @@ change by change.
 
 ## [Unreleased]
 
+### Changed
+
+- `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown files outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change, a non-regular-file entry, an oversized diff or a classifier failure runs every shard (#389).
+
 ### Added
 
 - The test runner can overlap the suites of a shard (`--jobs N`) and ends with a per-suite wall-time table, longest first, that CI also writes to the job summary. Shards balance on refreshed timings. See `CONTRIBUTING.md`.
+- GitHub review onboarding version 2 previews the immutable review workflow, required check/App bindings, and other effective branch rules using GitHub's applied rules and bypass actors from each ruleset's source. The read-only preview reports a snapshot digest and dated unknowns.
 - `close-change.sh --before-review --pr <url> <id> "<log text>"` closes a single-PR change before its final review, after the same structural checks and without the host approval requirement. CI and the final review then run once on the head that holds the close, and fix commits after the close keep passing the gate. The after-approval mode is unchanged. See `workflows/review.md`.
 - CI producers can use the review workflow's membership proof to bind a GitHub merge group. A trusted job hands off the binding and digest for the current run and attempt. Producers verify it against the live queue before fetching exact objects and recheck it after their jobs. See `docs/ci-gates.md`.
+- The required review workflow recipe now serves both landing modes: it triggers on `pull_request` and `merge_group: checks_requested`, and its constructor routes each event to the matching launcher mode. One registration covers direct and merge-queue landing. Whether the queue is enabled is governed by the repository's branch rules on GitHub. See `docs/ci-gates.md`.
 - A direct required-review workflow recipe starts the launcher from a pinned, reviewed source with a clean pre-shell environment. It covers fork and draft pull requests and supports version 2 path checks with read-only credentials. See `docs/ci-gates.md`.
 - GitHub review onboarding can project a committed version 2 protection policy offline, including ruleset IDs, a registered workflow pin, bypass actors, optional queue settings, and producers linked to the App-bound check map. See `docs/ci-gates.md`.
 - A shadow-only source workflow runs a PR's ordinary installer in a bounded, offline container and independently verifies its exact install bundle. The verdict is advisory and appears in the run summary. See `docs/self-hosting.md`.

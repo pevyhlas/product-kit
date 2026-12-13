@@ -1,7 +1,10 @@
 # Render with scripts/review_workflow.py --render; see docs/ci-gates.md.
 name: Product-Kit required review
 
-on: pull_request
+on:
+  pull_request:
+  merge_group:
+    types: [checks_requested]
 permissions: {}
 
 jobs:
@@ -14,7 +17,7 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      - name: Evaluate the bound pull request
+      - name: Evaluate the bound pull request or merge group
         env:
           WORKFLOW_SOURCE: OWNER/PUBLIC-WORKFLOW-REPO
           REVIEW_REPOSITORY: OWNER/REVIEWED-REPO

@@ -587,6 +587,11 @@ for name in modified-specified modified-review; do
     fi
 done
 
+it 'the rendered required workflow runs its pinned launcher and group helper on a merge-group event'
+queue_fixture_case single || exit 1
+run python3 -ISB "$PK_ROOT/tests/pr-review-workflow-cases.py" "$PK_ROOT" "$FIX" queue "$group" "$queue_ref"
+assert_eq 0 "$STATUS" "$OUTPUT"
+
 invoke_producer() {
     : > "$FIX/producer-output"
     if env -i PATH="$FIX/bin:$ORIGINAL_PATH" GH_TOKEN=synthetic-read-token GITHUB_EVENT_NAME=merge_group \

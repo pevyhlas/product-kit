@@ -1,18 +1,19 @@
 name: CI (macOS)
 
 # Portability check: native Bash 3.2 and the BSD userland on GitHub-hosted macOS runners, for
-# every pull request, every push to main and on demand. It never gates releases; release.yml
-# keys only on the CI workflow (ci.yml).
+# every pull request and on demand. Pushes to main start no run: the merge rule already requires
+# this check green on the PR head, and a squash merge of that head yields the tree it tested. A
+# pull request that changes only Markdown outside .github/ skips the native shards (classify
+# job); everything else, and every manual run, runs all of them. It never gates releases;
+# release.yml keys only on the CI workflow (ci.yml).
 
 on:
   pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 concurrency:
-  # Main pushes and manual runs get unique groups; only heads of the same PR
-  # compete for a group in this workflow.
+  # Manual runs get unique groups; only heads of the same PR compete for a group in this
+  # workflow.
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -20,8 +21,69 @@ permissions:
   contents: read
 
 jobs:
+  # Pull requests only. Decides whether the native shards can be skipped. A PR can already edit
+  # this workflow file, and a PR that edits it changes a path under .github/, which is never
+  # docs-only, so this classifier adds no trust boundary: a change to it runs every shard.
+  # Anything unexpected (a failed fetch, an unreadable or empty diff) reports false.
+  classify:
+    name: classify change
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      docs-only: ${{ steps.classify.outputs.docs-only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Decide whether the change is Markdown only
+        id: classify
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          result=false
+          count=unknown
+          trap 'echo "classify: docs-only=$result changed-paths=$count"; echo "docs-only=$result" >> "$GITHUB_OUTPUT"' EXIT
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]
+          raw="$(mktemp)"
+          git diff --raw -z --no-renames --ignore-submodules=none "$BASE_SHA" HEAD > "$raw"
+          # Any parse or read error exits non-zero: the trap then reports false and every shard runs.
+          verdict="$(python3 -I - "$raw" <<'PY'
+          import sys
+
+          LIMIT = 500
+          ALLOWED = {(b"A", b"000000", b"100644"), (b"D", b"100644", b"000000"), (b"M", b"100644", b"100644")}
+          data = open(sys.argv[1], "rb").read()
+          if data and not data.endswith(b"\0"):
+              raise SystemExit("diff output is not NUL terminated")
+          tokens = data.split(b"\0")[:-1] if data else []
+          if len(tokens) % 2:
+              raise SystemExit("unpaired diff record")
+          count = len(tokens) // 2
+          docs_only = 0 < count <= LIMIT
+          for i in range(0, len(tokens), 2):
+              meta, path = tokens[i], tokens[i + 1]
+              fields = meta[1:].split(b" ")
+              if not meta.startswith(b":") or len(fields) != 5 or not path:
+                  raise SystemExit("malformed diff record")
+              if (fields[4], fields[0], fields[1]) not in ALLOWED:
+                  docs_only = False
+              if not path.endswith(b".md") or path.startswith(b".github/"):
+                  docs_only = False
+          print(count, "true" if docs_only else "false")
+          PY
+          )"
+          count="${verdict% *}"
+          result="${verdict#* }"
+
   native-shards:
     name: native shell tests (${{ matrix.shard }}/4)
+    needs: [classify]
+    # Skipped only when classify succeeded and said docs-only; a failed or cancelled classify
+    # runs every shard even if it published true. Manual runs skip classify and run all.
+    if: ${{ !cancelled() && !(needs.classify.result == 'success' && needs.classify.outputs.docs-only == 'true') }}
     runs-on: macos-15
     timeout-minutes: 90
     strategy:
@@ -52,19 +114,26 @@ jobs:
 
   portable-helpers-macos:
     name: portable helpers (macOS)
-    needs: [native-shards]
+    needs: [classify, native-shards]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - name: Require all four native shards
         env:
+          CLASSIFY_RESULT: ${{ needs.classify.result }}
+          DOCS_ONLY: ${{ needs.classify.outputs.docs-only }}
           MATRIX_RESULT: ${{ needs.native-shards.result }}
           SHARD_1: ${{ needs.native-shards.outputs.shard-1 }}
           SHARD_2: ${{ needs.native-shards.outputs.shard-2 }}
           SHARD_3: ${{ needs.native-shards.outputs.shard-3 }}
           SHARD_4: ${{ needs.native-shards.outputs.shard-4 }}
         run: |
+          # Skipped shards count only when classify succeeded and said docs-only.
+          if [ "$CLASSIFY_RESULT" = success ] && [ "$DOCS_ONLY" = true ] && [ "$MATRIX_RESULT" = skipped ]; then
+            echo "Markdown-only change: native shards skipped by classify"
+            exit 0
+          fi
           for status in "$MATRIX_RESULT" "$SHARD_1" "$SHARD_2" "$SHARD_3" "$SHARD_4"; do
             if [ "$status" != success ]; then
               echo "Required native work did not succeed (matrix=$MATRIX_RESULT shards=$SHARD_1,$SHARD_2,$SHARD_3,$SHARD_4)" >&2

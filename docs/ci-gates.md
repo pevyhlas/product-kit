@@ -46,6 +46,12 @@ The optional installed `review-onboarding.sh` (Python 3.11+, standard library on
 the committed review policy and can compare it with the GitHub default branch's current
 settings. It is read-only. There is no apply mode.
 
+### Version 1 setup (repository controls)
+
+For version 2, replace the declaration and settings expectations below with the
+[protection policy](#project-a-github-protection-policy-version-2). Both versions use the same
+trusted-ref selection and reviewed-digest argument.
+
 1. Upgrade the trusted gate and, if used, the [registered launcher](#launcher-contract).
    Have the owner review the declaration and any policy changes as a diff under the previous
    trusted policy. A candidate checkout is not trusted readback policy.
@@ -114,16 +120,16 @@ check and bypass actor, the PR requirement, and any separate workflow rules.
 |---|---|---|
 | 0 | `not-requested` | Valid GitHub plan; readback was not requested. |
 | 0 | `match` | A complete, stable GitHub inventory matches the reviewed plan. |
-| 1 | `mismatch` | Complete evidence shows a check, bypass or PR requirement differs. |
+| 1 | `mismatch` | Complete evidence shows a difference from the reviewed policy. |
 | 2 | `invalid` | Invalid options, configuration, runtime or reviewed digest. |
 | 3 | `cannot-verify` | Live binding or a complete, stable inventory could not be established. |
 | 4 | `unavailable-no-host` | Valid `host: none` plan, with or without readback; no host was contacted. |
 | 5 | `not-configured` | No committed opt-in declaration. |
 
-Two reads narrow the race window; they are not an atomic settings snapshot. A match does not
-verify exact-head checks or approvals, CODEOWNERS coverage, or the registered workflow's
-identity. Keep the launcher registration and spoof checks in place. No verdict grants merge
-authority.
+Two reads narrow the race window; they are not an atomic settings snapshot. Version 1
+inventories workflow rules without verifying their identity. A match on either version does
+not verify exact-head checks or approvals, CODEOWNERS coverage, or the workflow run consumed
+by GitHub. No verdict grants merge authority.
 
 ### Project a GitHub protection policy (version 2)
 
@@ -165,8 +171,9 @@ repository; use `OWNER/NAME` for a separate workflow source. A pin is a full low
 bypass array declares no bypass. When enabled, add `github.queue` with `method`, `strategy`
 and `max_members`, for example `{"method":"SQUASH","strategy":"ALLGREEN","max_members":1}`.
 Omitting it projects `queue: null`. Use `group` as a producer subject when the workflow also
-produces the check for merge groups. Each producer key refers to an exact check name in the
-[App-bound check map](review-packages.md#path-to-check-map).
+produces the check for merge groups. Version 2 requires a committed
+`.prdkit/memory/review-checks.json` **version 2** with an exact name and
+[App binding](review-packages.md#path-to-check-map) for every named producer.
 
 Write the declaration as sorted, compact JSON with ASCII escapes and one final LF:
 
@@ -179,9 +186,30 @@ bash .prdkit/scripts/bash/review-onboarding.sh --policy-ref main --repo OWNER/NA
 Run the reader after the declaration lands on the trusted policy ref. `--require-v2` makes
 missing and older GitHub declarations an error for callers that need the protection projection.
 The output includes `plan.github`, `plan.producers` and normalized `plan.expected_bypass_actors`.
-Projection works offline and does not check the existence of the pinned object or compare live
-settings. `--readback` returns `cannot-verify` for a v2 plan. Version 1 readback and `host: none`
-onboarding continue to work without hosted projection fields.
+Projection works offline. To preview live registrations, repeat the command with
+`--readback REVIEWED_PLAN_SHA256`. GitHub's effective-rules response determines what applies
+to the branch; the reader does not evaluate targeting. It reads each applied ruleset's
+detail at its source to verify bypass actors. The branch ruleset must supply the PR and
+App-bound status rules and any declared queue; the organization ruleset must require the
+pinned workflow. The reader checks the configured source repository,
+path, and commit and confirms that the pin names a commit containing a regular workflow file.
+Use **Contents: read** on the workflow source as well as read access to the target.
+The v2 preview needs the same ruleset write-access credential described under readback
+above, because GitHub omits `bypass_actors` from ruleset details without it; without those
+actors the preview reports `cannot-verify`.
+
+The v2 baseline expects the declared bypass list on each named ruleset, zero additional
+native approvals, and no extra approval, review, or up-to-date-branch requirement. Additional
+effective rules (including classic protection and stricter inherited rules) show up as drift,
+as do missing rules. An omitted queue means the direct route. A status context proves only the
+registered App binding; it does not identify a producer's workflow, job, or run. A named producer
+whose binding is only path-conditional has no equivalent branch-rules registration to verify
+and yields `cannot-verify`.
+
+The v2 result includes the effective rules and, for complete stable reads, a snapshot SHA-256
+alongside the reviewed plan SHA-256. Differences show their source; unavailable or changing
+evidence reports a UTC timestamp and `cannot-verify`. Version 1 readback and `host: none`
+onboarding continue without hosted projection fields.
 
 ## PR and CI evidence
 
@@ -702,7 +730,7 @@ this documentation cannot establish that registration. Without it enforcement is
 #### Direct required-workflow recipe
 
 The [recipe](https://github.com/pevyhlas/product-kit/blob/main/examples/prdkit-review.yml) is
-for direct GitHub.com PRs. It lives outside the installer because the workflow belongs in
+for GitHub.com PRs and, with the same registration, merge groups. It lives outside the installer because the workflow belongs in
 the owner's protected workflow source, alongside a reviewed copy of the launcher. Keep
 builds and baseline CI in their own workflows.
 
@@ -717,6 +745,13 @@ builds and baseline CI in their own workflows.
 3. Review the resulting source commit. The owner registers its repository ID, workflow
    path and full commit SHA as the required workflow. Verify the registration and the
    actual protected PR lanes, including forks and drafts, before relying on it.
+
+The workflow triggers on `pull_request` and `merge_group: checks_requested`. The constructor
+routes each event to the launcher's PR or group mode with the same source pin, environment
+allowlist, token handling and policy-branch binding, and any other event is a `HOLD`. For a
+group it also installs the validated regular blob `scripts/merge_queue.py` from the same
+commit beside the launcher. Turning a merge queue on or off needs no change to the registered
+workflow.
 
 The job starts the embedded Python constructor directly with the hosted runner's system
 Python (3.11+). It fetches the workflow commit into a private, checkout-free object store
@@ -744,6 +779,7 @@ The integration contract for this recipe and other trusted launchers is:
 ```text
 host-registered immutable required workflow W
   pull_request: opened, synchronize, reopened
+  merge_group: checks_requested
   every applicable PR, forks and drafts included; no path/numbered-branch skips
   fresh GitHub-hosted ubuntu-24.04 job; finite job timeout (at least 11 minutes)
   permissions: {} by default; the recipe's review job has the read scopes above
@@ -962,14 +998,15 @@ Missing/partial host data never falls back to offline success. Final CI certifie
 
 Opt in on a protected pilot before relying on [GitHub merge queues][queue]. Upgrade the
 protected policy installation and W together, updating any adoption pins through the usual
-reviewed upgrade. Keep the existing PR trigger and add the group trigger to the registered
-workflow:
+reviewed upgrade. The [recipe](#direct-required-workflow-recipe) already carries both
+triggers, so the one registered W serves direct and queue landing; a custom workflow needs
+`pull_request` and `merge_group: {types: [checks_requested]}`.
 
-```yaml
-on:
-  pull_request: {types: [opened, synchronize, reopened]}
-  merge_group: {types: [checks_requested]}
-```
+The gate's correctness does not depend on the landing mode: the required checks and the
+review workflow judge the same exact heads and policy in both, and the merge step carries
+no safety of its own. Whether the queue is enabled is governed by the repository's branch rules
+on GitHub: a direct-merge repository never receives `merge_group` events, so it needs nothing
+extra.
 
 For group events, the trusted pre-shell constructor also preserves the host's `GITHUB_REF`
 and `GITHUB_SHA` and installs the validated regular blob `merge_queue.py` beside the launcher

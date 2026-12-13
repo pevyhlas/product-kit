@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Fixture-only GitHub host. Never delegates to a real gh or makes a network request.
 # See use_gh_stub and fx_* in lib.sh. Routes may be replaced by files under routes/.
-# Each repos/<owner>/<repo> directory has its own routes; without repos/, owner/repo uses the top level.
+# Each repos/<owner>/<repo> directory has its own routes; organization ruleset routes are top-level.
+# Without repos/, owner/repo also uses the top level.
 # Contents reads return raw bytes from repo.git and append repo, ref and path to file-reads.
 # A pulls/N.next.json snapshot replaces pulls/N.json after pulls/N.keep reads (a live PR edit).
 # comments/N.json holds PR N's issue comments; issues/comments/ID finds one across them
@@ -157,7 +158,10 @@ if [ "$endpoint" = graphql ]; then
         esac
     fi
 fi
-select_fixture
+case "$endpoint" in
+    orgs/*/rulesets/*) ;; # Read the top-level route without a checkout repository.
+    *) select_fixture ;;
+esac
 case "${GH_STUB_FAIL:-}" in
     "$route"|"$endpoint"|"$alias_route"|"$route:$after") echo "gh stub: injected failure: $route" >&2; exit 1 ;;
 esac
