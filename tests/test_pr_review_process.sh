@@ -16,9 +16,23 @@ sed 's/printf '\''}\\n'\''/printf '\'' , "extension": {"keep":[null,17,true]}}\\
 cp "$FIX/gate" .prdkit/scripts/bash/check-review.sh
 git add -A; git commit -qm 'future native diagnostic field'
 git branch -f main HEAD
+# Bash can report a job-control error before the new job runs any of its
+# redirections. Exercise the inherited stream without racing the scheduler.
+awk -v dir="$FIX" '
+    /^    start_guard / { print "    echo spawn-" $3 " >&2" }
+    /^    if ! \$groups_verified \|\| ! remove_scratch; then/ {
+        print "    cp \"$root/guard.err\" \"" dir "/spawn-private\""
+    }
+    { print }
+' "$FIX/launcher" > "$FIX/injected" || exit 1
+mv "$FIX/injected" "$FIX/launcher" || exit 1
 bindings "$HEAD_SHA"; launch
 assert_eq 0 "$STATUS" "$OUTPUT"
 assert_eq '[null,17,true]' "$(printf '%s' "$OUTPUT" | jq -c .native.extension.keep)"
+assert_eq '' "$(cat "$FIX/stderr")" 'guard spawn diagnostics stay off public stderr'
+assert_eq $'spawn-err\nspawn-out\nspawn-work' "$(grep '^spawn-' "$FIX/spawn-private" | LC_ALL=C sort -u)" \
+    'all three guard spawn diagnostics retained privately'
+instrument || exit 1
 NATIVE="$(printf '%s' "$OUTPUT" | jq -c .native)"
 # Synthetic NEGATIVE output-contract tests, not replacements for the real-native positive control.
 for fault in multiple malformed nul binding wrong-policy-ref preview structural wrong-type missing-publisher missing-owner same-account outstanding-objection wrong-area-review missing-design exit-result overflow timeout; do

@@ -507,6 +507,9 @@ bounded() { # seconds output error command...
     exec 3<>"$operation/work.control" 4<>"$operation/out.control" 5<>"$operation/err.control" \
         9<>"$operation/work.failure"
     exec 7<"$operation/work.failure" # the duplex opener above holds the write end during setup
+    # Bash can diagnose setpgid before start_guard runs. Redirect in the parent
+    # before forking; each guard replaces FD 6 with its control pipe before exec.
+    exec 6>&2 2>>"$root/guard.err" || refuse "$phase" guard-startup
     # Traps only queue cancellation. They cannot retire partially registered groups.
     set -m # give each async guard its own PGID (also on Bash 3.2)
     start_guard 4 out "$out" &
@@ -517,6 +520,7 @@ bounded() { # seconds output error command...
     work=$!
     exec 9>&-
     set +m
+    exec 2>&6 6>&- || refuse "$phase" guard-startup
     end=$((SECONDS+seconds))
     while [ ! -f "$operation/work.status" ] || ! $guards_ready; do
         if [ -f "$operation/work.failed" ]; then break; fi
