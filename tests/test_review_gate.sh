@@ -3,6 +3,9 @@
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$PK_ROOT/scripts/common.sh"
 source "$PK_ROOT/scripts/spec-lib.sh"
+it 'the shared merge proof checks real Git histories in isolation'
+run python3 -IB -X utf8 "$TESTS_DIR/review_merge_equivalence_cases.py"
+assert_eq 0 "$STATUS" "$OUTPUT"
 STATUS=0
 PROJ="$(make_inited_project)"; track_tmp "$PROJ"
 cd "$PROJ" || exit 1
@@ -1349,6 +1352,66 @@ assert_publisher_carry_refused() {
     assert_eq true "$(jq '.authority == "host" and .reviews_carried == [] and
         [.reviews[].role] == ["owner"]' <<< "$OUTPUT")" "$1: only the fresh owner approval qualifies"
 }
+it 'a clean merge needs the trusted proof and valid policy, but a fresh approval needs neither'
+entry=.prdkit/scripts/bash/review_merge.py
+if [ -f "$entry" ]; then mv "$entry" "$compat_dir/entry" || exit 1; fi
+assert_publisher_carry_refused 'the installed carry entry is missing'
+assert_contains "$(jq -r '.warnings[]' <<< "$OUTPUT")" 'Publisher diff-carry unavailable'
+printf 'pass\n' > "$entry"
+assert_publisher_carry_refused 'zero exit with no history response cannot establish carry'
+rm "$entry"
+if [ -f "$compat_dir/entry" ]; then mv "$compat_dir/entry" "$entry" || exit 1; fi
+proof=.prdkit/scripts/bash/review_merge_equivalence.py
+if [ -f "$proof" ]; then mv "$proof" "$compat_dir/proof" || exit 1; fi
+assert_publisher_carry_refused 'the installed proof is missing'
+assert_contains "$(jq -r '.warnings[]' <<< "$OUTPUT")" "Publisher diff-carry from $given refused"
+assert_not_contains "$OUTPUT" 'Traceback'
+publisher_review APPROVED "$moved" '{"submittedAt":"2026-01-06T00:00:00Z"}'
+online; assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq true "$(jq '.reviews_carried == [] and (.warnings // []) == []' <<< "$OUTPUT")"
+if [ -f "$compat_dir/proof" ]; then mv "$compat_dir/proof" "$proof" || exit 1; fi
+cp "$f.diff-carry" "$f"
+printf 'not JSON\n' | trusted_edit refs/remotes/origin/main .prdkit/memory/review-merge.json
+assert_publisher_carry_refused 'the trusted merge policy is malformed'
+assert_contains "$(jq -r '.warnings[]' <<< "$OUTPUT")" '.prdkit/memory/review-merge.json'
+
+it 'even identical endpoint trees cannot hide imported edits or a merge behind an empty commit'
+pure_update="$moved"
+for touched in source.txt .prdkit/memory/config.md; do
+    git update-ref refs/remotes/origin/main "$unchanged_base"
+    printf 'temporary edit\n' | trusted_edit refs/remotes/origin/main "$touched"
+    git show "$unchanged_base:$touched" | trusted_edit refs/remotes/origin/main "$touched"
+    restored="$(git rev-parse origin/main)"
+    assert_eq "$(git rev-parse "$unchanged_base^{tree}")" "$(git rev-parse "$restored^{tree}")"
+    # Same reviewed parent, merged tree and target tree as the successful control.
+    moved="$(git commit-tree "$pure_update^{tree}" -p "$given" -p "$restored" -m 'merge restored target')"
+    git show "$enabled_base:.prdkit/memory/config.md" | trusted_edit refs/remotes/origin/main .prdkit/memory/config.md
+    git checkout -q --detach "$moved" || exit 1
+    pushed "$given" "$t1" "$moved" "$t3"
+    printf '[]\n' > "$f"
+    publisher_review APPROVED "$moved" "{\"submittedAt\":\"$t2\"}"
+    fx_owner_review 7 APPROVED "$moved" '{"submittedAt":"2026-01-06T00:00:00Z"}'
+    assert_publisher_carry_refused "imported and reverted $touched"
+    case "$touched" in
+        source.txt) reason='Imported path overlap' ;;
+        *) reason='Imported policy drift' ;;
+    esac
+    assert_contains "$(jq -r '.warnings[]' <<< "$OUTPUT")" "$reason"
+done
+run bash "$CHECK" --pr "$PR" 001-reviewed
+assert_contains "$OUTPUT" "Warning: Publisher diff-carry from $given refused: $reason"
+refused_merge="$moved"
+git commit -qm 'empty follow-up' --allow-empty
+moved="$(git rev-parse HEAD)"
+pushed "$given" "$t1" "$refused_merge" "$t3" "$moved" 2026-01-07T00:00:00Z
+fx_owner_review 7 APPROVED "$moved" '{"submittedAt":"2026-01-08T00:00:00Z"}'
+assert_publisher_carry_refused 'an empty follow-up cannot bypass the refused merge'
+assert_contains "$(jq -r '.warnings[]' <<< "$OUTPUT")" 'direct base merge'
+git checkout -q --detach "$pure_update"; moved="$pure_update"
+git update-ref refs/remotes/origin/main "$enabled_base"
+pushed "$given" "$t1" "$moved" "$t3"
+cp "$f.diff-carry" "$f"
+
 it 'an unknown or non-ancestor given-on commit cannot carry a publisher approval'
 pushed "$given" "$t1" "$moved" "$t2"
 assert_publisher_carry_refused 'the ref moved in the submission second'

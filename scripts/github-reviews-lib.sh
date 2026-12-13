@@ -8,6 +8,7 @@
 # A publisher's latest submission can also grant approval from the parent of a validated close head.
 # Under trusted diff-carry policy, a publisher's latest submission can grant approval from a
 # verified submission-time tip with a byte-identical PR diff against its own trusted-target merge base.
+# A non-linear range also requires a proven direct base merge onto that tip.
 # Carry needs an unambiguous tip from the last push before submission and a continuous chain from
 # that event to the current head: each later push must start at the previous push's resulting tip.
 # A T3 owner under per-PR policy (or with an active opt-in) needs a latest deciding approval
@@ -275,32 +276,46 @@ github_review_publisher_patch() { # root merge-base reviewed-commit
         --no-ext-diff --no-textconv --no-color --no-relative --ignore-submodules=none --submodule=short "$2" "$3" --
 }
 
-github_review_publisher_diffs() { # root private-work head trusted-target (empty if untrusted)
+github_review_publisher_diffs() { # root private-work head trusted-target (empty if untrusted) trusted-policy
     [ "$REVIEW_PUBLISHER_APPROVAL" = diff-carry ] || return 0
-    local root="$1" work="$2" head="$3" target="$4" candidates commit base
+    local root="$1" work="$2" head="$3" target_oid="$4" policy_at="$5" candidates commit base detail
+    local runtime_error="Cannot verify history; reinstall the GitHub adapter with Python 3.11+ or request fresh review."
     RC_ERROR="Cannot evaluate publisher approval carry"
     : > "$work/publisher-diffs" || return 1
-    [ -n "$target" ] || return 0
+    [ -n "$target_oid" ] || return 0
+    # Match the replay's latest submission per account; prove each distinct tip only once.
     candidates="$(jq -sr --arg publishers "$REVIEW_PUBLISHERS" --arg owners "$REVIEW_OWNERS" --arg head "$head" '
         .[0].author.databaseId as $maker | ($publishers|split(",")) as $pub | ($owners|split(",")) as $own |
-        [.[].reviews.nodes[] | select(.state=="APPROVED" and .author.databaseId!=$maker) |
-         select((.author.databaseId|tostring) as $id | ($pub|index($id)!=null) and ($own|index($id)==null)) |
-          .publisher_origin // empty | select(.!=$head)] | unique[]' "$work/pages")" || return 1
+        [.[].reviews.nodes[] | select(.state!="PENDING" and .author.databaseId!=$maker) |
+         select((.author.databaseId|tostring) as $id | ($pub|index($id)!=null) and ($own|index($id)==null))] |
+        group_by(.author.databaseId) | map(sort_by(.submittedAt) | last | select(.state=="APPROVED") |
+            .publisher_origin // empty | select(.!=$head)) | unique[]' "$work/pages")" || return 1
     [ -n "$candidates" ] || return 0
     local GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""
     export GIT_NO_REPLACE_OBJECTS GIT_NO_LAZY_FETCH GIT_ALLOW_PROTOCOL
     spec_objects_local "$root" &&
         [ "$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null)" = false ] || return 0
-    base="$(git -C "$root" merge-base --all "$target" "$head" 2>/dev/null)" &&
+    base="$(git -C "$root" merge-base --all "$target_oid" "$head" 2>/dev/null)" &&
         [[ "$base" =~ ^[0-9a-f]{40}$ ]] &&
         github_review_publisher_patch "$root" "$base" "$head" > "$work/head-patch" 2>/dev/null || return 0
     while IFS= read -r commit; do
-        if git -C "$root" merge-base --is-ancestor "$commit" "$head" 2>/dev/null &&
-            base="$(git -C "$root" merge-base --all "$target" "$commit" 2>/dev/null)" &&
-            [[ "$base" =~ ^[0-9a-f]{40}$ ]] &&
-            github_review_publisher_patch "$root" "$base" "$commit" > "$work/given-patch" 2>/dev/null &&
-            cmp -s "$work/given-patch" "$work/head-patch"; then
+        git -C "$root" merge-base --is-ancestor "$commit" "$head" 2>/dev/null || continue
+        base="$(git -C "$root" merge-base --all "$target_oid" "$commit" 2>/dev/null)" || continue
+        [[ "$base" =~ ^[0-9a-f]{40}$ ]] || continue
+        github_review_publisher_patch "$root" "$base" "$commit" > "$work/given-patch" 2>/dev/null || continue
+        cmp -s "$work/given-patch" "$work/head-patch" || continue
+        # Only the trusted entry can establish a linear range or prove the merge.
+        # Failure denies this carry, not the host evidence or an independent approval.
+        if [ ! -s "$SCRIPT_DIR/review_merge.py" ] || ! command -v python3 >/dev/null; then
+            warnings+=("Publisher diff-carry unavailable: $runtime_error")
+            return 0
+        fi
+        if detail="$(python3 -IB -X utf8 "$SCRIPT_DIR/review_merge.py" carry "$root" "$policy_at" "$target_oid" "$commit" "$head" 2>&1)" &&
+            [ "$detail" = "history-ok $commit $head" ]; then
             printf '%s\n' "$commit" >> "$work/publisher-diffs" || return 1
+        else
+            case "$detail" in ''|*[[:cntrl:]]*) detail="$runtime_error" ;; esac
+            warnings+=("Publisher diff-carry from $commit refused: $detail")
         fi
     done <<< "$candidates"
 }
@@ -497,7 +512,7 @@ host_review_prepare() {
                  else
                     github_review_fetch "$pr_url" "$work" "$head" "${target_ref#refs/remotes/origin/}"
                  fi; } &&
-                github_review_publisher_diffs "$root" "$work" "$head" "$target_oid"; then
+                github_review_publisher_diffs "$root" "$work" "$head" "$target_oid" "$policy_at"; then
                 reviews_fetched=true
             else problems+=("$RC_ERROR"); fi
         fi

@@ -74,8 +74,9 @@ Owner carry requires a verified ancestor and the policy-surface check.
   approvals on the current head, apart from a validated closing commit's parent.
 - `diff-carry`: let the latest submitted publisher or lens approval carry from the branch tip
   at submission when a continuous push chain connects it to the current head and both PR
-  diffs against the current trusted target are byte-identical. It does not prove the pushes
-  were base updates.
+  diffs against the current trusted target are byte-identical. If the range includes a
+  merge, only a proven clean base merge directly on the reviewed tip qualifies. A later
+  commit requires fresh approval. The gate cannot establish who pushed the update.
   Lenses required by `review-path-policy` still need an approval on the current head.
   Owner approvals and required checks keep their separate rules.
 

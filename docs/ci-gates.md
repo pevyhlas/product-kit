@@ -441,21 +441,31 @@ from an ancestor that push activity confirms was the branch tip at submission. T
 strictly before submission must start a continuous, timestamp-ordered chain ending at the current
 head, with each later push starting from the previous push's tip. A gap, unreadable or out-of-order
 activity, a timestamp tie in the chain, or a push in the submission second prevents carry. The reviewed
-commit and the current head must each have one readable merge base with the trusted target,
-and their net PR diffs must be byte-identical. The gate compares the endpoints of each diff,
-so adding a temporary file and removing it before the head does not affect the comparison.
-The gate does not establish who pushed or that a push came from a base update: any continuous
-push chain that leaves the net PR diff byte-identical qualifies, and changes made to the base
-and reverted in between are not examined. GitHub's read APIs do not bind an update-branch
-operation to its caller and the base it merged. Where approvals must stay bound to the reviewed
-commit, keep `exact-head`: it disables diff-carry, leaving only the
-[closing-commit approval](#closing-commit-approval) exception.
+commit and the current head must each have one readable merge base with the trusted target.
+Their net PR diffs must be byte-identical, including binary patches, file modes and full object IDs.
 
-The comparison includes full object IDs. For any policy path changed by the PR, the old and
-new modes and object IDs must match across both diffs. A policy path absent from both diffs
-matches its trusted merge base at each endpoint. Policy still comes from the current trusted
-default branch. If the gate cannot prove carry, obtain approval on the current head. Owner and
-agent approvals keep their own rules, and required checks still apply to the current head.
+- **Linear history:** the gate compares the endpoints. Adding and then removing a temporary
+  file between the reviewed commit and the head does not change that comparison.
+- **History containing a merge:** the head itself must be a clean two-parent merge with the
+  reviewed commit first and a commit on the trusted target's first-parent chain second. The
+  gate checks the exact merge tree, an empty remerge diff and matching stable patch IDs for
+  the incoming and applied changes. It checks every imported commit against each parent,
+  including side histories and both sides of renames. Touching a reviewed or protected path
+  prevents carry even if the change was reverted. Protected paths at the merge must match
+  the second parent. An intermediate merge, even one followed only by an empty commit,
+  cannot qualify through the linear rule.
+
+The merge base is inferred from Git history. It does not establish the target tip at review
+time, who pushed, or whether GitHub's update-branch operation made the push. Policy comes from
+the current trusted default branch. Carry requires the installed GitHub helpers, Python 3.11+
+and complete local history. Upgrade the pinned workflow launcher together with the trusted
+installation: older launchers omit the new helpers, disabling even linear carry with the
+new gate. See [base merges](base-merges.md) for proof limits and
+additional protected paths. If the proof fails or exceeds its limits, check the gate warning
+and obtain approval on the current head. Owner and agent approvals keep their own rules.
+Explicitly required lenses and required checks still apply to the current head. To bind
+publisher approvals to the reviewed commit, keep `exact-head`: it disables diff-carry, leaving only the
+[closing-commit approval](#closing-commit-approval) exception.
 
 The default is `exact-head`; setting it explicitly or omitting the key adds no output fields
 or lines. Only `diff-carry` echoes the mode as `publisher_approval.mode` in `--json` and in
@@ -997,11 +1007,13 @@ member with a ride-along close refuses as `native ride-along-close`; merge it ou
 The exact native gate/helper closure is extracted as regular blobs from P's installed
 `.prdkit/scripts/bash/`, not from H or the old merge base: `check-review.sh`, `common.sh`,
 `spec-lib.sh`, its required `spec-navigation-lib.sh`, the `review-policy-lib.sh` and
-`github-reviews-lib.sh` helpers, and the path-check evaluator `review_checks.py`. Every entry must
-be a contained regular Git blob (mode 100644 or 100755); missing helpers, symlinks and gitlinks
-refuse before sourcing. The one exception is `review_checks.py` at an older policy that predates
-it: the launcher runs that policy's gate without the evaluator, and a native gate that needs it
-for a version 2 map then refuses.
+`github-reviews-lib.sh` helpers, the path-check evaluator `review_checks.py` and the
+publisher carry modules `review_merge.py` and `review_merge_equivalence.py`.
+Every extracted entry must be a contained regular Git blob (mode 100644 or 100755).
+Missing required helpers, symlinks and gitlinks refuse before sourcing. Older installations
+can omit the evaluator or carry modules. A gate that needs the evaluator for a version 2
+map then refuses. Missing carry modules deny carry in the new gate; exact-head reviews
+can still count.
 The navigation parser is required even for the launcher's early policy-ref parsing; it is not
 loaded from adjacent candidate or workspace files. Native `spec_trusted_refs` at P must
 approve the actual target's origin ref; a non-origin/unresolved mapping cannot alias another SHA

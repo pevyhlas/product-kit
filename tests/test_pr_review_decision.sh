@@ -21,6 +21,33 @@ assert_eq 0 "$STATUS" "$OUTPUT"
 assert_eq true "$(jq '.native.path_checks == [{name:"Guide",app:321,state:"success",paths:["docs/guide.md"]}]' "$FIX/stdout")"
 git branch -f main "$BASE"
 
+it 'trusted publisher carry uses the integration target and the default branch proof and policy'
+{ git show "$BASE:.prdkit/memory/config.md"; echo '- publisher-approval: diff-carry'; } |
+    trusted_edit refs/heads/main .prdkit/memory/config.md || exit 1
+printf 'base work\n' | trusted_edit refs/heads/integration notes.txt || exit 1
+merged_tree="$(git merge-tree --write-tree "$HEAD_SHA" integration)" || exit 1
+merged_head="$(git commit-tree "$merged_tree" -p "$HEAD_SHA" -p integration -m 'merge integration')" || exit 1
+for protected in false true; do
+    if $protected; then
+        printf '%s\n' '{"version":1,"protected_paths":["notes.txt"]}' |
+            trusted_edit refs/heads/main .prdkit/memory/review-merge.json || exit 1
+    fi
+    bindings "$merged_head" feat/carrier integration
+    jq --arg old "$HEAD_SHA" '.pushes=[{after:$old,timestamp:"2026-01-01T00:00:00Z"},
+        {before:$old,after:.head.sha,timestamp:"2026-01-03T00:00:00Z"}]' \
+        "$GH_STUB_DIR/pulls/7.json" > "$FIX/pr" && mv "$FIX/pr" "$GH_STUB_DIR/pulls/7.json" || exit 1
+    launch
+    assert_eq 0 "$STATUS" "a refused carry alone cannot fail T0: $OUTPUT"
+    if $protected; then
+        assert_eq '["host",[],[],[]]' "$(jq -c '.native | [.authority,.reviews_carried,.reviews,.problems]' "$FIX/stdout")"
+        assert_contains "$(jq -r '.native.warnings[]' "$FIX/stdout")" 'Imported policy drift'
+    else
+        assert_eq "$HEAD_SHA" "$(jq -r '.native.reviews_carried[].given_on' "$FIX/stdout")" "$OUTPUT"
+    fi
+done
+git branch -f main "$BASE"
+git branch -f integration "$BASE"
+
 it 'trusted decision proof leaves exact-head publisher, lens, App and objection checks in force'
 git checkout -q --detach "$BASE" || exit 1
 cat >> .prdkit/memory/config.md <<'POLICY'

@@ -289,6 +289,12 @@ different target branch needs its own binding. Act on the actual blocker:
 | Conflict, strict host rule or invalidated evidence | Resolve the named conflict or follow the named rule, producer or policy diagnostic. |
 | Evidence unavailable | Inspect the named binding or attempt before proceeding. |
 
+If a specific rule requires a base update, record the reason. For a clean
+base merge, use the [base merge procedure](https://github.com/pevyhlas/product-kit/blob/main/docs/base-merges.md).
+Only a proven equivalent merge is eligible for a confirmation round where
+policy allows it. Otherwise review the new head in full. Every new SHA needs
+its own build evidence.
+
 After review submission, edit or dismissal, use **Re-run all jobs** on the latest
 registered review run for this PR, target branch and head. Check the original event:
 GitHub can associate an older run with a later PR that reuses a branch. If you cannot
