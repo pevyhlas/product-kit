@@ -312,6 +312,9 @@ group_view() {
 }
 probe_group() { # pid timeout
     state="$(
+        # A group cancellation must not interrupt retirement of the separate
+        # inventory session. The launcher handles the signal; this attempt is bounded.
+        trap '' INT TERM HUP USR1
         exec 3<&- 4<&- 5<&- 7<&- 8<&- 9>&-
         # Keep the helper in the pinned launcher blob and reuse the inventory parser.
         exec python3 -ISB - "$1" "$2" "$(declare -f group_view)" <<'PY'
@@ -319,28 +322,40 @@ import os
 import signal
 import subprocess
 import sys
+import time
 
 pid, timeout, group_view = sys.argv[1:]
+deadline = time.monotonic() + float(timeout)
 command = ["/bin/bash", "--noprofile", "--norc", "-o", "pipefail", "-c",
            group_view + '\ngroup_view "$1"', "_", pid]
 # A fresh pipe per probe isolates late replies. A separate session keeps the
 # inventory pipeline outside the guarded groups and lets us retire it as a unit.
-with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                      start_new_session=True) as probe:
+probe = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         start_new_session=True)
+try:
+    # Reserve time to reap the killed leader within the same attempt budget.
+    answer, _ = probe.communicate(timeout=max(0, deadline - time.monotonic() - 0.1))
+except subprocess.TimeoutExpired:
+    # The child has not been reaped, so its PGID cannot have been reused.
     try:
-        answer, _ = probe.communicate(timeout=float(timeout))
+        os.killpg(probe.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    probe.stdout.close()
+    try:
+        probe.wait(timeout=max(0, deadline - time.monotonic()))
     except subprocess.TimeoutExpired:
-        # The child has not been reaped, so its PGID cannot have been reused.
-        try:
-            os.killpg(probe.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        sys.exit(1)
-    if probe.returncode:
-        sys.exit(1)
-    sys.stdout.buffer.write(answer)
+        sys.exit(2)
+    sys.exit(1)
+if probe.returncode:
+    sys.exit(1)
+sys.stdout.buffer.write(answer)
 PY
-    )"
+    )" || {
+        # A fresh scan can verify a workload, but cannot confirm this probe was reaped.
+        if [ "$?" -eq 2 ]; then groups_verified=false; fi
+        return 1
+    }
 }
 guard_request() {
     # Linux and Darwin let a FIFO opened read/write hold both endpoints. Only
@@ -462,7 +477,7 @@ collect_operation() {
     if [ -e "$operation/overflow" ]; then bounded_limit=overflow; fi
     exec 3>&- 4>&- 5>&- 7<&- 8>&- 9>&-
     operation=""; work=""; reader_out=""; reader_err=""
-    $shutdown_ok
+    $shutdown_ok && $groups_verified
 }
 
 # No inherited file-size limit constrains Git packs or native working files.

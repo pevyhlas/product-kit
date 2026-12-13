@@ -597,7 +597,7 @@ mode=$1 fixture=$2; shift 2
 printf '%s\n' "$$" >> "$fixture/probe-pids"
 case "$mode" in
     stalled-once) delay=4 ;;
-    stalled-budget) delay=18 ;;
+    stalled-budget|group-term|late-reap) delay=18 ;;
     late-answer)
         # A positive inventory at the start of the first probe would authorize
         # KILL if it leaked into a later probe. Fresh inventories are ambiguous.
@@ -611,26 +611,64 @@ case "$mode" in
 esac
 sleep "$delay" &
 printf '%s\n' "$!" >> "$fixture/probe-children"
+if [ "$mode" = group-term ]; then
+    kill -TERM -- "-$fixture_launcher" && : > "$fixture/group-term-sent"
+fi
 wait "$!"
 exec ps "$@"
 STALL
 
-for shutdown in clean survivor threaded ambiguous stalled-once stalled-budget late-answer; do
+cat > "$FIX/late-reap.py" <<'PY'
+import time
+
+class LateReap(subprocess.Popen):
+    stalled = False
+
+    def communicate(self, *args, **kwargs):
+        try:
+            return super().communicate(*args, **kwargs)
+        except subprocess.TimeoutExpired:
+            self.stalled = True
+            raise
+
+    def wait(self, timeout=None):
+        if not self.stalled:
+            return super().wait(timeout=timeout)
+        # SIGKILL is real; inject a late reap at the wait boundary, without
+        # relying on a kernel I/O stall or leaving an unkillable test process.
+        with open(reap_trace, "w") as trace:
+            print("unbounded" if timeout is None else "bounded", file=trace)
+        if timeout is None:
+            time.sleep(6)
+            return super().wait()
+        time.sleep(timeout)
+        raise subprocess.TimeoutExpired(self.args, timeout)
+
+subprocess.Popen = LateReap
+PY
+
+for shutdown in clean survivor threaded ambiguous stalled-once stalled-budget late-answer group-term late-reap; do
     it "one owned KILL; bounded verification for $shutdown"
     rm -f "$FIX/stubborn" "$FIX/group" "$FIX/remove-attempted" "$FIX/live-at-remove" "$FIX/signal-trace"
     rm -f "$FIX/probe-pids" "$FIX/probe-children" "$FIX/old-inventory" "$FIX/fresh-inventory" "$FIX/verification-probe"
+    rm -f "$FIX/group-term-sent" "$FIX/reap-trace"
     bound_gate . stubborn
     awk -v dir="$FIX" -v mode="$shutdown" '
         /^    work=\$!/ {
             print "    [ \"$phase\" != native ] || : > \"$operation/native\""
         }
-        /^stop_guard\(\) {/ && mode == "stalled-budget" {
+        /^stop_guard\(\) {/ && mode ~ /^(stalled-budget|group-term|late-reap)$/ {
             print
             print "    local verification_probe; export verification_probe=false"
+            if (mode == "group-term") print "    export fixture_launcher=$$"
             next
         }
-        /^    end=\$\(\(SECONDS\+5\)\)/ && mode == "stalled-budget" {
+        /^    end=\$\(\(SECONDS\+5\)\)/ && mode ~ /^(stalled-budget|group-term|late-reap)$/ {
             print "    verification_probe=true"
+        }
+        /^pid, timeout, group_view = sys.argv/ && mode == "late-reap" {
+            print "reap_trace = \"" dir "/reap-trace\""
+            print "exec(open(\"" dir "/late-reap.py\").read())"
         }
         /^[[:blank:]]+kill -(TERM|KILL) / {
             print "            if [ -f \"$op/native\" ] && [ \"$role\" = work ]; then"
@@ -654,6 +692,20 @@ for shutdown in clean survivor threaded ambiguous stalled-once stalled-budget la
             print "    if [ -f \"$operation/native\" ]; then"
             print "        command ps \"$@\" | awk -v leader=\"$work\" '\''$1 == leader {$3=\"Zl\"} { print }'\''"
             print "    else command ps \"$@\"; fi"
+            print "}"
+            next
+        }
+        /^group_view\(\) {/ && mode ~ /^(group-term|late-reap)$/ {
+            print
+            print "ps() {"
+            print "    if [ \"$phase:$role:$verification_probe\" = native:work:true ]; then"
+            print "        if [ ! -f \"" dir "/probe-pids\" ]; then"
+            print "            /bin/bash \"" dir "/stall-inventory\" " mode " \"" dir "\" \"$@\""
+            print "            return"
+            print "        fi"
+            print "        : > \"" dir "/fresh-inventory\""
+            print "    fi"
+            print "    command ps \"$@\""
             print "}"
             next
         }
@@ -684,8 +736,13 @@ for shutdown in clean survivor threaded ambiguous stalled-once stalled-budget la
     ' "$FIX/launcher" > "$FIX/injected"
     mv "$FIX/injected" "$FIX/launcher"
     record_cleanup
+    isolated_launcher=()
+    if [ "$shutdown" = group-term ]; then
+        isolated_launcher=("$(command -v python3)" -ISB -c 'import os, sys; os.setsid(); os.execv(sys.argv[1], sys.argv[1:])')
+    fi
     env -i PATH="$ORIGINAL_PATH" GH_TOKEN=synthetic GITHUB_EVENT_NAME=pull_request \
         GITHUB_REPOSITORY=owner/repo GITHUB_REPOSITORY_ID=42 \
+        ${isolated_launcher[@]+"${isolated_launcher[@]}"} \
         "$REAL_BASH" --noprofile --norc "$FIX/launcher" --repository owner/repo --event "$FIX/event" --policy-ref main \
         > "$FIX/stdout" 2>"$FIX/stderr" &
     LAUNCHER_PID=$!
@@ -732,13 +789,20 @@ for shutdown in clean survivor threaded ambiguous stalled-once stalled-budget la
                 'only the live native leader signals; nothing sends another signal after KILL' ;;
     esac
     case "$shutdown" in
-        stalled-once|stalled-budget|late-answer)
+        stalled-once|stalled-budget|late-answer|group-term|late-reap)
             assert_file "$FIX/probe-pids"
             if [ "$shutdown" = stalled-budget ]; then
                 assert_file "$FIX/verification-probe" 'a persistent stall also reaches the verification budget'
             elif [ "$shutdown" = late-answer ]; then
                 assert_file "$FIX/old-inventory"
                 assert_file "$FIX/fresh-inventory" 'a later inventory ran without consuming the old positive answer'
+            elif [ "$shutdown" = group-term ] || [ "$shutdown" = late-reap ]; then
+                assert_file "$FIX/fresh-inventory" 'verification still takes a fresh inventory after the stall'
+                if [ "$shutdown" = group-term ]; then
+                    assert_file "$FIX/group-term-sent" 'TERM reached the isolated launcher group during the first verification scan'
+                else
+                    assert_eq bounded "$(cat "$FIX/reap-trace")" 'the late leader is waited for only within the probe budget'
+                fi
             fi
             if [ "$shutdown" != late-answer ]; then assert_file "$FIX/probe-children"; fi
             for inventory_record in "$FIX/probe-pids" "$FIX/probe-children"; do
@@ -751,7 +815,7 @@ for shutdown in clean survivor threaded ambiguous stalled-once stalled-budget la
                 done < "$inventory_record"
             done ;;
     esac
-    if [ "$shutdown" = clean ] || [ "$shutdown" = stalled-once ]; then
+    if [[ "$shutdown" =~ ^(clean|stalled-once|group-term)$ ]]; then
         assert_eq native "$(jq -r .error.stage "$FIX/stdout")"
         assert_eq interrupted "$(jq -r .error.code "$FIX/stdout")"
         assert_eq null "$(jq -r .native_exit "$FIX/stdout")" 'KILL interrupted status relay; do not invent an exit'
@@ -775,11 +839,13 @@ for shutdown in clean survivor threaded ambiguous stalled-once stalled-budget la
         if [[ "$shutdown" =~ ^(survivor|ambiguous|stalled-budget|late-answer)$ ]]; then
             run test -n "$(live_group "$GROUP")"
             assert_eq 0 "$STATUS" "$shutdown: the actual running member survived the refusal"
+        elif [ "$shutdown" = late-reap ]; then
+            assert_group_gone "$GROUP" 'a fresh gone for the guarded group cannot confirm the stalled probe was reaped'
         fi
     fi
     case "$shutdown" in
-        survivor|ambiguous|stalled-once|stalled-budget|late-answer)
-            # Also retire the stubborn fixture when stalled-once fails on the merge base.
+        survivor|ambiguous|stalled-once|stalled-budget|late-answer|group-term|late-reap)
+            # Also retire the stubborn fixture when a stall case fails on the merge base.
             for member in $(live_group "$GROUP"); do kill -KILL "$member" 2>/dev/null || :; done ;;
     esac
     if [ "$shutdown" != clean ]; then "$REAL_RM" -rf "$FIX/scratch/"*; fi
