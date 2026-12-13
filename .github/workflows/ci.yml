@@ -46,7 +46,7 @@ jobs:
           scratch="$(mktemp -d "$RUNNER_TEMP/pk-linux-${{ matrix.shard }}.XXXXXX")"
           export HOME="$scratch/home" TMPDIR="$scratch/tmp"
           mkdir "$HOME" "$TMPDIR"
-          bash tests/run.sh --shard "${{ matrix.shard }}/2"
+          bash tests/run.sh --jobs 4 --shard "${{ matrix.shard }}/2"
 
   checks:
     name: lint and compatibility
