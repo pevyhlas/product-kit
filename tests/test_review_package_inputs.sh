@@ -598,25 +598,8 @@ EOF
             fi
 
             it "Colliding 255-byte basenames preserve both bytes and original paths"
-            long="$(awk 'BEGIN { for (i = 0; i < 252; i++) printf "a"; print ".md" }')"
-            printf 'first long attachment\n' > "proof/$long"
-            printf 'second long attachment\n' > "other/$long"
-            # Occupy the first shortened name too; the next suffix must still fit and be unique.
-            short="$(printf '%s' "$long" | git hash-object --stdin)"
-            printf 'separate attachment\n' > "third/attachment-${short:0:8}-2"
-            if build --evidence "third/attachment-${short:0:8}-2" --evidence "proof/$long" --evidence "other/$long"; then
-                assert_eq 255 "$(printf '%s' "$long" | wc -c | tr -d ' ')" '255-byte fixture'
-                for src in "proof/$long" "other/$long" "third/attachment-${short:0:8}-2"; do
-                    row="$(awk -F '\t' -v p="caller-supplied:$src (verify producer revision/result)" '$4 == p { print $1 }' "$PKG/manifest.tsv")"
-                    case "$src" in
-                        proof/*) assert_eq "evidence/$long" "$row" ;;
-                        other/*) assert_eq "evidence/attachment-${short:0:8}-3" "$row" ;;
-                    esac
-                    run cmp "$src" "$PKG/$row"
-                    assert_eq 0 "$STATUS" "exact bytes for $row"
-                done
-                integrity
-            fi ;;
+            package_collision_case "$PWD" "$BUILD" "$ID" "$BASE" || exit 1
+            integrity ;;
         lean)
             it "One line of source change with installed policy stays below 4 KiB and four default reads"
             assert_eq $'1\t1\tlabel.txt' "$(git diff --numstat "$BASE" HEAD)"

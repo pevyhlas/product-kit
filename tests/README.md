@@ -8,14 +8,30 @@ The suite requires Bash, standard utilities, Git, jq 1.6+, and Python 3.11+ (sta
 Python is required for the PR evidence tests on both Linux and macOS; they are not skipped.
 Core helpers remain usable without jq. CI also runs ShellCheck 0.11.0. Tests create disposable consumer
 projects. The separate `CI (macOS)` workflow additionally exercises installer, upgrade, change,
-status, doctor and adoption-gate behavior on macOS for every pull request that changes more
-than Markdown outside `.github/` (and on demand, never for pushes to main); it must pass before a merge but never gates a release.
+status, doctor and adoption-gate behavior on macOS. Qualifying pull requests run two
+portability shards; weekly and manual runs run the full four-shard native plan. The
+check must pass before a merge but never gates a release.
 
 Linux CI also reruns the adoption-gate and doctor suites with Debian 12's mawk 1.3.4 20200120
 first on `PATH`. This older version lacks regex intervals; testing only a current mawk is not
 equivalent. The CI step verifies the downloaded package checksum and the missing capability.
 
 ## Coverage
+
+The runner checks the rosters before executing or listing any suites.
+`--native` selects the full macOS plan; `--native-pr` excludes the depth cases
+listed in `native-pr-depth.txt`, each with retained PR coverage and a reason. Linux
+runs every suite; give any suite outside the full native plan a reason in
+`linux-only-suites.txt`. `native-required.txt` protects native regressions and their source
+anchors in both native plans. Use `--list` to preview without running the plan.
+
+On macOS, `python3 -I tests/lib/native_surface.py collect > surface.tsv` runs a small,
+opt-in probe of reviewed `awk`, `head`, `sed` and `stat` calls from real helpers.
+The sorted rows contain only the source filename, tool and reviewed option names.
+CI compares the artifact with `native-surface.tsv` and refuses lost rows. The probe
+observes only those isolated calls. The retained native suites exercise fixed or
+fixture-controlled paths, absolute commands, regex and locale behavior, Bash builtins,
+and kernel operations without shims. Use those runs for behavioral results and timings.
 
 The cleanup and close suites use Python 3.11+ (`python3 -I`, standard library only)
 for generated Git states. Without it they print a `SKIP` and run the existing Bash

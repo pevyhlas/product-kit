@@ -91,20 +91,19 @@ A parallel checks job runs ShellCheck, the whitespace and jq checks, and reruns 
 doctor, lifecycle and spec navigation with checksum-pinned legacy mawk (1.3.4 20200120), which
 lacks regex intervals.
 `CI (macOS)` ([`ci-macos.yml`](.github/workflows/ci-macos.yml)) runs the
-[native allowlist](tests/native-suites.txt) in four macOS jobs with Bash 3.2 and BSD userland,
-for every pull request and on demand, never for a push to main: the merge rule already
-requires it green on the PR head, and a squash merge of that head produces the tree it tested.
+[portability plan](tests/native-pr-depth.txt) in two macOS jobs with Bash 3.2 and BSD
+userland on pull requests. Weekly and manual runs use the
+[full native plan](tests/native-suites.txt) in four jobs; pushes start no native run.
 A small Linux `classify` job skips the native shards when every changed path is a Markdown file
 (`*.md`, regular non-executable files, at most 500 entries) and none is under `.github/`; `portable helpers (macOS)` then reports success because
 the classifier said docs-only, never because shards were merely skipped or cancelled. Any
-other change, a classifier failure or an unreadable diff runs every shard, and manual runs
-always do. Shards use
-[median suite timings](tests/suite-weights.txt) for balancing, always include untimed suites
+other change, a classifier failure or an unreadable diff runs both PR shards. Shards use
+[recorded suite timings](tests/suite-weights.txt) for balancing, always include untimed suites
 from their input list. Each job overlaps the suites of its shard (`--jobs N`; suites use private
 temporary directories) and ends with a table of per-suite wall time, longest first, also written
 to the job summary, so a slowdown shows up as a number. Refresh the weights from that table.
 Locally, `bash tests/run.sh` still runs everything, one suite at a time; `bash tests/run.sh --shard 1/2 --list` previews a shard (add `--native`
-for the macOS list). When macOS runner slots are busy, shards start in waves, so total
+for the full macOS list or `--native-pr` for PR coverage). When macOS runner slots are busy, shards start in waves, so total
 workflow time can exceed the longest shard's run time.
 
 Pushing a new commit to a pull request cancels older runs of each CI workflow for that

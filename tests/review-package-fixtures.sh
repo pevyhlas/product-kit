@@ -26,6 +26,36 @@ package_small_obligation_fixture() {
     git commit -qam 'edit one label'
 }
 
+# Uses the real filesystem and builder. Sets PKG for the caller's other integrity checks.
+package_collision_case() { # repository builder change base
+    local repo="$1" long short occupied src expected row
+    shift
+    long="$(awk 'BEGIN { for (i = 0; i < 252; i++) printf "a"; print ".md" }')"
+    short="$(printf '%s' "$long" | git -C "$repo" hash-object --stdin)" || return 1
+    occupied="attachment-${short:0:8}-2"
+    mkdir -p "$repo"/{proof,other,third} &&
+        printf 'first long attachment\n' > "$repo/proof/$long" &&
+        printf 'second long attachment\n' > "$repo/other/$long" &&
+        printf 'separate attachment\n' > "$repo/third/$occupied" || return 1
+
+    run bash -c 'cd "$1" && shift && exec bash "$@"' _ "$repo" "$@" \
+        --evidence "third/$occupied" --evidence "proof/$long" --evidence "other/$long"
+    assert_eq 0 "$STATUS" "$OUTPUT" || return 1
+    PKG="$(jq -er .PACKAGE_DIR <<< "$OUTPUT")" || { _no 'package output names its directory' "$OUTPUT"; return 1; }
+    assert_eq 255 "$(printf '%s' "$long" | wc -c | tr -d ' ')" '255-byte fixture' || return 1
+    for src in "proof/$long" "other/$long" "third/$occupied"; do
+        row="$(awk -F '\t' -v p="caller-supplied:$src (verify producer revision/result)" '$4 == p {print $1}' "$PKG/manifest.tsv")"
+        case "$src" in
+            proof/*) expected="$long" ;;
+            other/*) expected="attachment-${short:0:8}-3" ;;
+            third/*) expected="$occupied" ;;
+        esac
+        assert_eq "evidence/$expected" "$row" "exact packaged path for $src" || return 1
+        run cmp "$repo/$src" "$PKG/$row"
+        assert_eq 0 "$STATUS" "exact bytes for $row" || return 1
+    done
+}
+
 # Test evidence only: relative path -> inode/type/mode/size/hash, including empty directories.
 # Unlike an unordered hash multiset, this detects swaps, in-place corruption and mode changes.
 package_snapshot() {

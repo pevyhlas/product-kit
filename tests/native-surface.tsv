@@ -1,0 +1,5 @@
+install-lib.sh	head	-c
+review-bounds-lib.sh	stat	-c
+review-bounds-lib.sh	stat	-f
+spec-lib.sh	awk	-v
+spec-lib.sh	sed	-e -n

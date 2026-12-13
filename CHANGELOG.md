@@ -13,6 +13,7 @@ change by change.
 
 ### Changed
 
+- `CI (macOS)` runs two portability shards on pull requests and the full four-shard plan weekly and on demand. The test runner checks suite classifications before running, and native CI verifies a small reviewed tool-option surface alongside real platform regressions ([#391](https://github.com/pevyhlas/product-kit/issues/391)).
 - `CI (macOS)` no longer runs for pushes to main, and a pull request that changes only Markdown files outside `.github/` skips the native shards. A Linux classifier reports the decision and changed-path count; `portable helpers (macOS)` accepts skipped shards only on that explicit docs-only result, and any other change, a non-regular-file entry, an oversized diff or a classifier failure runs every shard (#389).
 
 ### Added

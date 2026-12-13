@@ -1,0 +1,29 @@
+# Full-native suite | Retained real PR suites | Depth left to Linux and full native runs
+test_accepted_change_benchmark.sh | test_status.sh | Benchmark accounting is Python fixture depth; native status still exercises outcome accounting from records.
+test_adoption_state.sh | test_adoption_gate.sh test_host_modes.sh | Adoption-state metadata and unsupported-input matrix; native validates installed and source-less manifests.
+test_agent_skills.sh | test_agent_tiers.sh test_init.sh | Skill projection, stale outputs and eligibility combinations; native retains agent rendering/managed-file I/O and installs both harnesses.
+test_check_review.sh | test_review_gate.sh test_pr_review.sh | Review verdict and refusal depth; both retained suites call the real review gate on Git fixtures.
+test_consumer_smoke.sh | test_init.sh test_upgrade_recovery.sh test_host_modes.sh | Repeated and source-less consumer workflows; native retains copy/symlink install, upgrade recovery and offline installed operations.
+test_context_budget.sh | test_script_safety.sh test_spec_navigation.sh | Advisory thresholds and strict doctor modes; native calls real doctor on multibyte content and retains native spec readers.
+test_decision_delivery.sh | test_review_gate.sh test_spec_navigation.sh test_close_change.sh | Generated decision and delivery-policy matrix; native retains real decision-reading gate, spec parsing and closure.
+test_delivery_checkpoint.sh | test_close_change.sh test_pr_review_queue.sh | Checkpoint state combinations; native retains Git close and synthetic-transport queue inputs with real Git.
+test_diagnostics_inventory.sh | test_script_safety.sh test_host_modes.sh test_agent_tiers.sh | Effective-provenance formatting and unknown runtime combinations; native runs doctor and local/optional installation paths.
+test_doctor.sh | test_script_safety.sh test_facts.sh test_spec_navigation.sh test_adoption_gate.sh | Full diagnostic catalog and thresholds; native still runs real doctor on arrows, dashes, accents and committed snapshots and validates manifests and spec navigation.
+test_fail_closed_verifiers.sh | test_cleanup_change.sh test_install_source_inputs.sh test_review_gate.sh | Injected verifier read failures; native retains real shell verification and representative Git, byte-stream and worktree refusals.
+test_inbox.sh | test_status.sh test_script_safety.sh | Owner escalation/answer and inbox grammar depth; native status and doctor read real records and inbox entries.
+test_local_objects.sh | test_new_change.sh test_install_source_inputs.sh test_cleanup_change.sh | Missing-object instrumentation matrix; native retains real partial-object and source-verification paths.
+test_multi_repo_harness.sh | test_pr_review_topology.sh test_host_modes.sh | Cross-repository graph, provenance and carrier permutations; PRs retain topology-enabled external carrier selection, linked queue membership and offline Git operations.
+test_multi_repo_parity.sh | test_pr_review_topology.sh test_close_change.sh | Standalone parity and distributed state combinations; PRs retain real topology-enabled PR selection, queue provenance and record close.
+test_optional_subsystems.sh | test_agent_tiers.sh test_init.sh test_host_modes.sh | Option-selection/retirement matrix; native retains real renderer, install/upgrade and mode selection.
+test_outcome_progress.sh | test_status.sh test_close_change.sh | Outcome checkpoint/stall combinations; native retains real status and log publication.
+test_pinned_source.sh | test_install_source_inputs.sh test_source_probe.sh test_host_modes.sh | Pinned-source custody and mutation matrix; native retains real Git objects, independent source and pinned alias install proof.
+test_pr_review_decision.sh | test_pr_review.sh test_pr_review_process.sh test_review_gate.sh | Stored decision and carrier combinations; native retains real launcher and gate evaluation, including fixed paths and process behavior.
+test_record_only_change.sh | test_new_change.sh test_review_gate.sh | Record-only numbering, selection and exemption cases; native retains allocation and real review gate.
+test_record_signals.sh | test_status.sh test_host_modes.sh test_facts.sh | Review/age signal combinations; native retains real status projection and record parsing in local and snapshot modes.
+test_review_onboarding.sh | test_review_path_policy.sh test_pr_review.sh test_host_modes.sh | Onboarding policy and mock registration depth; native retains real policy parsing, platform launcher paths and installed host selection.
+test_review_package_completion.sh | test_review_package.sh test_facts.sh | Completion evidence matrix; native retains real packaging and bound facts/attachment.
+test_review_package_inputs.sh | test_review_package.sh test_facts.sh test_cleanup_change.sh | Input selection and byte-budget depth; PRs retain the shared 255-byte collision case, real package assembly, exclusive capture and file identity.
+test_review_package_rounds.sh | test_review_package.sh test_review_package_lock.sh test_review_package_lock_safety.sh | Round and revision-depth combinations; native retains real package allocation under concurrency and stale locks.
+test_review_package_targeted.sh | test_review_package.sh test_review_path_policy.sh | Targeted reason/lens matrix; native retains real package construction and policy decoding.
+test_self_host.sh | test_source_probe.sh test_init.sh | Self-host dispatch and refusal combinations; native retains real producer/verifier runtime and installer.
+test_source_gate_shadow.sh | test_source_probe.sh test_adoption_gate.sh | Container command/sandbox planning uses fake tools; native retains real source proof and child resource limits.

@@ -1,4 +1,4 @@
-# Native macOS coverage, independent of the Linux discovery list.
+# Full native macOS coverage; the PR plan excludes only entries in native-pr-depth.txt.
 test_init.sh
 test_optional_subsystems.sh
 test_upgrade_recovery.sh
@@ -46,6 +46,7 @@ test_pr_review.sh
 test_pr_review_decision.sh
 test_pr_review_process.sh
 test_pr_review_queue.sh
+test_pr_review_topology.sh
 test_pr_state.sh
 test_facts.sh
 test_review_package.sh
