@@ -7,8 +7,6 @@ source "$TESTS_DIR/review-package-fixtures.sh"
 STATUS=0; OUTPUT=""; PKG=""
 
 setup() {
-    P="$(make_inited_project)" || exit 1
-    track_tmp "$P"; cd "$P" || exit 1
     printf '\n## Review registry\n| Identity | Role |\n|---|---|\n| code | reviewer |\n| security | reviewer |\n| design | reviewer |\n' >> .prdkit/memory/agents.md
     mkdir -p src specs/parts specs/product/constraints specs/changes
     printf 'one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\n' > src/app.txt
@@ -66,15 +64,11 @@ EOF
     git add -A; git commit -qm 'initial synthetic input change' || exit 1
 }
 setup_small() {
-    P="$(make_inited_project)" || exit 1
-    track_tmp "$P"; cd "$P" || exit 1
     ID=001-small
     package_small_obligation_fixture "$ID" "${1:-}" || exit 1
     BASE="$(git rev-parse HEAD^)"
 }
 setup_no_specs() {
-    P="$(make_inited_project)" || exit 1
-    track_tmp "$P"; cd "$P" || exit 1
     ID=001-no-specs
     rm -f .prdkit/memory/config.md .prdkit/memory/agents.md
     mkdir src
@@ -151,7 +145,12 @@ reject_reserved() {
 }
 
 [ "$#" -gt 0 ] || set -- context paths facts lean config-policy obligations no-specs empty-endpoints merged-history reconcile references reference-style part-grammar plain-brackets edge-blanks nontext
+it 'build the installed review-package fixture'
+project_template="$(TMPDIR="$_SCRATCH_CWD" make_inited_project)" || exit 1
+[ -f "$project_template/.prdkit/.manifest" ] || exit 1
 for mode in "$@"; do
+    P="$(copy_fixture "$project_template")" || exit 1
+    cd "$P" || exit 1
     case "$mode" in
         obligations|reconcile|references|reference-style|plain-brackets|edge-blanks|nontext) setup_small ;;
         lean|config-policy) setup_small installed-policy ;;
@@ -1220,7 +1219,6 @@ EOF
             fi ;;
         part-grammar)
             it "review context resolves a tooling sub-subpart obligation and flags ranges"
-            setup
             printf '# P1.2 Delivery\n\n**Parent**: P1\n' > specs/parts/p1.2.md
             cat > specs/parts/p1.2.3.md <<'EOF'
 # P1.2.3 Promotion

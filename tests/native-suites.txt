@@ -43,6 +43,9 @@ test_review_record_format.sh
 test_review_report.sh
 test_role_digest.sh
 test_pr_review.sh
+test_pr_review_decision.sh
+test_pr_review_process.sh
+test_pr_review_queue.sh
 test_pr_state.sh
 test_facts.sh
 test_review_package.sh

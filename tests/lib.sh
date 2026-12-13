@@ -97,6 +97,17 @@ make_inited_project() {
     echo "$d"
 }
 
+# Copy a self-contained fixture into the suite's scratch dir, which the EXIT trap cleans.
+# Preserve .git, dotfiles and file modes; copy symlinks as links.
+copy_fixture() {
+    local copy
+    [ -n "${1:-}" ] && [ -d "$1" ] || return 1
+    copy="$(mktemp -d "$_SCRATCH_CWD/fixture.XXXXXXXX")" || return 1
+    [ -d "$copy" ] || return 1
+    cp -pPR "$1/." "$copy/" || return 1
+    printf '%s\n' "$copy"
+}
+
 # For fixtures testing a clean, adopted project rather than a fresh install.
 fill_seeded_policy() { # project root
     printf '# Demo constitution\n\n- **Name**: Demo\n- **Intent owner**: owner\n- **Rigor**: light\n' \
