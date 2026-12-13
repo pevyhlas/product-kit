@@ -282,4 +282,38 @@ assert_eq 0 "$STATUS" "$OUTPUT"
 assert_eq 0 "$(jq -r .trace.record <<< "$OUTPUT")"
 assert_eq '' "$(cat "$GH_STUB_DIR/requests")"
 
+it 'installed diff check reads raw committed record blobs, even with a conflicting index and checkout'
+diff_repo="$(mktemp -d)"; track_tmp "$diff_repo"
+git -C "$diff_repo" init -q || exit 1
+git -C "$diff_repo" config user.email t@example.com || exit 1
+git -C "$diff_repo" config user.name test || exit 1
+git -C "$diff_repo" config core.autocrlf false || exit 1
+mkdir -p "$diff_repo/specs/changes/nested" || exit 1
+printf '## Tasks\n- [x] Unchanged legacy task\n' > "$diff_repo/specs/changes/001-legacy.md"
+git -C "$diff_repo" add . && git -C "$diff_repo" commit -qm base || exit 1
+record_base="$(git -C "$diff_repo" rev-parse HEAD)" || exit 1
+printf '## State\r\nNext: wait\0\r\n' > "$diff_repo/specs/changes/002-binary.md"
+printf '## Tasks\r\n\r\n- [X] Delivered\r\n' > "$diff_repo/specs/changes/003-crlf.md"
+printf '## Tasks\n- [x] Not a record\n' > "$diff_repo/specs/changes/nested/readme.md"
+git -C "$diff_repo" add . && git -C "$diff_repo" commit -qm changed || exit 1
+record_head="$(git -C "$diff_repo" rev-parse HEAD)" || exit 1
+git -C "$diff_repo" rm -q specs/changes/{001-legacy,002-binary,003-crlf}.md || exit 1
+git -C "$diff_repo" commit -qm removed || exit 1
+printf '## State\nClean worktree replacement\n' > "$diff_repo/specs/changes/002-binary.md"
+git -C "$diff_repo" add specs/changes/002-binary.md || exit 1
+GIT_LITERAL_PATHSPECS=1 GIT_DIR="$project/.git" \
+    run python3 -I -B -X utf8 "$bin/record_signals.py" diff --repo "$diff_repo/specs/changes" "$record_base" "$record_head"
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'specs/changes/002-binary.md:2: NUL byte'
+assert_contains "$OUTPUT" 'specs/changes/003-crlf.md:3: Checked task'
+assert_not_contains "$OUTPUT" '001-legacy.md'
+assert_not_contains "$OUTPUT" 'nested/'
+run python3 -I -B -X utf8 "$bin/record_signals.py" diff --repo "$diff_repo" "$record_head" HEAD
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq '' "$OUTPUT" 'a delete-only range needs no postimage blobs'
+
+it 'record findings and bounded reads handle malformed bytes, markup and incomplete Git evidence'
+run python3 -IB "$PK_ROOT/tests/lib/record_signals_cases.py"
+assert_eq 0 "$STATUS" "$OUTPUT"
+
 finish

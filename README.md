@@ -235,6 +235,7 @@ or dismissed review by that owner also ends it.
 lets publisher and lens approvals carry when the gate verifies that the PR diff is unchanged.
 See [CI gates](docs/ci-gates.md), including the optional
 [review onboarding plan and GitHub settings readback](docs/ci-gates.md#review-onboarding).
+If your project already runs these checks, see [Retiring duplicate CI helpers](docs/adoption.md#retiring-duplicate-ci-helpers).
 The tier governs the review work in addition to this host check:
 
 | Tier | When                                           | Independent reviewers        |

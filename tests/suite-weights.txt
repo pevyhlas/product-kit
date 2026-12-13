@@ -1,8 +1,8 @@
 # Suite                                 Linux macOS
 # Linux: serial hosted observations (2026-12-12). macOS: full hosted baseline (2026-12-13),
 # four shards with up to three suites per runner. These weights are not runtime promises.
-# Shards balance on these; --jobs only overlaps suites inside a shard. Refresh from the
-# "Suite wall time" table in a CI job summary. A dash or missing suite uses the runner default.
+# The shard planner uses these weights and --jobs. Refresh from the "Suite wall time"
+# table in a CI job summary. A dash or missing suite uses the runner default.
 test_accepted_change_benchmark.sh           0     1
 test_adoption_gate.sh                      24    57
 test_adoption_state.sh                     15    44

@@ -15,6 +15,9 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).absolute().parent))
 import review_onboarding_cases as fixtures
 
+if __name__ == "__main__":
+    fixtures.ROOT, fixtures.BASH = Path(sys.argv.pop(1)).resolve(), sys.argv.pop(1)
+
 sys.path.insert(0, str(fixtures.ROOT / "scripts"))
 import review_delivery
 from review_delivery import Delivery, WRITE_BUDGET, refresh, land
@@ -155,6 +158,9 @@ class Host:
 
 
 class ReviewDelivery(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch("review_onboarding_github.observed_at", return_value=fixtures.OBSERVED_AT))
+
     def assert_writes(self, host, review=0, merge=0):
         writes = [(method, path) for method, path, _ in host.calls if method != "GET" and path != "/graphql"]
         self.assertEqual(writes, [("POST", RERUN)] * review + [("PUT", MERGE)] * merge)
@@ -587,7 +593,7 @@ class ReviewDelivery(unittest.TestCase):
                                 raise subprocess.TimeoutExpired(argv, 15)
                         return host(method, path, stdin.read() if "--input" in argv else None)
 
-                    with (patch("review_onboarding_github.time.monotonic", side_effect=lambda: now),
+                    with (patch("review_onboarding_github.time", Mock(monotonic=lambda: now)),
                           patch.object(GhTransport, "exchange", side_effect=exchange)):
                         observe = GhTransport("fake-gh")
                         def load(moved=False):
@@ -633,14 +639,16 @@ class ReviewDelivery(unittest.TestCase):
                     land(host.load, 7, HEAD)
                 self.assert_writes(host)
 
-    def test_bash_entry_point(self):
+
+class DeliveryIntegration(unittest.TestCase):
+    def test_bash_entry_point_routes_to_delivery_cli(self):
         result = subprocess.run([BASH, ROOT / "scripts/review-delivery.sh", "--help"],
                                 check=True, capture_output=True, text=True)
         self.assertIn("explicitly submit one direct squash", result.stdout)
         signal = (ROOT / "examples/prdkit-review-signal.yml").read_text()
         self.assertIn("types: [submitted, edited, dismissed]", signal)
 
-    def test_transport_supplies_literal_json_to_gh(self):
+    def test_gh_subprocess_receives_literal_json_on_stdin(self):
         with tempfile.TemporaryDirectory() as work:
             fake = Path(work) / "gh"
             fake.write_text(

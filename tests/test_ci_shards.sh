@@ -100,6 +100,46 @@ run "$BASH" "$fixture/run.sh" --shard 5/5
 assert_eq 0 "$STATUS" "an empty shard succeeds"
 assert_contains "$OUTPUT" "0 test file(s) passed" "the empty plan has no suites to run"
 
+it "parallel shards balance worker load and execute the same suites they list"
+balance="$fixture_root/balance/tests"
+fixture_runner "$balance"
+cat > "$balance/suite-weights.txt" <<'WEIGHTS'
+test_a.sh        80 160
+test_c.sh        60 120
+test_b.sh        60 120
+test_d.sh        50 100
+test_e.sh        10  20
+test_untimed.sh   -   -
+WEIGHTS
+for name in a b c d e untimed; do
+    printf ':\n' > "$balance/test_$name.sh"
+done
+fixture_roster "$balance"
+run "$BASH" "$balance/run.sh" --jobs 1 --shard 2/2 --list
+assert_eq 0 "$STATUS" "serial planning succeeds on the skewed weights"
+assert_eq $'test_b.sh\ntest_c.sh\ntest_untimed.sh' "$OUTPUT" "one worker keeps the serial assignment"
+# The serial split would take 90 weight units on two workers. The parallel split
+# takes 80: a and b start one shard; c and d start the other, where untimed fits behind d.
+for flag in '' --native; do
+    for leg in 1 2 all; do
+        shard_args=()
+        case "$leg" in
+            1) expected=$'test_a.sh\ntest_b.sh\ntest_e.sh' ;;
+            2) expected=$'test_c.sh\ntest_d.sh\ntest_untimed.sh' ;;
+            all) expected=$'test_a.sh\ntest_b.sh\ntest_c.sh\ntest_d.sh\ntest_untimed.sh\ntest_e.sh' ;;
+        esac
+        if [ "$leg" != all ]; then shard_args=(--shard "$leg/2"); fi
+        run "$BASH" "$balance/run.sh" ${flag:+"$flag"} --jobs 2 ${shard_args[@]+"${shard_args[@]}"} --list
+        assert_eq 0 "$STATUS" "${flag:-Linux} $leg parallel listing succeeds"
+        assert_eq "$expected" "$OUTPUT" "${flag:-Linux} $leg balances workers with stable ties and untimed weights"
+        planned="$(printf '%s\n' "$OUTPUT" | LC_ALL=C sort)"
+        run "$BASH" "$balance/run.sh" ${flag:+"$flag"} --jobs 2 ${shard_args[@]+"${shard_args[@]}"} </dev/null
+        assert_eq 0 "$STATUS" "${flag:-Linux} $leg parallel execution succeeds"
+        elapsed="$(printf '%s\n' "$OUTPUT" | sed -nE 's/^Elapsed: (test_[a-z]+\.sh) [0-9]+s$/\1/p' | LC_ALL=C sort)"
+        assert_eq "$planned" "$elapsed" "${flag:-Linux} $leg runs exactly the listed suites"
+    done
+done
+
 it "--jobs runs each suite exactly once, whole, and still reports every failure"
 pfix_root="$(mktemp -d)" || exit 1
 track_tmp "$pfix_root"
@@ -260,7 +300,7 @@ for flag in '' --native --native-pr; do
     assert_not_contains "$OUTPUT" "Product-Kit test suite" "no tests run with invalid rosters"
 done
 
-it "the actual suite lists are each partitioned exactly once at both shard counts"
+it "the actual suite lists are each partitioned exactly once for serial and CI jobs"
 LC_ALL=C
 export LC_ALL
 linux_suites="$(for suite in "$TESTS_DIR"/test_*.sh; do printf '%s\n' "${suite##*/}"; done)"
@@ -270,23 +310,24 @@ pr_suites="$(comm -23 <(printf '%s\n' "$native_suites") \
 for platform in linux native native-pr; do
     flags=()
     case "$platform" in
-        linux) expected="$linux_suites" ;;
-        native) flags=(--native); expected="$native_suites" ;;
-        native-pr) flags=(--native-pr); expected="$pr_suites" ;;
+        linux) expected="$linux_suites"; ci_plan=4/2 ;;
+        native) flags=(--native); expected="$native_suites"; ci_plan=3/4 ;;
+        native-pr) flags=(--native-pr); expected="$pr_suites"; ci_plan=3/2 ;;
     esac
     run "$BASH" "$TESTS_DIR/run.sh" ${flags[@]+"${flags[@]}"} --list
     assert_eq 0 "$STATUS" "$platform unsharded listing succeeds"
     assert_eq "$expected" "$(printf '%s\n' "$OUTPUT" | sort)" "$platform unsharded listing matches its source"
-    for count in 2 4; do
-        all="$fixture/$platform-$count"
+    for plan in 1/2 1/4 "$ci_plan"; do
+        jobs="${plan%/*}"; count="${plan#*/}"
+        all="$fixture/$platform-$jobs-$count"
         : > "$all"
         for ((leg = 1; leg <= count; leg++)); do
-            run "$BASH" "$TESTS_DIR/run.sh" ${flags[@]+"${flags[@]}"} --list --shard "$leg/$count"
-            assert_eq 0 "$STATUS" "$platform $leg/$count planning succeeds"
+            run "$BASH" "$TESTS_DIR/run.sh" ${flags[@]+"${flags[@]}"} --list --jobs "$jobs" --shard "$leg/$count"
+            assert_eq 0 "$STATUS" "$platform $leg/$count with $jobs jobs planning succeeds"
             [ -z "$OUTPUT" ] || printf '%s\n' "$OUTPUT" >> "$all"
         done
-        assert_eq "" "$(sort "$all" | uniq -d)" "$platform $count shards are pairwise disjoint"
-        assert_eq "$expected" "$(sort "$all")" "$platform $count shards cover every suite"
+        assert_eq "" "$(sort "$all" | uniq -d)" "$platform $count shards with $jobs jobs are pairwise disjoint"
+        assert_eq "$expected" "$(sort "$all")" "$platform $count shards with $jobs jobs cover every suite"
     done
 done
 

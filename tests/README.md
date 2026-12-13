@@ -9,12 +9,34 @@ Python is required for the PR evidence tests on both Linux and macOS; they are n
 Core helpers remain usable without jq. CI also runs ShellCheck 0.11.0. Tests create disposable consumer
 projects. The separate `CI (macOS)` workflow additionally exercises installer, upgrade, change,
 status, doctor and adoption-gate behavior on macOS. Qualifying pull requests run two
-portability shards; weekly and manual runs run the full four-shard native plan. The
+portability shards; weekly and manual runs use the full four-shard native plan. The
 check must pass before a merge but never gates a release.
 
 Linux CI also reruns the adoption-gate and doctor suites with Debian 12's mawk 1.3.4 20200120
 first on `PATH`. This older version lacks regex intervals; testing only a current mawk is not
 equivalent. The CI step verifies the downloaded package checksum and the missing capability.
+
+## Fast review gate checks
+
+```bash
+python3 -IB tests/review_gate_fast.py
+```
+
+This runs the onboarding declaration, protection readback, owner apply and re-pin,
+producer proof, refresh, direct landing and change-record checks. The runner reports
+elapsed time. The cases use fake host replies, Git observations, commands, and
+clocks; they need no Git repository, credentials, or shared lock.
+
+The same matrices run through their existing standalone suites. The standalone
+suites also cover the real boundaries:
+
+| Standalone suite | Integration coverage |
+|---|---|
+| `bash tests/test_review_onboarding.sh` | Upgrade a disposable installation for each host mode and verify its source pin; read actual committed blobs and refs rather than candidate files; route the installed owner CLI and send pinned readback requests through the fake `gh` executable. |
+| `bash tests/test_review_delivery.sh` | Route Bash to the delivery CLI and send literal JSON to a `gh` subprocess on stdin. |
+| `bash tests/test_pr_review.sh` | Bind fetched head and target objects through the actual launcher, propagate native approval and producer hold separately, and collect Git tree, history, rename and delta evidence. |
+| `bash tests/test_pr_review_queue.sh` | Pass the fetched merge-group commit into producer proof and route its result through the real queue launcher. |
+| `bash tests/test_record_signals.sh` | Read changed record blobs from two real commits despite a conflicting index and checkout, then verify a deletion-only range. |
 
 ## Coverage
 

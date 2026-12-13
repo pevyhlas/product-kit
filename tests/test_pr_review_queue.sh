@@ -520,7 +520,7 @@ assert_eq '["bootstrap","queue-runtime",null]' "$(jq -c '[.error.stage,.error.co
 assert_eq 'check-pr-review: bootstrap queue-runtime' "$(cat "$FIX/stderr")"
 assert_scratch_clean "$SCRATCH_BEFORE"
 
-it 'v2 binds the recorded group commit through the same review launcher and evaluator'
+it 'v2 launcher passes the fetched group commit to producer proof and routes pass or hold in the group result'
 producer_fixture="$TESTS_DIR/pr-review-producer-cases.py"
 git checkout -q --detach "$queue_policy" || exit 1
 mkdir -p .github/{workflows,actions/verify} || exit 1
