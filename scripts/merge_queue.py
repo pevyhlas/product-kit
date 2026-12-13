@@ -517,19 +517,7 @@ class QueueRun:
         raw = self.git("diff-tree", "-r", "--no-commit-id", "--raw", "--no-abbrev",
                        "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none",
                        "-z", start, end, "--", code=DELTA)
-        chunks = raw.split(b"\0")
-        require(chunks.pop() == b"" and len(chunks) % 2 == 0, DELTA)
-        records = {}
-        for meta, path in zip(chunks[::2], chunks[1::2]):
-            match = re.fullmatch(rb":([0-7]{6}) ([0-7]{6}) ([0-9a-f]{40}) ([0-9a-f]{40}) ([ADMT])", meta)
-            require(match is not None and path not in records and
-                    not set(path.split(b"/")) & {b"", b".", b".."}, DELTA)
-            old_mode, new_mode, old_oid, new_oid, status = match.groups()
-            missing = b"0" * 40
-            require((old_mode == b"000000") == (old_oid == missing) == (status == b"A")
-                    and (new_mode == b"000000") == (new_oid == missing) == (status == b"D"), DELTA)
-            records[path] = old_mode, new_mode, old_oid, new_oid
-        return records
+        return parse_delta(raw)
 
     def start(self, member, target):
         bases = self.git("merge-base", "--all", target, member.entry.head, code=DELTA)
@@ -689,8 +677,8 @@ class QueueRun:
         subject = self.root / "producer-subject.json"
         subject.write_text(json.dumps(dict(
             head_branch=self.head_ref.removeprefix("refs/heads/"),
-            members=[dict(head=member.entry.head, start=start, step=member.step, reviewed=True)
-                     for member, (_, start, _) in zip(members, selections)],
+            members=[dict(head=member.entry.head, start=start, step=member.step, reviewed=True, change=change)
+                     for member, (change, start, _) in zip(members, selections)],
         )), encoding="ascii")
         try:
             rc, raw = self.command(*self.worker_args("producers", self.policy_branch, policy,
@@ -877,6 +865,22 @@ def parents(path):
     while b"/" in path:
         path = path.rsplit(b"/", 1)[0]
         yield path
+
+
+def parse_delta(raw):
+    chunks = raw.split(b"\0")
+    require(chunks.pop() == b"" and len(chunks) % 2 == 0, DELTA)
+    records = {}
+    for meta, path in zip(chunks[::2], chunks[1::2]):
+        match = re.fullmatch(rb":([0-7]{6}) ([0-7]{6}) ([0-9a-f]{40}) ([0-9a-f]{40}) ([ADMT])", meta)
+        require(match is not None and path not in records and
+                not set(path.split(b"/")) & {b"", b".", b".."}, DELTA)
+        old_mode, new_mode, old_oid, new_oid, status = match.groups()
+        missing = b"0" * 40
+        require((old_mode == b"000000") == (old_oid == missing) == (status == b"A")
+                and (new_mode == b"000000") == (new_oid == missing) == (status == b"D"), DELTA)
+        records[path] = old_mode, new_mode, old_oid, new_oid
+    return records
 
 
 def collisions(own, context):

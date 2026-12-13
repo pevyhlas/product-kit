@@ -201,16 +201,19 @@ printf '# Change: 001-carrier\n\n**Tier**: T1\n\n## State\n\n**Step**: review\n'
 git add -A && git commit -qm 'reviewed workflow edit' || exit 1
 producer_head="$(git rev-parse HEAD)"
 bindings "$producer_head" feat/producer
-for producer_control in substituted wrong-pr valid; do
+for producer_control in substituted wrong-pr missing-association valid; do
     python3 -IB "$producer_fixture" stub "$GH_STUB_DIR" "$producer_head" head feat/producer "$producer_control" || exit 1
     launch
     assert_eq pass "$(jq -r .native.result "$FIX/stdout")" "old-policy approvals pass for $producer_control"
     if [ "$producer_control" = valid ]; then
         assert_eq 0 "$STATUS" "$OUTPUT"
-        assert_eq '["pass",101,3]' "$(jq -c '[.producers.result,.producers.checks[0].run,.producers.checks[0].attempt]' "$FIX/stdout")"
+        assert_eq '["pass",101,3,151022415101]' "$(jq -c '[.producers.result,.producers.checks[0].run,.producers.checks[0].attempt,.producers.checks[0].check]' "$FIX/stdout")"
     else
         assert_eq 1 "$STATUS" "$producer_control is held: $OUTPUT"
         assert_eq '["producer-proof","hold"]' "$(jq -c '[.error.code,.producers.result]' "$FIX/stdout")"
+        if [ "$producer_control" = missing-association ]; then
+            assert_contains "$(jq -r '.producers.reason' "$FIX/stdout")" 'GitHub did not report a PR association'
+        fi
     fi
 done
 git checkout -q --detach main || exit 1

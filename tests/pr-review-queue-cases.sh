@@ -772,8 +772,8 @@ for producer_control in substituted valid; do
     assert_eq pass "$(jq -r '.group.members[0].native.result' "$FIX/stdout")" "old-policy member approval for $producer_control"
     if [ "$producer_control" = valid ]; then
         assert_eq 0 "$STATUS" "$OUTPUT"
-        assert_eq '["pass","merge_group",3]' \
-            "$(jq -c '[.group.producers.result,.group.producers.checks[0].event,.group.producers.checks[0].attempt]' "$FIX/stdout")"
+        assert_eq '["pass","merge_group",3,151022415101]' \
+            "$(jq -c '[.group.producers.result,.group.producers.checks[0].event,.group.producers.checks[0].attempt,.group.producers.checks[0].check]' "$FIX/stdout")"
     else
         assert_eq 1 "$STATUS" "$OUTPUT"
         assert_eq '["producer-proof","hold"]' "$(jq -c '[.error.code,.group.producers.result]' "$FIX/stdout")"

@@ -157,7 +157,7 @@ editable form:
   "producers": {
     "Verification": {
       "workflow": ".github/workflows/verify.yml",
-      "job": "Verify result",
+      "job": "Verification",
       "subjects": ["head"],
       "source": "reviewed-delta"
     }
@@ -174,9 +174,10 @@ Omitting it projects `queue: null`. Use `group` as a producer subject when the w
 produces the check for merge groups. Version 2 requires a committed
 `.prdkit/memory/review-checks.json` **version 2** with an exact name and
 [App binding](review-packages.md#path-to-check-map) for every named producer. Use `15368` for
-GitHub Actions and set `job` to the exact Actions job display name. Optional producer `paths`
-list additional repository-relative source files, such as local reusable workflows and local
-actions. The proof covers the workflow and the files declared there.
+GitHub Actions. In the example, both the job display name and its check run name are
+`Verification`. Optional producer `paths` list additional repository-relative source files,
+such as local reusable workflows and local actions. The proof covers the workflow and the
+files declared there.
 
 Write the declaration as sorted, compact JSON with ASCII escapes and one final LF:
 
@@ -224,12 +225,19 @@ host identities with the verdict.
 
 **Trust assumption:** the protected target is never force-pushed. GitHub records the PR head
 on a `pull_request` attempt but does not record its synthetic execution merge commit. The
-launcher checks the attempt's PR association and uses Git to prove the declared source files
-were unchanged throughout the protected target range from the head's unique merge base. It
-also checks earlier possible merge bases at the boundary of that range. If a target commit
-changed, added or deleted a source, update the branch from the protected target and re-run.
-The mutable merge ref and the PR association's base SHA are not execution evidence. A
-`merge_group` attempt uses the recorded group commit from the shared binding directly.
+launcher uses Git to verify the declared source files across possible target tips and their
+merge bases with the PR head. If a target commit changed, added or deleted a source, update
+the branch from the protected target and re-run. If a rename could bring unrelated target
+changes into a newly added source or move it to another path, the verdict holds and names
+the affected paths. The mutable merge ref and the PR association's base SHA are not
+execution evidence. A `merge_group` attempt uses the recorded group commit from the shared
+binding directly.
+
+Direct proof also requires GitHub to report one matching PR association on the attempt,
+including the head repository and branch and the target repository and branch. GitHub can
+omit this association for forks, in which case the verdict holds even if the producer job
+succeeded. The launcher takes a single snapshot. If it ran before the producer jobs
+finished, re-run the required review after they complete.
 
 Without trusted project input coverage, the launcher requires every applicable old-policy
 check. Projects can pin an input coverage adapter with `coverage_adapter` (`version: 1`,
@@ -770,7 +778,8 @@ builds and baseline CI in their own workflows.
    full Git blob ID (`git rev-parse HEAD:scripts/check-pr-review.sh` in the reviewed kit checkout).
 3. Review the resulting source commit. The owner registers its repository ID, workflow
    path and full commit SHA as the required workflow. Verify the registration and the
-   actual protected PR lanes, including forks and drafts, before relying on it.
+   actual protected PR lanes, including forks and drafts, before relying on it. For v2
+   checks on direct PRs, verify that GitHub reports the producer attempt's PR association.
 
 The workflow triggers on `pull_request` and `merge_group: checks_requested`. The constructor
 routes each event to the launcher's PR or group mode with the same source pin, environment
