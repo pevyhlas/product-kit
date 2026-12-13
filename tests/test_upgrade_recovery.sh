@@ -57,14 +57,16 @@ assert_eq 1 "$STATUS" 'enumeration failure reaches the installer'
 assert_contains "$OUTPUT" 'Cannot enumerate kit files' 'failure names the incomplete plan'
 if [ ! -e "$PROJ/.prdkit" ] && [ ! -e "$PROJ/.claude" ]; then _ok 'no partial install'; else _no 'partial install created'; fi
 
+it 'build the all-harness recovery fixture'
+fault_base="$(TMPDIR="$_SCRATCH_CWD" make_project)" || exit 1
+printf 'User prefix.\n' > "$fault_base/AGENTS.md" || exit 1
+bash "$fault_base/.product-kit/scripts/init.sh" --target "$fault_base" --harness all >/dev/null || exit 1
 for fault in copy interrupt kill agents manifest storage; do
     it "$fault failure remains explicit and the same-source retry preserves consumer bytes"
-    PROJ="$(make_project)"; track_tmp "$PROJ"
+    PROJ="$(copy_fixture "$fault_base")" || exit 1
     # The installer canonicalizes /var to /private/var on macOS; fault operands
     # must identify the same physical paths, not silently miss every boundary.
     PROJ="$(CDPATH='' cd "$PROJ" && pwd -P)"
-    printf 'User prefix.\n' > "$PROJ/AGENTS.md"
-    bash "$PROJ/.product-kit/scripts/init.sh" --target "$PROJ" --harness all >/dev/null
     printf '\nUser suffix.\n' >> "$PROJ/AGENTS.md"
     chmod 640 "$PROJ/AGENTS.md" "$PROJ/.prdkit/templates/change-template.md"
     printf '\nCustom policy.\n' >> "$PROJ/.prdkit/memory/constitution.md"
@@ -162,7 +164,7 @@ refuses_unchanged() { # label diagnostic
 }
 
 it 'plain upgrade refuses dirty checkouts and invalid retry states without changing them'
-BASE="$(make_inited_project)"; track_tmp "$BASE"
+BASE="$(TMPDIR="$_SCRATCH_CWD" make_inited_project)" || exit 1
 printf '\nNew command bytes.\n' >> "$BASE/.product-kit/commands/prdkit.md"
 # Exercise marker validation even if the runtime marker is visible to Git.
 grep -vxF '.prdkit/.install-state' "$BASE/.gitignore" > "$BASE/.git/ignore"
@@ -171,8 +173,7 @@ snapshot_upgrade_fixture "$BASE" || exit 1
 version="$(cat "$BASE/.product-kit/VERSION")"
 for kind in staged unstaged untracked wrong-source unrelated edited retry-staged outside \
     bytes type mode missing duplicate extra wrong-path executable; do
-    PROJ="$(mktemp -d)" || exit 1; track_tmp "$PROJ"
-    cp -pR "$BASE/." "$PROJ/" || exit 1
+    PROJ="$(copy_fixture "$BASE")" || exit 1
     marker="$PROJ/.prdkit/.install-state"
     conffile="$PROJ/.prdkit/templates/change-template.md"
     command_path=.claude/commands/prdkit.md
@@ -232,13 +233,15 @@ run bash "$PROJ/.product-kit/scripts/init.sh" --target "$PROJ" --upgrade --witho
 assert_eq 0 "$STATUS" "$OUTPUT"
 assert_eq absent "$([ -e "$PROJ/.prdkit/.install-state" ] && echo present || echo absent)"
 
+it 'build the symlinked retirement fixture'
+retirement_base="$(TMPDIR="$_SCRATCH_CWD" make_project)" || exit 1
+printf 'retiring command\n' > "$retirement_base/.product-kit/commands/prdkit-retired.md" || exit 1
+printf 'retiring script\n' > "$retirement_base/.product-kit/scripts/retired.sh" || exit 1
+bash "$retirement_base/.product-kit/scripts/init.sh" --target "$retirement_base" --symlink >/dev/null || exit 1
 for fault in retired published; do
     it "retirement resumes after $fault failure, without accepting a deleted customization"
-    PROJ="$(make_project)"; track_tmp "$PROJ"
+    PROJ="$(copy_fixture "$retirement_base")" || exit 1
     PROJ="$(CDPATH='' cd "$PROJ" && pwd -P)"
-    printf 'retiring command\n' > "$PROJ/.product-kit/commands/prdkit-retired.md"
-    printf 'retiring script\n' > "$PROJ/.product-kit/scripts/retired.sh"
-    bash "$PROJ/.product-kit/scripts/init.sh" --target "$PROJ" --symlink >/dev/null || exit 1
     rm "$PROJ/.product-kit/commands/prdkit-retired.md" "$PROJ/.product-kit/scripts/retired.sh"
     printf 'consumer version\n' > "$PROJ/.prdkit/scripts/bash/retired.sh"
     printf 'Run prdkit-retired.md\n' > "$PROJ/guide.md"

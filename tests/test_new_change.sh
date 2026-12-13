@@ -3,7 +3,10 @@
 # record from its template, JSON output, worktree isolation and branch creation.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-PROJ="$(make_inited_project)"; track_tmp "$PROJ"
+it 'build the installed allocator fixture'
+project_template="$(TMPDIR="$_SCRATCH_CWD" make_inited_project)" || exit 1
+[ -f "$project_template/.prdkit/.manifest" ] || exit 1
+PROJ="$(copy_fixture "$project_template")" || exit 1
 PROJ="$(cd "$PROJ" && pwd -P)"  # physical path: macOS mktemp dirs live under /var -> /private/var
 git -C "$PROJ" add -A >/dev/null 2>&1; git -C "$PROJ" commit -qm installed >/dev/null 2>&1
 SCRIPT="$PROJ/.prdkit/scripts/bash/new-change.sh"
@@ -257,7 +260,7 @@ assert_contains "$OUTPUT" '"CHANGE_ID":"006-build-ui-tools"' "short uppercase UI
 assert_not_contains "$OUTPUT" 'bad substitution' "no Bash 4-only expansion"
 
 it "invalid template tags cannot create a record, branch or worktree"
-TAG_PROJ="$(make_inited_project)"; track_tmp "$TAG_PROJ"
+TAG_PROJ="$(copy_fixture "$project_template")" || exit 1
 TAG_PROJ="$(cd "$TAG_PROJ" && pwd -P)"
 cd "$TAG_PROJ" || exit 1
 git add -A && git commit -qm installed || exit 1
@@ -330,7 +333,7 @@ else
 fi
 
 it "a linked change template with an unfetched link or target refuses instead of falling back"
-LINK_PROJ="$(make_inited_project)"; track_tmp "$LINK_PROJ"
+LINK_PROJ="$(copy_fixture "$project_template")" || exit 1
 LINK_PROJ="$(cd "$LINK_PROJ" && pwd -P)"
 cd "$LINK_PROJ" || exit 1
 mkdir -p docs && mv "$tag_template" docs/custom-change.md || exit 1
@@ -679,7 +682,7 @@ assert_eq absent "$([ -e specs/changes/013-bad-tags.md ] && echo present || echo
 assert_not_contains "$(git branch --list)" '013-bad-tags'
 
 # --- Numbering across every claimed identity -----------------------------------------------
-PROJ2="$(make_inited_project)"; track_tmp "$PROJ2"
+PROJ2="$(copy_fixture "$project_template")" || exit 1
 PROJ2="$(cd "$PROJ2" && pwd -P)"
 git -C "$PROJ2" add -A >/dev/null 2>&1; git -C "$PROJ2" commit -qm installed >/dev/null 2>&1
 SCRIPT2="$PROJ2/.prdkit/scripts/bash/new-change.sh"
@@ -743,7 +746,7 @@ git -C "$sibling" restore --source=HEAD --staged --worktree -- specs/log.md &&
     git worktree remove "$sibling" && git branch -qD maintenance || exit 1
 
 it "read-only old-layout sources reserve folded and per-file closes, archive bounds, records and plans"
-legacy_repo="$(make_inited_project)"; track_tmp "$legacy_repo"
+legacy_repo="$(copy_fixture "$project_template")" || exit 1
 legacy_parent="$(mktemp -d)" || exit 1
 track_tmp "$legacy_parent"
 (
@@ -886,7 +889,7 @@ it "an entry that does not parse in another worktree is skipped, naming it; its 
 # Generated cases: another worktree in each layout x problem x numbering mode. Every worktree
 # holds record 130-foreign. The oracle derives the expected outcome, warnings and refusal from
 # the label alone: <current|old>-<problem>.
-PROJ4="$(make_inited_project)"; track_tmp "$PROJ4"
+PROJ4="$(copy_fixture "$project_template")" || exit 1
 PROJ4="$(cd "$PROJ4" && pwd -P)"
 cd "$PROJ4" || exit 1
 git add -A && git commit -qm installed || exit 1
@@ -1300,8 +1303,7 @@ git -C "$PROJ2" checkout -q "$MAIN_BRANCH"; git -C "$PROJ2" branch -q -D 021-aft
 rm -rf "$PROJ2/specs/changes" "$PROJ2/.prdkit/history/log"
 
 it "invalid CRLF logs stop number allocation"
-badlog="$(make_inited_project)" || exit 1
-track_tmp "$badlog"
+badlog="$(copy_fixture "$project_template")" || exit 1
 mkdir -p "$badlog/.prdkit/history"
 printf -- '- 2026-10-01 001-repeat: already closed\r\n' > "$badlog/.prdkit/history/log.md"
 git -C "$badlog" -c core.autocrlf=false add -A && git -C "$badlog" commit -qm installed || exit 1
@@ -1355,8 +1357,7 @@ rm "$PROJ2/.prdkit/history/archive.md" "$archive_current/.prdkit/history/archive
 git worktree remove "$archive_current" && git branch -qD current-cutoff || exit 1
 
 it "sparse archive bounds automatic numbering and forbids filling earlier gaps"
-sparse_project="$(make_inited_project)" || exit 1
-track_tmp "$sparse_project"
+sparse_project="$(copy_fixture "$project_template")" || exit 1
 cd "$sparse_project" || exit 1
 sparse_new="$sparse_project/.prdkit/scripts/bash/new-change.sh"
 mkdir -p .prdkit/history
@@ -1429,8 +1430,7 @@ rm -f specs/changes/{091,014}-fetched-next.md
 git update-ref -d refs/remotes/origin/main
 
 it "successive compactions cannot reissue the highest allocated number, even in a shallow clone"
-pass_project="$(make_inited_project)" || exit 1
-track_tmp "$pass_project"
+pass_project="$(copy_fixture "$project_template")" || exit 1
 cd "$pass_project" || exit 1
 pass_new=.prdkit/scripts/bash/new-change.sh
 mkdir -p .prdkit/history
@@ -1587,7 +1587,7 @@ assert_not_contains "$OUTPUT" "using 071" "no auto-bump for explicit --number"
 it "auto-numbering bumps past a number grabbed by a concurrent run"
 # The bump loop fires only when a source claims the computed number after the max scan: a git
 # shim reports 001-raced from the second `for-each-ref refs/heads` call on.
-PROJ3="$(make_inited_project)"; track_tmp "$PROJ3"
+PROJ3="$(copy_fixture "$project_template")" || exit 1
 PROJ3="$(cd "$PROJ3" && pwd -P)"
 STUB_DIR="$(mktemp -d)"; track_tmp "$STUB_DIR"
 REAL_GIT="$(command -v git)"
@@ -1671,7 +1671,7 @@ run bash -c 'cd "$1" && bash .prdkit/scripts/bash/doctor.sh' _ "$SWT"
 assert_eq 0 "$STATUS" "the named fix makes doctor pass"
 # --- Concurrent runs serialize on the change-number lock in the Git common directory -----------
 it "concurrent runs with different short names get distinct numbers, even where mkdir is not exclusive"
-PROJ6="$(make_inited_project)"; track_tmp "$PROJ6"
+PROJ6="$(copy_fixture "$project_template")" || exit 1
 PROJ6="$(cd "$PROJ6" && pwd -P)"
 git -C "$PROJ6" add -A >/dev/null 2>&1; git -C "$PROJ6" commit -qm installed >/dev/null 2>&1
 # uutils mkdir (Ubuntu 26.04's default) can report success to two runs creating one directory;

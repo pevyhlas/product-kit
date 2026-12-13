@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Extra execution/output cases sourced by test_pr_review.sh, sharing only its disposable fixture.
+# Additional process supervision cases sourced by test_pr_review_process.sh.
 # Every instrumentation/mutation below is test-only. Synthetic native objects are negative
 # transport/oracle controls, never substitutes for the real integrated native gate controls.
 # shellcheck disable=SC2016,SC2034 # generated scripts and inputs shared with the fixture driver
