@@ -400,7 +400,10 @@ def verify(probe, bundle, source_repo, args, harnesses):
     probe.init(source)
     # H comes from a separately prepared repository, never a bundle object,
     # submodule URL, worktree checkout or .git directory supplied by C.
+    # The local uploader inherits the verifier's address-space cap. Set the
+    # packer limit on that side: file transport strips caller Git config.
     probe.git(source, "fetch", "-q", "--depth=1", "--no-tags", "--no-recurse-submodules",
+              "--upload-pack=git -c pack.threads=1 upload-pack",
               "--no-write-fetch-head", "--", source_repo.resolve().as_uri(), f"{args.head}:refs/probe/source",
               error="Independent source repository does not supply exact H")
     if probe.git(source, "cat-file", "-t", args.head) != b"commit\n":
