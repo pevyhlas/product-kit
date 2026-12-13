@@ -202,7 +202,7 @@ if [ -n "$LEAKED" ]; then
 fi
 rmdir "$SENTINEL"
 
-source "$TESTS_DIR/pr-review-process-cases.sh"
+source "$TESTS_DIR/pr-review-process-cases.sh" || exit 1
 
 # shellcheck source-path=SCRIPTDIR source=pr-review-queue-fixture.sh
 source "$TESTS_DIR/pr-review-queue-fixture.sh" || exit 1

@@ -12,6 +12,7 @@
 
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+source "$TESTS_DIR/review-package-fixtures.sh" || exit 1
 
 SCRIPT="$PK_ROOT/scripts/build-review-package.sh"
 STATUS=0; OUTPUT="" # assigned by run() in lib.sh
@@ -121,6 +122,16 @@ printf 'overwritten\n' > "$dir/results/check.txt"
 assert_contains "$(cat "$prepared/evidence/check.txt")" 'exit: 0; PASS' "evidence remains the packaged copy"
 assert_contains "$(cat "$prepared/manifest.tsv")" "$(git -C "$dir" hash-object --no-filters "$prepared/evidence/check.txt")" "inventory binds exact copied bytes"
 assert_contains "$(cat "$prepared/index.md")" 'not proof of completion' "preflight does not claim semantic readiness"
+
+it "Colliding 255-byte evidence basenames retain distinct names, bytes and provenance"
+# Keep the long inputs and round paths out of the other fixture.
+collision_dir="$(setup_fixture_repo)"; track_tmp "$collision_dir"
+collision_base="$(git -C "$collision_dir" rev-parse HEAD)"
+printf 'evidence fixture\n' > "$collision_dir/seed.txt"
+git -C "$collision_dir" commit -qam 'change for evidence'
+base_package="$PKG"
+package_collision_case "$collision_dir" "$SCRIPT" 010-evidence-limit "$collision_base"
+PKG="$base_package"
 
 it "optional design context is read from the reviewed commit, not the worktree"
 mkdir -p "$dir/specs"

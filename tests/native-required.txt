@@ -1,0 +1,25 @@
+# Native suite | Source files (repo-relative, space-separated) | Portability behavior to retain.
+# These are minimum anchors, not a declaration that all other suites are redundant.
+test_script_safety.sh | scripts/status.sh scripts/doctor.sh scripts/bounds.sh scripts/spec-lib.sh | UTF-8 arrows, dashes and accented paths adjacent to awk matches; Bash 3.2 and byte-safety checks.
+test_spec_navigation.sh | scripts/spec-navigation-lib.sh scripts/spec-lib.sh | UTF-8 boundaries and spec ERE behavior, including the legacy awk compatibility cases.
+test_init.sh | scripts/init.sh scripts/install-lib.sh | Native temporary-directory and symlink canonicalization; BSD userland behavior during install.
+test_install_source_inputs.sh | scripts/install-lib.sh scripts/install-source-lib.sh scripts/manifest-host-lib.sh | Byte-bounded reads, including BSD head rejecting a zero-byte prefix, and manifest awk behavior.
+test_new_change.sh | scripts/new-change.sh scripts/spec-lib.sh | BSD-compatible legacy numbering claims, including malformed IDs.
+test_cleanup_change.sh | scripts/cleanup-change.sh | Device and inode identity with GNU/BSD stat and real worktree teardown.
+test_role_digest.sh | scripts/role-digest.sh | Native find and sed section extraction and truncation checks.
+test_review_path_policy.sh | scripts/review-policy-lib.sh scripts/review_path_policy.py | Invalid UTF-8 policy refusal on the native awk path.
+test_close_change.sh | scripts/close-change.sh | File-size limit and coherent refusal during close.
+test_source_probe.sh | scripts/maintainer/source_probe.py | Real child resource ceilings and setup refusal; no Linux-only address-space ceiling on Darwin.
+test_pr_review_process.sh | scripts/check-pr-review.sh scripts/review_workflow.py tests/pr-review-launcher-fixture.sh tests/pr-review-process-cases.sh | System Bash 3.2, fixed PATH, absolute executables, FIFO descriptors, process groups and signals.
+test_pr_review_queue.sh | scripts/check-pr-review.sh scripts/merge_queue.py scripts/review_workflow.py | Absolute workers and fixed PATH in the native merge-queue lane.
+test_pr_review_topology.sh | scripts/check-pr-review.sh scripts/spec_topology.py scripts/merge_queue.py | Fixed-PATH topology dispatch for an external carrier and a linked queue member.
+test_new_change_linked.sh | scripts/new-change.sh scripts/common.sh | Shared allocation lock under concurrent linked worktrees and a per-worktree negative control.
+test_upgrade_recovery.sh | scripts/init.sh scripts/install-upgrade-lib.sh | Lock contention and interrupted install recovery using native process and filesystem behavior.
+test_review_package_lock.sh | scripts/build-review-package.sh scripts/common.sh | Package lock concurrency and stale-lock handling.
+test_review_package_lock_safety.sh | scripts/build-review-package.sh scripts/common.sh | Lock ownership, cleanup and refusal paths on a real filesystem.
+test_review_package.sh | scripts/build-review-package.sh tests/review-package-fixtures.sh | Real NAME_MAX collisions, occupied shortened name and exact evidence provenance.
+test_review_report.sh | scripts/review-report.sh | Real report parser/normalizer and inclusive/over-limit BSD stdin byte reads.
+test_facts.sh | scripts/facts.py scripts/review-bounds-lib.sh | Case-folded names, exclusive snapshot creation and distinct filesystem identities.
+test_host_modes.sh | scripts/install-lib.sh scripts/close-change.sh | Restricted tool paths, installed local mode and exact UTF-8 character budget.
+test_release.sh | scripts/maintainer/release-plan.sh scripts/maintainer/release-github.sh | Native release helper contracts and unchanged Linux-only release gating.
+test_fails_on_base.sh | scripts/maintainer/fails-on-base.sh | BSD-compatible replay of isolated regression fixtures.

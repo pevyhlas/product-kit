@@ -497,7 +497,9 @@ assert_eq "on:
     branches: [main]" "$(on_block "$CIWF")" "CI runs for every pull request and for pushes to main"
 assert_eq "on:
   pull_request:
-  workflow_dispatch:" "$(on_block "$MACWF")" "the macOS check runs for pull requests and on demand, never for pushes to main"
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * 2'" "$(on_block "$MACWF")" "macOS runs on PRs, weekly and on demand, never for pushes to main"
 triggers() { on_block "$1" | awk '/^  [A-Za-z_]+:/ { sub(/^  /, ""); sub(/:.*/, ""); print }'; }
 assert_eq "workflow_run
 workflow_dispatch" "$(triggers "$WF")" "release.yml runs only after CI or on dispatch"
@@ -518,6 +520,10 @@ for f in "$CIWF" "$MACWF"; do
 done
 assert_eq 1 "$(grep -cxF 'test_release.sh' "$TESTS_DIR/native-suites.txt" || true)" "the macOS check runs this suite"
 assert_eq 1 "$(grep -cxF 'test_fails_on_base.sh' "$TESTS_DIR/native-suites.txt" || true)" "the replay suite runs on native macOS"
+pr_plan="$(/bin/bash "$TESTS_DIR/run.sh" --native-pr --list)" || exit 1
+for suite in test_release.sh test_fails_on_base.sh; do
+    assert_eq 1 "$(printf '%s\n' "$pr_plan" | grep -cxF "$suite" || true)" "$suite runs on macOS pull requests too"
+done
 # Only the regression replay is PR-only; both shard result aggregates always run.
 assert_eq "test:    if: \${{ always() }}
 replay-plan:    if: github.event_name == 'pull_request'

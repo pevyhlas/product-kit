@@ -2,8 +2,9 @@
 # Product-Kit test runner. Runs each selected suite in its own Bash process.
 # The default selection is every tests/test_*.sh file, including the offline host lifecycle.
 #
-# Usage: bash tests/run.sh [-v] [--native] [--shard K/N] [--jobs J] [--list]
-# --native uses the macOS allowlist and weights; --list prints the plan without running it.
+# Usage: bash tests/run.sh [-v] [--native|--native-pr] [--shard K/N] [--jobs J] [--list]
+# --native runs the full macOS plan; --native-pr runs the portability plan.
+# --list prints the plan without running it.
 # --jobs J runs up to J suites at once (default 1, serial). Suites own private temp directories,
 # so they are parallel-safe; each suite's output is buffered and printed whole when it ends.
 # After the run, a per-suite wall-time table (slowest first) is printed and, when
@@ -14,9 +15,9 @@ TESTS_DIR="$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || exit 1
 # Suites (and fixtures that run this runner) must never write to the job summary themselves.
 summary_file="${GITHUB_STEP_SUMMARY:-}"; unset GITHUB_STEP_SUMMARY
 VFLAG=""
-native=false; list=false; shard=""; shards=""; jobs=1
+mode=linux; list=false; shard=""; shards=""; jobs=1
 usage() {
-    echo 'Usage: bash tests/run.sh [-v] [--native] [--shard K/N] [--jobs J] [--list]' >&2
+    echo 'Usage: bash tests/run.sh [-v] [--native|--native-pr] [--shard K/N] [--jobs J] [--list]' >&2
     exit 2
 }
 # Limit each number to nine digits so arithmetic is exact on every supported Bash.
@@ -24,7 +25,7 @@ shard_format='^([1-9][0-9]{0,8})/([1-9][0-9]{0,8})$'
 while [ "$#" -gt 0 ]; do
     case "$1" in
         -v) VFLAG="-v" ;;
-        --native) native=true ;;
+        --native|--native-pr) [ "$mode" = linux ] || usage; mode="${1#--}" ;;
         --list) list=true ;;
         --shard)
             [ -z "$shard" ] && [[ "${2:-}" =~ $shard_format ]] || usage
@@ -42,40 +43,11 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 
-suite_list() {
-    local f name seen=$'\n'
-    if ! "$native"; then
-        for f in "$TESTS_DIR"/test_*.sh; do
-            [ -e "$f" ] || continue
-            printf '%s\n' "${f##*/}"
-        done
-        return 0
-    fi
-    while IFS= read -r name || [ -n "$name" ]; do
-        case "$name" in
-            ''|\#*) continue ;;
-            */*|*[!a-zA-Z0-9_.-]*) echo "Invalid native suite: $name" >&2; return 1 ;;
-            test_*.sh) ;;
-            *) echo "Invalid native suite: $name" >&2; return 1 ;;
-        esac
-        case "$seen" in
-            *$'\n'"$name"$'\n'*) echo "Duplicate native suite: $name" >&2; return 1 ;;
-        esac
-        if [ ! -f "$TESTS_DIR/$name" ]; then
-            echo "Missing native suite: $name" >&2
-            return 1
-        fi
-        seen="$seen$name"$'\n'
-        printf '%s\n' "$name"
-    done < "$TESTS_DIR/native-suites.txt"
-    [ "$seen" != $'\n' ] || { echo 'No native suites listed' >&2; return 1; }
-}
-
 # Suites on stdin as "weight<TAB>name", heaviest first (C-locale name breaks ties).
 weighted_order() {
     local column=2 default_weight=30 LC_ALL=C
     export LC_ALL
-    if "$native"; then column=3; default_weight=60; fi
+    if [ "$mode" != linux ]; then column=3; default_weight=60; fi
     awk -v column="$column" -v fallback="$default_weight" '
         FILENAME != "-" {
             if (NF && $1 !~ /^#/ && $column ~ /^[0-9]+$/) weight[$1] = $column
@@ -102,7 +74,7 @@ shard_plan() {
         '
 }
 
-suites="$(suite_list)" || exit 1
+suites="$(python3 -I "$TESTS_DIR/lib/native_surface.py" plan "$mode")" || exit 1
 if [ -n "$shard" ]; then
     suites="$(printf '%s\n' "$suites" | shard_plan)" || exit 1
 fi
@@ -114,7 +86,7 @@ fi
 if [ -t 1 ]; then G=$'\033[32m'; R=$'\033[31m'; B=$'\033[1m'; Z=$'\033[0m'; else G=; R=; B=; Z=; fi
 
 suite_bash=bash
-if "$native"; then suite_bash="$BASH"; fi
+if [ "$mode" != linux ]; then suite_bash="$BASH"; fi
 planned_files="$(printf '%s\n' "$suites" | awk 'length($0) { count++ } END { print count+0 }')" || exit 1
 total_files=0; failed_files=0
 timings="$(mktemp "${TMPDIR:-/tmp}/prdkit-timings.XXXXXX")" || exit 1

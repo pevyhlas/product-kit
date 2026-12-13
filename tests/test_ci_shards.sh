@@ -3,15 +3,32 @@
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 it "the shard planner uses largest-first balancing and never drops untimed suites"
-fixture="$(mktemp -d)" || exit 1
-track_tmp "$fixture"
-cp "$TESTS_DIR/run.sh" "$fixture/run.sh" || exit 1
+fixture_root="$(mktemp -d)" || exit 1
+track_tmp "$fixture_root"
+fixture="$fixture_root/tests"
+fixture_runner() {
+    mkdir -p "$1/lib" || exit 1
+    cp "$TESTS_DIR/run.sh" "$1/run.sh" &&
+        cp "$TESTS_DIR/lib/native_surface.py" "$1/lib/native_surface.py" || exit 1
+    : > "$1/linux-only-suites.txt"
+    : > "$1/native-pr-depth.txt"
+}
+fixture_roster() {
+    local directory="$1" suite first=""
+    : > "$directory/native-suites.txt"
+    for suite in "$directory"/test_*.sh; do
+        suite="${suite##*/}"
+        printf '%s\n' "$suite" >> "$directory/native-suites.txt"
+        first="${first:-$suite}"
+    done
+    printf '%s | tests/%s | fixture anchor\n' "$first" "$first" > "$directory/native-required.txt"
+}
+fixture_runner "$fixture"
 cat > "$fixture/suite-weights.txt" <<'WEIGHTS'
 test_a.sh 100   1
 test_b.sh  70 100
 test_c.sh  45  70
 WEIGHTS
-printf '%s\n' test_a.sh test_b.sh test_c.sh test_new.sh > "$fixture/native-suites.txt"
 for name in a b c new; do
     cat > "$fixture/test_$name.sh" <<'SUITE'
 name="${0##*/}"
@@ -19,6 +36,8 @@ printf '%s:%s\n' "$name" "${1:-}" >> "$CALLS"
 [ "$name" != test_a.sh ]
 SUITE
 done
+fixture_roster "$fixture"
+printf 'test_new.sh | test_b.sh | fixture depth\n' > "$fixture/native-pr-depth.txt"
 
 run bash "$fixture/run.sh" --shard 1/2 --list
 assert_eq 0 "$STATUS" "planning succeeds without executing the suites"
@@ -31,6 +50,11 @@ assert_eq $'test_b.sh\ntest_c.sh' "$OUTPUT" "largest remaining weights go to the
 run bash "$fixture/run.sh" --native --shard 1/2 --list
 assert_eq 0 "$STATUS" "native shard planning succeeds"
 assert_eq $'test_b.sh\ntest_a.sh' "$OUTPUT" "native weights and native fallback change assignment"
+run bash "$fixture/run.sh" --native-pr --list
+assert_eq 0 "$STATUS" "PR native listing succeeds"
+assert_eq $'test_a.sh\ntest_b.sh\ntest_c.sh' "$OUTPUT" "only the documented depth suite is omitted"
+run bash "$fixture/run.sh" --native --native-pr --list
+assert_eq 2 "$STATUS" "full and PR native flags are exclusive"
 
 run env CALLS="$fixture/calls" bash "$fixture/run.sh" --shard 1/2 -v
 assert_eq 1 "$STATUS" "a failing suite fails the shard"
@@ -77,9 +101,10 @@ assert_eq 0 "$STATUS" "an empty shard succeeds"
 assert_contains "$OUTPUT" "0 test file(s) passed" "the empty plan has no suites to run"
 
 it "--jobs runs each suite exactly once, whole, and still reports every failure"
-pfix="$(mktemp -d)" || exit 1
-track_tmp "$pfix"
-cp "$TESTS_DIR/run.sh" "$pfix/run.sh" || exit 1
+pfix_root="$(mktemp -d)" || exit 1
+track_tmp "$pfix_root"
+pfix="$pfix_root/tests"
+fixture_runner "$pfix"
 printf '# empty\n' > "$pfix/suite-weights.txt"
 for n in 01 02 03 04 05 06 07 08 09 10 11 12; do
     cat > "$pfix/test_$n.sh" <<'SUITE'
@@ -90,6 +115,7 @@ for i in 1 2 3 4 5 6; do printf '%s line %s\n' "$name" "$i"; done
 [ "$name" != test_07.sh ]
 SUITE
 done
+fixture_roster "$pfix"
 : > "$pfix/calls"
 run env CALLS="$pfix/calls" GITHUB_STEP_SUMMARY="$pfix/summary" bash "$pfix/run.sh" --jobs 4
 assert_eq 1 "$STATUS" "a failing suite fails a parallel run"
@@ -126,6 +152,7 @@ for ((n = 0; n < \$WAIT; n++)); do [ ! -e "\$RV/$other" ] || exit 0; sleep 0.05;
 exit 1
 SUITE
 done
+fixture_roster "$pfix"
 mkdir "$pfix/rv"
 run env RV="$pfix/rv" WAIT=600 bash "$pfix/run.sh" --jobs 2
 assert_eq 0 "$STATUS" "two suites that wait for each other both finish only if they run at once"
@@ -168,6 +195,7 @@ printf '%s\n' "$child" > "$RV/a.child"
 trap 'sleep 0.7; kill "$child"; : > "$RV/cleaned"; exit 0' TERM
 while :; do wait; done
 SUITE
+fixture_roster "$pfix"
 env RV="$pfix/rv" TMPDIR="$pfix/tmp" bash "$pfix/run.sh" --jobs 2 > "$pfix/term.out" 2>&1 &
 runner=$!
 if wait_for_files "$pfix/rv" a.suite a.child; then _ok "the suite is active"; else _no "the suite is active" "not started in 60 s"; fi
@@ -188,6 +216,7 @@ printf '%s\n' "$!" > "$RV/a.child"
 exit 0
 SUITE
 echo 'echo b ran' > "$pfix/test_b.sh"
+fixture_roster "$pfix"
 run env RV="$pfix/rv" bash "$pfix/run.sh" --jobs 2
 assert_eq 0 "$STATUS" "a clean suite that left a child still passes"
 assert_eq "" "$(survivors "$pfix/rv" a.child)" "the runner retired the child before it exited"
@@ -201,6 +230,7 @@ printf '%s\n' "$$" > "$RV/a.suite"
 wait
 SUITE
 echo 'echo b ran' > "$pfix/test_b.sh"
+fixture_roster "$pfix"
 env RV="$pfix/rv" bash "$pfix/run.sh" --jobs 2 > "$pfix/kill.out" 2>&1 &
 runner=$!
 if wait_for_files "$pfix/rv" a.suite a.child; then _ok "the suite is active"; else _no "the suite is active" "not started in 60 s"; fi
@@ -221,19 +251,29 @@ assert_eq 1 "$STATUS" "reject duplicate allowlist entries"
 printf '%s\n' test_missing.sh > "$fixture/native-suites.txt"
 run bash "$fixture/run.sh" --native --shard 1/4 --list
 assert_eq 1 "$STATUS" "reject missing allowlist entries"
+fixture_roster "$fixture"
+printf 'exit 77\n' > "$fixture/test_unclassified.sh"
+for flag in '' --native --native-pr; do
+    run bash "$fixture/run.sh" ${flag:+"$flag"}
+    assert_eq 1 "$STATUS" "unclassified entries fail planning for ${flag:-Linux}"
+    assert_contains "$OUTPUT" "Unclassified suite: test_unclassified.sh" "drift is named"
+    assert_not_contains "$OUTPUT" "Product-Kit test suite" "no tests run with invalid rosters"
+done
 
 it "the actual suite lists are each partitioned exactly once at both shard counts"
 LC_ALL=C
 export LC_ALL
 linux_suites="$(for suite in "$TESTS_DIR"/test_*.sh; do printf '%s\n' "${suite##*/}"; done)"
 native_suites="$(grep -vE '^(#|$)' "$TESTS_DIR/native-suites.txt" | sort)"
-for platform in linux native; do
+pr_suites="$(comm -23 <(printf '%s\n' "$native_suites") \
+    <(awk '!/^#/ && NF { print $1 }' "$TESTS_DIR/native-pr-depth.txt" | sort))"
+for platform in linux native native-pr; do
     flags=()
-    expected="$linux_suites"
-    if [ "$platform" = native ]; then
-        flags=(--native)
-        expected="$native_suites"
-    fi
+    case "$platform" in
+        linux) expected="$linux_suites" ;;
+        native) flags=(--native); expected="$native_suites" ;;
+        native-pr) flags=(--native-pr); expected="$pr_suites" ;;
+    esac
     run "$BASH" "$TESTS_DIR/run.sh" ${flags[@]+"${flags[@]}"} --list
     assert_eq 0 "$STATUS" "$platform unsharded listing succeeds"
     assert_eq "$expected" "$(printf '%s\n' "$OUTPUT" | sort)" "$platform unsharded listing matches its source"
@@ -271,6 +311,7 @@ step_run() { # optional step id; without one, extract the job's first run block
 shard_step() ( # run the rendered step with GitHub Actions' default bash -e
     cd "$shard_workspace" || exit 1
     env -i PATH="$PATH" RUNNER_TEMP="$shard_workspace/runner temp" \
+        EVENT_NAME="${2:-}" \
         RUNNER_TRACE="$shard_workspace/calls" RUNNER_EXIT="$1" bash -e step.sh
 )
 aggregate() {
@@ -302,7 +343,9 @@ done
 
 it "the workflows execute each matrix leg once, preserve check names, and fail closed"
 shard_expression='${{ matrix.shard }}'
-for platform in linux native; do
+for platform in linux native-pr native-schedule native-manual; do
+    gate_event=()
+    event=""
     if [ "$platform" = linux ]; then
         workflow="$PK_ROOT/.github/workflows/ci.yml"
         matrix=test-shards; ids='[1, 2]'; count=2; image=ubuntu-24.04; ceiling=45
@@ -310,19 +353,26 @@ for platform in linux native; do
         jobs=4; suite_command='bash tests/run.sh --jobs 4 --shard "${{ matrix.shard }}/2"'
     else
         workflow="$PK_ROOT/.github/workflows/ci-macos.yml"
-        matrix=native-shards; ids='[1, 2, 3, 4]'; count=4; image=macos-15; ceiling=90
+        matrix=native-shards; image=macos-15; ceiling=90
+        ids='${{ fromJSON(github.event_name == '\''pull_request'\'' && '\''[1,2]'\'' || '\''[1,2,3,4]'\'') }}'
         gate=portable-helpers-macos; check_name='portable helpers (macOS)'; deps='[classify, native-shards]'
-        jobs=3; suite_command='/bin/bash tests/run.sh --native --jobs 3 --shard "${{ matrix.shard }}/4"'
+        jobs=3; suite_command='/bin/bash tests/run.sh "$plan" --jobs 3 --shard "${{ matrix.shard }}/$total"'
+        case "$platform" in
+            native-pr) mode=--native-pr; count=2; event=pull_request ;;
+            native-schedule) mode=--native; count=4; event=schedule ;;
+            native-manual) mode=--native; count=4; event=workflow_dispatch ;;
+        esac
+        gate_event=("EVENT_NAME=$event")
     fi
     matrix_body="$(job_body "$workflow" "$matrix")"
     gate_body="$(job_body "$workflow" "$gate")"
     assert_eq "    name: $check_name" "$(printf '%s\n' "$gate_body" | grep '^    name:')" "$platform required check name"
     assert_eq "    needs: $deps" "$(printf '%s\n' "$gate_body" | grep '^    needs:')" "$platform aggregate needs every lane"
     assert_eq '    if: ${{ always() }}' "$(printf '%s\n' "$gate_body" | grep -E '^[[:space:]]*(- )?if:' || true)" "$platform aggregate always runs"
-    if [ "$platform" = native ]; then
+    if [ "$platform" != linux ]; then
         # A classifier that published true and then failed must still run every shard.
         assert_eq "    if: \${{ !cancelled() && !(needs.classify.result == 'success' && needs.classify.outputs.docs-only == 'true') }}" \
-            "$(printf '%s\n' "$matrix_body" | grep -E '^[[:space:]]*if:')" "native shards skip only when classify succeeded and said docs-only"
+            "$(printf '%s\n' "$matrix_body" | grep '^    if:')" "native shards skip only when classify succeeded and said docs-only"
         assert_contains "$matrix_body" '    needs: [classify]' "native shards wait for the classifier"
     else
         assert_not_contains "$matrix_body" 'if:' "$platform matrix is unconditional"
@@ -357,6 +407,11 @@ for platform in linux native; do
     else
         assert_contains "$matrix_body" "PRDKIT_EXTRA_STATES: \${{ github.event_name == 'workflow_dispatch' && '12' || '0' }}" \
             "native manual runs still exercise extra generated states"
+        assert_contains "$matrix_body" 'python3 -I tests/lib/native_surface.py compare tests/native-surface.tsv "$surface"' \
+            "native runs compare measured rows after the unshimmed suite"
+        assert_contains "$matrix_body" 'if-no-files-found: error' "missing artifact fails the lane"
+        assert_eq 2 "$(printf '%s\n' "$matrix_body" | grep -cxF '        if: ${{ matrix.shard == 1 }}')" \
+            "only one shard measures and uploads the surface"
     fi
     for ((leg = 1; leg <= count; leg++)); do
         assert_contains "$matrix_body" "shard-$leg: \${{ matrix.shard == $leg && steps.suite.outcome == 'success' && 'success' || '' }}" \
@@ -366,10 +421,10 @@ for platform in linux native; do
 
         printf '%s\n' "${shard_script//"$shard_expression"/$leg}" > "$shard_workspace/step.sh"
         expected="invocation --jobs $jobs --shard $leg/$count"
-        if [ "$platform" = native ]; then expected="invocation --native --jobs $jobs --shard $leg/$count"; fi
+        if [ "$platform" != linux ]; then expected="invocation $mode --jobs $jobs --shard $leg/$count"; fi
         for runner_exit in 0 17; do
             : > "$shard_workspace/calls"
-            run shard_step "$runner_exit"
+            run shard_step "$runner_exit" "$event"
             assert_eq "$expected" "$(cat "$shard_workspace/calls")" \
                 "$platform $leg/$count invokes its runner exactly once with execution args (runner exit $runner_exit)"
             if [ "$runner_exit" -eq 0 ]; then
@@ -386,23 +441,33 @@ for platform in linux native; do
     [ -n "$gate_script" ] || _no "$platform aggregate must have a run block"
     passing=()
     for key in "${keys[@]}"; do passing+=("$key=success"); done
-    aggregate "${passing[@]}"
+    aggregate ${gate_event[@]+"${gate_event[@]}"} "${passing[@]}"
     assert_eq 0 "$STATUS" "$platform aggregate passes when all work succeeded"
     for i in "${!keys[@]}"; do
         for rejected in failure cancelled timed_out skipped ''; do
             altered=("${passing[@]}")
             altered[i]="${keys[i]}=$rejected"
-            aggregate "${altered[@]}"
+            aggregate ${gate_event[@]+"${gate_event[@]}"} "${altered[@]}"
             assert_eq 1 "$STATUS" "$platform aggregate rejects ${keys[i]}='$rejected'"
         done
     done
 done
 
+it "unknown native events refuse to start a plan"
+matrix_body="$(job_body "$PK_ROOT/.github/workflows/ci-macos.yml" native-shards)"
+shard_script="$(printf '%s\n' "$matrix_body" | step_run suite)"
+printf '%s\n' "${shard_script//"$shard_expression"/1}" > "$shard_workspace/step.sh"
+: > "$shard_workspace/calls"
+run shard_step 0 unexpected
+assert_eq 1 "$STATUS" "an unknown event cannot start a native plan"
+assert_eq "" "$(cat "$shard_workspace/calls")" "an unknown event did not start the runner"
+
 it "the macOS aggregate accepts skipped shards only for a successful docs-only classification"
 gate_body="$(job_body "$PK_ROOT/.github/workflows/ci-macos.yml" portable-helpers-macos)"
 gate_script="$(printf '%s\n' "$gate_body" | step_run)"
-skipped_ok() { # classify result, docs-only output, matrix result
-    aggregate CLASSIFY_RESULT="$1" DOCS_ONLY="$2" MATRIX_RESULT="$3" SHARD_1= SHARD_2= SHARD_3= SHARD_4=
+skipped_ok() { # classify result, docs-only output, matrix result, optional event and stray outcome
+    aggregate EVENT_NAME="${4:-pull_request}" CLASSIFY_RESULT="$1" DOCS_ONLY="$2" MATRIX_RESULT="$3" \
+        SHARD_1="${5:-}" SHARD_2= SHARD_3= SHARD_4=
 }
 skipped_ok success true skipped
 assert_eq 0 "$STATUS" "docs-only skips pass"
@@ -412,11 +477,18 @@ for row in success:false:skipped success::skipped failure:true:skipped cancelled
     skipped_ok "$c" "$d" "$m"
     assert_eq 1 "$STATUS" "skipped shards rejected (classify='$c' docs-only='$d' matrix='$m')"
 done
-all_ok() { aggregate CLASSIFY_RESULT="$1" DOCS_ONLY="$2" MATRIX_RESULT=success SHARD_1=success SHARD_2=success SHARD_3=success SHARD_4=success; }
-all_ok skipped ""
-assert_eq 0 "$STATUS" "a manual run (classify skipped) passes on four green shards"
-all_ok failure ""
-assert_eq 0 "$STATUS" "a failed classify still passes when every shard ran green"
+for event in schedule workflow_dispatch unexpected; do
+    skipped_ok success true skipped "$event"
+    assert_eq 1 "$STATUS" "$event cannot accept a docs-only skip"
+done
+skipped_ok success true skipped pull_request success
+assert_eq 1 "$STATUS" "a skipped matrix cannot have a published shard outcome"
+aggregate EVENT_NAME=pull_request CLASSIFY_RESULT=failure DOCS_ONLY=true MATRIX_RESULT=success SHARD_1=success SHARD_2=success
+assert_eq 0 "$STATUS" "a failed classify still passes when both PR shards ran green"
+aggregate EVENT_NAME=pull_request CLASSIFY_RESULT=success DOCS_ONLY=true MATRIX_RESULT=success SHARD_1=success SHARD_2=success
+assert_eq 1 "$STATUS" "a successful docs-only classification requires the skip"
+aggregate EVENT_NAME=pull_request CLASSIFY_RESULT=success DOCS_ONLY=false MATRIX_RESULT=success SHARD_1=success SHARD_2=success SHARD_3=success
+assert_eq 1 "$STATUS" "a PR cannot silently accept an extra shard"
 
 it "the classifier fails closed and accepts only Markdown outside .github/"
 classify_script="$(job_body "$PK_ROOT/.github/workflows/ci-macos.yml" classify | step_run classify)"

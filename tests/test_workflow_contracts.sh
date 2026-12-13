@@ -45,8 +45,9 @@ it "review is independent, tiered and never empty"
 assert_contains "$protocol" '| T0 | docs only, no behavior change | none |' "T0"
 assert_contains "$protocol" '| T3 | L0 edit or L1 one-way door | design review plus the owner |' "T3"
 assert_contains "$review" 'Never dispatch a round with no source change' "no empty re-review"
+native_pr="$(/bin/bash "$TESTS_DIR/run.sh" --native-pr --list)" || exit 1
 for suite in review_gate review_record_format review_lenses pr_review; do
-    assert_eq 1 "$(grep -cxF "test_$suite.sh" "$TESTS_DIR/native-suites.txt" || true)" "$suite is in the native macOS allowlist"
+    assert_eq 1 "$(printf '%s\n' "$native_pr" | grep -cxF "test_$suite.sh" || true)" "$suite runs on macOS pull requests"
 done
 assert_contains "$review" 'did not implement' "independent reviewer"
 assert_contains "$review" 'untracked file contents' "uncommitted review includes new files"

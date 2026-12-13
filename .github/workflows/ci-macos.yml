@@ -1,15 +1,17 @@
 name: CI (macOS)
 
 # Portability check: native Bash 3.2 and the BSD userland on GitHub-hosted macOS runners, for
-# every pull request and on demand. Pushes to main start no run: the merge rule already requires
+# every pull request, weekly on the default branch and on demand. Pushes to main start no run: the merge rule already requires
 # this check green on the PR head, and a squash merge of that head yields the tree it tested. A
 # pull request that changes only Markdown outside .github/ skips the native shards (classify
-# job); everything else, and every manual run, runs all of them. It never gates releases;
+# job); other PRs run two portability shards. Weekly and manual runs use four full shards. It never gates releases;
 # release.yml keys only on the CI workflow (ci.yml).
 
 on:
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * 2'
 
 concurrency:
   # Manual runs get unique groups; only heads of the same PR compete for a group in this
@@ -79,17 +81,17 @@ jobs:
           result="${verdict#* }"
 
   native-shards:
-    name: native shell tests (${{ matrix.shard }}/4)
+    name: native shell tests (${{ matrix.shard }}/${{ github.event_name == 'pull_request' && 2 || 4 }})
     needs: [classify]
     # Skipped only when classify succeeded and said docs-only; a failed or cancelled classify
-    # runs every shard even if it published true. Manual runs skip classify and run all.
+    # runs every PR shard even if it published true. Weekly/manual runs skip classify and run all.
     if: ${{ !cancelled() && !(needs.classify.result == 'success' && needs.classify.outputs.docs-only == 'true') }}
     runs-on: macos-15
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[1,2]' || '[1,2,3,4]') }}
     outputs:
       shard-1: ${{ matrix.shard == 1 && steps.suite.outcome == 'success' && 'success' || '' }}
       shard-2: ${{ matrix.shard == 2 && steps.suite.outcome == 'success' && 'success' || '' }}
@@ -105,12 +107,31 @@ jobs:
       - name: Check native Bash and BSD helper behavior
         id: suite
         env:
+          EVENT_NAME: ${{ github.event_name }}
           PRDKIT_EXTRA_STATES: ${{ github.event_name == 'workflow_dispatch' && '12' || '0' }}
         run: |
+          case "$EVENT_NAME" in
+            pull_request) plan=--native-pr; total=2 ;;
+            schedule|workflow_dispatch) plan=--native; total=4 ;;
+            *) echo 'Unrecognized native CI event' >&2; exit 1 ;;
+          esac
           scratch="$(mktemp -d "$RUNNER_TEMP/pk-macos-${{ matrix.shard }}.XXXXXX")"
           export HOME="$scratch/home" TMPDIR="$scratch/tmp"
           mkdir "$HOME" "$TMPDIR"
-          /bin/bash tests/run.sh --native --jobs 3 --shard "${{ matrix.shard }}/4"
+          /bin/bash tests/run.sh "$plan" --jobs 3 --shard "${{ matrix.shard }}/$total"
+      - name: Observe reviewed native helper calls
+        if: ${{ matrix.shard == 1 }}
+        run: |
+          surface="$RUNNER_TEMP/native-surface.tsv"
+          python3 -I tests/lib/native_surface.py collect > "$surface"
+          python3 -I tests/lib/native_surface.py compare tests/native-surface.tsv "$surface"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ matrix.shard == 1 }}
+        with:
+          name: native-surface
+          path: ${{ runner.temp }}/native-surface.tsv
+          retention-days: 7
+          if-no-files-found: error
 
   portable-helpers-macos:
     name: portable helpers (macOS)
@@ -119,8 +140,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - name: Require all four native shards
+      - name: Require every expected native shard
         env:
+          EVENT_NAME: ${{ github.event_name }}
           CLASSIFY_RESULT: ${{ needs.classify.result }}
           DOCS_ONLY: ${{ needs.classify.outputs.docs-only }}
           MATRIX_RESULT: ${{ needs.native-shards.result }}
@@ -129,14 +151,18 @@ jobs:
           SHARD_3: ${{ needs.native-shards.outputs.shard-3 }}
           SHARD_4: ${{ needs.native-shards.outputs.shard-4 }}
         run: |
-          # Skipped shards count only when classify succeeded and said docs-only.
-          if [ "$CLASSIFY_RESULT" = success ] && [ "$DOCS_ONLY" = true ] && [ "$MATRIX_RESULT" = skipped ]; then
-            echo "Markdown-only change: native shards skipped by classify"
-            exit 0
-          fi
-          for status in "$MATRIX_RESULT" "$SHARD_1" "$SHARD_2" "$SHARD_3" "$SHARD_4"; do
-            if [ "$status" != success ]; then
-              echo "Required native work did not succeed (matrix=$MATRIX_RESULT shards=$SHARD_1,$SHARD_2,$SHARD_3,$SHARD_4)" >&2
-              exit 1
-            fi
-          done
+          # Skipped shards count only on a PR with a successful docs-only classification.
+          case "$EVENT_NAME:$MATRIX_RESULT:$SHARD_1:$SHARD_2:$SHARD_3:$SHARD_4" in
+            pull_request:skipped::::)
+              if [ "$CLASSIFY_RESULT" = success ] && [ "$DOCS_ONLY" = true ]; then
+                echo "Markdown-only change: native shards skipped by classify"
+                exit 0
+              fi ;;
+            pull_request:success:success:success::)
+              # A successful docs-only classification must instead skip the matrix.
+              if [ "$CLASSIFY_RESULT:$DOCS_ONLY" != success:true ]; then exit 0; fi ;;
+            schedule:success:success:success:success:success|workflow_dispatch:success:success:success:success:success)
+              exit 0 ;;
+          esac
+          echo "Required native work did not succeed (matrix=$MATRIX_RESULT shards=$SHARD_1,$SHARD_2,$SHARD_3,$SHARD_4)" >&2
+          exit 1
