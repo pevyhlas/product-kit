@@ -36,7 +36,7 @@ reject() {
     local reason="$1" bundle="$2" source="$3"
     shift 3
     run verify_bundle "$GOOD" "$SOURCE"
-    assert_eq 0 "$STATUS" "positive control: $OUTPUT"
+    assert_eq 0 "$STATUS" "positive control before testing '$reason': $OUTPUT"
     run verify_bundle "$bundle" "$source" "$@"
     assert_eq 1 "$STATUS" "reject $reason: $OUTPUT"
     assert_contains "$OUTPUT" "$reason" 'refusal names the evidence failure'
