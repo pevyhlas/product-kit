@@ -78,6 +78,9 @@ instrument() {
         -e "/^set -euo pipefail/a\\
 printf '%s\\\\n' \"\\\$BASH_VERSION\" > \"$FIX/interpreter\"
 " \
+        -e '/^probe_group() {/a\
+    export phase operation role work
+' \
         -e "/^ *capture_error=guard-startup\$/a\\
 { printf 'startup op=%s\\\\n' \"\\\${operation##*/}\"; cat \"\\\$root/guard.err\"; ls -l \"\\\$operation\"; } >> \"$FIX/guard-startup.diag\" 2>/dev/null || :
 " \
