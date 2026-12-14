@@ -80,17 +80,18 @@ reproduced both before correction. At `2752883` on the same Linux setup:
 
 Attempts count the original stale-range fixture correction for A1 and one
 review correction for each item. Added coverage and baseline runs do not count.
+On the `1edfe68` base, `97d5f83` maps to `017af1f` and `2752883` to `62f434c`.
+The helper, workflow and test files are unchanged. At `c7a227b`, the shadow
+suite passed 54 assertions and 49 Python cases. Local replay returned T3/full
+for #422, #425 and the open `003-agent-read-cost` record at `4cdf7d7`.
 Docker smoke, live Actions and full-suite validation remain unverified here.
 
 ## State
 
 **Step**: review
-**Waiting on**: integration review
-**Next**: Confirm evidence on the release base, close the reviewed record and run full validation.
+**Waiting on**: nothing
+**Next**: Close the record, run full validation and review the closing head.
 **Branch**: 004-source-review, no PR yet.
 
-Independent re-review passed on the pre-release proposal. The local replay
-on `1edfe68` maps `97d5f83` to `017af1f` and `2752883` to `62f434c`.
-The helper, workflow and test files are unchanged from the reviewed inputs.
 Only the maintainer may integrate. Publishing checks and activating protection
 remain separate from this advisory change.
