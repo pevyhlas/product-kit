@@ -2,9 +2,9 @@
 
 **Opened**: 2026-12-14
 
-**Parts**: P1, P2, P3, P4
+**Parts**: P1, P1.1, P2, P3, P4, P5, P6, P7
 
-**Journeys**: J-01, J-02, J-03, J-04
+**Journeys**: J-01, J-02, J-03, J-04, J-05, J-06
 
 **Tags**:
 
@@ -23,11 +23,18 @@ than the product understanding those workflows should preserve.
 | Level | ID | Edit | Note |
 |-------|----|------|------|
 | L0 | J-01, J-02, J-03, R-01, R-07, R-08 | Center the customer's problem, the solution and its direction | Explain existing supported use; keep hypotheses |
-| L1 | P1, P2, P3, P4 | Link responsibilities to journeys and show interactions | Keep existing boundaries |
+| L1 | P1, P2, P3, P4 | Link responsibilities to journeys and show interactions | Clarify existing responsibilities |
 | L2 | P1, P2, P3, P4 | Describe part guarantees and failure meanings | Cite existing contracts and checks |
+| L0 | J-04, J-05, J-06, R-09, R-10, R-11, R-12 | Explain design, customization, compliance and hosted integration | Existing capabilities only |
+| L1 | P1.1, P5, P6, P7 | Map design, GitHub, CI, settings and supporting workflows | Include local and linked projects |
+| L2 | P1.1, P5, P6, P7 | Describe inputs, guarantees and limits | Link to detailed setup and proof |
+| Test | R-06 | Check actual part IDs including children separately from owned behaviours and invariants | Keep source verification meaningful |
 
 Source: owner, 2026-12-14, product direction clarification for #428:
 “Core feature is that it helps to clarify and keep spec about what consumer product is, what parts it has, how it solves customer issues and what are intentions behind it. Which direction is consumer project supposed to go with.”
+
+Owner scope extension, 2026-12-14, same conversation:
+“I think we are also missing github adapter intergration, workflows and CI and compliance parts, settings coverage, design part - we want to fully cover product-kit capabilities in the spec otherwise we are missing what it is good for”
 
 ## Bounds
 
@@ -43,11 +50,17 @@ Source: owner, 2026-12-14, product direction clarification for #428:
 Show the questions a product spec answers and work through one decision across the
 levels in `workflows/spec.md`. A tagline alone cannot show where the answers live.
 Use the existing planning and learning contracts; no new runtime or consumer format.
+Extend the unpublished draft in the same range. Compare the map to the shipped
+entry points and project controls. Distinguish project compliance from certification,
+and optional GitHub enforcement from local review and Product-Kit's own CI.
 
 ## Tasks
 
 - [ ] T001 State the product purpose and demonstrate a decision; owner direction; A1
 - [ ] T002 Trace the supporting parts and their limits; T001; A2
+- [ ] T003 Map all supported operations and settings to decisions and guarantees; T002; A3
+- [ ] T004 Explain review, compliance and delivery across operating modes; T003; A4
+- [ ] T005 Correct code references and distinguish part maturity from owned obligations; T002; A5
 
 ## Checks
 
@@ -60,6 +73,9 @@ policy. Check linked details against existing workflows, strict doctor and bound
 |------|--------|-------|----------|--------|
 | A1 | R-01, R-07, R-08 | Walk from a customer's problem to a promise, its parts and a choice between alternatives; identify what could change the choice | 1 | PASS |
 | A2 | Q-01, R-03, R-04, R-05, R-06 | Trace the kit's own parts back to journeys, check interfaces and limits against source; strict doctor and bounds | 1 | PASS |
+| A3 | R-07, R-09, R-10 | Reconcile commands, playbooks, templates, configuration and design with the linked spec; recheck A1/A2 on the expanded scope | 0 | NOT_RUN |
+| A4 | R-04, R-11, R-12 | Trace a compliant and a conflicting change across local, hosted and linked delivery; check adapter, CI and workflow coverage against source | 0 | NOT_RUN |
+| A5 | R-06, Q-01 | Verify code paths and maturity in a standalone clone and check each live part obligation has an owner | 0 | FAIL |
 
 Local Linux, `62debd47d29e73933a36058a316ec2205d12098e`, spec walkthrough:
 
@@ -75,11 +91,19 @@ Local Linux, `62debd47d29e73933a36058a316ec2205d12098e`, spec walkthrough:
   passed, zero excess lines; summaries 75/80 and 96/100. Bounds listed all
   four journeys and parts and the nine global bounds. No claim about live use.
 
+Pre-fix baseline: first unpublished close, Linux `be67fda731e4dc0105ccc1d444ba9cd2d81f9202`.
+75/76 suites passed. In `test_self_host.sh`, strict doctor in a standalone clone
+rejected 11 code paths relative to part files (the parent worktree happened to
+resolve them). The maturity selector included 12 behaviours and invariants.
+The [spec rules](../../workflows/spec.md#elements) require maturity on parts,
+not on their individual obligations. A2's worktree check did not establish A5.
+
 ## State
 
-**Step**: review
-**Waiting on**: closing-head validation and independent design review
-**Next**: Close structurally, review the final range and publish a draft for #428.
+**Step**: implementing
+**Waiting on**: nothing
+**Next**: Check the enlarged capability map before closure and fresh independent review.
 **Branch**: 005-product-direction; no PR yet. Owner direction for the spec;
 standing coordination for validation and draft publication. Maintainer integration only.
-No holds or blockers. A1 and A2 passed on the first attempt.
+No holds. A1 and A2 passed for initial scope; A3 and A4 unattempted.
+A5 pre-fix failure; zero corrective attempts.

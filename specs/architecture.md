@@ -11,38 +11,35 @@ agent workflows to develop it and local tools to read, check and change it with 
 flowchart LR
   Team([Product team]) -->|problems and decisions| P1["P1 Intent and planning"]
   P1 <-->|clarify and revise| Spec[(Project spec)]
-  P1 -->|proposed outcome| P2["P2 Change lifecycle"]
-  P2 -->|spec and code together| Git[(Project history)]
-  Git -->|committed range| P3["P3 Review and evidence"]
-  Spec -->|promises at stake| P3
+  P1 --> D["P1.1 Design"]
+  D -->|journeys and contracts| P2["P2 Change lifecycle"]
+  P2 -->|spec and code together| P3["P3 Review and evidence"]
+  Spec -->|original promises| P3
   P3 -->|findings and gaps| Team
-  P4["P4 Adoption"] -->|install workflows| P1
-  P4 -->|install helpers| P2
-  P4 -->|install checks| P3
+  P4["P4 Adoption"] -->|project defaults| P7["P7 Settings"]
+  P7 -->|policy| P3
+  P7 -->|project checks| P6["P6 CI and compliance"]
+  P6 -->|check results| P3
+  P5["P5 GitHub adapter"] <-->|optional host evidence| P6
+  P5 <--> GH([GitHub])
 ```
 
-The spec is part of the project’s Git history. Its three views answer different
-questions about the same product, whether kept in one file or split for reading:
-
-| View | What it owns | Connection |
-|------|--------------|------------|
-| Product (L0) | Customers, journeys, promises, limits and direction | A requirement names the journeys it serves. |
-| Architecture (L1) | Parts, interactions and reasons for design choices | Each part names the journeys and promises it supports. |
-| Part (L2) | Behaviour, interfaces, failure and what must always hold | Each guarantee has an owner; tests can cite its ID. |
-
-For example, the [booking journey](product/journeys/j-01-direction.md#example)
-expresses what a customer must retain. The design assigns responsibility for the
-switch. The reservation service’s contract explains what survives a failed switch.
-The team can replace its storage without rewriting the customer promise.
+The [spec and ownership model](architecture/data.md) connects product, design
+and part guarantees. The [capability map](architecture/operations.md) shows which
+workflows use them, from local planning to protected delivery.
 
 ## Parts
 
 | Part | What it is | Why it exists | Components | Maturity | Spec |
 |------|------------|---------------|------------|----------|------|
-| P1 Intent and planning | Agent operations | J-01, J-02, J-03: explain the product and guide choices (R-01, R-02, R-07, R-08, Q-01) | commands, workflows, templates | hypothesis | [Intent](parts/p1-intent.md) |
+| P1 Intent and planning | Agent operations | J-01, J-02, J-03: choose direction (R-01, R-02, R-07, R-08, Q-01) | discovery, planning, learning | hypothesis | [Intent](parts/p1-intent.md) |
+| P1.1 Design | Design specs | J-01, J-05: connect experience to parts (R-01, R-07, R-09) | architecture, UI, decisions | hypothesis | [Design](parts/p1.1-design.md) |
 | P2 Change lifecycle | Local helpers | J-02, J-03: keep promises and work in sync (R-03, R-07, Q-03) | readers, worktrees, doctor, history | hypothesis | [Changes](parts/p2-changes.md) |
-| P3 Review and evidence | Local checks and optional host integration | J-02, J-03: compare proposed behaviour with promises (R-04, R-07) | packages, checks, review adapters | hypothesis | [Review](parts/p3-review.md) |
+| P3 Review and evidence | Review tools | J-02, J-03, J-06: check fit (R-04, R-07, R-11) | packages, reports, policy | hypothesis | [Review](parts/p3-review.md) |
 | P4 Adoption | Installer and verification | J-04: separate kit files and project decisions (R-05, R-06, Q-02) | mapping, manifest, upgrades, probes | hypothesis | [Adoption](parts/p4-adoption.md) |
+| P5 GitHub adapter | Optional host integration | J-04, J-06: verify live evidence (R-10, R-12) | onboarding, reviews, landing | hypothesis | [GitHub](parts/p5-github.md) |
+| P6 CI and compliance | Checks and workflows | J-02, J-04, J-06: explain gate results (R-04, R-11, R-12) | diagnostics, gates, CI | hypothesis | [Checks](parts/p6-compliance.md) |
+| P7 Settings | Project policy and capabilities | J-04, J-06: adapt to the team (R-02, R-05, R-10) | memory, projections | hypothesis | [Settings](parts/p7-settings.md) |
 
 ## Core loop
 
@@ -52,15 +49,21 @@ sequenceDiagram
   T->>P1: Which customer problem should we solve next?
   P1-->>T: Journeys, affected parts, alternatives and unknowns
   T->>P1: Choose direction
-  P1->>P2: Scope the change and how to recognize success
-  P2->>P3: Compare proposed spec, code and tests with the starting promises
+  P1->>P2: Scope work against the design and name success criteria
+  P2->>P3: Propose spec, code and tests
+  P3->>P6: Which obligations have evidence?
+  opt GitHub integration
+    P6->>P5: Verify the current revision, reviews and checks
+    P5-->>P6: Live evidence or gaps
+  end
+  P6-->>P3: Results under project policy
   P3-->>T: Evidence and unresolved risks
   T->>P1: What did customers experience after delivery?
   P1-->>T: Keep the direction, reconsider it or seek more evidence
 ```
 
-These are responsibilities, not services calling one another. The agent follows
-Markdown playbooks and invokes helpers. The project owns decisions and policy.
+The arrows show responsibility and information flow. Agents follow Markdown
+playbooks and invoke helpers; the parts need no running Product-Kit service.
 
 ## Key decisions
 

@@ -1,8 +1,7 @@
 # P4 Adoption
 
 **What it is**: Installer and compatibility checks · **Maturity**: hypothesis
-**Code**: [installer mapping](../../scripts/install-lib.sh),
-[verification](../../scripts/check-adoption.sh), [source tools](../../scripts/maintainer/)
+**Code**: `scripts/install-lib.sh`, `scripts/check-adoption.sh`, `scripts/maintainer/`
 
 ## Why it exists
 
@@ -12,6 +11,16 @@ write it. See [parts and journeys](../architecture.md#parts).
 ## Components
 
 ### Installation and upgrade
+
+- **P4.B-03 Start with the project as it is**: [guided adoption](../../docs/adoption.md)
+  can use existing behaviour and documents as a baseline. Each part keeps one
+  authority, including a linked legacy description until replaced. Conflicting
+  descriptions need a decision. Test: owner review.
+- **P4.B-04 Fit the working environment**: select local or GitHub mode and
+  [supported harnesses](../../docs/harnesses.md). Claude Code and OpenCode can
+  use installed commands; other readers can use managed instructions and the
+  same playbooks. Copied and linked commands must resolve to the intended assets.
+  Test: `tests/test_host_modes.sh` and `tests/test_init.sh`.
 
 - **P4.I-01 Keep customization local**: upgrades must preserve project edits to
   templates, constitution and agent registry. Enforced by: `tests/test_init.sh`
@@ -36,8 +45,10 @@ actually installs, independently of source development.
 
 ## Failure
 
-Report drift for resolution. When source verification is required, unavailable
-source cannot establish a match. See [adoption](../product/journeys/j-04-adoption.md).
+Preview drift before changing an installation. If an upgrade stops midway, retain
+the recovery state and use the [same-source recovery procedure](../../docs/customization.md#interrupted-upgrades).
+When source verification is required, unavailable source cannot establish a match.
+See [adoption](../product/journeys/j-04-adoption.md).
 
 ## Left open
 

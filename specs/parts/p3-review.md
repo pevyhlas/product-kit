@@ -1,7 +1,7 @@
 # P3 Review and evidence
 
 **What it is**: Review packages, local checks and optional host integration · **Maturity**: hypothesis
-**Code**: [packager](../../scripts/build-review-package.sh), [checks](../../scripts/check-review.sh)
+**Code**: `scripts/build-review-package.sh`, `scripts/check-review.sh`
 
 ## Why it exists
 
@@ -16,6 +16,30 @@ See [parts and journeys](../architecture.md#parts).
 - **P3.B-01 Show the whole change**: a reviewer can compare the full proposed
   range with its base even when a smaller follow-up diff is available.
   Test: `tests/test_review_package.sh`.
+- **P3.B-02 Deliver relevant context**: [review packages](../../docs/review-packages.md)
+  expose scope, the original and proposed bounds, evidence and gaps. Role digests
+  narrow policy reading. A verified facts pack binds the summary and evidence
+  index to the change and range; it cannot judge compliance.
+  Test: `tests/test_role_digest.sh` and `tests/test_facts.sh`.
+
+### Independent judgment
+
+- **P3.B-03 Challenge scope and proof**: compare the proposal to the starting
+  promises, acceptance and applicable bounds. The optional
+  [spec-fit review](../../templates/spec-fit-prompt-template.md) maps edits to
+  approved work and reports unsupported claims separately from deviations.
+  For example, [data evolution](../../docs/data-migration-review.md) can require
+  recovery evidence beyond a successful migration. Test: independent review.
+- **P3.I-02 Keep review proportional**: the [tier](../../workflows/protocol.md#review-tiers)
+  ranges from eligible documentation (T0), through one part (T1) and cross-part
+  concerns (T2), to design and owner review (T3). Apply the effective minimum
+  and all applicable concerns. Enforced by: owner review and
+  `tests/test_check_review.sh` for mechanical checks.
+
+An approved decision can precede implementation. A
+[delegated delivery](../../docs/ci-gates.md#decision-delivery) has to prove that
+the work stays within the approved task and paths to claim a lower tier. Independent
+obligations still apply. A deviation goes back for T3 review.
 
 ### Evidence
 
@@ -27,7 +51,10 @@ See [parts and journeys](../architecture.md#parts).
 
 [P2](p2-changes.md) supplies a change identity and history. The
 [review contract](../../workflows/review.md#review) requires reviewers to reconcile
-promises changed or removed since the base. [P1](p1-intent.md) needs separate
+promises changed or removed since the base. A [report](../../scripts/review-report.sh)
+records findings and a verdict. Format checks cannot stand in for the review.
+[P5](p5-github.md) verifies hosted approvals; [P6](p6-compliance.md) checks
+the applicable automation. [P1](p1-intent.md) needs separate
 observations to judge whether the result worked for customers.
 
 ## Failure

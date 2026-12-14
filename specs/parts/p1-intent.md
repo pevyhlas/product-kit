@@ -1,7 +1,7 @@
 # P1 Intent and planning
 
 **What it is**: Agent operations for shaping a software product’s spec · **Maturity**: hypothesis
-**Code**: [commands](../../commands/), [workflows](../../workflows/), [templates](../../templates/)
+**Code**: `commands/`, `workflows/`, `templates/`
 
 ## Why it exists
 
@@ -28,11 +28,17 @@ answer either question on its own. See [parts and journeys](../architecture.md#p
   alternatives. Test: owner review against [planning](../../workflows/planning.md).
 - **P1.I-02 Keep direction with the owner**: evidence can challenge a hypothesis.
   An agent recommendation cannot promote it. Enforced by: owner review.
+- **P1.B-03 Sequence outcomes**: use the [lifecycle](../../templates/lifecycle-template.md)
+  to distinguish current commitments from later stages. A programme connects
+  dependent changes to a milestone, available effort and a measurable advance.
+  A completed child alone cannot prove the parent outcome.
+  Test: `tests/test_outcome_progress.sh` for checkpoint reporting; owner review for value.
 
 ## Interfaces
 
 The [spec model](../../workflows/spec.md#levels) connects summaries to detail by
-stable IDs. [P2](p2-changes.md) uses journey and part references to scope work.
+stable IDs. [Design](p1.1-design.md) relates those promises to the system and
+user experience. [P2](p2-changes.md) uses journey and part references to scope work.
 [Learning](../../workflows/learn.md) brings observations back to the product bet.
 
 ## Failure

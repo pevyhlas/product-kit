@@ -22,20 +22,13 @@ need to see which customer outcome a proposed change serves or puts at risk.
 
 ## What the spec tells you
 
-| Question | Where to look in the team’s spec |
-|----------|----------------------------------|
-| What is the product for? | A customer problem and a journey that shows success or failure. |
-| How does it work? | The promises behind the journey and the parts that keep them. |
-| Why this solution? | Constraints, alternatives and reasons for the choice. |
-| What belongs next? | The goal, exclusions and evidence that could change the direction. |
+A journey shows success and failure through the customer’s eyes. Requirements
+name the promises behind it. The design explains how the parts keep those promises,
+which alternatives the team rejected and what would make it reconsider.
 
 For example, should a booking service cancel an appointment before looking for a
 replacement? [Follow that decision](product/journeys/j-01-direction.md#example)
 from the customer’s risk to the responsibilities of two parts.
-
-For Product-Kit itself, this means helping teams find and resolve gaps in that
-explanation. Generating a longer description of existing code won’t tell a team
-which behaviour to preserve or which limitation to remove.
 
 ## Journeys
 
@@ -44,21 +37,31 @@ connections as the software evolves. The project keeps the spec beside its code.
 
 - [J-01 Establish direction](product/journeys/j-01-direction.md): turn an idea or
   existing product into a spec that helps the team choose between real alternatives.
-- [J-02 Deliver a change](product/journeys/j-02-delivery.md): trace its impact across
-  parts and keep the promises, their implementation and tests in agreement.
+- [J-05 Design the experience](product/journeys/j-05-design.md): decide what the
+  customer should see and which parts must agree to make it true.
+- [J-02 Deliver a change](product/journeys/j-02-delivery.md): find missing work,
+  plan across parts and keep the spec, code and tests in agreement.
+- [J-06 Check a change](product/journeys/j-06-compliance.md): compare it with the
+  promises, project rules, independent reviews and actual check results.
 - [J-03 Check progress and learn](product/journeys/j-03-learning.md): compare what
   customers experienced with the intended outcome and reconsider the next choice.
 
-[J-04 Adopt and maintain](product/journeys/j-04-adoption.md) supports all three:
-the team can install, upgrade or leave the kit while retaining its product knowledge.
+[J-04 Adopt and maintain](product/journeys/j-04-adoption.md) supports this work:
+choose how the kit fits the team, from a local project to several repositories
+with hosted checks. The project keeps its knowledge through upgrades and removal.
+
+See the [capability map](architecture/operations.md) for workflows, settings,
+compliance checks, CI and GitHub integration.
 
 ## What must be true
 
 - A reader can trace a customer need to the parts that meet it and back (R-07).
 - The spec explains a choice, its limits and what would justify changing it (R-01, R-08).
-- Owners decide intent and set the limits on action (R-02).
+- Experience and system design agree about success and failure (R-09).
+- Owners decide intent, permissions and project settings (R-02, R-10).
 - A fresh session can find the next action and its limits without a transcript (R-03).
-- Acceptance names evidence. A missing result stays unknown (R-04).
+- Evidence identifies what passed, what’s missing and what still blocks delivery
+  (R-04, R-11, R-12).
 - Each project owns its decisions, including Product-Kit itself (R-05, R-06).
 
 See [requirements](product/requirements.md), [qualities](product/qualities.md),

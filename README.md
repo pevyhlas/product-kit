@@ -22,6 +22,8 @@ Why does a booking service keep the original appointment until a replacement is 
 
 Product-Kit helps you clarify and maintain that kind of product knowledge. One spec in your repository connects customer problems to user journeys, the promises each part of the system must keep and the reasons behind your choices. Use it to decide what to build next. Your coding agent works from the spec and updates it alongside the code when those choices change.
 
+See the [capability map](specs/architecture/operations.md) for design, delivery workflows, project settings, compliance checks and optional GitHub integration.
+
 ## Compared
 
 |                          | No shared spec                        | [Spec Kit](https://github.com/github/spec-kit) (spec-driven development)            | Product-Kit                                                                  |
