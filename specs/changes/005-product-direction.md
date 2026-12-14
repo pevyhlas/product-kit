@@ -47,12 +47,9 @@ Owner scope extension, 2026-12-14, same conversation:
 
 ## Approach
 
-Show the questions a product spec answers and work through one decision across the
-levels in `workflows/spec.md`. A tagline alone cannot show where the answers live.
-Use the existing planning and learning contracts; no new runtime or consumer format.
-Extend the unpublished draft in the same range. Compare the map to the shipped
-entry points and project controls. Distinguish project compliance from certification,
-and optional GitHub enforcement from local review and Product-Kit's own CI.
+Trace a booking decision across the levels in `workflows/spec.md`. Map existing
+workflows, settings and project checks without changing the consumer format.
+Distinguish local review, hosted enforcement and Product-Kit's CI.
 
 ## Tasks
 
@@ -79,29 +76,18 @@ policy. Check linked details against existing workflows, strict doctor and bound
 
 Local Linux, `62debd47d29e73933a36058a316ec2205d12098e`, spec walkthrough:
 
-- A1: J-01’s calendar can offer a slot without securing it. Cancel-first loses
-  the old appointment if the replacement goes away. Keep it until confirmation;
-  continued calls about which time is booked would shift attention to clarity.
-  For the kit, a code inventory alone misses the reason to preserve the booking.
-- A2: `dev read-spec --section` resolved R-07 and P1.B-02. P1 connects J-01
-  to the planning and learning contracts. For J-02 and J-03, P2 retains current
-  promises through closure and P3 checks against the base, not only the new spec.
-  P4 separates project ownership from installation for J-04. Compared with
-  planning, change, review, adoption tests and source guidance. Strict doctor
-  passed, zero excess lines; summaries 75/80 and 96/100. Bounds listed all
-  four journeys and parts and the nine global bounds. No claim about live use.
+- A1: a calendar offer alone cannot secure a replacement. Preserve the booking
+  until confirmation; continued customer calls would shift attention to clarity.
+- A2: `dev read-spec --section` resolved R-07 and P1.B-02. Checked P1 planning,
+  P2 closure, P3 base comparison and P4 ownership against playbooks and tests.
+  Strict doctor passed (75/80 and 96/100). Bounds: 4 journeys, 4 parts, 9 limits.
 
-Pre-fix baseline: first unpublished close, Linux `be67fda731e4dc0105ccc1d444ba9cd2d81f9202`.
-75/76 suites passed. In `test_self_host.sh`, strict doctor in a standalone clone
-rejected 11 code paths relative to part files (the parent worktree happened to
-resolve them). The maturity selector included 12 behaviours and invariants.
-The [spec rules](../../workflows/spec.md#elements) require maturity on parts,
-not on their individual obligations. A2's worktree check did not establish A5.
-
-- A5: Linux `4905e321047a55285739c08bb0e33c17b2de2554`, `bash tests/test_self_host.sh`
-  passed 91 assertions including standalone strict doctor, child part maturity
-  and ownership. Initial A4 inventory found a nonexistent dispatch suite citation;
-  the dispatch cases run under `tests/test_review_lenses.sh`.
+Pre-fix Linux `be67fda731e4dc0105ccc1d444ba9cd2d81f9202`: 75/76 suites passed.
+A5 failed standalone doctor (11 file-relative paths masked in the worktree)
+and maturity (12 obligations treated as parts; see `workflows/spec.md`).
+Linux `4905e321047a55285739c08bb0e33c17b2de2554`: `bash tests/test_self_host.sh`
+passed 91 assertions including standalone doctor, child part maturity and ownership.
+Initial A4 inventory caught a wrong dispatch citation; see `tests/test_review_lenses.sh`.
 
 Expanded review inputs: Linux `d56c1f1821d082b446093b00f9ffd80f307037e3`.
 
@@ -112,13 +98,10 @@ Expanded review inputs: Linux `d56c1f1821d082b446093b00f9ffd80f307037e3`.
   local links (46 anchors) and 29 distinct suite paths in the current spec.
   Strict doctor passed; product and architecture summaries use 78/80 and 98/100
   reading lines. Bounds include 8 parts, 6 journeys and all 9 global bounds.
-- A4: compared the installer’s 19 GitHub-only helpers with P5/P6 responsibilities,
-  3 consumer recipes and 5 source workflows. J-06 and P3 require the lost-slot
-  case and clear confirmation. Losing the old booking violates intent even with
-  a green build. A local pass cannot prove approval. Hosted review checks the
-  revision and required results; a missing result blocks the claim. An external
-  record sets a minimum but cannot replace the receiving project’s review.
-  These are walkthrough and inventory checks, not a live enforcement pilot.
+- A4: mapped 19 GitHub-only helpers, 3 consumer recipes and 5 source workflows.
+  J-06: losing the old booking breaks intent despite a green build. Local structure
+  cannot prove approval. Missing hosted results block the claim; external records
+  cannot replace receiving review. Walkthrough only, not a live pilot.
 
 Independent review of `2d7c553` identified an A3 gap: the configuration template
 inventory missed a separate policy for protected paths and lead identity. A4 also
