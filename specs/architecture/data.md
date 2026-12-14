@@ -42,6 +42,7 @@ Land changes to shared direction before dependent implementation.
 Repositories normally track their changes separately. When one change spans
 several, a committed record can name the receiving PRs and their assigned parts.
 The [host adapter](../parts/p5-github.md) checks those links. A remote task
-does not replace local approval. After all named PRs are merged or their tasks
-are explicitly dropped by the owner, close with the next eligible change in the
-record’s repository. An unresolved link cannot establish completion.
+does not replace local approval. Each receiving PR must merge or be closed
+unmerged with an explicit owner drop for each affected task. Close the record
+with the next eligible change in its repository and obtain fresh approvals on
+the final revision. An unresolved link cannot establish completion.

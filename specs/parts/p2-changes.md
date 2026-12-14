@@ -23,6 +23,12 @@ See [parts and journeys](../architecture.md#parts).
   next step. A short handle can locate work; writes need the full ID.
   Test: `tests/test_new_change.sh` and `tests/test_status.sh`.
 
+Focused status locates the change without reading the whole project. For a
+large spec, a [section lookup](../../workflows/spec.md#generated-tracking-navigation)
+can find one promise by ID. Use the original files for a review. A harness can
+reuse a [resume skill](../../docs/harnesses.md#resume-skill) only if it matches
+the current playbook; otherwise read the installed operation.
+
 ### Execution
 
 - **P2.B-04 Keep plans proportional**: connect tasks to acceptance and dependency

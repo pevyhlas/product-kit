@@ -33,10 +33,10 @@ promises and policies. Product-Kit does not certify external standards.
 
 ### Consumer CI
 
-- **P6.B-03 Identify required results**: combine unconditional requirements with
-  [path-based checks](../../docs/ci-gates.md#path-conditional-check-runs) for the
-  actual diff. A changed route can require a booking test; it cannot prove the
-  test exercised the right failure. Test: `tests/test_review_gate.sh`.
+- **P6.B-03 Identify required results**: branch rules can require checks on every
+  PR. The review gate also evaluates trusted [path-based checks](../../docs/ci-gates.md#path-conditional-check-runs)
+  for the actual diff. A changed route can require a booking test; it cannot prove
+  the test exercised the right failure. Test: `tests/test_review_gate.sh`.
 - **P6.I-02 Verify who produced a result**: an App and check name alone do not
   identify a workflow. Where [producer verification](../../docs/ci-gates.md#verify-the-producer-for-a-reviewed-head-or-group)
   applies, match the declared source, job, event and attempt to the PR or group.

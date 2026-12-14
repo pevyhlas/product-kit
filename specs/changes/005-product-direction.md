@@ -75,7 +75,7 @@ policy. Check linked details against existing workflows, strict doctor and bound
 | A2 | Q-01, R-03, R-04, R-05, R-06 | Trace the kit's own parts back to journeys, check interfaces and limits against source; strict doctor and bounds | 1 | PASS |
 | A3 | R-07, R-09, R-10 | Reconcile commands, playbooks, templates, configuration and design with the linked spec; recheck A1/A2 on the expanded scope | 0 | NOT_RUN |
 | A4 | R-04, R-11, R-12 | Trace a compliant and a conflicting change across local, hosted and linked delivery; check adapter, CI and workflow coverage against source | 0 | NOT_RUN |
-| A5 | R-06, Q-01 | Verify code paths and maturity in a standalone clone and check each live part obligation has an owner | 0 | FAIL |
+| A5 | R-06, Q-01 | Verify code paths and maturity in a standalone clone and check each live part obligation has an owner | 1 | PASS |
 
 Local Linux, `62debd47d29e73933a36058a316ec2205d12098e`, spec walkthrough:
 
@@ -98,6 +98,11 @@ resolve them). The maturity selector included 12 behaviours and invariants.
 The [spec rules](../../workflows/spec.md#elements) require maturity on parts,
 not on their individual obligations. A2's worktree check did not establish A5.
 
+- A5: Linux `4905e321047a55285739c08bb0e33c17b2de2554`, `bash tests/test_self_host.sh`
+  passed 91 assertions including standalone strict doctor, child part maturity
+  and ownership. Initial A4 inventory found a nonexistent dispatch suite citation;
+  the dispatch cases run under `tests/test_review_lenses.sh`.
+
 ## State
 
 **Step**: implementing
@@ -105,5 +110,5 @@ not on their individual obligations. A2's worktree check did not establish A5.
 **Next**: Check the enlarged capability map before closure and fresh independent review.
 **Branch**: 005-product-direction; no PR yet. Owner direction for the spec;
 standing coordination for validation and draft publication. Maintainer integration only.
-No holds. A1 and A2 passed for initial scope; A3 and A4 unattempted.
-A5 pre-fix failure; zero corrective attempts.
+No holds. A1 and A2 passed for initial scope. A5 passed after one correction.
+Reconcile A3 and A4 after correcting the dispatch citation.

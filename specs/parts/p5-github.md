@@ -31,7 +31,7 @@ See [checking a change](../product/journeys/j-06-compliance.md).
   perspectives (lenses) on an eligible same-repository PR with an open record.
   Handoff checks assignment, independence, revision and report identity.
   Publishing under the right account remains a separate action.
-  Test: `tests/test_review_dispatch.sh`.
+  Test: `tests/test_review_lenses.sh` runs the dispatch and provenance cases.
 - **P5.I-01 Bind approval to the reviewed work**: the
   [live gate](../../docs/ci-gates.md#review-check--check-reviewsh) checks reviewer
   eligibility, objections and the revision actually reviewed, including reviews
@@ -39,12 +39,18 @@ See [checking a change](../product/journeys/j-06-compliance.md).
   transfers a build result to another revision. Enforced by:
   `tests/test_review_gate.sh` and `tests/test_review_lenses.sh`.
 
+The [minimums](../../docs/ci-gates.md#review-check--check-reviewsh) explain
+what a green gate means. T1 and T2 need an independent publisher; T3 also
+needs an owner. A project may require more perspectives than that minimum.
+An unresolved request for changes blocks even T0. A new push cannot clear it.
+
 ### Integration
 
 - **P5.B-04 Preserve applicable work**: [base comparison](../../docs/base-merges.md)
   can prove a clean integration against the reviewed tip or prepare a necessary
-  base merge. Keep the existing head when it still qualifies. If the proof fails,
-  require full review of the updated head. Test: `tests/test_review_gate.sh`.
+  base merge. Keep the existing head when it still qualifies. If updating is
+  necessary and equivalence is unproved, review the new head in full.
+  Test: `tests/test_review_gate.sh`.
 - **P5.B-05 Land under the chosen rules**: [direct delivery](../../workflows/review.md#github-required-workflow-refresh-and-land)
   supports an authorized squash against the expected head on a verified registration
   without bypass or queue. [Queue delivery](../../docs/ci-gates.md#github-merge-queue)

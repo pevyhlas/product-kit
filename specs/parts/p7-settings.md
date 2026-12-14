@@ -26,19 +26,23 @@ See [adoption](../product/journeys/j-04-adoption.md).
 
 ### Settings by decision
 
-The [configuration template](../../templates/config-template.md) owns exact values,
-defaults and supported combinations. The following groups explain what to choose.
+In an installed project, `.prdkit/memory/` holds `constitution.md` for policy,
+`agents.md` for capabilities and `config.md` for [optional settings](../../templates/config-template.md).
+New installations default to the GitHub adapter. This does not select reviewers:
+the online gate needs explicit trusted identities. Choose `--host none` for local work.
+The [source workflow](../../docs/self-hosting.md#develop-in-a-standalone-clone)
+supports only ID length, layer floors and T0 paths in `memory/config.md`.
 
 | Decision | Settings and effect |
 |----------|---------------------|
-| How do we identify work? | `change-code-length` opts new changes into topic-first IDs after the default branch adopts it. Existing IDs remain valid. |
+| How do we identify work? | Numbered by default. `change-code-length` opts new changes into topic-first IDs after the default branch adopts it. Existing IDs remain valid. |
 | What needs shortening? | `context-budget-bytes`, `inbox-budget-lines` and `inbox-item-budget-lines` govern context, queue and individual question budgets. |
 | When should we revisit an open record? | `record-max-age-days` and `record-max-merged-prs` enable threshold advisories, not automatic closure. |
 | Which kit should be installed? | `adoption-pin`, `adoption-manifest-sha256` and `adoption-source` describe the expected revision, manifest and source location. |
 | Where is review policy applied? | `review-host` selects gate policy, not the installed adapter. `review-integration-branches` allows additional trusted integration targets. |
 | Who counts as a reviewer? | `review-owner`, `review-publishers` and `review-lenses` identify eligible accounts and map named perspectives. One account may cover several lenses. The PR author cannot count; an owner cannot double as the independent publisher. |
 | How much review is required? | `review-t0-paths` limits documentation eligibility. `review-layer-floors` and `review-path-policy` can raise minimum tiers or require particular lenses. |
-| Can an earlier approval count? | `owner-approval` and `publisher-approval` govern separate exceptions to exact-head review. See [eligibility and limits](../../workflows/review.md#approval-carry). |
+| Can an earlier approval count? | `owner-approval` and `publisher-approval` default to `exact-head`. See [exceptions and opt-ins](../../workflows/review.md#approval-carry), including the closing-parent rule. |
 
 Two optional policy files address different questions:
 
@@ -52,7 +56,7 @@ Two optional policy files address different questions:
 ### Agents and harnesses
 
 - **P7.B-02 Adapt a role to a harness**: the [registry](../../templates/agents-template.md)
-  assigns capabilities and reviewer roles. Optional [neutral definitions](../../templates/agent-definition-template.md)
+  assigns capabilities and reviewer roles. With `agent-tiers`, [neutral definitions](../../templates/agent-definition-template.md)
   name tiers and skills. The [renderer](../../docs/agent-lifecycle.md) resolves the
   tier map, shared baseline and local overrides into Claude Code and OpenCode files.
   It can explain resolution and check generated fields for drift.
