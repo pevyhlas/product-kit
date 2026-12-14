@@ -552,7 +552,7 @@ coded_claims() (
     # Delivery branches can have names unrelated to the change. Freeze names
     # and tips together; include the previously pinned integration tips and HEAD.
     refs="$(verify_lines _spec_archive_git for-each-ref --format='%(objectname) %(refname)' refs/heads refs/remotes)" || return 1
-    awk '{ sub(/^refs\/(heads\/|remotes\/[^/]+\/)/, "", $2); print $2 }' <<< "$refs" || return 1
+    awk '{ sub(/^refs\/(heads\/|remotes\/[^\/]+\/)/, "", $2); print $2 }' <<< "$refs" || return 1
     awk -v base="$POLICY_TIP" 'NF && $1 != base && !seen[$1]++ { print $1 }' \
         <<< "$INTEGRATION_TIPS"$'\n'"$refs" > "$scratch/tips" || return 1
     while IFS= read -r checkout; do
