@@ -16,13 +16,14 @@ change by change.
 ### Adoption
 
 - Numbered changes remain the default. Keep existing names and numeric archives. Before enabling topic-first IDs, upgrade the trusted workflow, receiving repositories and any title, CI or history parsers that assume a leading number.
-- To opt in, commit `- change-code-length: 3` under `## Configuration` in `.prdkit/memory/config.md` on the default branch. Use the full ID, such as `export-csv-k4m`, for writes and review.
+- To opt in, commit `- change-code-length: 3` under `## Configuration` in `.prdkit/memory/config.md` on the default branch. Verify that the checkout has a local `origin/HEAD` mapping for GitHub or a local `main` or `master` branch for `host: none`. Without a mapping, allocation stays numbered. Use the full ID, such as `export-csv-k4m`, for writes and review.
 - To qualify one worktree, run `bash .prdkit/scripts/bash/doctor.sh --checkout-only --strict` and `bash .prdkit/scripts/bash/status.sh --checkout-only --json` from its root.
 - For a reading budget baseline, [capture a reviewed snapshot](https://github.com/pevyhlas/product-kit/blob/v3.12.0/docs/ci-gates.md#reading-budget-baseline) and compare against the copy from the trusted target revision.
 
 ### Changed (breaking)
 
-- Doctor now reports the open inbox count and age in `information` rather than `advisories`. A well-formed question alone no longer fails `--strict`. Unanswered escalations blocking open tasks remain advisories. Strict checks can now fail on noncanonical inbox IDs or a constitution over 150 reading lines.
+- Doctor now reports the open inbox count and age in `information` rather than `advisories`. A well-formed question alone no longer fails `--strict`. Unanswered escalations blocking open tasks remain advisories.
+- Strict checks can now fail if the constitution exceeds 150 reading lines or if an active inbox ID does not match `IN-` followed by 12 lowercase hexadecimal characters.
 - Status prefers the current checkout's record when several worktrees contain the same ID. Doctor checks record hygiene locally. Both commands fail if they cannot inventory local change directories. If doctor stops before measuring, `budget_excess_reading_lines` is `null` in JSON.
 
 ### Added
