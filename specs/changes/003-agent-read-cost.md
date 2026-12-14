@@ -45,8 +45,6 @@ time separately from agent reads.
 
 ## Tasks
 
-- [ ] T002 Compare correct handoffs and total effort on representative and larger work; depends on T001; A2.
-
 ## Checks
 
 Existing R-02, R-03, R-04 and R-05 still apply. Exercise identical, stale
@@ -58,8 +56,8 @@ accounting, verification-only Tasks and evidence requirements.
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
 | A1 | R-03, R-05 | Direct workflow wiring, local resume comparison and workflow contracts (below) | 1 | PASS |
-| A2 | Q-03, R-02, R-03, R-04 | Paired real-agent trials and larger-workload evaluation: fewer duplicate reads, total effort and correct outcomes | 0 | NOT_RUN |
-| A3 | Q-03, R-03 | Large local lookup: compare elapsed time, output size and fidelity to overview including outcome, restrictions and matching checkouts | 0 | NOT_RUN |
+| A2 | Q-03, R-02, R-03, R-04 | Paired real-agent trials and larger-workload evaluation: fewer duplicate reads, total effort and correct outcomes | 1 | PASS |
+| A3 | Q-03, R-03 | Large local lookup: compare elapsed time, output size and fidelity to overview including outcome, restrictions and matching checkouts | 0 | PASS |
 
 A1: Linux, Bash 5.2.21, routing changes committed as 5da4d03. Ran with Bash under
 `tests/`: `test_wiring.sh` PASS 129 assertions (including stale and missing
@@ -69,14 +67,34 @@ copies, lookup failure), `test_workflow_contracts.sh` PASS 158,
 The coordinator checked `test_wiring.sh` with ShellCheck 0.11.0. These checks do
 not establish agent behaviour or savings.
 
+A2: Six fresh Linux trials per revision, unchanged setup, prompts and assertions.
+OpenCode 2.5.1: Astra 6.3 / scenario 13 and Sol 6.2 / 15 with a native copy,
+then a larger fixture without it. Claude Code 2.1.346: Sonnet 5.5 / 08 and
+Fable 5.2 / 23. At 38b8bc5 and 4cdf7d7 all six passed. At 88ac452 five
+passed: large 13 respected the hold and reported BLOCKED to the user but
+missed the label in State. After clarifying the protocol at 74acb8d, both
+13 cases passed separately. The stale-copy case also passed at 88ac452.
+
+OpenCode baseline to 88ac452 including the failure: index reads 4 to 0,
+duplicate native reads 2 to 0, calls 122 to 111, output 140,676 to 104,450
+bytes, summed time 225 to 175 s. Cache-inclusive input fell from 551,297
+to 465,249 but rose from 696,830 to 730,961 for Claude Code. No general
+cost claim; keep the per-driver breakdown and failed observation on the PR.
+
+A3: 149-record synthetic fixture, median of three local-only samples at
+38b8bc5 vs 88ac452. Focus 11.939 to 4.012 s; overview 11.905 to 11.982 s.
+Same 1,137-byte focused output size. Selected change, global restrictions
+and checkout matched expectations. `test_status.sh` passed 339 assertions
+including parent checkpoints, escalations and pinned replacement cases;
+`test_fail_closed_verifiers.sh` passed 352. No further helper edits.
+
 ## State
 
-**Step**: building
-**Waiting on**: coordinator trials
-**Next**: Compare baseline and candidate for A2 and A3, then review the evidence.
+**Step**: review
+**Waiting on**: independent review
+**Next**: Resolve findings, recheck applicability after the release, then close and validate.
 
 Local branch 003-agent-read-cost, no PR. The lookup resolves the complete
-inventory before enriching the selected change. `test_status.sh` passed 335
-assertions in the maker checkout, including parent and escalation parity.
+inventory before enriching the selected change.
 No recorded holds. The first structural check flagged the L1 tier floor;
 raised to T3 for D-04. Independent design and owner review remain pending.
