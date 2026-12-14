@@ -11,15 +11,27 @@ change by change.
 
 ## [Unreleased]
 
+## [3.11.0] — 2026-12-14 — review briefs and verified base merges
+
+### Adoption
+
+- When another PR lands, check the existing head first. A missing approval or stale review verdict can often be resolved on the same SHA. Only update the branch for a real blocker. A new head needs its own build evidence.
+- Upgrade the trusted GitHub installation and pinned workflow launcher together before relying on `diff-carry`. See [base merges](https://github.com/pevyhlas/product-kit/blob/v3.11.0/docs/base-merges.md) for proof limits and lead configuration.
+- To try [review dispatch](https://github.com/pevyhlas/product-kit/blob/v3.11.0/docs/review-dispatch.md), start with one open, single-repository PR. Supply protected worker records and expiring assignments. Compare the selected record, reviewers, checks and report with your existing process before switching. Keep expected hashes outside reviewer write access.
+
 ### Added
 
-- Prepare one review package and read-only per-lens briefs for the live PR head with `review_dispatch.py`. [Review dispatch](docs/review-dispatch.md) checks worker exclusions, maker attribution, tier consistency, trusted lens obligations and assignment expiry, and includes the required checks observed on that SHA ([#378](https://github.com/pevyhlas/product-kit/issues/378)).
+- Prepare one review package and read-only per-lens briefs for the live PR head with `review_dispatch.py`. It checks worker exclusions, maker attribution, tier consistency, trusted lens obligations and assignment expiry, and includes the required checks observed on that SHA ([#378](https://github.com/pevyhlas/product-kit/issues/378)).
 - `review_handoff.py` prepares maker briefs and attribution rows, checks reviewer patch overlap before creating a detached worktree and seals linted reports for the exact-head poster.
-- Check an existing base merge or explicitly create one required update with `review_merge.py`. See [When a reviewed PR needs a base update](docs/base-merges.md) for the read-only check, trusted lead identity and expected-head push ([#381](https://github.com/pevyhlas/product-kit/issues/381)).
+- Check an existing base merge or explicitly create one required update with `review_merge.py`. The lead command uses a configured identity and checks the expected head before pushing ([#381](https://github.com/pevyhlas/product-kit/issues/381)).
 
 ### Changed (breaking)
 
-- With `publisher-approval: diff-carry`, a range containing a merge now needs a proven direct base merge. Matching endpoint patches alone no longer qualify. A refused carry needs a fresh review on the current SHA. The default `exact-head` policy is unchanged.
+- With `publisher-approval: diff-carry`, a range containing a merge now needs a proven direct base merge. Matching endpoint patches alone no longer qualify. Even without a merge, carry requires Python 3.11+, complete history and at most 256 first-parent commits since approval. A refused carry needs a fresh review on the current SHA. The default `exact-head` policy is unchanged.
+
+### Fixed
+
+- Review registry names are compared as literal strings, including names that resemble numbers.
 
 ## [3.10.0] — 2026-12-13 — faster gate tests and checks for changed records
 
