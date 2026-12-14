@@ -580,7 +580,15 @@ t0_paths() { # rev -> configured entries, one per line
         /^- review-t0-paths:/ {
             n++; value = $0; sub(/^- review-t0-paths:[[:space:]]*/, "", value)
         }
-        END { if (n == 1) { gsub(/,/, " ", value); print value } }' | tr -s ' \t\r' '\n' |
+        END { if (n == 1) print value }' |
+        if kit_source_mode "$root"; then
+            # Only commas separate source paths. An internal space must never
+            # turn the tail of a directory name into another T0 exemption.
+            tr ',' '\n' | LC_ALL=C sed 's/^[[:blank:]]*//;s/[[:blank:]]*$//'
+        else
+            # Preserve the installed check's legacy whitespace separators.
+            tr -s ', \t\r' '\n'
+        fi |
         grep -v -e '^$' -e '^/' -e '[][*?\\"]' -e '^\.\./' -e '/\.\./' -e '/\.\.$' -e '^\.\.$' || true
 }
 metadata_mode_problems() { # rev -> the record or log path when it is there but not a regular file

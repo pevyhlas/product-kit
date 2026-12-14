@@ -54,8 +54,10 @@ mode. Test fixtures embed whole example products; only lines beginning with
 Local `main` (fallback: `master`) supplies the committed constitution and optional
 `memory/config.md`. Source configuration is one `## Configuration` heading with
 one line per setting: `- change-code-length: 3` (2–6), `- review-layer-floors: on`
-(`on` or `off`) and `- review-t0-paths: docs/` (literal paths). Omit any setting for
-the normal default. Other settings are unsupported in this local workflow.
+(`on` or `off`) and `- review-t0-paths: docs/Integration tests/, User guide.md`.
+Separate literal paths with commas. A trailing `/` names a directory; internal
+spaces belong to the path. Omit any setting for the normal default. Other settings
+are unsupported in this local workflow.
 `authority: structural` checks the record
 and history; it cannot grant approval. Follow [contribution rules](../CONTRIBUTING.md)
 for validation, the draft PR, independent review and CI on the final head.

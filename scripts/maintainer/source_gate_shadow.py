@@ -60,8 +60,8 @@ def number(value):
     return value
 
 
-def oid(value):
-    require(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}", value), "invalid-revision")
+def oid(value, reason="invalid-revision"):
+    require(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}", value), reason)
     return value
 
 
@@ -102,7 +102,7 @@ def pr_identity(pr):
     require(isinstance(ref, str) and 0 < len(ref) <= 1024 and ref.isprintable(), "invalid-head-ref")
     return {"pr": number(pr["number"]), "pr_id": number(pr["id"]), "base_repo": REPOSITORY_ID,
             "base_ref": "main", "head_repo": number(head["repo"]["id"]), "head_ref": ref,
-            "h": oid(head["sha"])}
+            "h": oid(head["sha"], "pr-github-invalid-revision")}
 
 
 def live_subject(api, pr):
@@ -124,7 +124,7 @@ def live_subject(api, pr):
     try:
         main = read("main", "git/ref/heads/main")
         require(main["ref"] == MAIN and main["object"]["type"] == "commit", "live-main")
-        policy = oid(main["object"]["sha"])
+        policy = oid(main["object"]["sha"], "main-github-invalid-revision")
     except (KeyError, TypeError):
         raise NoEvidence("main-github-incomplete") from None
     state, change = declaration(pull.get("body", False))

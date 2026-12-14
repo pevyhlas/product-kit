@@ -161,6 +161,15 @@ class BindTests(unittest.TestCase):
             with patch.dict(self.host, {route: {}}), self.assertRaisesRegex(NoEvidence, f"^{reason}$"):
                 self.bind()
 
+    def test_invalid_final_revisions_identify_the_read(self):
+        recheck = gate["recheck"]
+        with patch.dict(recheck.__globals__, {"github": self.api}):
+            for target, revision in (("pr", self.host[PR_ROUTE]["head"]),
+                                     ("main", self.host[MAIN_ROUTE]["object"])):
+                with self.subTest(target=target), patch.dict(revision, sha=None):
+                    with self.assertRaisesRegex(NoEvidence, f"^{target}-github-invalid-revision$"):
+                        recheck(self.expected, receiving=True)
+
 
 # Product-Kit covers: R-04
 # Product-Kit covers: R-06
@@ -248,6 +257,23 @@ class ReceivingTests(unittest.TestCase):
         self.assertIn(f"Record at `{head}`", text)
         self.assertIn("open at H", text)
         self.assertIn("Minimum on H: **T0**", text)
+
+    def test_t0_allows_comma_separated_literal_paths_with_spaces(self):
+        self.p = self.commit({"memory/config.md": "## Configuration\n"
+                                                  "- review-t0-paths: docs/Integration tests/, User guide.md\n"})
+        self.git("checkout", "-q", "--detach", self.start)
+        self.commit({self.record: "**Tier**: T0\n", "docs/Integration tests/example.md": "docs\n",
+                     "User guide.md": "guide\n"})
+        self.assertIn("Minimum on H: **T0**", self.observe())
+
+    def test_t0_directory_with_spaces_cannot_exempt_post_close_tests(self):
+        self.p = self.commit({"memory/config.md": "## Configuration\n- review-t0-paths: docs/Integration tests/\n"})
+        self.git("checkout", "-q", "--detach", self.start)
+        self.close(self.commit({self.record: "**Tier**: T0\n"}))
+        self.commit({"tests/demo": "changed after close\n"})
+        with self.assertRaisesRegex(gate["Refusal"], "^docs-only-violation$"):
+            self.observe()
+        self.assertNotIn("Minimum on H", self.summary.read_text())
 
     def test_closed_record_and_final_correction(self):
         parent = self.commit({self.record: "**Tier**: T2\n"})
