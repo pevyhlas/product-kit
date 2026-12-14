@@ -73,8 +73,8 @@ policy. Check linked details against existing workflows, strict doctor and bound
 |------|--------|-------|----------|--------|
 | A1 | R-01, R-07, R-08 | Walk from a customer's problem to a promise, its parts and a choice between alternatives; identify what could change the choice | 1 | PASS |
 | A2 | Q-01, R-03, R-04, R-05, R-06 | Trace the kit's own parts back to journeys, check interfaces and limits against source; strict doctor and bounds | 1 | PASS |
-| A3 | R-07, R-09, R-10 | Reconcile commands, playbooks, templates, configuration and design with the linked spec; recheck A1/A2 on the expanded scope | 0 | NOT_RUN |
-| A4 | R-04, R-11, R-12 | Trace a compliant and a conflicting change across local, hosted and linked delivery; check adapter, CI and workflow coverage against source | 0 | NOT_RUN |
+| A3 | R-07, R-09, R-10 | Reconcile commands, playbooks, templates, configuration and design with the linked spec; recheck A1/A2 on the expanded scope | 1 | PASS |
+| A4 | R-04, R-11, R-12 | Trace a compliant and a conflicting change across local, hosted and linked delivery; check adapter, CI and workflow coverage against source | 1 | PASS |
 | A5 | R-06, Q-01 | Verify code paths and maturity in a standalone clone and check each live part obligation has an owner | 1 | PASS |
 
 Local Linux, `62debd47d29e73933a36058a316ec2205d12098e`, spec walkthrough:
@@ -103,12 +103,28 @@ not on their individual obligations. A2's worktree check did not establish A5.
   and ownership. Initial A4 inventory found a nonexistent dispatch suite citation;
   the dispatch cases run under `tests/test_review_lenses.sh`.
 
+Expanded review inputs: Linux `d56c1f1821d082b446093b00f9ffd80f307037e3`.
+
+- A3: compared the map with 9 commands and 14 playbooks, grouped 28 templates
+  and checked 19 optional configuration keys against P7. The booking walkthrough
+  still rules out cancel-first. J-05 and P1.1 distinguish confirmed from offered
+  in the design; P1 connects observed confusion back to direction. Verified 168
+  local links (46 anchors) and 29 distinct suite paths in the current spec.
+  Strict doctor passed; product and architecture summaries use 78/80 and 98/100
+  reading lines. Bounds include 8 parts, 6 journeys and all 9 global bounds.
+- A4: compared the installer’s 19 GitHub-only helpers with P5/P6 responsibilities,
+  3 consumer recipes and 5 source workflows. J-06 and P3 require the lost-slot
+  case and clear confirmation. Losing the old booking violates intent even with
+  a green build. A local pass cannot prove approval. Hosted review checks the
+  revision and required results; a missing result blocks the claim. An external
+  record sets a minimum but cannot replace the receiving project’s review.
+  These are walkthrough and inventory checks, not a live enforcement pilot.
+
 ## State
 
-**Step**: implementing
-**Waiting on**: nothing
-**Next**: Check the enlarged capability map before closure and fresh independent review.
+**Step**: review
+**Waiting on**: independent review of expanded scope
+**Next**: Close after review, check the final range and publish a draft for #428.
 **Branch**: 005-product-direction; no PR yet. Owner direction for the spec;
 standing coordination for validation and draft publication. Maintainer integration only.
-No holds. A1 and A2 passed for initial scope. A5 passed after one correction.
-Reconcile A3 and A4 after correcting the dispatch citation.
+No holds. All five items passed. Initial review covered only the earlier scope.
