@@ -11,6 +11,10 @@ change by change.
 
 ## [Unreleased]
 
+### Changed
+
+- Editing a PR title reruns regression replay without restarting Linux validation. Editing only the description preserves both runs. Retargeting still runs both ([#406](https://github.com/pevyhlas/product-kit/issues/406)).
+
 ## [3.11.0] — 2026-12-14 — review briefs and verified base merges
 
 ### Adoption

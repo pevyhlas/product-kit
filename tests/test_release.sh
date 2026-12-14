@@ -463,6 +463,7 @@ assert_eq "publish --sha abc --release-run-url $STEP_URL" "$(cat "$WFRUN/args")"
 it "releases gate on the CI workflow alone; every job runs on a GitHub-hosted runner"
 # Releases need only CI (ci.yml); the macOS check runs beside it and never gates a release.
 CIWF="$PK_ROOT/.github/workflows/ci.yml"
+REPLAY="$PK_ROOT/.github/workflows/replay.yml"
 MACWF="$PK_ROOT/.github/workflows/ci-macos.yml"
 assert_eq "name: CI" "$(head -n 1 "$CIWF")" "the gating workflow is named CI"
 assert_eq "name: CI (macOS)" "$(head -n 1 "$MACWF")" "the macOS workflow has a name of its own"
@@ -491,10 +492,13 @@ assert_eq "" "$(grep -rniE 'self-hosted|runs-on:[ \t]*\[' "$PK_ROOT/.github" || 
 on_block() { awk '/^on:/ { f = 1 } f && /^[^ #]/ && !/^on:/ { f = 0 } f' "$1"; }
 assert_eq "on:
   pull_request:
-    # Re-evaluate the policy when the PR title changes, even at the same head.
+    # Retargeting arrives as edited. Title policy runs separately in replay.yml.
     types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]" "$(on_block "$CIWF")" "CI runs for every pull request and for pushes to main"
+assert_eq "on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]" "$(on_block "$REPLAY")" "replay on PRs including edits, never releases"
 assert_eq "on:
   pull_request:
   workflow_dispatch:
@@ -503,7 +507,7 @@ assert_eq "on:
 triggers() { on_block "$1" | awk '/^  [A-Za-z_]+:/ { sub(/^  /, ""); sub(/:.*/, ""); print }'; }
 assert_eq "workflow_run
 workflow_dispatch" "$(triggers "$WF")" "release.yml runs only after CI or on dispatch"
-for f in "$CIWF" "$MACWF"; do
+for f in "$CIWF" "$MACWF" "$REPLAY"; do
     n="${f##*/}"
     assert_eq "permissions:
   contents: read" "$(awk '/^permissions:/ { f = 1 } f && /^[^ #]/ && !/^permissions:/ { f = 0 } f' "$f")" "$n reads contents only"
@@ -524,21 +528,28 @@ pr_plan="$(/bin/bash "$TESTS_DIR/run.sh" --native-pr --list)" || exit 1
 for suite in test_release.sh test_fails_on_base.sh; do
     assert_eq 1 "$(printf '%s\n' "$pr_plan" | grep -cxF "$suite" || true)" "$suite runs on macOS pull requests too"
 done
-# Only the regression replay is PR-only; both shard result aggregates always run.
-assert_eq "test:    if: \${{ always() }}
-replay-plan:    if: github.event_name == 'pull_request'
-base:    if: github.event_name == 'pull_request' && needs.replay-plan.outputs.changed == 'true'
-head:    if: github.event_name == 'pull_request' && needs.replay-plan.outputs.changed == 'true'
-fails-on-base:    if: always() && github.event_name == 'pull_request'
+# A skipped metadata run must not supersede either gate, even a pending one.
+metadata="github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.title || github.event.changes.body)"
+description="github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base"
+assert_eq "  group: \${{ github.workflow }}-\${{ github.event.pull_request.number }}\${{ $description && '-description' || '' }}
+  cancel-in-progress: true" "$(grep -E '^  (group|cancel-in-progress):' "$REPLAY")" "only description edits leave earlier replays current"
+assert_contains "$(cat "$REPLAY")" "    name: \${{ $description && 'description only' || 'Fails before the fix' }}" "no skipped duplicate replay verdict"
+assert_eq "test-shards:    if: &validate \${{ !($metadata) }}
+checks:    if: *validate
+linux-gate:    if: \${{ always() && !($metadata) }}
+replay-plan:    if: \${{ !($description) }}
+base:    if: needs.replay-plan.outputs.changed == 'true'
+head:    if: needs.replay-plan.outputs.changed == 'true'
+fails-on-base:    if: \${{ always() && !($description) }}
 classify:    if: \${{ github.event_name == 'pull_request' }}
 native-shards:    if: \${{ !cancelled() && !(needs.classify.result == 'success' && needs.classify.outputs.docs-only == 'true') }}
 portable-helpers-macos:    if: \${{ always() }}" \
-    "$(awk '/^  [a-z-]+:$/ { job = $1 } /^    if:/ { print job $0 }' "$CIWF" "$MACWF")" \
-    "CI runs the aggregates unconditionally and the replay only on PRs"
-assert_contains "$(cat "$CIWF")" 'needs: [replay-plan, base, head]' "the comparator waits for independent runners"
-assert_eq 3 "$(grep -c 'retention-days: 1$' "$CIWF")" "the plan and both results expire after one day"
+    "$(awk '/^  [a-z-]+:$/ { job = $1 } /^    if:/ { print job $0 }' "$CIWF" "$REPLAY" "$MACWF")" \
+    "CI always aggregates validation and title edits still run regression replay"
+assert_contains "$(cat "$REPLAY")" 'needs: [replay-plan, base, head]' "the comparator waits for independent runners"
+assert_eq 3 "$(grep -c 'retention-days: 1$' "$REPLAY")" "the plan and both results expire after one day"
 # Exercise the actual final job gate, including the single intentional skip.
-awk '/case "\$PLAN:\$CHANGED:\$BASE:\$HEAD" in/,/esac/' "$CIWF" > "$WFRUN/replay-gate.sh"
+awk '/case "\$PLAN:\$CHANGED:\$BASE:\$HEAD" in/,/esac/' "$REPLAY" > "$WFRUN/replay-gate.sh"
 for row in success:false:skipped:skipped:0 success:true:success:success:0 \
     failure:false:skipped:skipped:2 success:true:skipped:success:2 success:true:success:cancelled:2; do
     IFS=: read -r plan changed base head expected <<< "$row"
