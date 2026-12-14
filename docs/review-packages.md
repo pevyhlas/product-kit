@@ -210,6 +210,19 @@ produce byte-identical output; no collection timestamp is stored. The SHA-256 of
 bytes in the summary detects a mixed pair. Collect and check the pair, attach it with `--facts`,
 then check the copied pair at `evidence/facts/summary.md` and `evidence/facts/index.json` before
 dispatch. The builder checks copy integrity, not the pair's binding or review readiness.
+
+Use the full commit IDs. After successful collection, run the following against the
+returned facts directory. Repeat with `dir` set to the package's `evidence/facts`.
+
+```bash
+bash .prdkit/scripts/bash/facts.sh "$id" --base "$base" --head "$head" --check-pair "$dir"
+```
+
+Both invocations must succeed and print the same index SHA-256. The helper checks
+the change and range and regenerates the entire summary from the canonical index.
+It neither collects evidence nor authenticates its source. A consistent old pair can
+still be stale. After failed collection, omit the facts even if an old pair checks out.
+
 Regenerate older facts packs and review packages when preparing a package in the new layout;
 no migration is needed. The collector hash also changes whenever a kit upgrade changes the
 collector, so a pair collected before the upgrade fails `--verify` with `inputs changed`:

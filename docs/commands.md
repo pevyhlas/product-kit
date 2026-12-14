@@ -20,6 +20,13 @@ own the operational behavior, starting with [protocol.md](../workflows/protocol.
    ID, the review launcher's explicit branch selection. Missing or incomplete host evidence
    (including `host: none`, or missing `gh` or Python 3) yields `"unknown"` for `merged_prs`.
    `planned_markers` counts local spec markers naming the change ID or its number alone.
+   `status.sh --focus HANDLE` returns JSON with `change`, relevant `outcome_progress`,
+   and the invoking checkout's `date`, `stage`, `holds`, `inbox`, `readiness` and
+   `multi_repo` when configured. Requires Python 3.11+. Lookup prefers full ID,
+   exact code, code prefix (at least three characters), exact slug, then slug prefix.
+   Ambiguity lists candidates and fails. Use full IDs for writes and review.
+   A sibling's record can differ from the current checkout; check policy, records
+   and evidence in the selected worktree. See the [resume skill](harnesses.md#resume-skill).
 - [`/prdkit-inbox`](../commands/prdkit-inbox.md) — reconcile recorded answers, then review owner
   questions one at a time through the agent. Select IDs or tags in ordinary words (for example,
   `tags ux, export`); `preview` requests a read-only review. Answers update the governing spec

@@ -618,6 +618,29 @@ def summary(pack, index):
     return text.encode("utf-8")
 
 
+def check_pair(directory, change_id, base, head):
+    """Check a freshly collected pair or its copy, without running any collectors."""
+    require(re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", base or "")
+            and re.fullmatch(r"[a-f0-9]{%d}" % len(base), head or ""),
+            "--check-pair requires full --base and --head commit IDs")
+    require(stat.S_ISDIR(mode(directory)) and
+            all(stat.S_ISREG(mode(directory / name)) for name in FILES),
+            "expected a facts directory with regular index.json and summary.md")
+    index = (directory / "index.json").read_bytes()
+    try:
+        pack = json.loads(index)
+        require(json_bytes(pack) == index, "noncanonical facts index")
+        require(pack["change_id"] == change_id and
+                pack["key"] == {"version": VERSION, "base": base, "head": head},
+                "facts do not match this change, version and range")
+        expected = summary(pack, index)
+    except (AttributeError, KeyError, TypeError, ValueError, RecursionError) as exc:
+        raise Refusal("malformed facts index") from exc
+    require((directory / "summary.md").read_bytes() == expected,
+            "facts summary does not match the index")
+    print(digest(index))
+
+
 def cache_dir(collector, change_id, verify):
     directory = collector.root
     rel = Path(CACHE) / change_id / "facts"
@@ -704,9 +727,15 @@ def main():
     parser.add_argument("--head", metavar="REV", help="require checkout HEAD to resolve to REV (default: HEAD)")
     parser.add_argument("--pr", metavar="N", help="collect required checks via pr-state.sh using gh")
     parser.add_argument("--verify", action="store_true", help="recompute and compare; do not write")
+    parser.add_argument("--check-pair", type=Path, metavar="DIR",
+                        help="check change, full --base/--head IDs and rendered pair; print index SHA-256 without recollecting")
     args = parser.parse_args()
     try:
         require(record_signals.CHANGE_ID.fullmatch(args.change_id), "invalid change id")
+        if args.check_pair is not None:
+            require(not args.verify and args.pr is None, "--check-pair cannot collect or recompute")
+            check_pair(args.check_pair, args.change_id, args.base, args.head)
+            return 0
         require(args.pr is None or re.fullmatch(r"[1-9][0-9]{0,8}", args.pr), "--pr expects a positive PR number")
         budget = os.environ.get("PRDKIT_FACTS_SNAPSHOT_MAX_BYTES", str(SNAPSHOT_MAX_BYTES))
         require(re.fullmatch(r"[1-9][0-9]{0,17}", budget),

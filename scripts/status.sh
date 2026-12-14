@@ -3,21 +3,26 @@
 # worktree), the owner inbox, records and local git. The configured host supplies the merged PR
 # count when available. Git itself never fetches objects. Readiness always needs evidence review.
 #
-# Usage: status.sh [--json] [--checkout-only] [--resolve-linked]
+# Usage: status.sh [--json] [--focus HANDLE] [--checkout-only] [--resolve-linked]
 set -euo pipefail
 SCRIPT_DIR="$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/common.sh"
 source "$SCRIPT_DIR/spec-lib.sh"
 source "$SCRIPT_DIR/install-lib.sh"
 source "$SCRIPT_DIR/diagnostics-lib.sh"
-json=false; resolve_linked=false; checkout_scope=overview
+json=false; resolve_linked=false; checkout_scope=overview; focus=""
 cross_repo_read_token="${PRDKIT_CROSS_REPO_READ_TOKEN:-}"
 unset PRDKIT_CROSS_REPO_READ_TOKEN
-usage='Usage: status.sh [--json] [--checkout-only]'
+usage='Usage: status.sh [--json] [--checkout-only] [--focus HANDLE]'
 unknown_option() { echo "Unknown option: $1" >&2; exit 2; }
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --json) json=true ;;
+        --focus)
+            if [ -n "$focus" ] || ! [[ "${2:-}" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
+                echo "$usage" >&2; exit 2
+            fi
+            focus="$2"; shift ;;
         --checkout-only) checkout_scope=checkout ;;
         --resolve-linked)
             install_manifest_spec_root "$(get_repo_root)/.prdkit/.manifest" "" probe || unknown_option "$1"
@@ -372,7 +377,7 @@ if [ -z "$pole" ]; then
 fi
 
 # --- Output -----------------------------------------------------------------------------------
-if $json; then
+status_json() {
     printf '{"date":%s,"layout":%s,"mixed_spec_forms":%s,"compaction":{"closed_since_last":%s,"last":%s,"due":%s},"stage":{"now":%s,"next":%s,"later":%s},"items":[' "$(js "$today")" "$(js "$layout")" \
         "$([ -n "$mixed" ] && echo true || echo false)" "$(ju "$closed_since")" "$(if [ -n "$last_pass" ]; then js "$last_pass"; else echo null; fi)" \
         "$([ "$closed_since" -ge 10 ] && echo true || echo false)" "$(js "$stage_now")" "$(js "$stage_next")" "$(js "$later")"
@@ -460,6 +465,17 @@ if $json; then
         "$(js "$pole")" "$(js "$pole_waits")" "$(diagnostic_adoption "$root")"
     [ -z "$topology_json" ] || printf ',"multi_repo":%s' "$topology_json"
     printf '}\n'
+}
+
+if [ -n "$focus" ]; then
+    if [ ! -f "$SCRIPT_DIR/record_signals.py" ] || ! command -v python3 >/dev/null; then
+        echo 'Focused status needs record_signals.py and Python 3.11+; use status.sh for the overview.' >&2
+        exit 1
+    fi
+    status_json | python3 -IB -X utf8 "$SCRIPT_DIR/record_signals.py" focus "$focus"
+    exit 0
+elif $json; then
+    status_json
     exit 0
 fi
 

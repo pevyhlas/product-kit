@@ -22,3 +22,17 @@ decide whether the proposal is fit to merge. A separate trusted revision verifie
 installed into a disposable consumer. Letting a candidate supply its own verdict would make
 changes to the evaluator self-approving. Revisit automated enforcement only with a protected
 evaluator and reliable evidence for the exact revision.
+
+## D-04 Compute facts once and leave judgment to the agent
+
+When two agents should get the same answer from the same inputs, put that work in
+a tested local helper. Expose the helper through a short operation that can also
+serve as a skill. For example, a tool can identify an open change and its recorded
+holds; only the agent can reconcile them with a new request and explain what can
+proceed. The owner still decides intent and grants authority.
+
+Keep an explicit sequence where doing things out of order could lose evidence,
+apply the wrong policy or cause an unintended action. Otherwise describe the outcome
+and limits. Share operations across models. A protocol server would add setup and
+availability requirements to local Git reads; revisit it when an operation needs
+shared state or a remote capability that the local tools cannot supply.

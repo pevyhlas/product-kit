@@ -175,6 +175,40 @@ it 'the round attaches the bound facts pair at shallow, relative paths'
 run bash "$BIN/build-review-package.sh" "$ID" "$BASE" "$HEAD_SHA" --facts
 assert_eq 0 "$STATUS" "$OUTPUT"
 pkg="$(jq -r '.PACKAGE_DIR' <<< "$OUTPUT")"; paired="$pkg/evidence/facts"
+it 'the coordinator can check the collected and packaged pair without collecting again'
+# Product-Kit covers: R-04
+pair() { run env PRDKIT_FACTS_SNAPSHOT_MAX_BYTES=1 bash "$BIN/facts.sh" "$ID" --base "$BASE" --head "$HEAD_SHA" --check-pair "$@"; }
+pair "$CACHE"
+assert_eq 0 "$STATUS" "$OUTPUT"
+stamp="$OUTPUT"
+assert_contains "$(cat "$SUMMARY")" "$stamp"
+pair "$paired"
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq "$stamp" "$OUTPUT" "same observations on both sides of attachment"
+for args in "002-other $BASE $HEAD_SHA" "$ID $HEAD_SHA $BASE" "$ID $BASE HEAD"; do
+    read -r candidate from to <<< "$args"
+    run bash "$BIN/facts.sh" "$candidate" --base "$from" --head "$to" --check-pair "$paired"
+    assert_eq 2 "$STATUS" "wrong binding: $args"
+done
+pair "$paired" --verify
+assert_eq 2 "$STATUS" "recompute is a separate operation"
+bad_pair="$(mktemp -d)"; track_tmp "$bad_pair"
+cp "$INDEX" "$SUMMARY" "$bad_pair/"
+printf 'Extra claim\n' >> "$bad_pair/summary.md"
+pair "$bad_pair"
+assert_eq 2 "$STATUS" "a retained digest cannot excuse altered claims"
+cp "$SUMMARY" "$bad_pair/"
+sed 's/clean/dirty/g' "$INDEX" > "$bad_pair/index.json"
+pair "$bad_pair"
+assert_eq 2 "$STATUS" 'mixed pair'
+printf '{' > "$bad_pair/index.json"
+pair "$bad_pair"
+assert_eq 2 "$STATUS" "unreadable index"
+rm "$bad_pair/index.json"
+ln -s "$PROJ/$INDEX" "$bad_pair/index.json"
+pair "$bad_pair"
+assert_eq 2 "$STATUS" 'no linked index'
+it 'attachment preserves both files'
 for file in "$SUMMARY" "$INDEX"; do
     run cmp "$file" "$paired/${file##*/}"
     assert_eq 0 "$STATUS" "attached $file: $OUTPUT"

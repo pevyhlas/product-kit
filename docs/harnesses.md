@@ -68,6 +68,27 @@ the reviewer to consult packaged evidence or mark the facts unverified. The rend
 the vendored files, but does not make them discoverable or run them. Check each target's agent
 and skill loader separately.
 
+## Resume skill
+
+`/prdkit continue` and plain Markdown readers use the same [resume operation](../workflows/resume.md).
+It pairs a deterministic lookup (`status.sh --focus export-csv`) with a judgment:
+does the current request still fit the open work and its limits? For native skill
+discovery you can also copy the installed operation into a supported project skill
+root. For example, from a consumer root with a trusted `.agents/skills` directory:
+
+```bash
+mkdir -p .agents/skills
+mkdir .agents/skills/product-kit-resume &&
+  cp .prdkit/workflows/resume.md .agents/skills/product-kit-resume/SKILL.md
+```
+
+The fresh directory avoids replacing an existing skill. The copy is project-owned;
+compare it with the installed operation on upgrade. Use the root your harness loads,
+and verify it discovers `product-kit-resume` before relying on automatic selection.
+No native skill loader or protocol server is needed to follow the playbook directly.
+The [optional projection](customization.md#optional-skill-projection) controls access
+for configured agents separately.
+
 ## Recorded evaluation coverage
 
 Record capabilities separately. A result for one capability never fills another column:

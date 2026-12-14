@@ -686,6 +686,13 @@ assert_contains "$OUTPUT" '"location":".worktrees/001-greet"' "location in JSON"
 run bash "$P2/.prdkit/scripts/bash/status.sh" --checkout-only --json
 assert_eq 0 "$STATUS" "$OUTPUT"
 assert_eq '[]' "$(jq -c .changes <<< "$OUTPUT")" "qualification ignores the sibling"
+run bash "$P2/.prdkit/scripts/bash/status.sh" --focus greet
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq "001-greet" "$(jq -r '.change.id' <<< "$OUTPUT")" "focus locates sibling work"
+assert_contains "$(jq -r '.change.location' <<< "$OUTPUT")" "001-greet"
+run bash "$P2/.prdkit/scripts/bash/status.sh" --focus greet --checkout-only
+assert_eq 1 "$STATUS" "qualification cannot select a sibling"
+assert_contains "$OUTPUT" "no open change matches"
 
 it "each checkout sees its own version of the same record"
 mkdir -p specs/changes
@@ -975,6 +982,15 @@ for handle in k4m export-csv; do
 done
 resolve k4
 assert_eq 1 "$STATUS" "a short prefix does not select a code"
+run bash "$mixed/.prdkit/scripts/bash/status.sh" --focus k4m
+assert_eq 1 "$STATUS" "focus never guesses between two identical codes"
+assert_contains "$OUTPUT" 'ambiguous change'
+assert_contains "$OUTPUT" 'export-csv-k4m'
+assert_contains "$OUTPUT" '1-k4m'
+run bash "$mixed/.prdkit/scripts/bash/status.sh" --focus
+assert_eq 2 "$STATUS" "an empty focus must not silently return all changes"
+run bash "$mixed/.prdkit/scripts/bash/status.sh" --focus export --focus p7
+assert_eq 2 "$STATUS" "conflicting selection"
 run bash "$mixed/.prdkit/scripts/bash/doctor.sh" --json
 assert_eq 1 "$(jq '.trace["planned-unknown"]' <<< "$OUTPUT")" "only the absent code is unknown"
 assert_contains "$OUTPUT" "export-csv-h6 at specs/product.md:" "missing sibling has an actionable location"
@@ -1004,6 +1020,16 @@ for value in 'export-k4' "$span" '[export-k4](export-k4.md)' 'export-k4 <!-- sti
     run bash "$mixed/.prdkit/scripts/bash/status.sh" --json
     assert_eq '["export-k4"]' "$(jq -c '[.outcome_progress[].id]' <<< "$OUTPUT")" "$value"
 done
+it "focus shows the missing parent and retains project-wide restrictions"
+# Product-Kit covers: R-03
+printf 'HOLD H-1 owner=alex scope=P1 since=2026-10-01 until=2026-10-02 — pause P1\n' > "$mixed/specs/records.md"
+printf '## Waiting for you\n\n### Which scope?\n*2026-10-02 · agent · open*\n' > "$mixed/specs/inbox.md"
+run bash "$mixed/.prdkit/scripts/bash/status.sh" --json --focus child
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq '["child-k4","export-k4",null,"H-1","requires-evidence-review",false,false]' \
+    "$(jq -c '[.change.id,.outcome_progress[0].id,.outcome_progress[0].no_progress_changes,.holds[0].id,.readiness,has("changes"),has("items")]' <<< "$OUTPUT")"
+assert_contains "$OUTPUT" "Which scope?"
+rm "$mixed/specs/records.md" "$mixed/specs/inbox.md"
 printf '# Change: Child\n\n**Opened**: 2026-01-02 <!-- · **Parent**: export-k4 · **Note**: example -->\n' > "$child"
 run bash "$mixed/.prdkit/scripts/bash/status.sh" --json
 assert_eq '[]' "$(jq -c .outcome_progress <<< "$OUTPUT")" "a commented Parent does not create an outcome"

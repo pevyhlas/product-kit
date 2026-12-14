@@ -15,6 +15,18 @@ change by change.
 
 - Maintainers can run the change workflow directly against a standalone source
   checkout without installing the toolkit into itself ([#419](https://github.com/pevyhlas/product-kit/issues/419)).
+- `status.sh --focus HANDLE` returns one open change, its outcome context and
+  project restrictions as JSON. The [resume skill](workflows/resume.md) works as
+  an installed playbook or an optional native skill.
+- `facts.sh --check-pair DIR` checks the change, review range and entire rendered
+  summary before and after packaging without repeating collection.
+
+### Changed
+
+- Shorter commands and playbooks let agents choose how to reach the requested
+  outcome while keeping authority, review and evidence requirements explicit
+  ([#420](https://github.com/pevyhlas/product-kit/issues/420)). Compare customized
+  review prompts with the new templates on upgrade; local copies stay project-owned.
 
 ## [3.12.0] — 2026-12-14 — topic-first change IDs and checkout diagnostics
 
