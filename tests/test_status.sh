@@ -714,7 +714,8 @@ assert_eq '["checkout",["."]]' "$(jq -c '[.checkout_scope,[.matching_checkouts[]
 assert_contains "$(cat "$GH_STUB_DIR/requests")" 'graphql' 'ordinary status can query merged PR counts'
 git remote remove origin || exit 1
 run bash -c 'cd .worktrees/001-greet && bash .prdkit/scripts/bash/status.sh --focus 001-greet --checkout-only'
-assert_eq '[".","H-9"]' "$(jq -c '[.change.location,.holds[0].id]' <<< "$OUTPUT")" 'delivery copy has its own hold'
+assert_eq '[".","001-greet","H-9"]' "$(jq -c '[.change.location,.matching_checkouts[0].branch,.holds[0].id]' <<< "$OUTPUT")" \
+    'delivery recheck keeps its own branch and hold without scanning siblings'
 rm .worktrees/001-greet/specs/records.md
 run bash -c 'cd .worktrees/001-greet && bash .prdkit/scripts/bash/status.sh --json'
 assert_eq 0 "$STATUS" "$OUTPUT"

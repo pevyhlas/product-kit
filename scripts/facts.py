@@ -36,6 +36,8 @@ BOUNDS_TOOLS = ("review-bounds-lib.sh", "bounds.sh", "review-policy-lib.sh",
                 "spec-lib.sh", "spec-navigation-lib.sh", "common.sh")
 DIFF = ("git", "diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none",
         "--no-relative", "--no-color")
+BOUNDS_RESULTS = {"absent": "No spec bounds apply at this revision.",
+                  "collected": "applicable bounds listed below and in index.json"}
 
 
 class Refusal(Exception):
@@ -488,9 +490,8 @@ def bounds_fact(snapshot, change_id, base, head, unsafe_path, tools, stamps, top
     state, _, payload = (bounds["details"] or "").partition("\n")
     scope, _, details = payload.partition("\n")
     bounds["scope_revision"] = scope if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", scope) else None
-    if bounds["exit_status"] == 0 and state in {"absent", "collected"} and bounds["scope_revision"] and details:
-        bounds.update(state=state, details=details, result=(
-            details if state == "absent" else "applicable bounds listed below and in index.json"))
+    if bounds["exit_status"] == 0 and state in BOUNDS_RESULTS and bounds["scope_revision"] and details:
+        bounds.update(state=state, details=details, result=BOUNDS_RESULTS[state])
     else:
         bounds.update(state="unavailable", details=None,
                       result=f"bounds not collected ({bounds['result']})")
@@ -556,6 +557,13 @@ def map_paths(collector, span, rules, ci):
     complete = proc.returncode == 0 and (not proc.stdout or proc.stdout.endswith(b"\0"))
     if complete:
         paths = sorted(set(os.fsdecode(name) for name in proc.stdout.split(b"\0")[:-1]))
+    mapped, result = project_paths(paths, rules, ci, complete)
+    return {"command": command, "exit_status": proc.returncode, "result": result,
+            "stderr": collector.text(proc.stderr), "config": CONFIG, "rules": rules, "paths": mapped}
+
+
+def project_paths(paths, rules, ci, complete):
+    """Derive the path observations from the captured inventory, without Git or a host read."""
     mapped = {}
     reported = {check["name"]: check for check in (ci["details"] or {}).get("required_checks", [])}
     for path in paths:
@@ -567,8 +575,7 @@ def map_paths(collector, span, rules, ci):
     configuration = "absent" if rules is None else "present"
     result = (f"configuration {configuration}; {sum(map(bool, mapped.values()))}/{len(paths)} changed paths matched"
               if complete else f"configuration {configuration}; changed paths not collected")
-    return {"command": command, "exit_status": proc.returncode, "result": result,
-            "stderr": collector.text(proc.stderr), "config": CONFIG, "rules": rules, "paths": mapped}
+    return mapped, result
 
 
 def summary(pack, index):
@@ -627,11 +634,49 @@ def summary(pack, index):
     return text.encode("utf-8")
 
 
+def check_bounds(fact, tools, oid_pattern):
+    state, pin, scope = fact["state"], fact["helper_pin"], fact["scope_revision"]
+    if scope is not None:
+        # Closing can recover a record from a historical revision.
+        require(re.fullmatch(oid_pattern, scope), "invalid bounds scope revision")
+    if pin["matches"] is not None:
+        expected = pin["sha256"]
+        require(re.fullmatch(oid_pattern, pin["manifest_blob"]) and set(expected) == set(BOUNDS_TOOLS)
+                and all(re.fullmatch(r"[a-f0-9]{64}", value) for value in expected.values())
+                and pin["matches"] is (expected == tools), "inconsistent bounds helper pin")
+    if state == "unavailable":
+        require(fact["details"] is None and (fact["result"].startswith("bounds not collected")
+                or fact["result"] in {"trusted install manifest unavailable",
+                                       "composite spec bounds unavailable from local-only capture"}),
+                "bounds claim without observation")
+        return
+    require(state in BOUNDS_RESULTS and fact["exit_status"] == 0 and pin["matches"] is True and scope
+            and fact["result"] == BOUNDS_RESULTS[state] and isinstance(fact["details"], str)
+            and fact["details"].strip() and (fact["details"] == BOUNDS_RESULTS["absent"]) == (state == "absent"),
+            "inconsistent bounds evidence")
+
+
+def check_paths(fact, config, ci):
+    paths, rules = fact["paths"], fact["rules"]
+    require(isinstance(paths, dict) and fact["config"] == CONFIG
+            and (rules is None) == (config["kind"] == "absent"), "invalid path inventory")
+    if rules is not None:
+        require(review_check_map.parse_map(json_bytes(rules))[0] == rules, "invalid path rules")
+    complete = fact["exit_status"] == 0
+    # A truncated NUL inventory has no paths even when Git exited successfully.
+    if not paths and fact["result"].endswith("; changed paths not collected"):
+        complete = False
+    require(type(fact["exit_status"]) is int and (complete or not paths)
+            and project_paths(paths, rules, ci, complete) == (paths, fact["result"]),
+            "inconsistent mapped checks")
+
+
 def check_provenance(pack, base, head):
     """Reject missing collector stamps and claims about a different revision."""
     inputs, facts = pack["inputs"], pack["facts"]
+    oid_pattern = r"[a-f0-9]{%d}" % len(head)
     for key in ("base_tree", "head_tree"):
-        require(re.fullmatch(r"[a-f0-9]{%d}" % len(head), inputs[key]), f"invalid {key}")
+        require(re.fullmatch(oid_pattern, inputs[key]), f"invalid {key}")
     for key in ("collector_sha256", "local_tools_sha256", "doctor_date_sha256", "ci_sha256"):
         require(re.fullmatch(r"[a-f0-9]{64}", inputs[key]), f"invalid {key}")
     require(inputs["shallow_sha256"] is None or re.fullmatch(r"[a-f0-9]{64}", inputs["shallow_sha256"]),
@@ -676,6 +721,8 @@ def check_provenance(pack, base, head):
         require(ci["exit_status"] == 0 and details["head_sha"] == head and
                 ci["command"] == ["bash", f"{SCRIPTS}/pr-state.sh", str(details["number"])] and
                 ci["result"] == ci_result(details["required_checks"]), "inconsistent exact-head CI evidence")
+    check_bounds(facts["bounds"], tools, oid_pattern)
+    check_paths(facts["path_checks"], config, ci)
 
 
 def check_pair(directory, change_id, base, head, expected_index):

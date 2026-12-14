@@ -2748,11 +2748,16 @@ spec_worktrees() { # root -> Git porcelain, checked before exposing any rows
 spec_checkouts() { # root [checkout to skip sibling discovery]
     local root="$1" top line path="" branch="" real rows
     case "$root" in *"$SPEC_SEP"*|*$'\n'*|*$'\r'*) printf 'Cannot read status rows from a checkout path containing a record separator\n' >&2; return 1 ;; esac
-    if [ "${2:-}" = checkout ] || ! git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    if ! git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
         printf '%s\037\037.\n' "$root"
         return
     fi
-    branch="$(git -C "$root" symbolic-ref --quiet --short HEAD 2>/dev/null)" || { [ "$?" -eq 1 ] || return 1; }
+    branch="$(git -C "$root" symbolic-ref --quiet HEAD 2>/dev/null)" || { [ "$?" -eq 1 ] || return 1; }
+    branch="${branch#refs/heads/}"
+    if [ "${2:-}" = checkout ]; then
+        printf '%s\037%s\037.\n' "$root" "$branch"
+        return
+    fi
     top="$(CDPATH="" cd "$root" && pwd -P)" || return 1
     rows="$(spec_worktrees "$root")" || return 1
     printf '%s\037%s\037.\n' "$root" "$branch"

@@ -452,7 +452,7 @@ assert_eq 2 "$STATUS" 'a different valid collection cannot substitute for the or
 assert_contains "$OUTPUT" 'previously checked pair'
 it 'self-consistent rendering cannot rescue contradictory CI or absent provenance'
 rm "$bad_pair/index.json"
-for defect in revision provenance diff doctor; do
+for defect in revision provenance diff doctor path-result missing-ci bounds-exit bounds-pin bounds-scope; do
     python3 -IB - "$BIN" "$INDEX" "$bad_pair" "$defect" <<'PY' || exit 1
 import json, sys
 from pathlib import Path
@@ -468,6 +468,19 @@ elif sys.argv[4] == "diff":
 elif sys.argv[4] == "doctor":
     pack["facts"]["doctor"]["details"] = None
     pack["facts"]["doctor"]["result"] = "pass: 0 finding(s), 0 advisory item(s)"
+elif sys.argv[4] == "path-result":
+    rows = pack["facts"]["path_checks"]["paths"]["src/nested/deep.txt"]
+    next(row for row in rows if row["name"] == "Verify")["conclusion"] = "SUCCESS"
+elif sys.argv[4] == "missing-ci":
+    ci = pack["facts"]["ci"]
+    ci.update(command=None, exit_status=None, details=None, result="not collected: host is none")
+    pack["inputs"]["ci_sha256"] = facts.digest(facts.json_bytes(ci))
+elif sys.argv[4] == "bounds-exit":
+    pack["facts"]["bounds"]["exit_status"] = 1
+elif sys.argv[4] == "bounds-pin":
+    pack["facts"]["bounds"]["helper_pin"]["matches"] = False
+elif sys.argv[4] == "bounds-scope":
+    del pack["facts"]["bounds"]["scope_revision"]
 else:
     del pack["inputs"]
 index = facts.json_bytes(pack)
@@ -692,6 +705,8 @@ compare_bounds() { # expected state, package gap or expected output fragment, op
     run "$@" bash "$BIN/build-review-package.sh" "$ID" "$BASE" --facts
     assert_eq 0 "$STATUS" "$OUTPUT" || return
     pkg="$(jq -er .PACKAGE_DIR <<< "$OUTPUT")"
+    run bash "$BIN/facts.sh" "$ID" --base "$BASE" --head "$(git rev-parse HEAD)" --check-pair "$pkg/evidence/facts"
+    assert_eq 0 "$STATUS" "valid $expected bounds: $OUTPUT"
     facts_state="$(jq -r '.facts.bounds.state' "$pkg/evidence/facts/index.json")"
     details="$(jq -r '.facts.bounds.details // ""' "$pkg/evidence/facts/index.json")"
     assert_eq "$expected" "$facts_state" 'expected facts state'
