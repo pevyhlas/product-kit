@@ -20,6 +20,15 @@ Helpers below live in `.prdkit/scripts/bash/`.
   [closing another record](#review-carrier), [approval carry](#approval-carry),
   [required workflow](#github-required-workflow-refresh-and-land).
 
+## Matching procedures
+
+Read `docs/` and `examples/` below at the kit revision used by the trusted installation.
+In a consumer, use the gitlink committed at `adoption-source` (default `.product-kit`)
+in the trusted project revision. For example, read `git -C "$source" show "$pin:docs/base-merges.md"`
+using that source path and full gitlink SHA, even if the checkout has moved. In kit
+source mode use this revision’s files directly. If a needed reference is unavailable,
+report the gap and pause that operation. Never substitute the latest branch.
+
 ## Review
 
 The worker arranges independent review, not CI. Use the gate's effective [tier](protocol.md#review-tiers)
@@ -73,7 +82,10 @@ The helper checks the binding (`index.json` fields `change_id`, `key.base` and `
 must match this round's ID and full SHAs) and summary, including the SHA-256 of the raw
 index bytes. Facts are evidence, never a gate decision.
 
-- **Standard package**: run `.prdkit/scripts/bash/build-review-package.sh <change-id> <base> [head]`.
+Choose one packaging route. Required lenses specify who must review, not how to assign work.
+
+- **Standard package (default)**: assign each required lens manually, including in
+  linked projects. Run `.prdkit/scripts/bash/build-review-package.sh <change-id> <base> [head]`.
   For a verified pair, attach both files via `--facts`. Before dispatch repeat the change/range
   and SHA-256 checks on the copies at `evidence/facts/summary.md` and `evidence/facts/index.json`.
   Repeat with the package's `evidence/facts` directory and `--expect-index "$stamp"`.
@@ -81,9 +93,11 @@ index bytes. Facts are evidence, never a gate decision.
   and supply verified fallback evidence. `facts.sh --verify` optionally recomputes in CI.
   Use `--context <path>` for tracked HEAD files and `--evidence <path>` for completed local
   results. `manifest.tsv` locates attachments under `evidence/`; `facts/` is reserved.
-- **Explicit GitHub lenses, open same-repo record at HEAD**: use
-  [review dispatch](https://github.com/pevyhlas/product-kit/blob/main/docs/review-dispatch.md)
-  instead of building twice. `review_dispatch.py` binds the package and per-lens briefs.
+- **Optional automated dispatch**: only if the project adopted it and meets
+  `docs/review-dispatch.md` prerequisites (explicit GitHub lenses, single repository,
+  open same-repo PR and selected record at HEAD), use `review_dispatch.py` instead.
+  It builds one package and binds per-lens briefs. Resolve a refusal before proceeding;
+  switching routes cannot waive a missing obligation.
   Keep expected digests outside reviewer write access. Supply additional evidence and trusted
   prompts separately; never edit the sealed package. It does not attach `--facts`.
 
@@ -139,8 +153,8 @@ the live gate.
 
 Submit a normal PR review under the reviewer's own configured identity for the inspected
 SHA (`commit_id` via API). Approve a pass or request changes with findings. Never pass
-credentials through the kit. For automated handoff use `review_handoff.py` per
-[dispatch](https://github.com/pevyhlas/product-kit/blob/main/docs/review-dispatch.md#return-a-report);
+credentials through the kit. For opted-in automated handoff use `review_handoff.py` per
+`docs/review-dispatch.md` → **Return a report**;
 verify the receipt, account, PR, live head and report before posting.
 
 ## Closing
@@ -223,7 +237,7 @@ GitHub only. Run required checks and
 `.prdkit/scripts/bash/check-review.sh --pr <url> --head <sha> --json <change-id>`.
 Require exit 0, `result: pass`, `authority: host`. Without `--pr` a clean preview exits 3.
 A receiving PR uses its declared `Change:` locator (`org/repo:N` or `org/repo:export-csv-k4m`;
-[linked spec gates](https://github.com/pevyhlas/product-kit/blob/main/docs/ci-gates.md#linked-spec-gates)).
+`docs/ci-gates.md` → **Linked spec gates**).
 With merge authority, merge only the checked SHA (`--match-head-commit`).
 
 Read the live result against trusted default-branch policy:
@@ -246,13 +260,13 @@ Keep the head when the target advances and gates still accept it. Discard snapsh
 the target moves during a read. Rebind on new head or retarget. Ask the owner about draft
 readiness or missing owner approval; request missing independent reviews from mapped
 publishers. Wait for pending checks; hold on missing evidence. If a rule requires updating
-the base, record why. Only a [proven equivalent base merge](https://github.com/pevyhlas/product-kit/blob/main/docs/base-merges.md)
+the base, record why. Only a proven equivalent base merge (`docs/base-merges.md`)
 permits confirmation where policy allows; otherwise review the new head fully. Every SHA
 needs its own build evidence.
 
 ### Approval carry
 
-Rely on the [live gate](https://github.com/pevyhlas/product-kit/blob/main/docs/ci-gates.md#review-check--check-reviewsh)
+Rely on the live gate (`docs/ci-gates.md` → **Review check**)
 for carry. If uncertain, ask for fresh exact-head approval. `reviews_repointed`
 shows where a moved review was actually given. Agent reviews remain exact-head.
 
@@ -265,7 +279,7 @@ shows where a moved review was actually given. Agent reviews remain exact-head.
   comment reads require exact head. `owner-approval: per-pr` needs no marker; restore `exact-head` before
   production. Policy changes require owner review.
 - Inspect `owner_approval` for the decision, subsequent commits and any marker.
-  [Owner carry](https://github.com/pevyhlas/product-kit/blob/main/docs/ci-gates.md#per-pr-owner-approval)
+  Owner carry (`docs/ci-gates.md` → **Per-PR owner approval**)
   needs the latest deciding review to approve an ancestor on this PR. Net changes since
   approval to `.prdkit`, `.product-kit`, their descendants or `.github/workflows/` files
   must match the unique trusted target merge base (mode and object ID or both absent),
@@ -277,9 +291,8 @@ After review submission, edit or dismissal, **Re-run all jobs** on the latest re
 review run for this PR, target branch and head. Verify the original event, not branch
 or current association alone. Use manual refresh for forks, any retarget (even reversed),
 ambiguous bindings or unavailable automation. Hold if binding cannot be verified.
-Optional v2 [signal](https://github.com/pevyhlas/product-kit/blob/main/examples/prdkit-review-signal.yml)
-and [trusted refresh](https://github.com/pevyhlas/product-kit/blob/main/examples/prdkit-review-refresh.yml)
-require a protected default and [pilot proof](https://github.com/pevyhlas/product-kit/blob/main/docs/ci-gates.md#refresh-the-required-verdict)
+Optional v2 `examples/prdkit-review-signal.yml` and `examples/prdkit-review-refresh.yml`
+require a protected default and pilot proof (`docs/ci-gates.md` → **Refresh the required verdict**)
 of original events and refreshed attempt consumption.
 
 Immediately before landing, repeat the full review rerun and verify the merge box consumes
@@ -302,7 +315,7 @@ ambiguous, inspect the PR and merge commit before acting again.
 ## Approval and delegated delivery
 
 An approved T3 [spec-first record](change.md#spec-first-delivery-later) can delegate T1/T2
-delivery under the [trusted gate and launcher](https://github.com/pevyhlas/product-kit/blob/main/docs/ci-gates.md#decision-delivery).
+delivery under the trusted gate and launcher (`docs/ci-gates.md` → **Decision delivery**).
 Merge with `**Step**: specified` and `**Feature status**: pending` directly under `## State`
 and these sections once each:
 
@@ -325,7 +338,7 @@ and these sections once each:
 - [ ] T003 Show the report timestamp; reporting checks.
 ```
 
-Keep prose bounds: each JSON [glob](https://github.com/pevyhlas/product-kit/blob/main/docs/ci-gates.md#trusted-path-policy)
+Keep prose bounds: each JSON glob (`docs/ci-gates.md` → **Trusted path policy**)
 delegates every match. Use real owner and escalation bullets (`- None.` if applicable)
 and visible top-level unchecked tasks with unique, never reused `T###` keys and optional
 scoped part prefix. `doctor.sh` readiness and Feature status diagnostics are advisory
