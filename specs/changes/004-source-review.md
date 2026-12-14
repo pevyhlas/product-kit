@@ -85,7 +85,12 @@ Docker smoke, live Actions and full-suite validation remain unverified here.
 ## State
 
 **Step**: review
-**Waiting on**: independent re-review after fix round 1
-**Next**: Repackage after release integration, re-review both fixes and complete full validation before closing.
-**Branch**: 004-source-review, LOCAL_ONLY, no PR.
-**Authority**: #356 maker assignment: local implementation, targeted checks and commits only.
+**Waiting on**: integration review
+**Next**: Confirm evidence on the release base, close the reviewed record and run full validation.
+**Branch**: 004-source-review, no PR yet.
+
+Independent re-review passed on the pre-release proposal. The local replay
+on `1edfe68` maps `97d5f83` to `017af1f` and `2752883` to `62f434c`.
+The helper, workflow and test files are unchanged from the reviewed inputs.
+Only the maintainer may integrate. Publishing checks and activating protection
+remain separate from this advisory change.

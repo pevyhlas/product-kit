@@ -11,6 +11,12 @@ change by change.
 
 ## [Unreleased]
 
+### Added
+
+- The advisory [source gate](docs/self-hosting.md#shadow-source-gate) reports review
+  obligations for the final PR head separately from consumer compatibility
+  ([#356](https://github.com/pevyhlas/product-kit/issues/356)).
+
 ## [3.12.1] — 2026-12-14 — focused resume and review evidence
 
 ### Adoption
@@ -26,9 +32,6 @@ change by change.
 
 ### Added
 
-- The advisory [source gate](docs/self-hosting.md#shadow-source-gate) reports review
-  obligations for the final PR head separately from consumer compatibility
-  ([#356](https://github.com/pevyhlas/product-kit/issues/356)).
 - Maintainers can run the change workflow directly against a standalone source
   checkout without installing the toolkit into itself ([#419](https://github.com/pevyhlas/product-kit/issues/419)).
 - `status.sh --focus HANDLE` returns one open change, matching checkouts, outcome
