@@ -58,14 +58,28 @@ policy. Check linked details against existing workflows, strict doctor and bound
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | R-01, R-07, R-08 | Walk from a customer's problem to a promise, its parts and a choice between alternatives; identify what could change the choice | 0 | NOT_RUN |
-| A2 | Q-01, R-03, R-04, R-05, R-06 | Trace the kit's own parts back to journeys, check interfaces and limits against source; strict doctor and bounds | 0 | NOT_RUN |
+| A1 | R-01, R-07, R-08 | Walk from a customer's problem to a promise, its parts and a choice between alternatives; identify what could change the choice | 1 | PASS |
+| A2 | Q-01, R-03, R-04, R-05, R-06 | Trace the kit's own parts back to journeys, check interfaces and limits against source; strict doctor and bounds | 1 | PASS |
+
+Local Linux, `62debd47d29e73933a36058a316ec2205d12098e`, spec walkthrough:
+
+- A1: J-01’s calendar can offer a slot without securing it. Cancel-first loses
+  the old appointment if the replacement goes away. Keep it until confirmation;
+  continued calls about which time is booked would shift attention to clarity.
+  For the kit, a code inventory alone misses the reason to preserve the booking.
+- A2: `dev read-spec --section` resolved R-07 and P1.B-02. P1 connects J-01
+  to the planning and learning contracts. For J-02 and J-03, P2 retains current
+  promises through closure and P3 checks against the base, not only the new spec.
+  P4 separates project ownership from installation for J-04. Compared with
+  planning, change, review, adoption tests and source guidance. Strict doctor
+  passed, zero excess lines; summaries 75/80 and 96/100. Bounds listed all
+  four journeys and parts and the nine global bounds. No claim about live use.
 
 ## State
 
-**Step**: implementing
-**Waiting on**: nothing
-**Next**: Check the spec against #428 before independent design review.
+**Step**: review
+**Waiting on**: closing-head validation and independent design review
+**Next**: Close structurally, review the final range and publish a draft for #428.
 **Branch**: 005-product-direction; no PR yet. Owner direction for the spec;
 standing coordination for validation and draft publication. Maintainer integration only.
-No holds or blockers. A1 and A2 unattempted.
+No holds or blockers. A1 and A2 passed on the first attempt.
