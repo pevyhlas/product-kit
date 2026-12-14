@@ -3,10 +3,10 @@
 
 For product or development requests read `.prdkit/workflows/protocol.md` and
 `.prdkit/memory/constitution.md`. Select the operation in `.prdkit/workflows/README.md`
-with or without slash commands. A plan grants no action authority.
+with or without slash commands. A plan never grants action authority.
 
-- Resume via `.prdkit/workflows/resume.md` from the actual checkout and open record,
-  not chat memory. Check `.prdkit/scripts/bash/bounds.sh <id>` before building.
+- Resume via `.prdkit/workflows/resume.md` from the actual checkout and
+  `specs/changes/<id>.md`, not chat memory. Check `.prdkit/scripts/bash/bounds.sh <id>` before building.
   Respect holds and stage limits. Take conflicts to the owner.
 - For owner questions follow `.prdkit/workflows/inbox.md`. Reconcile answers before
   asking again. Keep durable intent in `specs/`, raw evidence in CI or `.prdkit/cache/evidence/`.
