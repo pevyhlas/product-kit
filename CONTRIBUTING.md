@@ -112,7 +112,10 @@ longest shard's run time.
 Pushing a new commit to a pull request cancels older runs of each CI workflow for that
 pull request. Other pull requests, pushes to main and manually dispatched runs are not
 cancelled by this policy. Required checks must pass for the current PR revision; an older
-revision's check cannot satisfy them.
+revision's check cannot satisfy them. Editing a title or description leaves the
+existing Linux validation running. A retarget or an edit without recognizable
+change information runs the full Linux checks. A metadata-only run never
+supplies the required `test` result.
 
 The required checks, `test` and `portable helpers (macOS)`, pass only when their expected
 shards (and the Linux checks job) all succeed; the one exception is the Markdown-only skip
@@ -122,7 +125,10 @@ decides releases: `CI (macOS)` neither triggers nor gates one. Pull-request runs
 read-only token and no secrets, and a run from an outside contributor waits for the
 maintainer's approval.
 
-The Linux-only **Fails before the fix** job runs on pull requests, including title edits.
+The Linux-only **Fails before the fix** job runs in
+[Regression replay](.github/workflows/replay.yml) on pull requests. A title
+edit supersedes only the replay. A description-only edit supersedes neither
+validation nor replay. Check the replay result separately before merging.
 It runs each added or changed `tests/test_*.sh` suite at the exact PR head and at the
 merge base with the PR head's entire `tests/` directory. Everything outside `tests/`,
 including scripts, templates, workflows and commands, stays at the merge base for the

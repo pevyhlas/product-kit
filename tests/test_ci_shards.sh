@@ -371,10 +371,13 @@ exit "$RUNNER_EXIT"
 RECORDER
 
 it "supersede runs per workflow and PR without cancelling main pushes or manual runs"
+metadata="github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.title || github.event.changes.body)"
 for workflow in "$PK_ROOT"/.github/workflows/ci{,-macos}.yml; do
     assert_eq 'concurrency:' "$(grep -E '^[[:space:]]*concurrency:' "$workflow" || true)" \
         "${workflow##*/}: only workflow-level concurrency"
-    assert_eq "  group: \${{ github.workflow }}-\${{ github.event_name }}-\${{ github.event.pull_request.number || github.run_id }}
+    suffix=""
+    if [ "${workflow##*/}" = ci.yml ]; then suffix="\${{ $metadata && '-metadata' || '' }}"; fi
+    assert_eq "  group: \${{ github.workflow }}-\${{ github.event_name }}-\${{ github.event.pull_request.number || github.run_id }}$suffix
   cancel-in-progress: \${{ github.event_name == 'pull_request' }}" \
         "$(awk '/^concurrency:$/ { found = 1; next }
             found && /^  / { if ($0 !~ /^  *#/) print; next }
@@ -387,10 +390,12 @@ shard_expression='${{ matrix.shard }}'
 for platform in linux native-pr native-schedule native-manual; do
     gate_event=()
     event=""
+    condition='${{ always() }}'
     if [ "$platform" = linux ]; then
         workflow="$PK_ROOT/.github/workflows/ci.yml"
         matrix=test-shards; ids='[1, 2]'; count=2; image=ubuntu-24.04; ceiling=45
-        gate='test'; check_name='test'; deps='[test-shards, checks]'
+        gate=linux-gate; check_name="\${{ $metadata && 'metadata only' || 'test' }}"; deps='[test-shards, checks]'
+        condition="\${{ always() && !($metadata) }}"
         jobs=4; suite_command='bash tests/run.sh --jobs 4 --shard "${{ matrix.shard }}/2"'
     else
         workflow="$PK_ROOT/.github/workflows/ci-macos.yml"
@@ -409,14 +414,14 @@ for platform in linux native-pr native-schedule native-manual; do
     gate_body="$(job_body "$workflow" "$gate")"
     assert_eq "    name: $check_name" "$(printf '%s\n' "$gate_body" | grep '^    name:')" "$platform required check name"
     assert_eq "    needs: $deps" "$(printf '%s\n' "$gate_body" | grep '^    needs:')" "$platform aggregate needs every lane"
-    assert_eq '    if: ${{ always() }}' "$(printf '%s\n' "$gate_body" | grep -E '^[[:space:]]*(- )?if:' || true)" "$platform aggregate always runs"
+    assert_eq "    if: $condition" "$(printf '%s\n' "$gate_body" | grep -E '^[[:space:]]*(- )?if:' || true)" "$platform aggregate always runs for validation"
     if [ "$platform" != linux ]; then
         # A classifier that published true and then failed must still run every shard.
         assert_eq "    if: \${{ !cancelled() && !(needs.classify.result == 'success' && needs.classify.outputs.docs-only == 'true') }}" \
             "$(printf '%s\n' "$matrix_body" | grep '^    if:')" "native shards skip only when classify succeeded and said docs-only"
         assert_contains "$matrix_body" '    needs: [classify]' "native shards wait for the classifier"
     else
-        assert_not_contains "$matrix_body" 'if:' "$platform matrix is unconditional"
+        assert_eq "    if: &validate \${{ !($metadata) }}" "$(printf '%s\n' "$matrix_body" | grep 'if:')" "only metadata edits skip validation"
     fi
     assert_contains "$matrix_body" "    runs-on: $image" "$platform uses its native hosted image"
     assert_contains "$matrix_body" "    timeout-minutes: $ceiling" "$platform retains its timeout ceiling"
@@ -436,7 +441,7 @@ for platform in linux native-pr native-schedule native-manual; do
         checks_body="$(job_body "$workflow" checks)"
         assert_contains "$checks_body" '    runs-on: ubuntu-24.04' "Linux checks run on the hosted Linux image"
         assert_not_contains "$checks_body" '    needs:' "Linux checks run in parallel"
-        assert_not_contains "$checks_body" 'if:' "Linux checks are unconditional"
+        assert_eq '    if: *validate' "$(printf '%s\n' "$checks_body" | grep 'if:')" "Linux checks share the shard condition"
         for legacy in adoption_gate doctor lifecycle spec_navigation; do
             assert_contains "$checks_body" "bash tests/test_$legacy.sh" "legacy mawk: $legacy still runs"
         done
