@@ -57,7 +57,7 @@ accounting, verification-only Tasks and evidence requirements.
 |------|--------|-------|----------|--------|
 | A1 | R-03, R-05 | Direct workflow wiring, local resume comparison and workflow contracts (below) | 1 | PASS |
 | A2 | Q-03, R-02, R-03, R-04 | Paired real-agent trials and larger-workload evaluation: fewer duplicate reads, total effort and correct outcomes | 1 | PASS |
-| A3 | Q-03, R-03 | Large local lookup: compare elapsed time, output size and fidelity to overview including outcome, restrictions and matching checkouts | 0 | PASS |
+| A3 | Q-03, R-03 | Large local lookup: compare elapsed time, output size and fidelity to overview including outcome, restrictions and matching checkouts | 1 | PASS |
 
 A1: Linux, Bash 5.2.21, routing changes committed as 5da4d03. Ran with Bash under
 `tests/`: `test_wiring.sh` PASS 129 assertions (including stale and missing
@@ -86,12 +86,20 @@ A3: 149-record synthetic fixture, median of three local-only samples at
 Same 1,137-byte focused output size. Selected change, global restrictions
 and checkout matched expectations. `test_status.sh` passed 339 assertions
 including parent checkpoints, escalations and pinned replacement cases;
-`test_fail_closed_verifiers.sh` passed 352. No further helper edits.
+`test_fail_closed_verifiers.sh` passed 352.
+
+Review fix round 1: the tools reviewer found a malformed unrelated record
+that overview rejected but focus missed. A field separator before a comment
+changed visibility during row normalization. At `b1f0a3b` the hint considers
+raw checkpoint keys; only the full reader decides visibility. Both modes
+rejected the same two-record case under gawk and mawk with no JSON output.
+`test_status.sh` passed 343 assertions, `test_outcome_progress.sh` passed 52
+and ShellCheck 0.11.0 passed on the changed files.
 
 ## State
 
 **Step**: review
-**Waiting on**: independent review
+**Waiting on**: independent re-review
 **Next**: Resolve findings, recheck applicability after the release, then close and validate.
 
 Local branch 003-agent-read-cost, no PR. The lookup resolves the complete
