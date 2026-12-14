@@ -2543,9 +2543,9 @@ spec_changes() { # root [current checkout] [scope]
                 journeys += gsub(/\*\*Journeys\*\*:/, "", s)
                 tags += gsub(/\*\*Tags\*\*:/, "", s)
                 if (index($0, "(P")) assignment = 1
-                # Check raw lines before normalization can change comment
-                # boundaries. Only spec_change_progress decides visibility.
-                if (/^\*\*(Outcome|No-progress changes|Progress limit)\*\*:/) checkpoint = 1
+                # Row encoding can change Markdown visibility. In that case
+                # defer the whole record to the unmodified progress reader.
+                if (index($0, "\037")) checkpoint = 1
             }
             {
                 gsub(/\037/, " "); sub(/\r$/, "")
@@ -2553,6 +2553,8 @@ spec_changes() { # root [current checkout] [scope]
                 # in State values are literal field text, as before.
                 raw = $0
                 if (spec_skip($0)) next
+                # Match visible keys, including words split by inline comments.
+                if (scope == "focus" && /^\*\*(Outcome|No-progress changes|Progress limit)\*\*:/) checkpoint = 1
                 $0 = change_without_tags($0)
                 if (sec == "State" && raw ~ /^\*\*(Step|Waiting on|Next)\*\*:/) $0 = raw
             }

@@ -1113,19 +1113,24 @@ printf '# Change: Other\n**Parts**: P1 · **Parts**: P2\n' > "$other"
 run bash "$mixed/.prdkit/scripts/bash/status.sh" --focus child
 assert_eq 1 "$STATUS"
 assert_contains "$OUTPUT" 'Duplicate Parts field'
-printf '# Change: Other\n## State\n**No-progress changes**: 1\n' > "$other"
-run bash "$mixed/.prdkit/scripts/bash/status.sh" --focus child
-assert_eq 1 "$STATUS"
-assert_contains "$OUTPUT" 'expected programme checkpoint fields'
-# The raw checkpoint reader sees the count: the separator before the
-# comment opener is not Markdown whitespace, even though row encoding removes it.
-printf '# Change: Other\n## State\n\037<!-- example\n**No-progress changes**: 3\n-->\n' > "$other"
-run bash "$mixed/.prdkit/scripts/bash/status.sh" --local-only --json
-assert_eq 1 "$STATUS" "overview rejects the unscoped count"
-assert_contains "$OUTPUT" 'expected programme checkpoint fields'
-run bash "$mixed/.prdkit/scripts/bash/status.sh" --local-only --focus child
-assert_eq 1 "$STATUS" "focus must not hide the count in another record"
-assert_contains "$OUTPUT" 'expected programme checkpoint fields'
+# Row encoding must not turn a separator into Markdown indentation. Inline
+# comments inside a key disappear from the visible text in both modes.
+for fields in '**No-progress changes**: 1' \
+    $'\037<!-- example\n**No-progress changes**: 3\n-->' \
+    '**No-progress<!-- x --> changes**: 3' \
+    $'\037<!-- example\n**Progress<!-- note --> limit**: 2\n-->' \
+    $'**Out<!-- todo -->come**: Ship\n**Milestone**: First\n**Progress**: Ready'; do
+    printf '# Change: Other\n## State\n%s\n' "$fields" > "$other"
+    for mode in overview focus; do
+        args=(--json)
+        if [ "$mode" = focus ]; then args=(--focus child); fi
+        run bash -c 'out=$1; shift; bash "$@" > "$out"' _ "$_SCRATCH_CWD/status-out" \
+            "$mixed/.prdkit/scripts/bash/status.sh" --local-only "${args[@]}"
+        assert_eq 1 "$STATUS" "$mode rejects misplaced checkpoint fields"
+        assert_contains "$OUTPUT" 'expected programme checkpoint fields'
+        assert_eq 0 "$(wc -c < "$_SCRATCH_CWD/status-out" | tr -d '[:space:]')" "$mode emitted no JSON"
+    done
+done
 rm "$other"
 
 printf '# Change: Child\n\n**Opened**: 2026-01-02 <!-- · **Parent**: export-k4 · **Note**: example -->\n' > "$child"
