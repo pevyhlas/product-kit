@@ -1117,6 +1117,15 @@ printf '# Change: Other\n## State\n**No-progress changes**: 1\n' > "$other"
 run bash "$mixed/.prdkit/scripts/bash/status.sh" --focus child
 assert_eq 1 "$STATUS"
 assert_contains "$OUTPUT" 'expected programme checkpoint fields'
+# The raw checkpoint reader sees the count: the separator before the
+# comment opener is not Markdown whitespace, even though row encoding removes it.
+printf '# Change: Other\n## State\n\037<!-- example\n**No-progress changes**: 3\n-->\n' > "$other"
+run bash "$mixed/.prdkit/scripts/bash/status.sh" --local-only --json
+assert_eq 1 "$STATUS" "overview rejects the unscoped count"
+assert_contains "$OUTPUT" 'expected programme checkpoint fields'
+run bash "$mixed/.prdkit/scripts/bash/status.sh" --local-only --focus child
+assert_eq 1 "$STATUS" "focus must not hide the count in another record"
+assert_contains "$OUTPUT" 'expected programme checkpoint fields'
 rm "$other"
 
 printf '# Change: Child\n\n**Opened**: 2026-01-02 <!-- · **Parent**: export-k4 · **Note**: example -->\n' > "$child"
