@@ -39,6 +39,194 @@ PROJ="$(cd "$PROJ" && pwd -P)"  # physical path: macOS mktemp dirs live under /v
 git -C "$PROJ" add -A >/dev/null 2>&1; git -C "$PROJ" commit -qm installed >/dev/null 2>&1
 SCRIPT="$PROJ/.prdkit/scripts/bash/new-change.sh"
 MAIN_BRANCH="$(git -C "$PROJ" branch --show-current)"
+
+it "only the committed default branch opts into coded IDs"
+coded="$(copy_fixture "$project_template")" || exit 1
+cd "$coded" || exit 1
+new=.prdkit/scripts/bash/new-change.sh
+config=.prdkit/memory/config.md
+default=refs/remotes/origin/trunk
+code_policy() { printf '## Configuration\n- change-code-length: %s\n' "$1"; }
+code_policy 4 > "$config"
+git add -A && git commit -qm installed && git update-ref "$default" HEAD || exit 1
+code_policy 5 > "$config"
+run bash "$new" --no-branch --json --short-name unmapped desc
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" '"CHANGE_ID":"001-unmapped"' 'no origin/HEAD: no inferred policy'
+git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/missing || exit 1
+run bash "$new" --no-branch --json --short-name missing desc
+assert_eq 1 "$STATUS" 'dangling default must not silently change modes'
+assert_contains "$OUTPUT" 'origin/HEAD'
+git symbolic-ref refs/remotes/origin/HEAD "$default" || exit 1
+printf '## Configuration\n## Notes\n- change-code-length: 2\n' | trusted_edit "$default" "$config" || exit 1
+run bash "$new" --no-branch --json --short-name outside desc
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" '"CHANGE_ID":"002-outside"' 'neither notes nor a local commit nor an edit enables codes'
+
+it "invalid or duplicate code lengths stop before creating a branch or record"
+before="$(git status --porcelain --untracked-files=all)"
+for length in '' 1 7 02 3x '3 4' $'3\n- change-code-length: 3' $'4\n- Change-code-length: 6'; do
+    code_policy "$length" | trusted_edit "$default" "$config" || exit 1
+    run bash "$new" --json --short-name invalid desc
+    assert_eq 1 "$STATUS" "invalid length: $length"
+    assert_contains "$OUTPUT" 'change-code-length'
+    assert_not_contains "$OUTPUT" '"CHANGE_ID"'
+done
+assert_eq "$before" "$(git status --porcelain --untracked-files=all)"
+assert_eq '' "$(git branch --list 'invalid-*')"
+
+it "each supported length mints a mixed Crockford code in an existing history"
+git branch 999999999-limit || exit 1
+for length in 2 3 4 5 6; do
+    code_policy "$length" | trusted_edit "$default" "$config" || exit 1
+    run bash "$new" --json --no-branch --short-name "12 Report" desc
+    assert_eq 0 "$STATUS" "$OUTPUT"
+    id="$(sed -n 's/.*"CHANGE_ID":"\([^"]*\)".*/\1/p' <<< "$OUTPUT")"
+    code="${id##*-}"
+    assert_eq "12-report-$code" "$id" 'a short leading number belongs to the topic'
+    assert_eq "$length" "${#code}"
+    assert_eq "$id" "$(change_key "$id")" 'the whole ID is the key'
+    assert_file "specs/changes/$id.md"
+done
+run bash "$new" --json --number 12 desc
+assert_eq 1 "$STATUS"
+assert_contains "$OUTPUT" '--number'
+assert_contains "$OUTPUT" 'change-code-length'
+for slug in 404 000-export 1234567890-report; do
+    run bash "$new" --json --short-name "$slug" desc
+    assert_eq 1 "$STATUS" "reserved prefix: $slug"
+    assert_contains "$OUTPUT" 'reserved for legacy'
+done
+
+it "a coded allocation redraws only full IDs in visible use, including sparse and folded history"
+secondary=refs/remotes/origin/develop
+git update-ref "$secondary" HEAD && git branch export-0a &&
+    git update-ref refs/remotes/other/export-1a HEAD || exit 1
+printf '## Configuration\n- change-code-length: 2\n- review-integration-branches: origin/develop\n' |
+    trusted_edit "$default" "$config" || exit 1
+printf '# Change: committed\n' | trusted_edit "$secondary" specs/changes/export-2a.md || exit 1
+printf -- '- 2026-10-01 export-3a: closed\n' | trusted_edit "$secondary" .prdkit/history/log.md || exit 1
+printf -- '- 2026-10-01 export-4a: closed\n' | trusted_edit "$default" .prdkit/history/log/export-4a.md || exit 1
+mkdir -p .prdkit/history/log .worktrees/export-9a
+printf -- '- 2026-10-01 export-5a: closed\n' > .prdkit/history/log.md
+printf -- '- 2026-10-01 export-6a: closed\n' > .prdkit/history/log/export-6a.md
+printf 'keep me\n' > specs/changes/export-7a.md
+printf 'Keep this planned: export-b0.\n' > specs/product.md
+printf 'same code\n' > specs/changes/other-c0.md
+git worktree add -q --detach "$_SCRATCH_CWD/another checkout" HEAD || exit 1
+sibling="$_SCRATCH_CWD/another checkout"
+mkdir -p "$sibling/specs/changes"
+printf 'keep me too\n' > "$sibling/specs/changes/export-8a.md"
+printf 'staged only\n' > "$sibling/specs/changes/export-a0.md"
+git -C "$sibling" add specs/changes/export-a0.md && rm "$sibling/specs/changes/export-a0.md" || exit 1
+# Deterministic entropy only in this fixture: reject 00, aa, 0a through 9a
+# and a0, b0, then c0 is free even though another topic holds that code.
+mkdir .git/draw
+cat > .git/draw/od <<'SH'
+#!/bin/sh
+case "$*" in
+    */dev/urandom) printf '%s\n' "$DRAWS" ;;
+    *) exec "$REAL_OD" "$@" ;;
+esac
+SH
+chmod +x .git/draw/od
+draw() {
+    REAL_OD="$(command -v od)" PATH="$coded/.git/draw:$PATH" DRAWS="$1" bash "$new" --json --short-name export "${@:2}" desc
+}
+run draw '0 0 10 10 0 10 1 10 2 10 3 10 4 10 5 10 6 10 7 10 8 10 9 10 10 0 11 0 12 0'
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" '"CHANGE_ID":"export-c0"'
+assert_eq export-c0 "$(git -C .worktrees/export-c0 branch --show-current)"
+assert_file .worktrees/export-c0/specs/changes/export-c0.md
+assert_eq 'keep me too' "$(cat "$sibling/specs/changes/export-8a.md")"
+
+it "bounded redraws refuse exhaustion and leave existing work untouched"
+run draw "$(awk 'BEGIN { for (i=0;i<64;i++) print "7 10" }')"
+assert_eq 1 "$STATUS"
+assert_contains "$OUTPUT" 'after 64 draws'
+assert_eq 'keep me' "$(cat specs/changes/export-7a.md)"
+assert_eq '' "$(git branch --list export-7a)"
+
+snapshot_checks() { # committed default ref, with a two-character code policy
+    local remote=refs/remotes/other/delivery branch=refs/heads/local-delivery dir parent
+    it "unmounted delivery tips, staged and committed specs all claim full IDs ($1)"
+    git update-ref "$remote" HEAD && git update-ref "$branch" HEAD || exit 1
+    printf '# Change: different branch name\n' | trusted_edit "$remote" specs/changes/export-d0.md || exit 1
+    printf -- '- 2026-10-01 export-e0: delivered\n' | trusted_edit "$branch" .prdkit/history/log.md || exit 1
+    printf 'A plan (planned:\n  export-f0).\n' | trusted_edit "$1" specs/product.md || exit 1
+    mkdir -p specs
+    printf 'Staged (planned: export-g0).\n' > specs/product.md
+    git add specs/product.md || exit 1
+    printf 'Working (planned: export-h0). Also _planned: other-x2_.\n' > specs/product.md
+    # k0 survives only in history, a tag and a fenced example, never a live plan.
+    printf 'planned: export-k0\n' | trusted_edit "$remote" 'specs/parts/part one/detail.md' || exit 1
+    git update-ref refs/tags/previous-plan "$remote" || exit 1
+    printf 'Résumé\n\n~~~\nplanned: export-k0\n~~~\n\nplanned: export-j0' |
+        trusted_edit "$remote" 'specs/parts/part one/detail.md' || exit 1
+    git update-ref refs/remotes/other/mirror-delivery "$remote" || exit 1
+    run draw '13 0 14 0 15 0 16 0 17 0 18 0 19 0' --no-branch
+    assert_eq 0 "$STATUS" "$OUTPUT"
+    assert_contains "$OUTPUT" '"CHANGE_ID":"export-k0"' 'only the live snapshots reserve IDs'
+
+    it "an unreadable history parent stops coded allocation and names the directory ($1)"
+    dir=.worktrees/maintenance/.prdkit/history
+    mkdir -p "$dir"
+    printf -- '- 2026-10-01 export-m0: closed\n' > "$dir/log.md"
+    if [ "$(id -u)" -ne 0 ]; then
+        for parent in "$dir" "${dir%/*}" .worktrees; do
+            if [ "$parent" = .worktrees ]; then
+                chmod 111 "$parent" && [ -r "$dir/log.md" ] || exit 1
+            else
+                chmod 000 "$parent" || exit 1
+            fi
+            run draw '20 0 21 0' --no-branch
+            chmod 700 "$parent" || exit 1
+            assert_eq 1 "$STATUS" "cannot inspect $parent"
+            assert_contains "$OUTPUT" "$parent: expected a readable and searchable directory"
+            assert_not_contains "$OUTPUT" '"CHANGE_ID"'
+        done
+    fi
+    run draw '20 0 21 0' --no-branch
+    assert_eq 0 "$STATUS" "$OUTPUT"
+    assert_contains "$OUTPUT" '"CHANGE_ID":"export-n0"' 'the readable sibling reserves m0'
+}
+snapshot_checks "$default"
+
+it "an unavailable plan blob on a delivery branch stops allocation without lazy fetching"
+plan_oid="$(git rev-parse 'refs/remotes/other/delivery:specs/parts/part one/detail.md')" || exit 1
+plan_object=".git/objects/${plan_oid:0:2}/${plan_oid:2}"
+git config remote.offline.promisor true && mv "$plan_object" .git/held-plan || exit 1
+GIT_ALLOW_PROTOCOL='' GIT_TRACE="$PWD/.git/draw-trace" run draw '18 0 22 0' --no-branch
+mv .git/held-plan "$plan_object" && git config --unset remote.offline.promisor || exit 1
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'cannot read change ID claims'
+assert_not_contains "$OUTPUT" '"CHANGE_ID"'
+assert_not_contains "$(cat .git/draw-trace)" 'built-in: git fetch '
+
+it "host none reads local integration policy, and returning to numbers ignores coded topics"
+local_project="$(TMPDIR="$_SCRATCH_CWD" make_inited_project --host none)" || exit 1
+cd "$local_project" || exit 1
+code_policy 3 > "$config"
+git branch -M main && git add -A && git commit -qm installed &&
+    git update-ref "$default" HEAD && git symbolic-ref refs/remotes/origin/HEAD "$default" &&
+    git checkout -qb topic || exit 1
+code_policy 2 | trusted_edit "$default" "$config" || exit 1
+code_policy 6 > "$config"
+git add "$config" && git commit -qm topic || exit 1
+run bash "$new" --json --no-branch --short-name 123b-report desc
+assert_eq 0 "$STATUS" "$OUTPUT"
+id="$(sed -n 's/.*"CHANGE_ID":"\([^"]*\)".*/\1/p' <<< "$OUTPUT")"
+assert_contains "$id" '123b-report-'
+code="${id##*-}"
+assert_eq 3 "${#code}" 'local main wins over origin/HEAD and topic'
+code_policy 2 | trusted_edit refs/heads/main "$config" || exit 1
+snapshot_checks refs/heads/main
+printf '## Configuration\n' | trusted_edit refs/heads/main "$config" || exit 1
+run bash "$new" --json --no-branch --number 123 --short-name legacy desc
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" '"CHANGE_ID":"123-legacy"'
+assert_not_contains "$OUTPUT" 'invalid change number'
+
 cd "$PROJ" || exit 1
 
 it "an invalid claim number warns and reserves only its leading digits"
@@ -185,12 +373,25 @@ assert_contains "$OUTPUT" '"CHANGE_ID":"123-number-probe"'
 assert_not_contains "$OUTPUT" 'Warning: skipped'
 for value in '_planned: 123-export_' 'planned: 123b-x' 'planned: 123-export_csv' 'planned: 123b-x_more' \
     'planned: 123-export/' 'planned: 123-export/other/entry' 'planned: 123-project/org#oops' \
-    '_planned: 123-export/_' 'planned: __123-export/__'; do
+    '_planned: 123-export/_' 'planned: __123-export/__' 'planned: 123-export. Also _planned: other-x2_.'; do
     rm -f specs/changes/*-number-probe.md
     printf '%s\n' "$value" > specs/product.md
     run bash "$SCRIPT" --json --no-branch --short-name number-probe desc
     assert_contains "$OUTPUT" '"CHANGE_ID":"124-number-probe"' "$value retains the numeric claim"
 done
+if command -v mawk >/dev/null 2>&1; then
+    it "mawk keeps plain and emphasized reservations in the same paragraph"
+    printf 'One planned: 123-export. Two planned: export-x1. Three _planned: other-x2_.\n' > specs/product.md
+    mawk_plans() (
+        source "$PROJ/.prdkit/scripts/bash/spec-lib.sh"
+        mkdir "$_SCRATCH_CWD/mawk-bin" &&
+            ln -s "$(command -v mawk)" "$_SCRATCH_CWD/mawk-bin/awk" &&
+            PATH="$_SCRATCH_CWD/mawk-bin:$PATH" spec_planned_changes "$PROJ"
+    )
+    run mawk_plans
+    assert_eq 0 "$STATUS" "$OUTPUT"
+    assert_eq $'123-export\nexport-x1\nother-x2' "$OUTPUT"
+fi
 rm specs/product.md
 git branch -q -D 122-base 123b-x1 || exit 1
 rm -f specs/changes/*-number-probe.md

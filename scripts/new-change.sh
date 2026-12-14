@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# new-change.sh — Open a change: number it, create specs/changes/<id>.md from the change
+# new-change.sh — Open a change: allocate its ID, create specs/changes/<id>.md from the change
 # template, and (by default) put its branch in an isolated worktree under .worktrees/.
 #
 # Usage: new-change.sh [--json] [--short-name <name>] [--number N] [--programme] [--no-worktree|--no-branch] <intent>
@@ -8,7 +8,7 @@
 # existing local edits onto the new branch.
 #
 # Invariants:
-# Refuse to overwrite an existing change record. In Git, serialize number selection
+# Refuse to overwrite an existing change record. In Git, serialize ID selection
 # and record creation across kit runs; no explicit allocation at or below the allocated high-water mark.
 # Prefer an isolated worktree. Warn before automatic fallback and refuse if the status
 # check reports tracked or non-ignored untracked work. Never prune stale registrations.
@@ -118,11 +118,51 @@ generate_slug() {
     printf '%s\n' "$result"
 }
 
+# An installation with no mapped default has no opt-in. Never infer one from
+# HEAD, an arbitrary fetched tip, or an edit in this checkout.
+allocation_policy_tip() {
+    local binding ref
+    if [ "$host" = none ]; then
+        if binding="$(spec_local_integration "$REPO_ROOT")"; then
+            printf '%s\n' "${binding#*$'\t'}"
+        else
+            [ "$?" -eq 2 ]
+        fi
+        return
+    fi
+    if ref="$(git symbolic-ref --quiet refs/remotes/origin/HEAD)"; then
+        case "$ref" in refs/remotes/origin/*) ;; *) return 1 ;; esac
+        _spec_archive_git show-ref --verify --hash "$ref"
+    else
+        [ "$?" -eq 1 ] || return 1
+        # A non-symbolic origin/HEAD is not an absent mapping.
+        if git show-ref --verify --quiet refs/remotes/origin/HEAD; then return 1; else [ "$?" -eq 1 ]; fi
+    fi
+}
+
+change_code_length() ( # pinned default commit -> blank for legacy numbering
+    set -o pipefail
+    _spec_trusted_integration_policy "$REPO_ROOT" "$1" | review_text_stream | spec_review_config_section |
+        awk "$SPEC_REVIEW_SPACES_AWK$SPEC_REVIEW_KEY_LABEL_AWK"'
+            key_label($0) ~ /^change-code-length[ *_]*([[:space:]:=]|$)/ {
+                if (++seen > 1 || $0 !~ /^- change-code-length:[ \t]*[2-6][ \t]*\r?$/) exit 1
+                sub(/^[^:]*:[ \t]*/, ""); print substr($0,1,1)
+            }'
+)
+
+require_claim_directory() {
+    [ -e "$1" ] || [ -L "$1" ] || return 0
+    [ -d "$1" ] && [ -r "$1" ] && [ -x "$1" ] ||
+        { printf '%s: expected a readable and searchable directory\n' "$1" >&2; return 1; }
+}
+
 # Every checkout that can hold a claimed number: this one, worktrees under
 # .worktrees/, and every worktree git knows about. Paths may repeat or not exist.
 list_checkouts() {
     local wt line worktrees checkout="" bare=false
     echo "$REPO_ROOT"
+    # An unlistable parent looks like an empty glob even with searchable children.
+    if [ -n "$CODE_LENGTH" ]; then require_claim_directory "$REPO_ROOT/.worktrees" || return 1; fi
     for wt in "$REPO_ROOT/.worktrees"/*; do
         [ -d "$wt" ] || continue
         # An alias of a registered worktree is the same numbering source.
@@ -380,6 +420,173 @@ number_owner() { # decimal number; prints the claiming source
     return 1
 }
 
+# Materialize each checkout's uncached text blobs in one offline Git call.
+# Git appends a separator LF to each payload, even when it already ends in LF.
+# Count bytes in the C locale and refuse missing, truncated or binary input.
+coded_blobs() { # checkout, expected responses
+    [ "$2" -gt 0 ] || return 0
+    _spec_history_git "$1" cat-file --buffer --batch='%(objecttype) %(objectsize) %(rest)' < "$scratch/requests" |
+        review_text_stream |
+        (cd "$scratch" && awk -v expected="$2" '
+            !file {
+                if ($1 != "blob" || $2 !~ /^[0-9]+$/ || NF != 3 ||
+                    $3 !~ /^(specs\/parts\/[a-f0-9]+\.md|log\/[a-f0-9]+)$/) exit 1
+                left = $2; file = $3; next
+            }
+            {
+                left -= length($0)
+                if (left < 0) exit 1
+                if (left) { print $0 > file; left--; next }
+                printf "%s", $0 > file
+                if (close(file)) exit 1
+                file = ""; checked++
+            }
+            END { if (file || checked != expected) exit 1 }')
+}
+
+# Read the index even in sparse checkouts. For the main repository, list one
+# complete base and compare each distinct tip directly to it, never its history.
+# The union needs only additions and changed versions, not deletions.
+coded_snapshot() { # checkout [base or separate worktree HEAD]
+    local root="$1" entry mode second third path oid file other expected count=0 requests=0
+    local paths=(specs .prdkit/history/log .prdkit/history/log.md)
+    _spec_archive_git -C "$root" ls-files --stage -z -- "${paths[@]}" > "$scratch/rows" || return 1
+    if [ -n "${2:-}" ]; then
+        _spec_history_git "$root" ls-tree -r -z "$2" -- "${paths[@]}" >> "$scratch/rows" || return 1
+    fi
+    if [ "$root" = "$REPO_ROOT" ]; then
+        # Explicit parent pairs avoid walking even merge or shallow histories.
+        # --stdin can silently skip a missing commit: require a marker for each.
+        : > "$scratch/checked" || return 1
+        awk -v base="$2" '{ print $0, base }' "$scratch/tips" |
+            _spec_history_git "$root" diff-tree --stdin --always --raw --no-abbrev --no-renames \
+                --diff-filter=AMT -r -z -- "${paths[@]}" >> "$scratch/rows" || return 1
+    fi
+    expected="$(verify_nul_count "$scratch/rows")" || return 1
+    : > "$scratch/requests" || return 1
+    while IFS= read -r -d '' entry; do
+        count=$((count + 1))
+        case "$entry" in
+            :*) # raw diff: old mode, new mode, old oid, new oid, status; path follows
+                read -r _ mode _ oid _ <<< "$entry"
+                IFS= read -r -d '' path || return 1
+                count=$((count + 1)) ;;
+            *$'\t'*)
+                path="${entry#*$'\t'}"
+                read -r mode second third <<< "${entry%%$'\t'*}"
+                # ls-tree: mode type oid; ls-files: mode oid stage.
+                case "$second" in blob|commit) oid="$third" ;; *) oid="$second" ;; esac ;;
+            *) printf '%s\n' "$entry" >> "$scratch/checked" || return 1; continue ;;
+        esac
+        case "$path" in
+            .prdkit/history/log.md|specs/log.md) file="log/$oid"; other="specs/parts/$oid.md" ;;
+            specs/changes/*/*|.prdkit/history/log/*/*|specs/log/*/*) continue ;;
+            specs/changes/"$SLUG"-*.md|.prdkit/history/log/"$SLUG"-*.md|specs/log/"$SLUG"-*.md)
+                path="${path##*/}"; printf '%s\n' "${path%.md}" || return 1; continue ;;
+            specs/changes/*|specs/log/*|.prdkit/*) continue ;;
+            *) spec_file_path "$path" || continue
+                # One synthetic spec per distinct content, so different versions
+                # of the same path coexist and the shared reader resets per file.
+                file="specs/parts/$oid.md"; other="log/$oid" ;;
+        esac
+        [[ "$mode" = 100644 || "$mode" = 100755 ]] ||
+            { printf '%s: expected a regular file in the Git snapshot\n' "$path" >&2; return 1; }
+        [[ "$oid" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || return 1
+        [ ! -f "$scratch/$file" ] || continue
+        if [ -f "$scratch/$other" ]; then
+            ln "$scratch/$other" "$scratch/$file" || return 1
+        else
+            : > "$scratch/$file" || return 1
+            printf '%s %s\n' "$oid" "$file" >> "$scratch/requests" || return 1
+            requests=$((requests + 1))
+        fi
+    done < "$scratch/rows"
+    [ "$count" -eq "$expected" ] || return 1
+    if [ "$root" = "$REPO_ROOT" ]; then
+        cmp -s "$scratch/tips" "$scratch/checked" ||
+            { echo '[prdkit] Error: incomplete local branch tip inventory.' >&2; return 1; }
+    fi
+    coded_blobs "$root" "$requests"
+}
+
+coded_checkout_claims() (
+    local root="$1" dir path head=""
+    set -o pipefail
+    # Check parents first: a child under an unsearchable directory looks absent.
+    for dir in "$root"/{.prdkit,.prdkit/history,.prdkit/history/log,specs,specs/changes,specs/log} \
+               "$root"/specs/{product,architecture,parts,decisions} "$root"/specs/{product,architecture,parts}/*/; do
+        dir="${dir%/}"
+        require_claim_directory "$dir" || return 1
+    done
+    spec_planned_changes "$root" || return 1
+    for dir in specs/changes .prdkit/history/log specs/log; do
+        for path in "$root/$dir/$SLUG"-*.md; do
+            [ -e "$path" ] || [ -L "$path" ] || continue
+            path="${path##*/}"; printf '%s\n' "${path%.md}" || return 1
+        done
+    done
+    for path in "$root/.prdkit/history/log.md" "$root/specs/log.md"; do
+        [ -e "$path" ] || [ -L "$path" ] || continue
+        [ -f "$path" ] && [ ! -L "$path" ] && verify_lf_file "$path" allow-empty && spec_log_claim_ids < "$path" || return 1
+    done
+    if [ "$root" = "$REPO_ROOT" ]; then
+        head="$POLICY_TIP"
+    else
+        [ -e "$root/.git" ] || return 0
+        spec_open_history_view "$root" || return 1
+        trap spec_close_history_view EXIT
+        if head="$(_spec_archive_git -C "$root" rev-parse --verify --quiet HEAD)"; then
+            # A detached or independently registered HEAD may not be a branch.
+            if [ "$head" = "$POLICY_TIP" ] || grep -Fx "$head" "$scratch/tips" >/dev/null; then head=""; fi
+        elif [ "$?" -ne 1 ]; then return 1; fi
+    fi
+    coded_snapshot "$root" "$head"
+)
+
+coded_claims() (
+    local scratch refs checkout log
+    set -o pipefail
+    scratch="$(mktemp -d)" || return 1
+    trap 'rm -rf -- "$scratch"' EXIT
+    mkdir -p "$scratch/specs/parts" "$scratch/log" || return 1
+    # Delivery branches can have names unrelated to the change. Freeze names
+    # and tips together; include the previously pinned integration tips and HEAD.
+    refs="$(verify_lines _spec_archive_git for-each-ref --format='%(objectname) %(refname)' refs/heads refs/remotes)" || return 1
+    awk '{ sub(/^refs\/(heads\/|remotes\/[^\/]+\/)/, "", $2); print $2 }' <<< "$refs" || return 1
+    awk -v base="$POLICY_TIP" 'NF && $1 != base && !seen[$1]++ { print $1 }' \
+        <<< "$INTEGRATION_TIPS"$'\n'"$refs" > "$scratch/tips" || return 1
+    while IFS= read -r checkout; do
+        [ -d "$checkout" ] || continue
+        coded_checkout_claims "$checkout" || return 1
+    done <<< "$CHECKOUTS"
+    for log in "$scratch"/log/*; do
+        [ -f "$log" ] || continue
+        spec_log_claim_ids < "$log" || return 1
+    done
+    spec_planned_changes "$scratch"
+)
+
+allocate_coded_id() {
+    local alphabet=0123456789abcdefghjkmnpqrstvwxyz claims bytes byte code="" id
+    claims="$(coded_claims)" || { echo '[prdkit] Error: cannot read change ID claims.' >&2; return 1; }
+    # One bounded batch of 64 draws. Each byte maps evenly to 32 symbols;
+    # reject whole codes without a letter or without a digit.
+    bytes="$(od -An -v -tu1 -N "$((64 * CODE_LENGTH))" /dev/urandom)" ||
+        { echo '[prdkit] Error: cannot draw a random change code.' >&2; return 1; }
+    for byte in $bytes; do
+        code="$code${alphabet:$((byte % 32)):1}"
+        [ "${#code}" -eq "$CODE_LENGTH" ] || continue
+        id="$SLUG-$code"; code=""
+        is_change_id "$id" || continue
+        case $'\n'"$claims"$'\n' in *$'\n'"$id"$'\n'*) continue ;; esac
+        if [ -e ".worktrees/$id" ] || [ -L ".worktrees/$id" ]; then continue; fi
+        printf '%s\n' "$id"
+        return
+    done
+    echo "[prdkit] Error: could not allocate a free ID for '$SLUG' after 64 draws; retry or choose another --short-name." >&2
+    return 1
+}
+
 # Automatic numbering reads the claims, then creates one. Concurrent runs, in this checkout or
 # in linked worktrees of the same repository, serialize on one lock in the Git common directory
 # (the project's .prdkit/ without Git), held from computing the number until the change's branch
@@ -450,22 +657,39 @@ SLUG="$(printf '%s' "$SLUG" | cut -c1-60 | sed 's/-$//')"
 if [ -z "$SLUG" ]; then echo "Error: could not derive a short name; pass --short-name" >&2; exit 1; fi
 
 AUTO_NUMBER=false
-# Both automatic and explicit allocation must see a complete, valid archive index from
-# every checkout. Keep the lock through record creation; a malformed index cannot be overridden.
+CODE_LENGTH=""
+INTEGRATION_TIPS=""
+# Hold the common lock through record creation in either allocation mode.
 acquire_number_lock
-CHECKOUTS="$(list_checkouts)" || exit 1
-CHECKOUTS="$(awk '!seen[$0]++' <<< "$CHECKOUTS")" || exit 1
 if [ "$HAS_GIT" = true ]; then
     spec_open_history_view "$REPO_ROOT" ||
         { echo "[prdkit] Error: could not set up local integration history reads" >&2; exit 1; }
+    POLICY_TIP="$(allocation_policy_tip)" ||
+        { echo '[prdkit] Error: cannot resolve the integration ref for change-code-length; check origin/HEAD or the local main/master branch.' >&2; exit 1; }
+    # Validate the shared policy source before interpreting allocation options.
+    # A failed Git read must not be reported as a malformed code length.
+    INTEGRATION_TIPS="$(spec_integration_tips "$REPO_ROOT")" ||
+        { echo "[prdkit] Error: could not identify local integration tips" >&2; exit 1; }
+    if [ -n "$POLICY_TIP" ]; then
+        CODE_LENGTH="$(change_code_length "$POLICY_TIP")" ||
+            { echo '[prdkit] Error: check committed .prdkit/memory/config.md; set change-code-length once to a digit from 2 to 6, or omit it.' >&2; exit 1; }
+    fi
 fi
+if [ -n "$CODE_LENGTH" ]; then
+    [ -z "$CHANGE_NUMBER" ] ||
+        { echo '[prdkit] Error: --number is for legacy numbering; omit it when change-code-length enables coded IDs.' >&2; exit 1; }
+    if [[ "${SLUG%%-*}" =~ ^[0-9]{3,}$ ]]; then
+        echo '[prdkit] Error: a first segment of three or more digits is reserved for legacy IDs; choose another --short-name.' >&2
+        exit 1
+    fi
+    spec_require_layout "$REPO_ROOT" || exit 1
+fi
+CHECKOUTS="$(list_checkouts)" || exit 1
+CHECKOUTS="$(awk '!seen[$0]++' <<< "$CHECKOUTS")" || exit 1
 # The destination is this checkout or a new worktree from its HEAD. Neither
 # may use the compatibility reader; the same applies to integration tips.
 spec_require_history_layout "$REPO_ROOT" --head || exit 1
-INTEGRATION_TIPS=""
 if [ "$HAS_GIT" = true ]; then
-    INTEGRATION_TIPS="$(spec_integration_tips "$REPO_ROOT")" ||
-        { echo "[prdkit] Error: could not identify local integration tips" >&2; exit 1; }
     spec_require_history_tips "$REPO_ROOT" "$INTEGRATION_TIPS" || exit 1
 fi
 # Another checkout is a read-only numbering source, read as this one is (see foreign_rows): an
@@ -497,6 +721,7 @@ while IFS= read -r checkout; do
     else
         history_mode=--filesystem
     fi
+    [ -z "$CODE_LENGTH" ] || continue
     if ! old="$(spec_old_history_checkout "$checkout" "$history_mode")"; then
         checkout_notice Error 'cannot check history layout in' "$checkout"
         exit 1
@@ -514,30 +739,38 @@ while IFS= read -r checkout; do
     fi
     add_foreign_rows "$rows" "$checkout" "$old"
 done <<< "$CHECKOUTS"
-ARCHIVE_DETAILS="$(list_archive_details)"
-COMMITTED_CLAIMS="$(list_committed_claims)"
-RAW_CLAIMS="$(list_claimed)" || exit 1
-RAW_CLAIMS="$RAW_CLAIMS${COMMITTED_CLAIMS:+$'\n'$COMMITTED_CLAIMS}"
-CLAIMS="$(claimed_numbers "$RAW_CLAIMS")"
-HIGH_WATER="$(allocated_high_water)"
-if [ -z "$CHANGE_NUMBER" ]; then
-    CHANGE_NUMBER="$(next_number)"; AUTO_NUMBER=true
+if [ -n "$CODE_LENGTH" ]; then
+    CHANGE_ID="$(allocate_coded_id)" || exit 1
+else
+    ARCHIVE_DETAILS="$(list_archive_details)"
+    COMMITTED_CLAIMS="$(list_committed_claims)"
+    RAW_CLAIMS="$(list_claimed)" || exit 1
+    RAW_CLAIMS="$RAW_CLAIMS${COMMITTED_CLAIMS:+$'\n'$COMMITTED_CLAIMS}"
+    CLAIMS="$(claimed_numbers "$RAW_CLAIMS")"
+    HIGH_WATER="$(allocated_high_water)"
+    if [ -z "$CHANGE_NUMBER" ]; then
+        CHANGE_NUMBER="$(next_number)"; AUTO_NUMBER=true
+    fi
+    NUM="$(printf '%03d' "$CHANGE_NUMBER")"
+    if [ "$AUTO_NUMBER" = true ]; then
+        # Refresh branch claims in case a branch was created outside the numbering lock.
+        REREAD_FOREIGN=true
+        REFRESHED="$(list_claimed)" || exit 1
+        CLAIMS="$(claimed_numbers "$REFRESHED${COMMITTED_CLAIMS:+$'\n'$COMMITTED_CLAIMS}" "$RAW_CLAIMS")"
+        while OWNER="$(number_owner "$CHANGE_NUMBER")"; do
+            CHANGE_NUMBER="$(number_after "$CHANGE_NUMBER")"
+            NEXT="$(printf '%03d' "$CHANGE_NUMBER")"
+            echo "[prdkit] Notice: change number $NUM taken by $OWNER, using $NEXT" >&2
+            NUM="$NEXT"
+        done
+    fi
+    CHANGE_ID="$NUM-$SLUG"
 fi
-NUM="$(printf '%03d' "$CHANGE_NUMBER")"
-if [ "$AUTO_NUMBER" = true ]; then
-    # Refresh branch claims in case a branch was created outside the numbering lock.
-    REREAD_FOREIGN=true
-    REFRESHED="$(list_claimed)" || exit 1
-    CLAIMS="$(claimed_numbers "$REFRESHED${COMMITTED_CLAIMS:+$'\n'$COMMITTED_CLAIMS}" "$RAW_CLAIMS")"
-    while OWNER="$(number_owner "$CHANGE_NUMBER")"; do
-        CHANGE_NUMBER="$(number_after "$CHANGE_NUMBER")"
-        NEXT="$(printf '%03d' "$CHANGE_NUMBER")"
-        echo "[prdkit] Notice: change number $NUM taken by $OWNER, using $NEXT" >&2
-        NUM="$NEXT"
-    done
-fi
-CHANGE_ID="$NUM-$SLUG"
 is_change_id "$CHANGE_ID" || { echo "Error: '$CHANGE_ID' is not a valid change id" >&2; exit 1; }
+if $HAS_GIT && { ! confirmed_tip="$(allocation_policy_tip)" || [ "$confirmed_tip" != "$POLICY_TIP" ]; }; then
+    echo '[prdkit] Error: the integration tip moved during allocation; retry.' >&2
+    exit 1
+fi
 BRANCH_NAME="$CHANGE_ID"
 
 while IFS= read -r checkout; do
@@ -547,7 +780,7 @@ while IFS= read -r checkout; do
     fi
 done <<< "$CHECKOUTS"
 
-if [ "$AUTO_NUMBER" = false ]; then
+if [ -z "$CODE_LENGTH" ] && [ "$AUTO_NUMBER" = false ]; then
     while IFS="$SPEC_SEP" read -r index _ _ _ _ source; do
         spec_archive_log_covers "$index" "$NUM" || continue
         cutoff="${index%% *}"
@@ -793,8 +1026,13 @@ elif [ "$HAS_GIT" = true ]; then
             fi
             echo "[prdkit] Falling back to 'git checkout -b' in the current checkout." >&2
             prepare_record
-            # A failed `worktree add -b` can leave the new branch behind; reuse it then.
+            # A failed `worktree add -b` can leave the new branch behind. Never
+            # adopt an ambiguous branch as a freshly minted coded change.
             if git show-ref --verify --quiet "refs/heads/$BRANCH_NAME"; then
+                if [ -n "$CODE_LENGTH" ]; then
+                    echo "[prdkit] Error: branch '$BRANCH_NAME' already exists; inspect it before retrying." >&2
+                    exit 1
+                fi
                 git checkout -q "$BRANCH_NAME"
             else
                 git checkout -q -b "$BRANCH_NAME"
@@ -818,7 +1056,7 @@ if ! (set -C; cat "$RENDERED_RECORD" > "$CHANGE_FILE"); then
     echo "[prdkit] Error: could not create $CHANGE_FILE; existing records are never overwritten." >&2
     exit 1
 fi
-# The branch and record now claim the number; the next run may compute its own.
+# The branch and record now claim the ID; the next run may allocate its own.
 release_number_lock
 
 # A new worktree starts from committed HEAD: owner context still uncommitted under specs/ in this

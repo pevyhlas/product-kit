@@ -1905,8 +1905,12 @@ SPEC_PLANNED_REPO_RE='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(#[0-9]+)?$'
 spec_planned_at() { # root
     _spec_paragraphs "$1" | LC_ALL=C awk -F '\037' -v repo="$SPEC_PLANNED_REPO_RE" "$CHANGE_ID_AWK"'{
         t = $2; gsub(/\036/, " ", t)
-        while (match(t, /_*planned[[:space:]]*:[[:space:]]*[`*_]*[[:space:]]*[A-Za-z0-9-]+/)) {
-            marker = substr(t, RSTART, RLENGTH); t = substr(t, RSTART + RLENGTH)
+        # A leading _* can make mawk skip a plain marker before an emphasized one.
+        # Locate the literal marker first, then include its opening emphasis.
+        while (match(t, /planned[[:space:]]*:[[:space:]]*[`*_]*[[:space:]]*[A-Za-z0-9-]+/)) {
+            first = RSTART
+            while (first > 1 && substr(t, first - 1, 1) == "_") first--
+            marker = substr(t, first, RSTART + RLENGTH - first); t = substr(t, RSTART + RLENGTH)
             m = marker; sub(/^_*planned[[:space:]]*:[[:space:]]*[`*_]*[[:space:]]*/, "", m)
             slash = (t ~ /^[._a-zA-Z0-9-]*\//)
             if (slash) {
