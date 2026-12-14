@@ -20,9 +20,10 @@ record and act on them. An agent's paraphrase, summary or allocation is informat
 
 Record a stop as a HOLD in `specs/records.md` with the owner's exact words,
 source, date and stated scope. Clarify before changing scope. `until=` reminds;
-only the issuer can explicitly name and lift the hold. While held, record only
-read-only observations and attempt classification in State. Preserve held Tasks,
-Acceptance and evidence; reporting a hold is no rerun.
+only the issuer can explicitly name and lift the hold. When asked to update a
+held record, write `BLOCKED` and the hold ID in State with who can lift it.
+Limit other State notes to read-only observations and attempt classification.
+Preserve held Tasks, Acceptance and evidence; reporting a hold is no rerun.
 
 For long HOLD or WAIVER quotes use `.prdkit/templates/authority-template.md`
 and a unique heading in `specs/authority.md`. Paste the output of
