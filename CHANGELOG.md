@@ -15,7 +15,8 @@ change by change.
 
 - `status.sh` and `doctor.sh` accept `--checkout-only` for isolated qualification.
   Local records take precedence in the overview. Doctor checks record hygiene locally
-  and reports open inbox counts as information, including under `--strict`
+  and reports open inbox counts as information, including under `--strict`.
+  Unanswered escalations that block open tasks remain advisories
   ([#383](https://github.com/pevyhlas/product-kit/issues/383)).
 - Doctor advises above 150 reading lines in the constitution. `--budget-snapshot` and
   `--budget-baseline FILE` let CI reject growth in any file's excess while existing

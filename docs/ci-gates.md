@@ -1258,8 +1258,9 @@ inbox escalations must resolve within the selected scope.
 By default, status includes all registered worktrees. This checkout's record always wins;
 for a sibling-only change, the branch with the same name wins. Doctor checks local records
 and can resolve explicit references to sibling changes. A well-formed open inbox question
-and its age are information, including under `--strict`. Malformed items, pending processing
-and missing escalations still need attention.
+and its age are information, including under `--strict`. An unanswered escalation that
+blocks an open task is still an advisory. Malformed items, pending processing and
+missing escalations still need attention.
 
 ### Reading budget baseline
 

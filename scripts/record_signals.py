@@ -457,11 +457,14 @@ def inbox_escalations(raw, root, doctor):
             continue
         path = Path(location) / "specs" / "changes" / f"{change}.md"
         tasks = set(open_numbered_tasks(Path(root) / path))
+        blocked = [task for task in linked if task in tasks]
         if not doctor:
-            blocked = " ".join(task for task in linked if task in tasks)
             if blocked:
-                yield f"{change}{SEP}{blocked}"
+                yield f"{change}{SEP}{' '.join(blocked)}"
             continue
+        for task in blocked:
+            yield (f"Owner inbox: unanswered escalation blocks {change} {task}; "
+                   "resolve the owner question with /prdkit-inbox")
         for task in dict.fromkeys(marked.split()):
             if task in tasks and task not in linked:
                 yield (f"{path}: {task} is waiting on the owner with no open escalation; "

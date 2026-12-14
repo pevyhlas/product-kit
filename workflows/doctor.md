@@ -27,10 +27,10 @@ installation drift. Never repair during diagnosis or read a clean report as read
 Doctor checks the current checkout's records. It can resolve plans and explicit inbox
 links to changes in other registered worktrees. For isolated qualification, pass
 `--checkout-only` to exclude siblings and stale registrations. Open questions and the age
-of the oldest one are information even under `--strict`; missing escalations, invalid
-links and incomplete dispositions still require attention. Incoming direction belongs
-in processing with the owner's words in Answer. Reconcile noncanonical inbox IDs
-without silently renumbering them.
+of the oldest one are information even under `--strict`. Unanswered escalations blocking
+open tasks, missing escalations, invalid links and incomplete dispositions still require
+attention. Incoming direction belongs in processing with the owner's words in Answer.
+Reconcile noncanonical inbox IDs without silently renumbering them.
 
 `template-placeholder` locates literal fill-in slots in project-owned seeds, not reusable
 templates or their explanatory examples. `unconfirmed-default` locates seeded Rigor still

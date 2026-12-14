@@ -179,6 +179,29 @@ set_config context-budget-bytes 0
 run bash "$DOCTOR" --json --strict
 assert_eq 0 "$STATUS" "budget 0 disables the agent-file byte check"
 
+it "strict checkout qualification cannot silently omit split observed notes"
+if [ "$(id -u)" -ne 0 ]; then
+    printf '# Observed\n\n[Extra](observed/extra.md)\n' > specs/observed.md
+    awk 'BEGIN { for (i=0;i<160;i++) print "Notes." }' > specs/observed/extra.md
+    run bash "$DOCTOR" --budget-snapshot
+    assert_eq $'prdkit-reading-excess-v1\n10\tspecs/observed/extra.md' "$OUTPUT"
+    printf '%s\n' "$OUTPUT" > "$baseline"
+    chmod 111 specs/observed || exit 1
+    run bash "$DOCTOR" --checkout-only --strict --json
+    assert_eq 1 "$STATUS" "a working link cannot prove the directory is listable"
+    assert_contains "$OUTPUT" "Cannot inventory observed notes"
+    assert_eq null "$(jq .budget_excess_reading_lines <<< "$OUTPUT")"
+    run bash "$DOCTOR" --budget-baseline "$baseline" --json
+    assert_eq 1 "$STATUS" "unverified observed inventory"
+    assert_eq null "$(jq .budget_excess_reading_lines <<< "$OUTPUT")"
+    assert_not_contains "$OUTPUT" "Reading budget decreased"
+    run bash "$DOCTOR" --budget-snapshot
+    chmod 755 specs/observed || exit 1
+    assert_eq 1 "$STATUS" "no incomplete snapshot"
+    assert_not_contains "$OUTPUT" 'prdkit-reading-excess-v1'
+    rm specs/observed.md specs/observed/extra.md
+fi
+
 it "an invalid budget falls back to the default with an advisory"
 set_config context-budget-bytes lots
 run bash "$DOCTOR"

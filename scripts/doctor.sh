@@ -145,10 +145,10 @@ observed=(); observed_paths=()
 if [ ! -L "$root/specs" ]; then
     add_observed "$root/specs/observed.md"
     if [ ! -L "$root/specs/observed" ] && [ -d "$root/specs/observed" ]; then
-        if { $budget_snapshot || [ -n "$budget_baseline" ]; } &&
-            { [ ! -r "$root/specs/observed" ] || [ ! -x "$root/specs/observed" ]; }; then
+        if [ ! -r "$root/specs/observed" ] || [ ! -x "$root/specs/observed" ]; then
             findings+=("Cannot inventory observed notes; reading budget is unverified")
-            budget_complete=false
+            report
+            exit 1
         fi
         for file in "$root"/specs/observed/*.md; do add_observed "$file"; done
     fi

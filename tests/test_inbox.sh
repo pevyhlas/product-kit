@@ -564,6 +564,16 @@ cat > specs/changes/004-export.md <<'MD'
 **Waiting on**: owner: T001
 **Next**: deliver
 MD
+cp specs/inbox.md .git/stale-escalation
+sed 's/2026-02-31/2026-10-01/; /^\*\*Answer/,$d' .git/stale-escalation > specs/inbox.md
+run bash "$DOCTOR" --checkout-only --json
+assert_eq 0 "$STATUS" "a real owner blocker is advisory"
+assert_contains "$(jq -r '.advisories[]' <<< "$OUTPUT")" 'unanswered escalation blocks 004-export T001'
+assert_contains "$(jq -r '.information[]' <<< "$OUTPUT")" 'Owner inbox: 1 open item(s)'
+run bash "$DOCTOR" --checkout-only --strict --json
+assert_eq 1 "$STATUS" "strict gates a blocked task, not the open count"
+assert_contains "$(jq -r '.findings[]' <<< "$OUTPUT")" 'unanswered escalation blocks 004-export T001'
+mv .git/stale-escalation specs/inbox.md
 run bash "$DOCTOR" --json
 assert_eq 1 "$STATUS" "stale answer is still an error without --strict"
 assert_contains "$OUTPUT" "answer revision mismatch"
