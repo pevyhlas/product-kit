@@ -8,17 +8,24 @@ Use the workflow in a real project without surrendering local policy or product 
 
 ## Scenario
 
-1. Select a kit revision, harnesses and local or GitHub mode. Inspect the installation diff.
-2. Set the project's owner, operating rules and verification commands. Start with one
-   journey and check that the agent can find it.
-3. On upgrade, inspect proposed changes and resolve drift without overwriting local
-   decisions. Verify the committed installation against the selected source.
+1. Start with an idea or an existing product. Keep useful existing documents and
+   identify gaps or contradictory descriptions. Choose the tools the team uses
+   and whether it needs hosted review. Inspect what installation would change.
+2. Name the owner, permitted actions, available skills and reviewers. Choose how
+   much review is required, which checks matter and what would block delivery.
+3. Try one journey. Can the team find the relevant design, tell which rules apply
+   and explain what would happen if a required check were missing?
+4. Before changing settings or upgrading, assess the effect on work in progress.
+   Resolve drift without overwriting local decisions. Verify the committed
+   installation against the selected source.
 
 ## Variations
 
-Contributors to Product-Kit read this checkout's own spec and use its source helpers
-directly. A separate disposable project exercises the ordinary consumer path.
-An unavailable source or unsupported setup calls for a diagnosis, not a success claim.
+In a distributed project the team needs one answer about product direction and
+an explicit owner for each part. Each participating project keeps its own approval
+rules. Product-Kit contributors use the kit directly from source and check the
+ordinary installation separately. An unavailable source or unsupported setup
+calls for a diagnosis, not a success claim.
 
 ## Success
 

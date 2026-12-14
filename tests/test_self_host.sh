@@ -183,9 +183,15 @@ run dev doctor --checkout-only --strict --json
 assert_eq 0 "$STATUS" "source spec passes strict doctor: $OUTPUT"
 run dev status --checkout-only --json
 assert_eq 0 "$STATUS" "$OUTPUT"
-run jq -e 'all(.items[] | select((.id | test("^(J-|R-|Q-|P[0-9])")) and (.retired | not));
-    .maturity == "hypothesis" or .maturity == "validated")' <<< "$OUTPUT"
+source_status="$OUTPUT"
+# A child such as P1.1 has maturity; P1.1.B-01 and P1.1.I-01 belong to it.
+run jq -e 'all(.items[] | select((.id | test("^([JRQ]-|P[0-9]+([.][0-9]+)*$)")) and (.retired | not));
+    .maturity == "hypothesis" or .maturity == "validated")' <<< "$source_status"
 assert_eq 0 "$STATUS" 'all live journeys, requirements, qualities and parts have a maturity'
+run jq -e '[.items[] | select(.retired | not) | .id] as $live |
+    all($live[] | select(test("^P[0-9].*[.][BI]-")) | sub("[.][BI]-.*$"; "");
+        . as $part | $live | index($part) != null)' <<< "$source_status"
+assert_eq 0 "$STATUS" 'each live behaviour and invariant belongs to a live part'
 for command in new-change build-review-package; do
     run dev "$command" --help
     assert_eq 0 "$STATUS" "$OUTPUT"

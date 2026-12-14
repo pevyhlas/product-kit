@@ -1,0 +1,1 @@
+- 2026-12-14 005-product-direction: Connect product direction, design and delivery capabilities — R-07 to R-12 — clarified (#428) — commit bf74095534a821a54aa218e392ccd3b8ede0fbf1

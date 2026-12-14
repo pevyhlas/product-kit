@@ -1,39 +1,67 @@
 # Product-Kit
 
-An owner and a coding agent keep one short account of what their product must do.
-It lives beside the code, changes with it and makes sense to the next person or agent.
+Product-Kit is a toolkit for defining a software product and keeping its specification
+current. It helps teams explain whose problems the product solves, how its parts work
+together, why it works that way and where it should go next.
 
 ## Problem
 
-Code shows what happens today. It rarely tells a new contributor which behaviour is a
-promise, which is an accident, what was ruled out or why. When the answer is spread across
-chats and tickets, every handoff costs another explanation. A plausible implementation can
-pass every test and still solve the wrong problem.
+A team can know exactly how its software works and still disagree about what it’s
+supposed to do. A feature list loses the customer’s problem. A system diagram can
+show which parts communicate without explaining what customers depend on them for.
+Old tickets record past decisions, including ones the team has since reversed.
+
+The cost shows up at the next choice. A team can remove a step that looks redundant,
+pass every test and break the very promise that made the product useful.
 
 ## Who it is for
 
-An owner sets direction without supervising each edit. A contributor or agent needs enough
-context to act within that direction. A reviewer needs to tell what changed, what was
-checked and what still needs a decision. A maintainer needs adoption to be reversible.
+Product owners and teams developing software with coding agents. The owner needs to
+recognize the intended product and correct its direction. Contributors and reviewers
+need to see which customer outcome a proposed change serves or puts at risk.
+
+## What the spec tells you
+
+A journey shows success and failure through the customer’s eyes. Requirements
+name the promises behind it. The design explains how the parts keep those promises,
+which alternatives the team rejected and what would make it reconsider.
+
+For example, should a booking service cancel an appointment before looking for a
+replacement? [Follow that decision](product/journeys/j-01-direction.md#example)
+from the customer’s risk to the responsibilities of two parts.
 
 ## Journeys
 
-The core loop is **decide → change → check → learn**. A new session can join at any step.
+**Clarify the product → change it → learn from use.** Agents help maintain the
+connections as the software evolves. The project keeps the spec beside its code.
 
-- [J-01 Establish direction](product/journeys/j-01-direction.md): start with an idea or
-  existing code, settle the choices that matter and leave a readable product description.
-- [J-02 Deliver a change](product/journeys/j-02-delivery.md): resume a bounded outcome,
-  update the spec with code and tests, then review and close it.
-- [J-03 Check progress and learn](product/journeys/j-03-learning.md): distinguish shipped
-  work from an outcome a user has actually experienced.
-- [J-04 Adopt and maintain](product/journeys/j-04-adoption.md): use the kit in a project,
-  upgrade it safely, or contribute to the kit itself.
+- [J-01 Establish direction](product/journeys/j-01-direction.md): turn an idea or
+  existing product into a spec that helps the team choose between real alternatives.
+- [J-05 Design the experience](product/journeys/j-05-design.md): decide what the
+  customer should see and which parts must agree to make it true.
+- [J-02 Deliver a change](product/journeys/j-02-delivery.md): find missing work,
+  plan across parts and keep the spec, code and tests in agreement.
+- [J-06 Check a change](product/journeys/j-06-compliance.md): compare it with the
+  promises, project rules, independent reviews and actual check results.
+- [J-03 Check progress and learn](product/journeys/j-03-learning.md): compare what
+  customers experienced with the intended outcome and reconsider the next choice.
+
+[J-04 Adopt and maintain](product/journeys/j-04-adoption.md) supports this work:
+choose how the kit fits the team, from a local project to several repositories
+with hosted checks. The project keeps its knowledge through upgrades and removal.
+
+See the [capability map](architecture/operations.md) for workflows, settings,
+compliance checks, CI and GitHub integration.
 
 ## What must be true
 
-- Owners decide intent. An agent knows what it can do and where to stop (R-01, R-02).
+- A reader can trace a customer need to the parts that meet it and back (R-07).
+- The spec explains a choice, its limits and what would justify changing it (R-01, R-08).
+- Experience and system design agree about success and failure (R-09).
+- Owners decide intent, permissions and project settings (R-02, R-10).
 - A fresh session can find the next action and its limits without a transcript (R-03).
-- Acceptance names evidence. A missing result stays unknown (R-04).
+- Evidence identifies what passed, what’s missing and what still blocks delivery
+  (R-04, R-11, R-12).
 - Each project owns its decisions, including Product-Kit itself (R-05, R-06).
 
 See [requirements](product/requirements.md), [qualities](product/qualities.md),
@@ -42,8 +70,9 @@ See [requirements](product/requirements.md), [qualities](product/qualities.md),
 
 ## The bet
 
-Keeping intent current in the same change costs less than reconstructing it later.
-Compare similar handoffs: time to the first correct change, owner questions that repeat
-settled decisions, and rework caused by misunderstood intent. Count the cost of maintaining
-the spec too. If handoffs still need the old chat or total effort rises, simplify the loop.
-The effect across projects is still unmeasured.
+Teams with a current spec will catch more changes that solve the wrong problem
+before building them. Compare similar decisions: can someone explain the customer
+impact, identify the affected parts and rule out a tempting mistake using the spec?
+Track repeated questions, time to the first correct change and rework, including
+the cost of keeping the spec current. If teams still need the old conversation or
+total effort rises without better decisions, revisit the approach. This is unproven.
