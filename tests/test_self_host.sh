@@ -25,8 +25,10 @@ assert_eq 160000 "$(git -C "$C" ls-tree HEAD .product-kit | awk '{print $1}')" '
 assert_eq "$H_SHA" "$(git -C "$C" ls-tree HEAD .product-kit | awk '{print $3}')" 'gitlink is exact candidate H'
 assert_file "$C/.prdkit/.manifest" 'ordinary install is complete'
 assert_eq '' "$(git -C "$C" status --porcelain=v1 --untracked-files=all)" 'consumer remains clean after strict proof'
-assert_eq '' "$(git -C "$H" ls-tree -r "$H_SHA" -- .prdkit ':!.prdkit/history')" 'H contains no installation'
-assert_eq '' "$(git -C "$C" ls-files specs .prdkit/history .prdkit/scripts/bash/maintainer)" 'source records and driver stay in H'
+source_paths="$(git -C "$H" ls-tree -r --name-only "$H_SHA" -- .prdkit)" || exit 1
+assert_eq '' "$(awk '!/^\.prdkit\/history\//' <<< "$source_paths")" 'H contains no installation'
+consumer_paths="$(git -C "$C" ls-files specs .prdkit/history .prdkit/scripts/bash/maintainer)" || exit 1
+assert_eq '' "$consumer_paths" 'source records and driver stay in H'
 run bash -c 'cd "$1" && bash scripts/maintainer/dev.sh status' bash "$C/.product-kit"
 assert_eq 2 "$STATUS" 'submodule cannot enter source mode'
 assert_contains "$OUTPUT" "consumer's submodule"
@@ -172,7 +174,7 @@ D="$FIXTURES/source"
 git clone -q --no-local "$H" "$D" || exit 1
 git -C "$D" config user.name test
 git -C "$D" config user.email test@example.com
-git -C "$D" branch -M main || exit 1
+git -C "$D" checkout -qB main HEAD || exit 1
 dev() { (cd "$D" && bash scripts/maintainer/dev.sh "$@"); }
 run dev doctor --checkout-only --strict --json
 assert_eq 0 "$STATUS" "source spec passes strict doctor: $OUTPUT"
@@ -228,7 +230,8 @@ run env dev_root="$W" bash "$W/scripts/status.sh" --json
 assert_eq 2 "$STATUS" 'history and environment alone do not enable source mode'
 run bash "$TOOL" probe --implementation "$W" --head "$(git -C "$W" rev-parse HEAD)" --consumer "$FIXTURES/after-close" --json
 assert_eq 0 "$STATUS" "probe accepts closed source history: $OUTPUT"
-assert_eq '' "$(git -C "$FIXTURES/after-close" ls-files specs .prdkit/history)" 'closed history stays out of consumers'
+consumer_paths="$(git -C "$FIXTURES/after-close" ls-files specs .prdkit/history)" || exit 1
+assert_eq '' "$consumer_paths" 'closed history stays out of consumers'
 ln -s ../../../../VERSION "$W/.prdkit/history/log/999-symbolic.md" || exit 1
 git -C "$W" add .prdkit/history/log/999-symbolic.md && git -C "$W" commit -qm 'linked history' || exit 1
 run bash "$TOOL" probe --implementation "$W" --head "$(git -C "$W" rev-parse HEAD)" --json
