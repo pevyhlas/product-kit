@@ -46,7 +46,9 @@ Linux, installed copies. At `d26aa33` the facts suite rejected inconsistent
 revision claims and altered packages. Focused status disclosed a shadowed checkout;
 Astra used the native skill, rechecked there and respected its hold without a retry.
 Copy upgrades from 3.12.0 kept the local review prompt, spec and policy in both host
-modes. The trusted source verifier passed. At `55d84d1` scenario 16 preserved the
+modes, including at `4685b31`. The trusted source verifier passed. In the upgraded
+local consumer, the packaged facts matched the original digest and showed no CI
+result for the mapped check. At `55d84d1` scenario 16 preserved the
 stall alternatives in the change and the decision label in the inbox.
 
 One paired run each of 12 model/scenario combinations on `fbb6a79` and `d551762`:
@@ -62,8 +64,8 @@ No general cost or adoption conclusion. Per-model figures accompany the PR.
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | R-02, R-04 | test_facts.sh 638 assertions at d26aa33; test_workflow_contracts.sh 158 and scenario 16 at 55d84d1 | 2 | PASS |
-| A2 | R-03 | test_status.sh 321 assertions on the status changes in d26aa33; two-checkout skill trial above | 1 | PASS |
+| A1 | R-02, R-04 | test_facts.sh 686 assertions at 4685b31 including path, pin and scope consistency; test_workflow_contracts.sh 158 and scenario 16 at 55d84d1 | 3 | PASS |
+| A2 | R-03 | test_status.sh 321 assertions at 4685b31 including the local delivery branch and its hold; native trial above | 2 | PASS |
 | A3 | Q-03 | Completed paired comparison and verification-only follow-up above | 1 | PASS |
 
 ## State
@@ -72,9 +74,10 @@ No general cost or adoption conclusion. Per-model figures accompany the PR.
 **Waiting on**: independent review
 **Next**: Review the corrected range, close locally, then validate the closing head.
 **Branch**: 001-agent-workflows; no PR yet.
-**Attempts**: First review correction round. A1: one correction for provenance and
-stall guidance, one for the missing inbox label in scenario 16. A2: one for shadowed
-worktrees. A3: one for verification-only resumption. No open execution holds.
+**Attempts**: Second review correction round. A1: provenance and stall guidance,
+then the missing inbox label in scenario 16, then contradictory path and bounds
+results. A2: shadowed worktrees, then checkout-only branch identity. A3:
+verification-only resumption. No open execution holds.
 
 This first source change tests the owner's tool and judgment split in #420.
 **Authority**: Owner requested this direction and authorized coordination, publication and
