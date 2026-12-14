@@ -26,7 +26,11 @@ record first and copy the returned ID. See [status.md](status.md) for lookup. If
 independently selected the same full ID, stop before merging. Keep the integrated record,
 open a fresh change for the other work and repeat review against its new head.
 
-Automatic numbering skips numbers named by `planned:` markers.
+With a committed [code length](configure.md#change-ids), omit `--number`. The helper
+draws a random code and retries a full ID already claimed in the local snapshot. Fetch the
+latest tracking refs first. If it runs out of attempts, retry or use a more specific name.
+
+Otherwise automatic numbering skips numbers named by `planned:` markers.
 To open that planned change, pass its number and slug (`--number 12 --short-name export`
 for `planned: 012-export`) if it exceeds the largest allocated number. Otherwise, open the
 change with a fresh number and update the marker.

@@ -16,7 +16,9 @@ change by change.
 - Readers accept topic-first IDs such as `export-csv-k4m` alongside numbered changes.
   Upgrade the trusted workflow, receiving repositories and any local title, CI or history
   parsers that assume a leading number before using coded IDs. Keep existing names and
-  numeric archives. `new-change.sh` still assigns numbers ([#407](https://github.com/pevyhlas/product-kit/issues/407)).
+  numeric archives. After upgrading, opt in with `- change-code-length: 3` under
+  `## Configuration` in the committed default branch's `.prdkit/memory/config.md`.
+  Lengths 2–6 are supported. Omit the setting to keep numbering ([#407](https://github.com/pevyhlas/product-kit/issues/407)).
 
 ### Changed
 

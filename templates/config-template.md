@@ -17,6 +17,17 @@ reports a larger file, and 0 disables the check. Optional adoption-gate keys for
 `adoption-manifest-sha256` and `adoption-source` (when the kit is not at `.product-kit`); update
 them together on every kit bump.
 
+Omit `change-code-length` to keep numbered changes. To opt into IDs such as
+`export-csv-k4m`, add `- change-code-length: 3` once under `## Configuration`
+and commit it to the default branch (`origin/HEAD` in GitHub mode, local `main`
+or `master` with `host: none`). Without a mapped default, allocation stays
+numbered. Use a single digit from 2 through 6; suggested lengths are 2 for
+small projects, 3 for medium and 4 for large. This affects new IDs only.
+Use the full ID, since different topics can share a code. Omit `--number` and
+avoid a first segment of three or more digits, reserved for legacy changes.
+Before opting in, update any title parsers, CI rules and history tools that
+expect a leading number to accept both formats and all supported code lengths.
+
 Set `inbox-budget-lines` in `## Configuration` to `0` or a positive integer of at most nine digits,
 without leading zeros. Doctor budgets `specs/inbox.md` at 150 reading lines by default, as it does
 when the value is empty; 0 disables the budget check. `inbox-item-budget-lines` budgets each open
