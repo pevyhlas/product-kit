@@ -69,14 +69,25 @@ branch with `**Step**: specified`, `**Delivery**: cross-repo`, `**Lenses**: none
 comma-separated review lenses, and a task per receiving outcome that names the receiving pull
 request: `- [ ] (P2) T003 <outcome> — PR: https://github.com/org/repo/pull/42`. Each task's part
 is in the record's `**Parts**` and allocated to the receiving repository. The receiving PR
-carries no local record; its description has one unindented line `Change: org/repo:N`, where
-`N` is the record number without leading zeroes. Its gate reads the pinned record, takes the
-record's tier and lenses as a minimum, and still needs this repository's own approvals. Keep
-a committed cross-repo record and its delivery markup until the cross-repo close.
+carries no local record. Put one unindented `Change:` line in its description, naming the
+record's repository. Pass the locator after `Change:` to
+`.prdkit/scripts/bash/check-review.sh --pr <receiving PR URL> <locator>`:
+
+- `Change: org/repo:export-csv-k4m` uses the full coded ID, never just the slug or code.
+  `1-x2`, `12-report-k4` and `123b-x1` also need their full IDs.
+- `Change: org/repo:N` uses the positive legacy record number without leading zeroes. A first
+  segment of three or more digits is always legacy: use `org/repo:404` for `404-page-k4`.
+
+The gate reads the pinned record, takes its tier and lenses as a minimum, and still needs
+the receiving repository's own approvals. Keep a committed cross-repo record and its delivery
+markup until the cross-repo close.
 
 The record is ready to close once every PR its tasks name is merged, or closed unmerged with an
 unedited comment by a numeric `review-owner` of the record's repository holding one
-`Drops: org/repo:N T003` line per task of that PR. In the record's repository,
+`Drops: org/repo:N T003` line per task of that PR. Here `org/repo:N` always names the
+receiving PR by repository and PR number, e.g. `Drops: org/repo:42 T003`.
+
+In the record's repository,
 `doctor.sh --resolve-linked` and `status.sh --resolve-linked` show `ready to close — include in
 the next PR` with that evidence (information, never a finding). The close rides along with the
 next PR for another change there: after that PR's head passes, run

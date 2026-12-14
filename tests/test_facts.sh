@@ -94,6 +94,15 @@ fi
 run bash "$BIN/facts.sh" --verify "$ID"
 assert_eq 0 "$STATUS" "$OUTPUT"
 
+it 'the installed change-ID reader is part of the collector fingerprint'
+mv "$BIN/record_signals.py" "$saved/record_signals.py" || exit 1
+cat "$saved/record_signals.py" > "$BIN/record_signals.py" || exit 1
+printf '\n# changed reader\n' >> "$BIN/record_signals.py"
+run bash "$BIN/facts.sh" --verify "$ID"
+mv "$saved/record_signals.py" "$BIN/record_signals.py" || exit 1
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'inputs changed'
+
 it 'The snapshot budget counts expanded bytes per HEAD path and allows an exact fit'
 head_bytes="$(git ls-tree -r --object-only HEAD |
     git cat-file --batch-check='%(objectsize)' |
@@ -517,7 +526,7 @@ with TemporaryDirectory(prefix="facts-pack-") as scratch:
     script = scripts / "facts.py"
     installed = Path(sys.argv[1])
     shutil.copyfile(installed, script)
-    for name in ("review_checks.py", "review_check_map.py"):
+    for name in ("review_checks.py", "review_check_map.py", "record_signals.py"):
         helper = installed.with_name(name)
         if helper.is_file():
             shutil.copyfile(helper, scripts / helper.name)

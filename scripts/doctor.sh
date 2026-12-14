@@ -244,7 +244,7 @@ budget 300 "$root"/specs/product/requirements.md "$root"/specs/product/qualities
     "$root"/specs/architecture/*.md "$root"/specs/architecture/*/*.md "$root"/specs/decisions/*.md \
     "$root"/specs/SPEC.md
 budget 200 "$root"/specs/parts/*.md "$root"/specs/parts/*/*.md
-budget_fix 150 "condense its older entries into .prdkit/history/archive.md at the next compaction (compact.md)" "$root"/.prdkit/history/log.md
+budget_fix 150 "condense its older entries into .prdkit/history/archive.md only for numbered changes; retain coded closes here and shorten their summaries (compact.md)" "$root"/.prdkit/history/log.md
 inbox_limit=150; item_limit=30
 read_inbox_budget inbox-budget-lines inbox_limit
 read_inbox_budget inbox-item-budget-lines item_limit
@@ -642,7 +642,13 @@ while IFS="$SEP" read -r path _ loc; do
             [ "$loc" != . ] || findings+=("specs/changes/$id.md is open but its number is condensed in .prdkit/history/archive.md")
             continue
         fi
-        [ "$loc" = . ] || case "$closed_ids" in *" $id "*) continue ;; esac
+        case "$closed_ids" in
+            *" $id "*)
+                [ "$loc" = . ] || continue
+                if [ "$(change_key "$id")" = "$id" ]; then
+                    findings+=("specs/changes/$id.md is open but the same ID is already in the closed log; reconcile the records")
+                fi ;;
+        esac
         open_ids="$open_ids$id "
     done
 done <<< "$checkouts"
@@ -734,20 +740,24 @@ while IFS="$SEP" read -r id where; do
         findings+=("Planned for a closed change: ${id%-} at $where is condensed in .prdkit/history/archive.md; remove the marker or re-plan it to an open change")
         continue
     fi
-    case "$open_ids" in *" ${id%%-*}-"*) continue ;; esac
+    # Legacy markers may name the number alone. A coded ID never aliases
+    # another open or closed record sharing its slug or code.
+    marker="$id "
+    if [[ "${id%%-*}" =~ ^[0-9]{3,}$ ]]; then marker="${id%%-*}-"; fi
+    case "$open_ids" in *" $marker"*) continue ;; esac
     case "$closed_ids" in
-        *" ${id%%-*}-"*) planned_closed+="${id%-} at $where"$'\n' ;;
+        *" $marker"*) planned_closed+="${id%-} at $where"$'\n' ;;
         *) planned_unknown+="${id%-} at $where"$'\n' ;;
     esac
 done <<< "$rows"
-xrepo_re='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(#[0-9]+)?$'
 while IFS="$SEP" read -r _ _ _ target retired _ where; do
     [ "$retired" = no ] || continue
     target="${target//[\`*]/}"
     while [ "${target#_}" != "$target" ]; do target="${target#_}"; done
     while [ "${target%_}" != "$target" ]; do target="${target%_}"; done
     case "$target" in ''|[0-9][0-9][0-9]*) continue ;; esac
-    [[ "$target" =~ $xrepo_re ]] || planned_unknown+="$target at $where"$'\n'
+    is_change_id "$target" && continue
+    [[ "$target" =~ $SPEC_PLANNED_REPO_RE ]] || planned_unknown+="$target at $where"$'\n'
 done <<< "$items"
 trace planned-closed "Planned for a closed change" ".prdkit/history/log.md closed it: remove the marker if it was built, or re-plan it to an open change" "$planned_closed"
 trace planned-unknown "Planned for no open change" "point it at an open change record (new-change.sh opens one) or remove the marker" "$planned_unknown"
@@ -1011,9 +1021,9 @@ fi
 # An entry file holds exactly its own change's one dated line, so folding it at compaction is safe.
 check_close_lengths() { # repo-relative Markdown file
     local rows row
-    rows="$(LC_ALL=C awk -v f="$1" -v max="$SPEC_CLOSE_ROW_MAX" -v remedy="$close_details" "$SPEC_METADATA_SKIP_AWK$SPEC_CLOSE_LENGTH_AWK"'
+    rows="$(LC_ALL=C awk -v f="$1" -v max="$SPEC_CLOSE_ROW_MAX" -v remedy="$close_details" "$SPEC_METADATA_SKIP_AWK$SPEC_CLOSE_LENGTH_AWK $CHANGE_ID_AWK"'
         { if (metadata_skip($0)) next }
-        /^- [0-9-]+ [0-9][0-9][0-9][0-9]*-[a-z0-9-]+:/ {
+        /^- [0-9-]+ [a-z0-9-]+:/ && change_key(substr($3, 1, length($3)-1)) != "" {
             n = close_length($0)
             if (n > max) printf "%s:%d: close row is %d characters, over %d; %s\n", f, FNR, n, max, remedy
         }
@@ -1034,7 +1044,9 @@ for entry_file in "$root"/.prdkit/history/log/* "$root"/.prdkit/history/log/.[!.
     findings+=("Malformed log entry .prdkit/history/log/${entry_file##*/}: a plain file <id>.md holding one line, '- <date> <id>: <what changed>', for the change its name gives (close-change.sh writes it)")
 done
 if $compaction_verified; then
-    live_close_ids="$(sed -n 's/^- [0-9-]* \([0-9][0-9][0-9]*-[a-z0-9-]*\):.*/\1/p' <<< "$entries" | sort)"
+    live_close_ids="$(LC_ALL=C awk "$CHANGE_ID_AWK"'
+        /^- [0-9-]+ [a-z0-9-]+:/ { id = $3; sub(/:.*/, "", id); if (change_key(id) != "") print id }
+    ' <<< "$entries" | sort)"
     previous=""
     while IFS= read -r id; do
         [ -n "$id" ] || continue

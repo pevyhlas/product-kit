@@ -73,6 +73,13 @@ later="$(if [ -n "$stage_now" ]; then
         END { print out }'
 fi)"
 changes="$(verify_lines spec_open_changes "$root" "$archive_index")"
+# Once records have codes, filename order no longer suggests chronology.
+# Preserve existing order in all-numeric projects and list undated records last.
+if LC_ALL=C awk -F "$SEP" "$CHANGE_ID_AWK"'NF && change_key($1) == $1 { coded = 1 }
+    END { exit !coded }' <<< "$changes"; then
+    changes="$(awk -F "$SEP" '{ print ($3 == "" ? "9999-99-99" : $3) FS $0 }' <<< "$changes" |
+        LC_ALL=C sort -t "$SEP" -k1,1 -k2,2 | cut -d "$SEP" -f2-)"
+fi
 inbox="$(verify_lines spec_inbox "$root")"
 escalations="$(verify_lines diagnostic_inbox_escalations "$root" "$inbox" "$changes" status)"
 escalations=$'\n'"$escalations"
@@ -135,7 +142,8 @@ change_metadata() { # open rows -> same rows with PR/marker counts and task meta
                 print "\037" invalid "\037" feature "\037" open
             }')" || return 1
         merged="$(diagnostic_change_pr_count "$id" "$merged_prs")"
-        planned="$(awk -F "$SEP" -v id="$id" -v number="${id%%-*}-" '
+        planned="$(awk -F "$SEP" -v id="$id" "$CHANGE_ID_AWK"'
+            BEGIN { number = change_key(id) "-" }
             $1 == id || $1 == number { count++ } END { print count + 0 }' <<< "$planned_rows")"
         key=$'\n'"$id$SEP"; owner_tasks=""
         if [[ "$escalations" = *"$key"* ]]; then

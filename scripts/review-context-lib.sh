@@ -457,21 +457,23 @@ context_reference_parent() { # rev, parent ID, scratch material, ID inventory
 
 context_reference_record() { # record/target revisions, scratch material, ID inventory
     local rev="$1" material="$2" items="$3" record="$4"
-    local header parent_field parent count id
-    header="$(awk "$SPEC_SKIP_AWK $SPEC_CHANGE_TAG_AWK"'
-        { $0 = change_without_tags($0) }
-        { if (spec_skip($0)) next } /^## / { exit } { print }' "$material/$record")"
-    count="$(printf '%s\n' "$header" | awk '{ n+=gsub(/\*\*Parent\*\*:/,"&") } END { print n+0 }')"
-    parent_field="$(printf '%s\n' "$header" | awk '/\*\*Parent\*\*:/ { sub(/^.*\*\*Parent\*\*:[[:space:]]*/, ""); sub(/·.*/, ""); sub(/[[:space:]]+$/, ""); print }')"
-    parent="$(printf '%s\n' "$parent_field" | grep -Eo '[0-9]{3,}-[a-z0-9]+(-[a-z0-9]+)*' | LC_ALL=C sort -u || true)"
-    if [ "$count" -gt 1 ] || [[ "$parent" == *$'\n'* ]]; then
+    local parent id
+    parent="$(LC_ALL=C awk "$SPEC_SKIP_AWK $SPEC_CHANGE_PARENT_AWK"'
+        { if (spec_skip($0)) next; change_without_tags($0); if (tag_section) exit }
+        END {
+            if (fields["Parent"] > 1) print "ambiguous"
+            else if (fields["Parent"] && tolower(header["Parent"]) !~ /^(none|—|n\/a)$/) {
+                p = change_parent(); print (p == "" ? "unsupported" : p)
+            }
+        }' "$material/$record")" || return 1
+    if [ "$parent" = ambiguous ]; then
         [ "$reference_side" != HEAD ] || head_parent_unresolved=true
         context_gap parent "ambiguous Parent field at $rev:$record"
-    elif [ -n "$parent" ] && [ "$parent" != "$CHANGE_ID" ]; then
+    elif [ "$parent" = unsupported ] || [ "$parent" = "$CHANGE_ID" ]; then
+        [ "$reference_side" != HEAD ] || head_parent_unresolved=true
+        context_gap parent "unsupported Parent field at $rev:$record; supply explicit context"
+    elif [ -n "$parent" ]; then
         context_reference_parent "$rev" "$parent" "$material" "$items"
-    elif [ "$count" -gt 0 ]; then
-        printf '%s\n' "$parent_field" | grep -Eiq '^(none|—|n/a)$' ||
-            context_gap parent "unsupported Parent field at $rev:$record; supply explicit context"
     fi
     if ! (set -o pipefail; spec_citations "$material" "$record" | cut -d "$(printf '\037')" -f1 | LC_ALL=C sort -u) > "$CTX_TMP/child-ids"; then
         context_gap reference "cannot enumerate citations in $rev:$record"

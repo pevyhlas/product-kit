@@ -304,6 +304,7 @@ claimed_numbers() { # rows [rows already warned about]
                 # was read: its leading digits, when they fit a change number, stay reserved.
                 name="${line#skipped entry }"
                 case "$name" in [0-9][0-9][0-9]*) ;; *) continue ;; esac
+                if [[ ! "${name%%-*}" =~ ^[0-9]+$ ]] && is_change_id "$name"; then continue; fi
                 lead="${name%%[!0-9]*}"
                 while [ "${lead#0}" != "$lead" ]; do lead="${lead#0}"; done
                 [ "${#lead}" -gt 9 ] || printf '%s\tunparsed %s%s\n' "$((10#${lead:-0}))" "$line" "$where" || return 1
@@ -316,6 +317,8 @@ claimed_numbers() { # rows [rows already warned about]
             *) continue ;;
         esac
         case "$name" in [0-9][0-9][0-9]*-*) ;; *) continue ;; esac
+        # 123b-x1 is a coded ID; 123b-x is still a malformed numeric claim.
+        if [[ ! "${name%%-*}" =~ ^[0-9]+$ ]] && is_change_id "$name"; then continue; fi
         if number="$(decimal_number "${name%%-*}")"; then
             printf '%s\t%s\n' "$number" "$line" || return 1
             continue

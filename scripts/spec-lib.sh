@@ -232,6 +232,22 @@ SPEC_CHANGE_TAG_AWK="$SPEC_METADATA_SKIP_AWK $SPEC_HEADER_AWK"'function change_w
     return metadata_header(line)
 }'
 
+# The header reader has counted complete fields outside examples and Tags.
+# Never recover a parent by extracting a plausible ID from a malformed value.
+# shellcheck disable=SC2016 # literal Markdown backticks in awk
+SPEC_CHANGE_PARENT_AWK="$SPEC_CHANGE_TAG_AWK $CHANGE_ID_AWK"'
+    function change_parent(   v, label) {
+        if (fields["Parent"] != 1) return ""
+        v = header["Parent"]
+        if (v ~ /^`[^`]+`$/) v = substr(v, 2, length(v)-2)
+        else if (v ~ /^\[[a-z0-9-]+\]\(/) {
+            label = substr(v, 2, index(v, "]")-2)
+            if (v != "[" label "](" label ".md)" && v != "[" label "](./" label ".md)") return ""
+            v = label
+        }
+        return change_key(v) != "" ? v : ""
+    }'
+
 # What Markdown renders as an example is never content: fenced and indented code, and HTML
 # comments. spec_skip returns 1 for a hidden line and strips a comment closed on its own line
 # from a live $0; it also tracks tables for part rows. spec_open is the line that opened a fence
@@ -598,7 +614,7 @@ _spec_reject_feature_counter() { # file diagnostic-path
 # The first retired "Last 0.x feature" line: its line number, a space, then its value as a
 # decimal number (none is 0), or nothing after the space when the value is not one to nine digits.
 _spec_feature_counter() { # file
-    local line nr=0 digits
+    local line nr=0 digits token key
     [ -f "$1" ] || return 0
     while IFS= read -r line || [ -n "$line" ]; do
         nr=$((nr + 1))
@@ -608,7 +624,12 @@ _spec_feature_counter() { # file
                 _spec_trim "${_spec_t:16}"
                 case "$_spec_t" in
                     [Nn][Oo][Nn][Ee]|[Nn][Oo][Nn][Ee][!A-Za-z0-9]*) digits=0 ;;
-                    *) digits="${_spec_t%%[!0-9]*}" ;;
+                    *)
+                        digits="${_spec_t%%[!0-9]*}"
+                        # The retired counter accepts trailing annotations, but a
+                        # coded name such as 123b-x1 is never an allocation floor.
+                        token="${_spec_t%%[[:space:],.;:]*}"
+                        if [ -n "$digits" ] && key="$(change_key "$token")" && [ "$key" = "$token" ]; then digits=""; fi ;;
                 esac
                 if [ -n "$digits" ] && [ "${#digits}" -le 9 ]; then
                     printf '%s %d\n' "$nr" "$((10#$digits))"
@@ -694,7 +715,7 @@ _spec_archive_log_file() { # file diagnostic-path [diagnostic-context [folded-lo
         end="$(tail -c 1 "$1" && printf x)" || return 1
         [ "$end" = $'\nx' ] || expected=$((expected + 1))
     fi
-    parsed="$(LC_ALL=C awk -v expected="$expected" -v log_path="${4:-.prdkit/history/log.md}" "$SPEC_METADATA_SKIP_AWK"'
+    parsed="$(LC_ALL=C awk -v expected="$expected" -v log_path="${4:-.prdkit/history/log.md}" "$SPEC_METADATA_SKIP_AWK $CHANGE_ID_AWK"'
         function trim(s) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); return s }
         function number(s) { return s ~ /^[0-9]+$/ && length(s) <= 9 }
         function fail(why) { print NR ": " why; bad = 1; exit 1 }
@@ -751,8 +772,13 @@ _spec_archive_log_file() { # file diagnostic-path [diagnostic-context [folded-lo
                 ranges = ranges " " lo "-" hi; prev = hi
             }
         }
-        function continuation(s,    low) {
-            low = tolower(trim(s))
+        function continuation(s,    low, id) {
+            s = trim(s); low = tolower(s)
+            # A summary starting with a coded ID is not a split numeric range.
+            if (s ~ /^[0-9]+-/) {
+                id = s; sub(/[: \t].*/, "", id)
+                if (change_key(id) == id) return 0
+            }
             return low ~ /^[;,]|^als[o]?[ \t]*([0-9]|[-,;:]|$)|^those entries:|^[0-9]+([-,;]|$)/
         }
         {
@@ -949,15 +975,17 @@ spec_archive_log_integration() { # root [frozen tips [details]] -> distinct comm
     done <<< "$tips"
 }
 
-spec_number_claims_at() ( # root commit -> allocated log and record numbers, no fetch
+spec_number_claims_at() ( # root commit -> full log and record claim names, no fetch
     local paths blob
     paths="$(verify_lines _spec_history_git "$1" -c core.quotePath=false ls-tree "$2" -- specs/changes/ .prdkit/history/log/)" || return 1
-    # A valid ID, or three or more leading digits that run into another character before
-    # the hyphen (an invalid number the numbering reader warns about).
-    LC_ALL=C awk '
+    # Keep the original reservation patterns alongside valid IDs. The allocator
+    # needs the whole name to distinguish a coded ID from a malformed number.
+    LC_ALL=C awk "$CHANGE_ID_AWK"'
         $1 ~ /^100(644|755)$/ && $2 == "blob" && NF == 4 &&
-        $4 ~ /^(specs\/changes|\.prdkit\/history\/log)\/[0-9][0-9][0-9][0-9]*(-[a-z0-9-]+|[^0-9\/-][^\/]*-[^\/]*)\.md$/ {
-            n = split($4, path, "/"); sub(/\.md$/, "", path[n]); print "committed", path[n-1], path[n]
+        $4 ~ /^(specs\/changes|\.prdkit\/history\/log)\/[^\/]+\.md$/ {
+            n = split($4, path, "/"); id = path[n]; sub(/\.md$/, "", id)
+            if (change_key(id) != "" || id ~ /^[0-9][0-9][0-9]+(-[a-z0-9-]+|[^0-9-].*-.*)$/)
+                print "committed", path[n-1], id
         }
     ' <<< "$paths" || return 1
     blob="$(_spec_regular_blob_at "$1" "$2" .prdkit/history/log.md)" || return 1
@@ -967,12 +995,22 @@ spec_number_claims_at() ( # root commit -> allocated log and record numbers, no 
         spec_log_claim_ids | sed 's/^/committed log /'
 )
 
-# Closed-log lines -> the change IDs they claim: a valid ID, or a name whose three or more
-# leading digits run into another character before its hyphen (an invalid number the
-# numbering reader warns about).
+# Preserve the loose folded-log scan (including examples and malformed numeric
+# reservations). Return full names, never a code alone or a normalized number.
 spec_log_claim_ids() {
-    LC_ALL=C sed -n -e 's/^- [0-9-]* \([0-9][0-9][0-9]*-[a-z0-9-]*\):.*/\1/p' \
-        -e 's/^- [0-9-]* \([0-9][0-9][0-9][0-9]*[^0-9 :-][^ :]*-[^ :]*\):.*/\1/p'
+    LC_ALL=C awk "$CHANGE_ID_AWK"'
+        /^- [0-9-]* [^ :]+:/ {
+            id = $0; sub(/^- [0-9-]* /, "", id); sub(/:.*/, "", id)
+            if (change_key(id) != "" || id ~ /^[0-9][0-9]+-[a-z0-9-]*$/ || id ~ /^[0-9][0-9][0-9]+[^0-9-].*-.*$/)
+                print id
+        }'
+}
+
+# Include coded files without losing any digit-leading malformed reservations
+# or turning unrelated Markdown into claims.
+_spec_claim_file() {
+    local name="${1##*/}"
+    [[ "$name" = [0-9]* ]] || is_change_id "${name%.md}"
 }
 
 # Numbering only: combine the working, staged and committed claims of an unrelated
@@ -996,9 +1034,10 @@ spec_legacy_numbering() ( # checkout [--git] -> claim rows and "legacy archive <
             }
         fi
     done
-    for file in specs/log.md specs/log/[0-9]*.md specs/archive.md specs/changes/[0-9]*.md \
-                .prdkit/history/log.md .prdkit/history/log/[0-9]*.md .prdkit/history/archive.md; do
+    for file in specs/log.md specs/log/*.md specs/archive.md specs/changes/*.md \
+                .prdkit/history/log.md .prdkit/history/log/*.md .prdkit/history/archive.md; do
         [ -e "$file" ] || [ -L "$file" ] || continue
+        _spec_legacy_numbering_path "$file" || continue
         [ -f "$file" ] && [ -r "$file" ] && [ ! -L "$file" ] || {
             printf '%s: expected a readable regular file\n' "$root/$file" >&2
             return 1
@@ -1056,9 +1095,9 @@ _spec_legacy_numbering_path() { # Git path -> relevant numbering input or its co
         specs|specs/log|specs/changes|specs/product|specs/architecture|specs/parts|specs/decisions|\
         .prdkit|.prdkit/history|.prdkit/history/log|specs/log.md|specs/archive.md|\
         .prdkit/history/log.md|.prdkit/history/archive.md) return 0 ;;
-        specs/log/[0-9]*.md|specs/changes/[0-9]*.md|.prdkit/history/log/[0-9]*.md)
-            tail="${1#specs/changes/}"; tail="${tail#*/log/}"
-            [[ "$tail" != */* ]]
+        specs/log/*.md|specs/changes/*.md|.prdkit/history/log/*.md)
+            tail="${1#specs/}"; tail="${tail#.prdkit/history/}"; tail="${tail#*/}"
+            [[ "$tail" != */* ]] && _spec_claim_file "$tail"
             return ;;
     esac
     spec_file_path "$1"
@@ -1109,26 +1148,28 @@ _spec_legacy_numbering_file() { # file relative-path diagnostic-path
             verify_lf_file "$1" allow-empty || { printf '%s: incomplete or unreadable folded log\n' "$3" >&2; return 1; }
             # Prose and compaction rows are not claims. A date and an ID-like
             # field, however, must conform to the closed-row format.
-            LC_ALL=C awk -v path="$3" -v tolerant="${SPEC_NUMBERING_TOLERANT:-}" "$SPEC_METADATA_SKIP_AWK"'
+            LC_ALL=C awk -v path="$3" -v tolerant="${SPEC_NUMBERING_TOLERANT:-}" "$SPEC_METADATA_SKIP_AWK $CHANGE_ID_AWK"'
                 { if (metadata_skip($0)) next }
-                /^- [0-9-]+ [0-9]/ {
-                    if ($0 !~ /^- [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9][0-9]+-[a-z0-9]+(-[a-z0-9]+)*: [[:space:]]*[^[:space:]]/ ||
-                        index($3, "-") > 10) {
+                /^- [0-9-]+ [a-z0-9]/ {
+                    id = $3; sub(/:.*/, "", id); key = change_key(id)
+                    if (key == "" && $0 !~ /^- [0-9-]+ [0-9]/) next
+                    if (key == "" || (key ~ /^[0-9]+$/ && length(key) > 9) ||
+                        $0 !~ /^- [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [a-z0-9-]+: [[:space:]]*[^[:space:]]/) {
                         if (tolerant == "") {
                             print path ":" NR ": ambiguous closed-change row" > "/dev/stderr"
                             exit 1
                         }
                         # As _spec_unparsed does, but on standard output, which reaches the caller.
                         print "[prdkit] Warning: skipped what does not parse in \047" tolerant "\047: " path ":" NR ": ambiguous closed-change row" > "/dev/stderr"
-                        sub(/:.*$/, "", $3); print "skipped entry", $3
+                        print "skipped entry", id
                         next
                     }
-                    sub(/:$/, "", $3); print "closed change", $3
+                    print "closed change", id
                 }
             ' "$1" || return 1 ;;
         */log/*)
             id="${2##*/}"; id="${id%.md}"; row="${id%%-*}"
-            if [ "${#row}" -gt 9 ] || ! spec_log_entry_valid "$1" "$id"; then
+            if [[ "$row" =~ ^[0-9]{10,}$ ]] || ! spec_log_entry_valid "$1" "$id"; then
                 [ -r "$1" ] || { printf '%s: malformed log entry\n' "$3" >&2; return 1; }
                 _spec_unparsed "$3: malformed log entry" "$id"
                 return
@@ -1148,6 +1189,8 @@ _spec_legacy_plan_claims() {
 spec_archive_log_covers() { # normalized index, change ID (or just its number)
     local cutoff="${1%% *}" n="${2%%-*}" range
     case "$n" in ''|*[!0-9]*) return 1 ;; esac
+    # Bare decimal locators may be short. A short first segment in an ID is a slug.
+    [ "$n" = "$2" ] || [ "${#n}" -ge 3 ] || return 1
     n="${n#"${n%%[!0]*}"}"; n="${n:-0}"
     [ "${#n}" -le 9 ] || return 1
     if [ "$cutoff" -gt 0 ] && [ "$n" -le "$cutoff" ]; then return 0; fi
@@ -1237,8 +1280,9 @@ spec_log_entries() { # root
 }
 spec_log_files() { # root -> the entry files' lines only
     local file id malformed
-    for file in "$1"/.prdkit/history/log/[0-9]*.md; do
+    for file in "$1"/.prdkit/history/log/*.md; do
         [ -f "$file" ] && [ ! -L "$file" ] || continue
+        _spec_claim_file "$file" || continue
         id="${file##*/}"; id="${id%.md}"
         if ! spec_log_entry_valid "$file" "$id"; then
             malformed="Malformed log entry: $file; expected one LF-terminated line: - <date> <id>: <what changed>"
@@ -1268,17 +1312,29 @@ SPEC_CLOSE_LENGTH_AWK='function close_length(s) { gsub(/[\200-\277]/, "", s); re
 # count (a blob of mode 100644 or 100755): a tree, symlink or submodule at .prdkit/history/log.md or
 # .prdkit/history/log/<id>.md is no entry. Fails, reading nothing, where an object read could fetch from a
 # promisor remote (spec_objects_local); a missing object reads as nothing.
-spec_log_entries_at() { # root rev
-    local mode type sha path
+# Read only the folded log and the matching file, regardless of how many
+# unrelated changes have closed since compaction.
+spec_log_entries_at() ( # root rev change-id
+    local mode type sha path snapshot
+    set -o pipefail
+    is_change_id "$3" || return 1
     spec_objects_local "$1" || return 1
-    { GIT_NO_LAZY_FETCH=1 git -C "$1" ls-tree "$2" -- .prdkit/history/log.md .prdkit/history/log/ 2>/dev/null || true; } |
+    snapshot="$(mktemp)" || return 1
+    trap 'rm -f "$snapshot"' EXIT
+    _spec_history_git "$1" ls-tree "$2" -- .prdkit/history/log.md ".prdkit/history/log/$3.md" |
         while read -r mode type sha path; do
             case "$mode $type" in "100644 blob"|"100755 blob") ;; *) continue ;; esac
-            case "$path" in .prdkit/history/log.md|.prdkit/history/log/[0-9]*.md) ;; *) continue ;; esac
-            GIT_NO_LAZY_FETCH=1 git -C "$1" cat-file blob "$sha" 2>/dev/null | awk 1 || true
+            case "$path" in
+                .prdkit/history/log.md|".prdkit/history/log/$3.md") ;;
+                *) continue ;;
+            esac
+            _spec_history_git "$1" cat-file blob "$sha" > "$snapshot" || return 1
+            if [ "$path" != .prdkit/history/log.md ]; then
+                spec_log_entry_valid "$snapshot" "$3" || continue
+            fi
+            awk 1 "$snapshot" || return 1
         done
-    return 0
-}
+)
 
 spec_local_log_for_change() ( # root commit change-id
     local file blob snapshot
@@ -1305,15 +1361,24 @@ spec_local_log_for_change() ( # root commit change-id
 # newer: compaction folds them all. Keep status and doctor on this same accounting.
 # A failed folded-log read must not be mistaken for an absent log. Archive
 # duplicates do not count, but still mark dates used to recognize log order.
-SPEC_ARCHIVE_COUNT_AWK='
+SPEC_ARCHIVE_COUNT_AWK="$CHANGE_ID_AWK"'
     BEGIN {
         n_ranges = split(archive_index, archive_ranges, " "); cutoff = archive_ranges[1] + 0
         for (i = 2; i <= n_ranges; i++) {
             split(archive_ranges[i], endpoints, "-"); lo[i] = endpoints[1] + 0; hi[i] = endpoints[2] + 0
         }
     }
-    function archived(s,   a, b, m, id) {
-        sub(/-.*/, "", s); id = s + 0
+    function live_close(field,   key) {
+        sub(/:.*/, "", field)
+        key = change_key(field)
+        # Folded numeric rows historically allow a loose slug, even an empty one.
+        if (key == "") {
+            if (field !~ /^[0-9][0-9][0-9]+-/) return 0
+            sub(/-.*/, "", field); key = field
+        }
+        return key !~ /^[0-9]+$/ || !archived(key + 0)
+    }
+    function archived(id,   a, b, m) {
         if (cutoff > 0 && id <= cutoff) return 1
         a = 2; b = n_ranges
         while (a <= b) {
@@ -1333,7 +1398,7 @@ spec_compaction() { # root, normalized archive index
                 date = substr($0, 3, 10); if (!n++) first_date = date; last_date = date
             }
             /^- [0-9-]+ compaction:/ { if (!seen++) { above = c; top = $2 }; c = 0; last = $2; next }
-            /^- [0-9-]+ [0-9][0-9][0-9][0-9]*-[a-z0-9-]*:/ && !archived($3) { c++ }
+            /^- [0-9-]+ [a-z0-9-]+:/ && live_close($3) { c++ }
             END {
                 printf "%d ", NR
                 if (!seen) print c + 0
@@ -1348,8 +1413,8 @@ spec_compaction() { # root, normalized archive index
         fi
     fi
     read -r checked closed_since last_pass <<< "$compaction"
-    pending="$(spec_log_files "$root" | LC_ALL=C awk -v archive_index="$2" "$SPEC_ARCHIVE_COUNT_AWK"'
-        /^- [0-9-]+ [0-9][0-9][0-9][0-9]*-[a-z0-9-]*:/ && !archived($3) { c++ }
+    pending="$(set -o pipefail; spec_log_files "$root" | LC_ALL=C awk -v archive_index="$2" "$SPEC_ARCHIVE_COUNT_AWK"'
+        /^- [0-9-]+ [a-z0-9-]+:/ && live_close($3) { c++ }
         END { print c + 0 }')" || return "$?"
     [[ "$closed_since" =~ ^[0-9]+$ && "$pending" =~ ^[0-9]+$ ]] || return 1
     printf '%s %s\n' "$((closed_since + pending))" "$last_pass"
@@ -1830,17 +1895,44 @@ _spec_paragraphs() { # root
     ' "${files[@]}")
 }
 
+# Shared with doctor's check for plans naming another repository.
+SPEC_PLANNED_REPO_RE='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(#[0-9]+)?$'
+
 # Change IDs that `planned: <change>` markers name (spec.md, Planned) in spec files, outside
 # comments and fenced blocks, even a marker that wraps inside `planned:` or its code span; an
 # ID without a slug ends in "-". spec_planned_at adds the file:line of the item that holds it;
 # new-change.sh reserves them.
 spec_planned_at() { # root
-    _spec_paragraphs "$1" | awk -F '\037' '{
+    _spec_paragraphs "$1" | LC_ALL=C awk -F '\037' -v repo="$SPEC_PLANNED_REPO_RE" "$CHANGE_ID_AWK"'{
         t = $2; gsub(/\036/, " ", t)
-        while (match(t, /planned[[:space:]]*:[[:space:]]*`?[[:space:]]*[0-9][0-9][0-9]+(-[A-Za-z0-9-]*)?/)) {
-            m = substr(t, RSTART, RLENGTH); t = substr(t, RSTART + RLENGTH)
-            sub(/^planned[^0-9]*/, "", m); num = m; sub(/-.*/, "", num)
-            if (length(num) <= 9) print (index(m, "-") ? m : m "-") "\037" $1
+        while (match(t, /_*planned[[:space:]]*:[[:space:]]*[`*_]*[[:space:]]*[A-Za-z0-9-]+/)) {
+            marker = substr(t, RSTART, RLENGTH); t = substr(t, RSTART + RLENGTH)
+            m = marker; sub(/^_*planned[[:space:]]*:[[:space:]]*[`*_]*[[:space:]]*/, "", m)
+            slash = (t ~ /^[._a-zA-Z0-9-]*\//)
+            if (slash) {
+                locator = m t
+                sub(/[[:space:]`*),;:|].*$/, "", locator)
+                sub(/\.$/, "", locator)
+                # Underscores can also be the repository name. Remove only
+                # matching emphasis around the marker or its value.
+                wrap = marker
+                sub(/planned[[:space:]]*:[[:space:]]*/, "", wrap)
+                sub(/[[:space:]]*[A-Za-z0-9-]+$/, "", wrap)
+                sub(/^.*[`*]/, "", wrap)
+                if (wrap != "") sub(wrap "$", "", locator)
+                if (locator ~ repo) continue
+            }
+            if (slash || t ~ /^_+[a-zA-Z0-9-]/) {
+                # This is a malformed local name, not a trailing emphasis
+                # delimiter. Keep its old number without claiming a partial ID.
+                if (match(m, /^[0-9][0-9][0-9]+/) && RLENGTH <= 9)
+                    print substr(m, 1, RLENGTH) "-\037" $1
+            } else if (m ~ /^[0-9][0-9][0-9]+(-|$)/) {
+                num = m; sub(/-.*/, "", num)
+                if (length(num) <= 9) print (index(m, "-") ? m : m "-") "\037" $1
+            } else if (change_key(m) != "") print m "\037" $1
+            else if (match(m, /^[0-9][0-9][0-9]+/) && RLENGTH <= 9)
+                print substr(m, 1, RLENGTH) "-\037" $1
         }
     }'
 }
@@ -2168,7 +2260,7 @@ spec_inbox() { # root
     if grep '^###[[:space:]]' "$file" >/dev/null; then headed=1
     elif [ "$?" -ne 1 ]; then return 1; fi
     expected="$(wc -l < "$file")" || return 1
-    awk -v headed="$headed" -v expected="$expected" "$SPEC_SKIP_AWK"'
+    awk -v headed="$headed" -v expected="$expected" "$SPEC_SKIP_AWK $CHANGE_ID_AWK"'
         function trim(s) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); return s }
         function problem(s) { problems = problems (problems == "" ? "" : "; ") s }
         function flush(last,   state, stale) {
@@ -2193,7 +2285,7 @@ spec_inbox() { # root
                 if (kind !~ /^(decision|clarification|feedback|direction|escalation)$/) problem("missing or invalid Kind")
                 if (kind == "escalation") {
                     if (fields["Blocks"] > 1) { problem("ambiguous Blocks; name one change and task"); blocks = "" }
-                    else if (blocks !~ /^[0-9][0-9][0-9][0-9]*-[a-z0-9]+(-[a-z0-9]+)* T-?[0-9]+$/) {
+                    else if (blocks !~ /^[a-z0-9-]+ T-?[0-9]+$/ || change_key(substr(blocks, 1, index(blocks, " ") - 1)) == "") {
                         problem("missing or invalid Blocks; name a change and task as <record> T###"); blocks = ""
                     }
                 }
@@ -2391,9 +2483,8 @@ spec_changes() { # root
         [ -f "$path" ] || continue
         verify_lf_file "$path" || { printf 'Invalid change record text: %s\n' "$path" >&2; return 1; }
         expected="$(wc -l < "$path")" || return 1
-        awk -v expected="$expected" -v id="$(spec_field "$(basename "$path" .md)")" "$SPEC_CHANGE_TAG_AWK"'
+        awk -v expected="$expected" -v id="$(spec_field "$(basename "$path" .md)")" "$SPEC_SKIP_AWK $SPEC_CHANGE_PARENT_AWK"'
             BEGIN { gsub(/[\037\r\n]/, " ", id) }
-            { $0 = change_without_tags($0) }
             function trim(s) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); return s }
             function field(line, name,   v) {
                 v = line; sub("^.*\\*\\*" name "\\*\\*:[[:space:]]*", "", v); sub(/[[:space:]]+·.*/, "", v); return trim(v)
@@ -2401,19 +2492,21 @@ spec_changes() { # root
             function presence(n,v) { return !n ? "missing" : n>1 ? "duplicate" : v=="" ? "blank" : "present" }
             {
                 gsub(/\037/, " "); sub(/\r$/, "")
-                # Ignore complete fenced examples, including inner shorter fences.
-                marker=$0; sub(/^ ? ? ?/,"",marker)
-                if (code) {
-                    ending=marker; sub(/[[:space:]]+$/, "", ending)
-                    if (length(ending)>=length(code) && (ending ~ /^`+$/ || ending ~ /^~+$/) && substr(ending,1,1)==substr(code,1,1)) code=""
-                    next
-                }
-                if (comment || /^[[:space:]]*<!--/) { comment=!index($0,"-->"); next }
-                if (match(marker,/^```+|^~~~+/)) { code=substr(marker,1,RLENGTH); next }
+                # Only visible Markdown can declare a parent. Inline comments
+                # in State values are literal field text, as before.
+                raw = $0
+                if (spec_skip($0)) next
+                $0 = change_without_tags($0)
+                if (sec == "State" && raw ~ /^\*\*(Step|Waiting on|Next)\*\*:/) $0 = raw
             }
             FNR == 1 && /^# / { title = $0; sub(/^#[[:space:]]+(Change:[[:space:]]*)?/, "", title) }
             /\*\*Opened\*\*:/ { opened = field($0, "Opened") }
-            /\*\*Parent\*\*:/ { parent = field($0, "Parent") }
+            # Legacy status also shows a numbered parent on its own line
+            # below the header. Never override an actual or ambiguous header.
+            tag_section && /^\*\*Parent\*\*:/ {
+                note = $0; sub(/^\*\*Parent\*\*:/, "", note); note = trim(note)
+                if (change_key(note) ~ /^[0-9]+$/) { note_parent = note; note_count++ }
+            }
             /^\*\*Step\*\*:/ { step = field($0, "Step") }
             sec == "State" && /^\*\*Waiting on\*\*:/ { nw++; waiting = field($0, "Waiting on") }
             sec == "State" && /^\*\*Next\*\*:/ { nn++; nxt = field($0, "Next") }
@@ -2431,6 +2524,9 @@ spec_changes() { # root
             }
             END {
                 if (NR != expected) exit 1
+                parent = change_parent()
+                if (fields["Parent"] == 1 && header["Parent"] == "none") parent = "none"
+                if (note_count == 1 && (!fields["Parent"] || parent == "none")) parent = note_parent
                 gsub(/\t/, " ", title); gsub(/\t/, " ", waiting); gsub(/\t/, " ", nxt)
                 print id "\037" title "\037" opened "\037" step "\037" (nw==1 ? waiting : "") "\037" (nn==1 ? nxt : "") "\037" parent "\037" total + 0 "\037" passed + 0 "\037" failed + 0 "\037" maxatt + 0 "\037" stalled "\037" presence(nw,waiting) "\037" presence(nn,nxt)
             }' "$path" || { printf 'Change record reader failed: %s (expected %s lines)\n' "$path" "$expected" >&2; return 1; }
@@ -2636,33 +2732,44 @@ spec_checkouts() { # root
     return 0
 }
 
+# Unlike loose numbering claims, these rows come from the validated folded log.
+_spec_closed_ids() {
+    LC_ALL=C sed -n -e 's/^- [0-9-]* \([a-z0-9-][a-z0-9-]*\):.*/\1/p'
+}
+
 # Open changes across checkouts: the spec_changes columns, then the record's location. An id
 # found in several checkouts is listed once: the copy on the branch named after the change wins,
 # else the first found.
-spec_open_changes() { # root, validated archive log index
-    local root="$1" path branch loc row closed checkouts changes
+spec_open_changes() ( # root, validated archive log index
+    local root="$1" path branch loc row checkouts changes
+    set -o pipefail
     # A worktree branched before a close may still carry the record: the current log and
     # archive have the final word. Doctor checks for a conflicting record in the current checkout.
-    closed=" $(spec_log_entries "$root" | sed -n 's/^- [0-9-]* \([^ :]*\):.*/\1/p' | tr '\n' ' ')" || return 1
     checkouts="$(verify_lines spec_checkouts "$root")" || return 1
     [ -n "$checkouts" ] || return 1
-    while IFS="$SPEC_SEP" read -r path branch loc; do
-        [ -n "$path" ] || continue
-        changes="$(verify_lines spec_changes "$path")" || return 1
-        while IFS= read -r row; do
-            [ -n "$row" ] || continue
-            if spec_archive_log_covers "$2" "${row%%"$SPEC_SEP"*}"; then continue; fi
-            printf '%s\037%s\037%s\n' "$row" "$loc" "$([ "${row%%"$SPEC_SEP"*}" = "$branch" ] && echo 1 || echo 0)"
-        done <<< "$changes"
-    done <<< "$checkouts" | awk -F '\037' -v closed="$closed" 'NF {
+    {
+        # Folded history can exceed argv limits. Feed one field per close before
+        # the multi-field open rows and do exact lookups in the same awk process.
+        spec_log_entries "$root" | _spec_closed_ids || return 1
+        while IFS="$SPEC_SEP" read -r path branch loc; do
+            [ -n "$path" ] || continue
+            changes="$(verify_lines spec_changes "$path")" || return 1
+            while IFS= read -r row; do
+                [ -n "$row" ] || continue
+                if spec_archive_log_covers "$2" "${row%%"$SPEC_SEP"*}"; then continue; fi
+                printf '%s\037%s\037%s\n' "$row" "$loc" "$([ "${row%%"$SPEC_SEP"*}" = "$branch" ] && echo 1 || echo 0)"
+            done <<< "$changes"
+        done <<< "$checkouts"
+    } | awk -F '\037' 'NF == 1 { closed[$1] = 1; next }
+        NF {
             own = $NF; r = $0; sub("\037[01]$", "", r)
-            if ($(NF - 1) != "." && index(closed, " " $1 " ")) next
+            if ($(NF - 1) != "." && $1 in closed) next
             if (!($1 in row)) order[++n] = $1
             else if (!own || mine[$1]) next
             row[$1] = r; mine[$1] = own
         }
         END { for (i = 1; i <= n; i++) print row[order[i]] }'
-}
+)
 
 # The default integration branch: origin/HEAD, else a local main or master; blank without one.
 spec_default_branch() { # root
@@ -2941,18 +3048,12 @@ spec_unclosed_changes() ( # root rev [--rows]
         record_text="$(verify_lines git -C "$root" cat-file blob "$rev:$path")" || return 1
         [ -n "$record_text" ] || { printf 'Empty committed change record: %s\n' "$path" >&2; return 1; }
         parsed="$(printf '%s\n' "$record_text" |
-            awk -v id="$(spec_field "$(basename "$path" .md)")" "$SPEC_SKIP_AWK $SPEC_CHANGE_TAG_AWK"'
-            function trim(s) { gsub(/`/, "", s); gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); return s }
-            { $0 = change_without_tags($0) }
-            { gsub(/\037/, " "); if (spec_skip($0)) next }
-            /\*\*Parent\*\*:/ && !seen_parent {
-                seen_parent = 1; v = $0; sub(/^.*\*\*Parent\*\*:[[:space:]]*[[`]?/, "", v)
-                if (match(v, /^[0-9][0-9][0-9]+-[a-z0-9]+(-[a-z0-9]+)*/)) parent = substr(v, 1, RLENGTH)
-            }
+            awk -v id="$(spec_field "$(basename "$path" .md)")" "$SPEC_SKIP_AWK $SPEC_CHANGE_PARENT_AWK"'
+            { gsub(/\037/, " "); if (spec_skip($0)) next; $0 = change_without_tags($0) }
             /^## / { sec = $0; next }
             sec != "## State" { next }
             /^### Outcome checkpoint[[:space:]]*$/ { checkpoint = 1 }
-            END { print id "\037" parent "\037" (checkpoint + 0) }')" || return 1
+            END { print id "\037" change_parent() "\037" (checkpoint + 0) }')" || return 1
         # The opt-in and its task count come only from the regular blob committed at
         # this path, ignoring replacements; anything else never opts in.
         tasks=-

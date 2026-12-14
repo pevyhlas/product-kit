@@ -14,6 +14,10 @@ import time
 
 
 SEP = "\x1f"
+CHANGE_ID = re.compile(
+    r"[0-9]{3,}-[a-z0-9]+(?:-[a-z0-9]+)*|"
+    r"[a-z0-9]+(?:-[a-z0-9]+)*-(?=[a-z0-9]*[0-9])(?=[a-z0-9]*[a-z])[0-9a-hjkmnp-tv-z]{2,6}"
+)
 HEADING = re.compile(r"^ {0,3}(#{1,6})(?=[ \t]|$)(.*)$")
 BULLET = re.compile(r"^[ \t]*[-+*][ \t]+")
 CHECKBOX = re.compile(r"^\[([ xX])\][ \t]+(\S.*)$")
@@ -537,11 +541,49 @@ def merged_counts(raw, open_ids):
     return counts
 
 
+def resolve_change(handle, changes):
+    """Resolve a human handle against one status snapshot, never inside a gate."""
+    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", handle) or not isinstance(changes, list):
+        raise ValueError("expected a change handle and status.sh --json on stdin")
+    matches = [[] for _ in range(5)]
+    for row in changes:
+        name = row["id"]
+        if not CHANGE_ID.fullmatch(name):
+            raise ValueError(f"invalid open change ID: {ascii(name)}")
+        first, _, rest = name.partition("-")
+        if first.isdigit() and len(first) >= 3:
+            topic, code = rest, ""
+        else:
+            topic, _, code = name.rpartition("-")
+        for rank, match in enumerate((name == handle, code == handle,
+                                      len(handle) >= 3 and code.startswith(handle),
+                                      topic == handle, topic.startswith(handle))):
+            if match:
+                matches[rank].append(row)
+                break
+    for group in matches:
+        if len(group) == 1:
+            return group[0]["id"]
+        if group:
+            details = [f"{row['id']} (step {ascii(row['step'])}, opened {ascii(row['opened'])})" for row in group]
+            raise ValueError("ambiguous change; use a full ID:\n  " + "\n  ".join(details))
+    raise ValueError(f"no open change matches {handle}")
+
+
 def main():
     if len(sys.argv) < 2 or sys.argv[1] in {"-h", "--help"}:
         print("Usage: record_signals.py diff [--repo DIR] [--state-limit N] [--task-pointers] BASE HEAD")
+        print("       status.sh --json | record_signals.py resolve HANDLE")
         return 0 if len(sys.argv) > 1 else 2
     mode, *args = sys.argv[1:]
+    if mode == "resolve":
+        try:
+            handle, = args
+            print(resolve_change(handle, json.load(sys.stdin)["changes"]))
+        except (ValueError, KeyError, TypeError) as exc:
+            print(f"Cannot resolve open change: {exc}", file=sys.stderr)
+            return 1
+        return 0
     if mode == "diff":
         return diff_main(args)
     if mode == "escalations":

@@ -111,6 +111,102 @@ failed() {
     if [ "$STATUS" -ne 0 ]; then _ok "$1"; else _no "$1" "unexpected success: $OUTPUT"; fi
 }
 
+it 'only legacy IDs can be covered by an archive; folded coded closes survive a numeric cutoff'
+history_root="$_SCRATCH_CWD/history"
+history="$history_root/.prdkit/history"
+mkdir -p "$history/log" "$history_root/specs/changes" || exit 1
+coded=0
+while IFS=$'\t' read -r id key; do
+    printf -- '- 2026-11-22 %s: done\n' "$id" > "$history_root/entry"
+    run spec_log_entry_valid "$history_root/entry" "$id"
+    if [ "$key" = - ]; then
+        assert_eq 1 "$STATUS" "invalid entry ID: $id"
+    else
+        assert_eq 0 "$STATUS" "entry ID: $id"
+        run spec_archive_log_covers 999999999 "$id"
+        if [ "$key" = "$id" ]; then
+            assert_eq 1 "$STATUS" "never archived numerically: $id"
+            coded=$((coded + 1))
+        else
+            assert_eq 0 "$STATUS" "legacy cutoff: $id"
+        fi
+    fi
+    cat "$history_root/entry" >> "$history/log.md"
+done < "$TESTS_DIR/fixtures/change-ids.tsv"
+run spec_compaction "$history_root" 999999999
+assert_eq "$coded " "$OUTPUT" 'every valid coded row counts, including both slugs sharing a code'
+
+it 'mixed folded and per-change rows keep their IDs, archive coverage and positional order'
+printf '%s\n' '- 2026-11-23 1-k4: done' '- 2026-11-22 012-archived: done' \
+    '- 2026-11-22 123b-x1: done' '- 2026-11-21 compaction: folded' \
+    '<!--' '- 2026-11-20 earlier-k4: done' '-->' > "$history/log.md"
+for id in 001-first 12-report-k4 longdescription-k4mz7q; do
+    printf -- '- 2026-11-01 %s: done\n' "$id" > "$history/log/$id.md"
+done
+archive='1 12-12 123-123'
+run spec_archive_log_covers "$archive" 12
+assert_eq 0 "$STATUS" 'bare decimal locators still match sparse ranges'
+run spec_archive_log_covers "$archive" 12-report-k4
+assert_eq 1 "$STATUS" 'a short leading segment never matches a sparse range'
+run spec_compaction "$history_root" "$archive"
+assert_eq '4 2026-11-21' "$OUTPUT" 'two new folded and two pending coded closes count'
+entries="$(spec_log_entries "$history_root")" || exit 1
+assert_eq $'1-k4\n012-archived\n123b-x1\nearlier-k4\n001-first\n12-report-k4\nlongdescription-k4mz7q' \
+    "$(spec_log_claim_ids <<< "$entries")" 'current folded claims include commented rows'
+assert_eq $'123b-x\n000000000123-long\n001--bad' \
+    "$(printf -- '- 2026-11-20 %s: done\n' 123b-x 000000000123-long 001--bad bad-1i | spec_log_claim_ids)" \
+    'malformed number reservations are retained'
+
+it 'frozen history and old-layout numbering see coded names even when missing in the checkout'
+git -C "$history_root" init -q || exit 1
+for id in export-v2 123b-x 123b-x1; do : > "$history_root/specs/changes/$id.md"; done
+git -C "$history_root" add .prdkit specs || exit 1
+history_tree="$(git -C "$history_root" write-tree)" || exit 1
+rm "$history_root/specs/changes/export-v2.md" "$history/log/longdescription-k4mz7q.md"
+run spec_log_entries_at "$history_root" "$history_tree" longdescription-k4mz7q
+assert_eq "$(cat "$history/log.md")"$'\n- 2026-11-01 longdescription-k4mz7q: done' "$OUTPUT" \
+    'frozen entries include only the folded log and the requested per-change row'
+run spec_number_claims_at "$history_root" "$history_tree"
+assert_eq 0 "$STATUS" 'frozen claim read succeeds'
+for claim in 'changes export-v2' 'changes 123b-x' 'changes 123b-x1' 'log longdescription-k4mz7q' 'log 1-k4' 'log earlier-k4'; do
+    assert_contains "$OUTPUT"$'\n' "committed $claim"$'\n' "frozen $claim"
+done
+printf -- '- 2026-11-11 old-k4: done\n' > "$history_root/specs/log.md"
+run spec_legacy_numbering "$history_root" --git
+assert_eq 0 "$STATUS" 'old-layout snapshots accept mixed history'
+for claim in 'change record export-v2' 'closed change longdescription-k4mz7q' 'closed change 123b-x1' 'closed change old-k4'; do
+    assert_contains "$OUTPUT"$'\n' "$claim"$'\n' "old layout: $claim"
+done
+assert_not_contains "$OUTPUT" 'earlier-k4' 'old layout still ignores commented rows'
+
+it 'a per-change file cannot close a different slug sharing its code'
+printf -- '- 2026-11-23 another-k4: done\n' > "$history/log/first-k4.md"
+run spec_log_files "$history_root"
+failed 'mismatched coded checkout row'
+run spec_compaction "$history_root" "$archive"
+failed 'compaction cannot report a partial count after a mismatched entry'
+git -C "$history_root" add .prdkit/history/log/first-k4.md || exit 1
+history_tree="$(git -C "$history_root" write-tree)" || exit 1
+for id in first-k4 another-k4; do
+    run spec_log_entries_at "$history_root" "$history_tree" "$id"
+    assert_eq "$(cat "$history/log.md")" "$OUTPUT" 'mismatched frozen row supplies no close evidence'
+done
+
+it 'archive summaries may mention coded IDs, but numeric fields cannot absorb their leading digits'
+printf '%s\n' '**Log condensed through**: 001' '- 12-report-k4: done' '**Allocated through**: 013' > "$history/archive.md"
+run spec_archive_log_details "$history_root"
+assert_eq "1${SPEC_SEP}-${SPEC_SEP}1${SPEC_SEP}13${SPEC_SEP}3" "$OUTPUT" 'a summary is not a split range'
+for id in 1-k4 12-report-k4 123b-x1; do
+    printf '**Last 0.x feature**: %s\n' "$id" > "$history/archive.md"
+    assert_eq '1 ' "$(_spec_feature_counter "$history/archive.md")" "$id is not a retired allocation floor"
+    # shellcheck disable=SC2016 # Markdown code span
+    printf '**Log condensed through**: none; also %s; those entries: `git show abc1234:.prdkit/history/log.md`.\n' "$id" > "$history/archive.md"
+    run spec_archive_log_index "$history_root"
+    failed "coded sparse range: $id"
+done
+printf '**Last 0.x feature**: 014-legacy\n' > "$history/archive.md"
+assert_eq '1 14' "$(_spec_feature_counter "$history/archive.md")" 'annotated legacy counter still sets a floor'
+
 source_fixture
 manifest="$FIXTURE/.prdkit/.manifest"
 cp "$manifest" "$_SCRATCH_CWD/clean-manifest"

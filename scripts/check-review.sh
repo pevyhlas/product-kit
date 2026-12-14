@@ -51,9 +51,14 @@ if [ -n "${PRDKIT_CLOSE_EXPECT_HOST:-}" ] && [ "$PRDKIT_CLOSE_EXPECT_HOST" != "$
     exit 2
 fi
 [ -n "$id" ] || id="$(git -C "$root" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
-# An external carrier org/repo:N names a specified record in another repository of the topology.
+# External carriers use an unpadded positive number for legacy records, the full ID for coded ones.
+is_external_carrier() {
+    local LC_ALL=C key="${1#*:}"
+    [[ "$1" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:.+$ ]] || return 1
+    [[ "$key" =~ ^[1-9][0-9]*$ ]] || [ "$(change_key "$key")" = "$key" ]
+}
 external=false
-if [[ "$id" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:[1-9][0-9]*$ ]]; then
+if is_external_carrier "$id"; then
     external=true
     if [ "$host" != github ] || ! $online; then
         echo "An external carrier ($id) needs host: github and --pr <the receiving PR URL>" >&2; exit 2
@@ -199,7 +204,7 @@ topology_runtime() {
     [ -f "$SCRIPT_DIR/bounds.sh" ] && review_topology_runtime "$SCRIPT_DIR"
 }
 
-# The receiving PR's live body selects the carrier: none, external <org/repo:N> or invalid <why>.
+# The receiving PR's live body selects the carrier: none, external <locator> or invalid <why>.
 # It is read with the receiving credential and bound to the same repository, PR number and head.
 # shellcheck disable=SC2154 # review_repo and review_number are set by github_review_bind_pr.
 carrier_selector() {
@@ -407,7 +412,12 @@ touched_record_floors() {
         file="${file//%0D/$'\r'}"
         file="${file//%0A/$'\n'}"
         file="${file//%25/%}"
-        [ "$file" = "$path" ] || [ "$file" = "$exempt_parent" ] || trusted_floors "$file"
+        if [ "$file" != "$path" ]; then
+            # The exact branch may select a numbered carrier alongside other
+            # records. Check every distinct touched identity, even an exempt parent.
+            if [ "$start" != "$head" ]; then check_coded_identity "$file"; fi
+            [ "$file" = "$exempt_parent" ] || trusted_floors "$file"
+        fi
     done < "$work/tier-paths"
     while IFS=' ' read -r found revision shown; do
         raise_floor "$found" "commit ${revision:0:12} ($shown)"
@@ -741,7 +751,7 @@ elif ! GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 git -C "$root" cat-file blob
 else
     # Closing a change deletes its record; the same history must add its log entry.
     if [ "$record_at" = "$head" ]; then :
-    elif [ "$host" = github ] && ! log="$(spec_log_entries_at "$root" "$head")"; then
+    elif [ "$host" = github ] && ! log="$(spec_log_entries_at "$root" "$head" "$id")"; then
         problems+=("$id is closed (its record is deleted), but the log at $head cannot be read without fetching from the promisor remote (a partial clone with Git older than 2.45): fetch the branch's blobs or use Git 2.45+")
     elif ! grep -q "^- [0-9-]* $id:" <<< "$log"; then
         problems+=("$id is closed (its record is deleted) but the log at $head has no '- <date> $id: <what changed>' entry (.prdkit/history/log/$id.md, as close-change.sh writes it, or its compacted line in .prdkit/history/log.md)")
@@ -786,6 +796,44 @@ else
     if [ "${#problems[@]}" -eq "$before_selected" ]; then selected_checks_ok=true; fi
     record_read=true
 fi
+# A sync moves the merge base past an independent opening, even for
+# identical blobs. Walk every branch-side history. Combined merge status
+# is all A only when the record was absent from every parent.
+branch_created_record() { # path -> 1 if independently added, 0 otherwise
+    GIT_ALLOW_PROTOCOL="" _spec_history_git "$root" log --full-history --root -c \
+        --no-renames --no-color --no-ext-diff --no-textconv --format= --name-status \
+        "$start..$head" -- "$1" |
+        LC_ALL=C awk -F '\t' -v path="$1" '
+            NF == 0 { next }
+            NF != 2 || $2 != path || $1 !~ /^[AMDT]+$/ { exit 1 }
+            $1 ~ /^A+$/ { added = 1 }
+            END { print added + 0 }'
+}
+
+# Two clones can draw the same full ID before either sees the other's
+# work. Continuing a shared open record is fine; adopting another branch's
+# independent creation or reusing an already closed ID is not.
+check_coded_identity() { # path from the validated record inventory
+    local path="$1" id="${1#specs/changes/}" inherited current history added=0 open
+    id="${id%.md}"
+    is_change_id "$id" || return 0
+    [[ "${id%%-*}" =~ ^[0-9]{3,}$ ]] && return 0
+    if ! inherited="$(_spec_regular_blob_at "$root" "$start" "$path")" ||
+        ! current="$(_spec_regular_blob_at "$root" "$import_base" "$path")" ||
+        ! history="$(spec_local_log_for_change "$root" "$import_base" "$id")" ||
+        { [ -n "$inherited" ] && [ -n "$current" ] && ! added="$(branch_created_record "$path")"; }; then
+        problems+=("Cannot check $id against the target's records and history; make the committed files available locally")
+    elif { [ -n "$current" ] && { [ -z "$inherited" ] || [ "$added" = 1 ]; }; } ||
+         grep -q "^- [0-9-]* $id:" <<< "$history"; then
+        problems+=("$id is already in use on $base_ref; reconcile the records and use a fresh full ID for independent work")
+    elif ! open="$(_spec_regular_blob_at "$root" "$head" "$path")" ||
+        { [ -n "$open" ] && ! history="$(spec_local_log_for_change "$root" "$head" "$id")"; }; then
+        problems+=("Cannot check $id against the candidate's records and history; make the committed files available locally")
+    elif [ -n "$open" ] && grep -q "^- [0-9-]* $id:" <<< "$history"; then
+        problems+=("$id is both open and closed at $head; reconcile the record and history before review")
+    fi
+}
+
 # An external carrier's tier comes from its verified source record; the receiving PR's own floors still apply.
 if $external || $record_read; then
     # Use the same pinned import commit as the history scan for the effective tier and path checks.
@@ -803,6 +851,9 @@ if $external || $record_read; then
         elif [[ "$bases" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
             start="$bases"
         fi
+    fi
+    if ! $external && $base_trusted && [ -n "$start" ] && [ "$start" != "$head" ]; then
+        check_coded_identity "$path"
     fi
     if $external && [ -n "$start" ] && [ "$start" != "$head" ]; then
         if ! touched="$(changed_since "$start" specs/changes .prdkit/history/log .prdkit/history/log.md)"; then

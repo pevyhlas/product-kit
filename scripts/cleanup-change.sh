@@ -709,7 +709,7 @@ closed_on_trusted() { # id
         [ -n "$ref" ] || continue
         GIT_NO_LAZY_FETCH=1 git -C "$ROOT" rev-parse --verify --quiet "$ref^{commit}" >/dev/null 2>&1 || continue
         if GIT_NO_LAZY_FETCH=1 git -C "$ROOT" cat-file -e "$ref:specs/changes/$id.md" 2>/dev/null; then continue; fi
-        if spec_log_entries_at "$ROOT" "$ref" |
+        if spec_log_entries_at "$ROOT" "$ref" "$id" |
             sed -n 's/^- [0-9-]* \([^ :]*\):.*/\1/p' | grep -Fqx -- "$id"; then
             return 0
         fi

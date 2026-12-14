@@ -104,7 +104,8 @@ class Observation(Fixture):
         # tool and have one tool read the probe's piped stdin.
         self.tool("head", 'test "$*" = "-c 1 input" && printf A')
         self.tool("awk", 'test "$#" = 5 && printf "2\\n"')
-        self.tool("sed", 'IFS= read -r line && [ -n "$line" ] && printf "001-sample\\n"')
+        self.tool("sed", 'IFS= read -r first && IFS= read -r second && [ -n "$first" ] && '
+                  '[ -n "$second" ] && printf "001-sample\\nsample-k4\\n"')
         self.tool("stat", 'test "$#" = 3 && test "$1" = -f && printf "1:2\\n"')
 
     def tool(self, name, body):

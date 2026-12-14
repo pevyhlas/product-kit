@@ -919,4 +919,93 @@ for open_form in list-fence comment; do
     assert_contains "$OUTPUT" "Unclosed example at specs/product.md:$at:" "doctor names the $open_form opener"
 done
 
+it "coded changes use their full identity, not a shared slug, code or numeric prefix"
+mixed="$(make_inited_project --host none)" || exit 1
+track_tmp "$mixed"
+mkdir -p "$mixed/specs/changes"
+while read -r change date; do
+    printf '# Change: Example\n\n**Opened**: %s\n\n## State\n\n**Step**: building\n**Waiting on**: nothing\n**Next**: deliver\n' \
+        "$date" > "$mixed/specs/changes/$change.md"
+done <<'ROWS'
+001-export 2026-10-12
+export-csv-k4m 2026-10-10
+export-csv-p7 2026-10-11
+1-k4m 2026-10-11
+ROWS
+cat > "$mixed/specs/product.md" <<'MD'
+# Example
+
+## Requirements
+
+- **R-01 Export** (hypothesis, _planned: export-csv-k4m_): Export.
+- **R-02 Preview** (hypothesis, planned: `1-k4m`): Preview.
+- **R-03 Existing** (hypothesis, _planned: 001-export_): Existing.
+- **R-04 Another** (hypothesis, _planned: export-csv-h6_): Another.
+- **R-05 External** (hypothesis, planned: org-k4m/project#2): External.
+MD
+run bash "$mixed/.prdkit/scripts/bash/status.sh" --json
+assert_eq 0 "$STATUS" "mixed status succeeds: $OUTPUT"
+assert_eq '[["export-csv-k4m",1],["1-k4m",1],["export-csv-p7",0],["001-export",1]]' \
+    "$(jq -c '[.changes[] | [.id,.planned_markers]]' <<< "$OUTPUT")" "chronology, full IDs and legacy number"
+snapshot="$OUTPUT"
+resolve() { run python3 -IB -X utf8 "$mixed/.prdkit/scripts/bash/record_signals.py" resolve "$1" <<< "$snapshot"; }
+resolve export-csv-k4m
+assert_eq '0:export-csv-k4m' "$STATUS:$OUTPUT" "exact full ID wins"
+resolve p7
+assert_eq '0:export-csv-p7' "$STATUS:$OUTPUT" "a two-character code must match exactly"
+resolve export
+assert_eq '0:001-export' "$STATUS:$OUTPUT" "exact slug before prefixes"
+for handle in k4m export-csv; do
+    resolve "$handle"
+    assert_eq 1 "$STATUS" "ambiguous $handle"
+    assert_contains "$OUTPUT" "export-csv-k4m (step 'building', opened '2026-10-10')" "show the candidates"
+done
+resolve k4
+assert_eq 1 "$STATUS" "a short prefix does not select a code"
+run bash "$mixed/.prdkit/scripts/bash/doctor.sh" --json
+assert_eq 1 "$(jq '.trace["planned-unknown"]' <<< "$OUTPUT")" "only the absent code is unknown"
+assert_contains "$OUTPUT" "export-csv-h6 at specs/product.md:" "missing sibling has an actionable location"
+mkdir -p "$mixed/.prdkit/history"
+printf -- '- 2026-10-11 export-csv-p7: other work\n' > "$mixed/.prdkit/history/log.md"
+run bash "$mixed/.prdkit/scripts/bash/doctor.sh" --json
+assert_contains "$OUTPUT" "export-csv-p7.md is open but the same ID is already in the closed log"
+assert_not_contains "$OUTPUT" "export-csv-k4m.md is open" "sharing a slug is fine"
+
+it "retained coded closes can exceed the platform argument limit"
+awk 'BEGIN {
+    for (i=1; i<=3600; i++) printf "- 2026-01-01 export-weekly-inventory-report-%04d-k4: done\n", i
+    print "- 2026-01-02 compaction: folded"
+}' > "$mixed/.prdkit/history/log.md"
+run bash "$mixed/.prdkit/scripts/bash/status.sh" --json
+assert_eq 0 "$STATUS" "read a large folded log: $OUTPUT"
+assert_eq 4 "$(jq '.changes | length' <<< "$OUTPUT")" "all open siblings remain visible"
+run bash "$mixed/.prdkit/scripts/bash/doctor.sh" --json
+assert_contains "$OUTPUT" 'retain coded closes' "the archive only represents numbers"
+rm "$mixed/.prdkit/history/log.md"
+
+it "parent selection consumes the entire field across working and committed records"
+child="$mixed/specs/changes/child-k4.md"
+span="\`export-k4\`"
+for value in 'export-k4' "$span" '[export-k4](export-k4.md)' 'export-k4 <!-- still active -->'; do
+    printf '# Change: Child\n\n**Parent**: %s\n' "$value" > "$child"
+    run bash "$mixed/.prdkit/scripts/bash/status.sh" --json
+    assert_eq '["export-k4"]' "$(jq -c '[.outcome_progress[].id]' <<< "$OUTPUT")" "$value"
+done
+printf '# Change: Child\n\n**Opened**: 2026-01-02 <!-- · **Parent**: export-k4 · **Note**: example -->\n' > "$child"
+run bash "$mixed/.prdkit/scripts/bash/status.sh" --json
+assert_eq '[]' "$(jq -c .outcome_progress <<< "$OUTPUT")" "a commented Parent does not create an outcome"
+printf '# Change: Parent\n' > "$mixed/specs/changes/export-k4.md"
+for value in '../export-k4' export-k4M export-k4/other export-k4_other '[export-k4](other-k4.md)' $'export-k4\n**Parent**: other-k4' "$span"; do
+    printf '# Change: Child\n\n**Parent**: %s\n' "$value" > "$child"
+    git -C "$mixed" add specs/changes || exit 1
+    tree="$(git -C "$mixed" write-tree)" || exit 1
+    run bash -c 'source "$1/.prdkit/scripts/bash/spec-lib.sh"; spec_unclosed_changes "$1" "$2" --rows' _ "$mixed" "$tree"
+    assert_eq 0 "$STATUS" "$OUTPUT"
+    if [ "$value" = "$span" ]; then
+        assert_not_contains "$OUTPUT" $'unclosed\037export-k4' "$value"
+    else
+        assert_contains "$OUTPUT" $'unclosed\037export-k4' "$value does not hide a record"
+    fi
+done
+
 finish

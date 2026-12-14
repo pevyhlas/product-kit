@@ -17,8 +17,9 @@ import subprocess
 import sys
 from tempfile import NamedTemporaryFile, TemporaryDirectory, TemporaryFile
 
-# The wrapper starts Python in isolated mode; explicitly load the installed sibling.
+# The wrapper starts Python in isolated mode; explicitly load installed siblings.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import record_signals
 import review_check_map
 sys.path.pop(0)
 
@@ -219,7 +220,8 @@ class Snapshot(Collector):
                 tools[name] = None
         return {"base_tree": self.git("rev-parse", f"{base}^{{tree}}").decode().strip(),
                 "head_tree": self.git("rev-parse", f"{head}^{{tree}}").decode().strip(),
-                 "collector_sha256": digest(Path(__file__).read_bytes() + Path(review_check_map.__file__).read_bytes()),
+                "collector_sha256": digest(Path(__file__).read_bytes() + Path(review_check_map.__file__).read_bytes()
+                                           + Path(record_signals.__file__).read_bytes()),
                 "shallow_sha256": digest(self.shallow) if self.shallow is not None else None,
                 "local_tools_sha256": digest(json_bytes(tools)),
                 "doctor_date_sha256": digest(self.env["PRDKIT_TODAY"].encode())}
@@ -704,7 +706,7 @@ def main():
     parser.add_argument("--verify", action="store_true", help="recompute and compare; do not write")
     args = parser.parse_args()
     try:
-        require(re.fullmatch(r"[0-9]{3,}-[a-z0-9]+(?:-[a-z0-9]+)*", args.change_id), "invalid change id")
+        require(record_signals.CHANGE_ID.fullmatch(args.change_id), "invalid change id")
         require(args.pr is None or re.fullmatch(r"[1-9][0-9]{0,8}", args.pr), "--pr expects a positive PR number")
         budget = os.environ.get("PRDKIT_FACTS_SNAPSHOT_MAX_BYTES", str(SNAPSHOT_MAX_BYTES))
         require(re.fullmatch(r"[1-9][0-9]{0,17}", budget),

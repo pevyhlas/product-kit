@@ -22,8 +22,12 @@ PROBES = (
      'test "$(install_head_bytes 1 input)" = A && install_head_bytes 0 input && ! install_head_bytes 0 absent'),
     ("spec-lib.sh", "awk", (("-v", None, "-v", None, None),),
      'test "$(spec_days_between 2024-02-28 2024-03-01)" = 2'),
-    ("spec-lib.sh", "sed", (("-n", "-e", None, "-e", None),),
-     """test "$(printf '%s\\n' '- 2026-01-01 001-sample: done' | spec_log_claim_ids)" = 001-sample"""),
+    ("spec-lib.sh", "sed", (("-n", "-e", None),),
+     """entries=$'- 2026-01-01 001-sample: done\\n- 2026-01-02 sample-k4: done'
+        expected=$'001-sample\\nsample-k4'
+        claims=$(spec_log_claim_ids <<< "$entries")
+        closed=$(_spec_closed_ids <<< "$entries")
+        test "$claims" = "$expected" && test "$closed" = "$expected" """),
     ("review-bounds-lib.sh", "stat", (("-c", None, None), ("-f", None, None)),
      '[[ "$(review_entry_identity input)" =~ ^[0-9]+:[0-9]+$ ]]'),
 )

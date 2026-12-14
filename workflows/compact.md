@@ -24,7 +24,7 @@ independently shippable changes. Never shrink it into history pointers.
 
 Start a missing `.prdkit/history/log.md` from `history-log-template.md`. Fold each
 `.prdkit/history/log/<id>.md` into `.prdkit/history/log.md` at its newest end (on top, unless the log lists the
-oldest change first), ordered like the log by date, then change number, and delete the entry
+oldest change first), ordered like the log by date, then full ID, and delete the entry
 files. Preserve each original row's reviewed commit or PR locator. To find the original close
 commit after folding, run
 `git log --diff-filter=A -- .prdkit/history/log/<id>.md`; compaction may retain that commit SHA.
@@ -35,7 +35,10 @@ Derive any shared closed-ID index from supported history or refresh it separatel
 requirement to edit a shared index on every close before activating the queue. Same-ID closes,
 shared spec edits and compaction touching the same history still require coordination.
 
-`.prdkit/history/log.md` past its budget keeps its newest entries. Condense older entries under
+The numeric archive index covers numbered changes only. Keep the dated rows for coded changes
+in the folded log; never put a slug or code into a range or raise the allocation floor for it.
+
+`.prdkit/history/log.md` past its budget keeps its newest entries. Condense older numbered entries under
 a cutoff below every open or planned change and every retained live entry. Above that
 cutoff, condense any older closed entries as an exact sparse set. Keep archive summaries
 for notable outcomes and lessons. For example:
