@@ -2261,7 +2261,7 @@ spec_inbox() { # root
     local file="$1/specs/inbox.md" headed=0 expected
     [ -f "$file" ] || return 0
     verify_lf_file "$file" allow-empty || { echo 'Invalid text in specs/inbox.md' >&2; return 1; }
-    if grep '^###[[:space:]]' "$file" >/dev/null; then headed=1
+    if grep -E '^###([[:space:]]|$)' "$file" >/dev/null; then headed=1
     elif [ "$?" -ne 1 ]; then return 1; fi
     expected="$(wc -l < "$file")" || return 1
     awk -v headed="$headed" -v expected="$expected" "$SPEC_SKIP_AWK $CHANGE_ID_AWK"'
@@ -2283,6 +2283,7 @@ spec_inbox() { # root
             }
             if (id != "" && seen[id]++) problem("duplicate ID " id)
             if (state == "open" || state == "processing" || state == "unknown") {
+                if (title == "") problem("missing title")
                 if (id == "") problem("missing ID")
                 else if (id !~ /^[A-Za-z][A-Za-z0-9._-]*$/) problem("invalid ID; use a stable single token")
                 if (revision !~ /^[1-9][0-9]*$/) problem("missing or invalid Revision")
@@ -2312,10 +2313,17 @@ spec_inbox() { # root
             options = 0; keyed = 0; answering = 0; split("", keys); split("", fields)
         }
         function add_answer(s) { s = trim(s); sub(/^>[[:space:]]?/, "", s); if (s != "") answer = answer (answer == "" ? "" : " ") s }
-        function isdate(s) { return s ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9](T[0-9][0-9]:[0-9][0-9](:[0-9][0-9])?Z?)?$/ }
+        function isdate(s,    y, m, d, limit) {
+            if (s !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9](T([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?Z?)?$/) return 0
+            y = substr(s, 1, 4) + 0; m = substr(s, 6, 2) + 0; d = substr(s, 9, 2) + 0
+            if (!y || m < 1 || m > 12) return 0
+            limit = (m == 4 || m == 6 || m == 9 || m == 11) ? 30 : 31
+            if (m == 2) limit = 28 + (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0))
+            return d >= 1 && d <= limit
+        }
         { gsub(/[\037\t\r]/, " "); if (spec_skip($0)) next }
-        /^###[[:space:]]/ {
-            flush(NR - 1); start(); head = NR; title = $0; sub(/^###[[:space:]]+/, "", title); sub(/[[:space:]]+$/, "", title)
+        /^###([[:space:]]|$)/ {
+            flush(NR - 1); start(); head = NR; title = trim(substr($0, 4))
             gsub(/\t/, " ", title); want = 1; item = 1; next
         }
         /^#[[:space:]]/ || /^##[[:space:]]/ { flush(NR - 1); next }
@@ -2336,8 +2344,11 @@ spec_inbox() { # root
             want = 0; meta = $0
             sub(/^[[:space:]]*[*_]+/, "", meta); sub(/[*_]+[[:space:]]*$/, "", meta)
             n = split(meta, f, /[[:space:]]*(·|\|)[[:space:]]*/)
-            if (n >= 2 && isdate(f[1]) && (f[2] == "owner" || f[2] == "agent")) {
-                meta_state = "unknown"; date = substr(f[1], 1, 10); who = f[2]
+            if (n >= 2 && (f[2] == "owner" || f[2] == "agent")) {
+                # Bad dates prevent age calculation, not escalation or answer checks.
+                if (isdate(f[1])) date = substr(f[1], 1, 10)
+                else problem("invalid inbox date")
+                meta_state = "unknown"; who = f[2]
                 if (n >= 3) { st = f[3]; sub(/[:[:space:]].*/, "", st); if (st ~ /^(open|processing|folded|declined|deferred)$/) meta_state = st }
             }
             next
@@ -2481,10 +2492,22 @@ spec_records() { # root
 # Open changes: id, title, opened, step, waiting on, next, parent, acceptance total, passed,
 # failed or blocked, highest attempts, stalled items (not passed, and attempts >= 3 or BLOCKED;
 # comma-separated), Waiting on and Next field status.
-spec_changes() { # root
-    local root="$1" path expected
+spec_changes() { # root [current checkout] [scope]
+    local root="$1" path expected name
     for path in "$root"/specs/changes/*.md; do
         [ -f "$path" ] || continue
+        if [ "$root" != "${2:-$root}" ]; then
+            name="${path##*/}"
+            # A local copy shadows the sibling even when the latter is unreadable.
+            [ ! -f "$2/specs/changes/$name" ] || continue
+            if [ "${3:-}" = references ]; then
+                # Doctor resolves explicit inbox links across checkouts but does
+                # not diagnose another checkout's record contents or Waiting on.
+                is_change_id "${name%.md}" || continue
+                printf '%s\n' "${name%.md}" || return 1
+                continue
+            fi
+        fi
         verify_lf_file "$path" || { printf 'Invalid change record text: %s\n' "$path" >&2; return 1; }
         expected="$(wc -l < "$path")" || return 1
         awk -v expected="$expected" -v id="$(spec_field "$(basename "$path" .md)")" "$SPEC_SKIP_AWK $SPEC_CHANGE_PARENT_AWK"'
@@ -2708,10 +2731,10 @@ spec_worktrees() { # root -> Git porcelain, checked before exposing any rows
     printf '%s' "${input%x}"
 }
 
-spec_checkouts() { # root
+spec_checkouts() { # root [checkout to skip sibling discovery]
     local root="$1" top line path="" branch="" real rows
     case "$root" in *"$SPEC_SEP"*|*$'\n'*|*$'\r'*) printf 'Cannot read status rows from a checkout path containing a record separator\n' >&2; return 1 ;; esac
-    if ! git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    if [ "${2:-}" = checkout ] || ! git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
         printf '%s\037\037.\n' "$root"
         return
     fi
@@ -2741,15 +2764,14 @@ _spec_closed_ids() {
     LC_ALL=C sed -n -e 's/^- [0-9-]* \([a-z0-9-][a-z0-9-]*\):.*/\1/p'
 }
 
-# Open changes across checkouts: the spec_changes columns, then the record's location. An id
-# found in several checkouts is listed once: the copy on the branch named after the change wins,
-# else the first found.
-spec_open_changes() ( # root, validated archive log index
+# Current records win. For sibling-only IDs, prefer the branch named after
+# the change. In references mode sibling rows contain just ID and location.
+spec_open_changes() ( # root, validated archive log index [overview|checkout|references]
     local root="$1" path branch loc row checkouts changes
     set -o pipefail
     # A worktree branched before a close may still carry the record: the current log and
     # archive have the final word. Doctor checks for a conflicting record in the current checkout.
-    checkouts="$(verify_lines spec_checkouts "$root")" || return 1
+    checkouts="$(verify_lines spec_checkouts "$root" "${3:-overview}")" || return 1
     [ -n "$checkouts" ] || return 1
     {
         # Folded history can exceed argv limits. Feed one field per close before
@@ -2757,7 +2779,7 @@ spec_open_changes() ( # root, validated archive log index
         spec_log_entries "$root" | _spec_closed_ids || return 1
         while IFS="$SPEC_SEP" read -r path branch loc; do
             [ -n "$path" ] || continue
-            changes="$(verify_lines spec_changes "$path")" || return 1
+            changes="$(verify_lines spec_changes "$path" "$root" "${3:-overview}")" || return 1
             while IFS= read -r row; do
                 [ -n "$row" ] || continue
                 if spec_archive_log_covers "$2" "${row%%"$SPEC_SEP"*}"; then continue; fi

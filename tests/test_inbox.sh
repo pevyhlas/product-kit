@@ -488,6 +488,73 @@ assert_eq 0 "$STATUS" "prose in Waiting on and a marker in Next do not need Pyth
 if [ -n "${main_scripts:-}" ]; then compare_without_python doctor.sh --strict --json; fi
 rm specs/changes/001-delivery.md
 
+it "a well-formed open question is information even under strict qualification"
+cat > specs/inbox.md <<'MD'
+# Owner inbox
+
+### Which punctuation?
+*2026-10-01 · agent · open*
+
+**ID**: IN-111111111111
+**Revision**: 1
+**Kind**: decision
+**Tags**: copy
+
+1. **none — No punctuation (Recommended)**: keep the greeting short.
+2. **period — Add a period**: use a complete sentence.
+MD
+run bash "$DOCTOR" --strict --json
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_contains "$(jq -r '.information[]?' <<< "$OUTPUT")" "Owner inbox: 1 open item(s), oldest from 2026-10-01 (30 days)"
+run bash "$DOCTOR" --checkout-only --strict
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" "info: Owner inbox: 1 open item(s)"
+
+it "only real questions with calendar dates qualify"
+cp specs/inbox.md .git/question
+sed 's/^### Which punctuation?/### /' .git/question > specs/inbox.md
+run bash "$DOCTOR" --strict --json
+assert_eq 1 "$STATUS" "empty title"
+assert_contains "$OUTPUT" "missing title"
+for invalid in 2026-02-31 1900-02-29 2026-00-01 2026-11-31 2026-10-01T25:00Z; do
+    sed "s/2026-10-01/$invalid/" .git/question > specs/inbox.md
+    run bash "$DOCTOR" --strict --checkout-only --json
+    assert_eq 1 "$STATUS" "invalid date: $invalid"
+    assert_contains "$OUTPUT" "invalid inbox date"
+    assert_not_contains "$OUTPUT" "oldest from"
+done
+sed 's/2026-10-01/2000-02-29T23:59:59Z/' .git/question > specs/inbox.md
+run bash "$DOCTOR" --strict --json
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" "oldest from 2000-02-29"
+
+it "bad dates do not erase answer or escalation evidence"
+sed 's/2026-10-01/2026-02-31/; s/decision/escalation/; s/Revision\*\*: 1/Revision**: 2/' .git/question > specs/inbox.md
+cat >> specs/inbox.md <<'MD'
+**Blocks**: 004-export T001
+**Answer**: yes
+**Answer date**: 2026-10-07
+**Answer source**: owner
+**Answer revision**: 1
+MD
+mkdir -p specs/changes
+cat > specs/changes/004-export.md <<'MD'
+# Change: Export
+## Tasks
+- [ ] T001 Real task
+## State
+**Waiting on**: owner: T001
+**Next**: deliver
+MD
+run bash "$DOCTOR" --json
+assert_eq 1 "$STATUS" "stale answer is still an error without --strict"
+assert_contains "$OUTPUT" "answer revision mismatch"
+assert_not_contains "$OUTPUT" "no open escalation"
+run bash "$STATUS_SH" --json
+assert_eq '["T001"]' "$(jq -c '.changes[] | select(.id=="004-export").owner_blocked_tasks' <<< "$OUTPUT")"
+assert_eq '[null]' "$(jq -c '[.inbox[].age_days]' <<< "$OUTPUT")"
+rm specs/changes/004-export.md
+
 it "the inbox item budget validates like the total budget and counts reading lines for open items only"
 config=.prdkit/memory/config.md
 cp "$config" "$config.bak" || exit 1

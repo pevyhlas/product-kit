@@ -2,7 +2,8 @@
 # doctor.sh — Read-only diagnostics: installation, spec layout and budgets, IDs, records,
 # owner inbox, raw evidence, agent context and agent projections. Never repairs anything.
 #
-# Usage: doctor.sh [--json] [--strict] [--inventory] [--resolve-linked]
+# Usage: doctor.sh [--json] [--strict] [--inventory] [--checkout-only] [--resolve-linked] [--budget-baseline FILE]
+#        doctor.sh --budget-snapshot
 # Errors (failing findings): installation drift, malformed IDs, malformed records, agent
 # tier-map problems, a change record deleted without its .prdkit/history/log.md line.
 # --strict makes advisories fail too. Informational rows never fail.
@@ -16,22 +17,28 @@ source "$SCRIPT_DIR/spec-lib.sh"
 source "$SCRIPT_DIR/diagnostics-lib.sh"
 source "$SCRIPT_DIR/review-policy-lib.sh"
 source "$SCRIPT_DIR/template-residue-lib.sh"
-json=false; strict=false; inventory=false; resolve_linked=false
+json=false; strict=false; inventory=false; resolve_linked=false; checkout_scope=references
+budget_baseline=""; budget_snapshot=false; excess_rows=(); budget_complete=true
 cross_repo_read_token="${PRDKIT_CROSS_REPO_READ_TOKEN:-}"
 unset PRDKIT_CROSS_REPO_READ_TOKEN
-usage='Usage: doctor.sh [--json] [--strict] [--inventory]'
+usage='Usage: doctor.sh [--json] [--strict] [--inventory] [--checkout-only] [--budget-baseline FILE] | doctor.sh --budget-snapshot'
+if [ "$#" -eq 1 ] && [ "$1" = --budget-snapshot ]; then budget_snapshot=true; shift; fi
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --json) json=true ;;
         --strict) strict=true ;;
+        --checkout-only) checkout_scope=checkout ;;
         --inventory) inventory=true ;;
+        --budget-baseline)
+            [ -z "$budget_baseline" ] && [ -n "${2:-}" ] || { echo "$usage" >&2; exit 2; }
+            budget_baseline="$2"; shift ;;
         --resolve-linked)
             install_manifest_spec_root "$(get_repo_root)/.prdkit/.manifest" "" probe ||
                 { echo "$usage" >&2; exit 2; }
             resolve_linked=true ;;
         *)
             if install_manifest_spec_root "$(get_repo_root)/.prdkit/.manifest" "" probe; then
-                usage="$usage [--resolve-linked]"
+                usage="${usage% |*} [--resolve-linked] | doctor.sh --budget-snapshot"
             fi
             echo "$usage" >&2; exit 2 ;;
     esac
@@ -59,6 +66,14 @@ fi
 report() {
     local result=pass reason
     [ "${#findings[@]}" -eq 0 ] || result=fail
+    if $budget_snapshot; then
+        if [ "$result" = fail ]; then
+            printf '%s\n' "${findings[@]}" >&2
+            return 1
+        fi
+        reading_budget_snapshot ${excess_rows[@]+"${excess_rows[@]}"}
+        return
+    fi
     if $json; then
         printf '{"result":"%s","findings":%s,"advisories":%s,"trace":{%s},"strict":%s,"readiness":"not-evaluated"' \
             "$result" "$(json_array ${findings[@]+"${findings[@]}"})" "$(json_array ${advisories[@]+"${advisories[@]}"})" "$trace_json" "$strict"
@@ -103,16 +118,17 @@ git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1 && in_git=true
 
 # Like the residue scan (template-residue-lib.sh), no doctor pass lists or reads an observed
 # note through a symlinked component.
-residue_glob() { # path: the path itself, or a folder's *.md files, read only without a symlink
-    local file
-    (CDPATH='' cd -P "$root" && template_residue_safe_path "$1") || return 0
-    if [ -d "$root/$1" ]; then
-        for file in "$root/$1"/*.md; do
-            file="${file#"$root"/}"
-            (CDPATH='' cd -P "$root" && template_residue_safe_path "$file") || continue
-            [ ! -f "$root/$file" ] || printf '%s\n' "$file"
-        done
-    elif [[ "$1" = *.md ]] && [ -f "$root/$1" ]; then printf '%s\n' "$1"; fi
+add_observed() { # keep names in arrays until the pathname has been validated
+    local file="${1#"$root"/}" LC_ALL=C
+    [ ! -L "$1" ] && [ -f "$1" ] || return 0
+    if [[ "$file" =~ [[:cntrl:]] ]]; then
+        if $budget_snapshot || [ -n "$budget_baseline" ]; then
+            findings+=("Cannot record a reading budget for an observed path containing control characters")
+            budget_complete=false
+        fi
+        return 0
+    fi
+    observed+=("$file"); observed_paths+=("$1")
 }
 residue_read() { # repo-relative path: false for an observed note the residue scan would skip
     case "$1" in
@@ -121,8 +137,17 @@ residue_read() { # repo-relative path: false for an observed note the residue sc
     esac
 }
 observed=(); observed_paths=()
-while IFS= read -r file; do [ -z "$file" ] || { observed+=("$file"); observed_paths+=("$root/$file"); }; done \
-    < <(residue_glob specs/observed.md; residue_glob specs/observed)
+if [ ! -L "$root/specs" ]; then
+    add_observed "$root/specs/observed.md"
+    if [ ! -L "$root/specs/observed" ] && [ -d "$root/specs/observed" ]; then
+        if { $budget_snapshot || [ -n "$budget_baseline" ]; } &&
+            { [ ! -r "$root/specs/observed" ] || [ ! -x "$root/specs/observed" ]; }; then
+            findings+=("Cannot inventory observed notes; reading budget is unverified")
+            budget_complete=false
+        fi
+        for file in "$root"/specs/observed/*.md; do add_observed "$file"; done
+    fi
+fi
 has_head=false
 if $in_git; then
     if head_ref="$(git -C "$root" symbolic-ref --quiet HEAD)"; then
@@ -167,7 +192,7 @@ mixed="$(spec_mixed_forms "$root")"
 # --- Reading budgets (never targets; never drop an item to fit) -------------------------------
 # A line counts once per 100 characters (spec_reading_lines), so a long row cannot dodge one.
 budget_fix() { # limit remedy path...
-    local limit="$1" fix="$2" path reading lines size problem measured diagnostics; shift 2
+    local limit="$1" fix="$2" path reading lines size problem measured diagnostics relative; shift 2
     for path in "$@"; do
         [ -f "$path" ] || continue
         if ! verify_lf_file "$path" allow-empty; then
@@ -191,6 +216,14 @@ budget_fix() { # limit remedy path...
         done <<< "$diagnostics"
         [ "$limit" != 0 ] && [ "$reading" -gt "$limit" ] || continue
         budget_excess_reading_lines=$((budget_excess_reading_lines + reading - limit))
+        if $budget_snapshot || [ -n "$budget_baseline" ]; then
+            relative="${path#"$root"/}"
+            if [[ "$relative" =~ [[:cntrl:]] ]]; then
+                findings+=("Cannot record a reading budget for a path containing control characters")
+            else
+                excess_rows+=("$((reading - limit))"$'\t'"$relative")
+            fi
+        fi
         size="$lines lines that read"; [ "$lines" != 1 ] || size="1 line that reads"
         if [ "$reading" = "$lines" ]; then size="${size% that read*}"; else size="$size as $reading at 100 characters a line"; fi
         advisories+=("Budget: ${path#"$root"/} has $size, over its $limit-line reading budget; $fix")
@@ -201,13 +234,23 @@ budget() { # limit path...
 }
 read_inbox_budget() { # key output_variable (preserve its default if unset or invalid)
     local key="$1" value
-    value="$(prdkit_config_value "$root" "$key" 2>/dev/null || true)"
+    if ! value="$(prdkit_config_value "$root" "$key" 2>/dev/null)"; then
+        if $budget_snapshot || [ -n "$budget_baseline" ]; then
+            findings+=("Cannot read $key; reading budget is unverified")
+            printf -v "$2" '%s' 0
+        fi
+        return 0
+    fi
     if [[ -n "$value" && ! "$value" =~ ^(0|[1-9][0-9]{0,8})$ ]]; then
         findings+=(".prdkit/memory/config.md: $key: expected 0 or a positive integer of at most nine digits without leading zeros")
+        if $budget_snapshot || [ -n "$budget_baseline" ]; then printf -v "$2" '%s' 0; fi
     elif [ -n "$value" ]; then
         printf -v "$2" '%s' "$value"
     fi
 }
+before_budgets="${#findings[@]}"
+budget_fix 150 "keep authority, tiers, concerns and rigor here; update policy in place and link procedures" \
+    "$root/.prdkit/memory/constitution.md"
 # In the 1.1 layout (beside specs/product/) product.md and architecture.md are one-page summaries;
 # the 1.0 single-file forms keep 150 and 300.
 if [ -d "$root/specs/product" ]; then
@@ -251,6 +294,22 @@ read_inbox_budget inbox-item-budget-lines item_limit
 budget_fix "$inbox_limit" "incorporate answered items (spec.md, Resolve owner answers), review the rest with the owner (/prdkit-inbox), and keep each item's context in the files it links" "$root"/specs/inbox.md
 budget_fix 150 "remove lifted holds, expired waivers, and DEPLOY and ATTEST lines a newer one supersedes; git keeps them. Move long owner quotes to specs/authority.md with a checked ref=; keep the full scope and end condition in the row" "$root"/specs/records.md
 # specs/authority.md is read on demand by the records checker and has no reading budget.
+if [ -n "$budget_baseline" ]; then
+    # A missing measurement looks like a deletion. Report verified increases,
+    # but never present an incomplete inventory as evidence of improvement.
+    if [ "${#findings[@]}" -ne "$before_budgets" ]; then budget_complete=false; fi
+    if differences="$(reading_budget_snapshot ${excess_rows[@]+"${excess_rows[@]}"} |
+        reading_budget_deltas "$budget_baseline")"; then
+        while IFS=$'\t' read -r delta message; do
+            case "$delta" in
+                +*) findings+=("Reading budget grew: $message") ;;
+                -*) if $budget_complete; then information+=("Reading budget decreased: $message"); fi ;;
+            esac
+        done <<< "$differences"
+    else
+        findings+=("Invalid reading budget baseline: $budget_baseline; use the complete output of doctor.sh --budget-snapshot")
+    fi
+fi
 
 # Share status's log-order and entry-file accounting; compaction is due at ten closes.
 archive_verified=true
@@ -626,45 +685,44 @@ trace code-path "Code path not in the repository" "name repo-relative paths that
 
 # planned: <change> names an open change record (here, or in a worktree unless the log or archive
 # closed it), else a closed or unknown one. org/repo#n names another repository's change.
-closed_ids=' '; open_changes=''; entries=''
+closed_ids=' '; open_changes=''; reference_changes=''; entries=''
 if $compaction_verified; then
     entries="$(spec_log_entries "$root")"
     closed_ids=" $(sed -n 's/^- [0-9-]* \([^ :]*\):.*/\1/p' <<< "$entries" | tr '\n' ' ')"
-    if $archive_verified; then open_changes="$(verify_lines spec_open_changes "$root" "$archive_index")"; fi
+    if $archive_verified; then
+        reference_changes="$(verify_lines spec_open_changes "$root" "$archive_index" "$checkout_scope")"
+        open_changes="$(awk -F "$SEP" '$NF == "."' <<< "$reference_changes")"
+    fi
 fi
-open_ids=" "
-checkouts="$(verify_lines spec_checkouts "$root")"
-while IFS="$SEP" read -r path _ loc; do
-    for file in "$path"/specs/changes/*.md; do
-        [ -f "$file" ] || continue
-        id="${file##*/}"; id="${id%.md}"
-        if $archive_verified && spec_archive_log_covers "$archive_index" "$id"; then
-            [ "$loc" != . ] || findings+=("specs/changes/$id.md is open but its number is condensed in .prdkit/history/archive.md")
-            continue
-        fi
-        case "$closed_ids" in
-            *" $id "*)
-                [ "$loc" = . ] || continue
-                if [ "$(change_key "$id")" = "$id" ]; then
-                    findings+=("specs/changes/$id.md is open but the same ID is already in the closed log; reconcile the records")
-                fi ;;
-        esac
-        open_ids="$open_ids$id "
-    done
-done <<< "$checkouts"
+# Use the same exact, non-closed sibling IDs for plans and inbox links.
+# Never split an arbitrary filename into words to resolve a plan.
+open_ids=" $(awk -F "$SEP" "$CHANGE_ID_AWK"'NF && change_key($1) != "" { printf "%s ", $1 }' <<< "$reference_changes")"
+for file in "$root"/specs/changes/*.md; do
+    [ -f "$file" ] || continue
+    id="${file##*/}"; id="${id%.md}"
+    if $archive_verified && spec_archive_log_covers "$archive_index" "$id"; then
+        findings+=("specs/changes/$id.md is open but its number is condensed in .prdkit/history/archive.md")
+        continue
+    fi
+    case "$closed_ids" in
+        *" $id "*)
+            if [ "$(change_key "$id")" = "$id" ]; then
+                findings+=("specs/changes/$id.md is open but the same ID is already in the closed log; reconcile the records")
+            fi ;;
+    esac
+done
 specified_advised=" "
 advise_empty_specified() {
     case "$specified_advised" in *" $1 "*) return 0 ;; esac
     specified_advised="$specified_advised$1 "
     advisories+=("Specified with no open tasks: $1; close it in $close_scope (close-change.sh) or change Step")
 }
-while IFS="$SEP" read -r id _ _ _ _ _ _ _ _ _ _ _ ws ns loc; do
+while IFS="$SEP" read -r id _ _ _ _ _ _ _ _ _ _ _ ws ns _; do
     [ -n "$id" ] || continue
     file="specs/changes/$id.md"
-    [ "$loc" = . ] || file="$loc/$file"
     [ "$ws" = present ] || advisories+=("$file (## State): Waiting on is $ws")
     [ "$ns" = present ] || advisories+=("$file (## State): Next is $ns")
-    case "$file" in /*) ;; *) file="$root/$file" ;; esac
+    file="$root/$file"
     open_tasks="$(spec_specified_tasks "$file")"
     if [ "$open_tasks" = 0 ]; then advise_empty_specified "$id"; fi
     if LC_ALL=C grep -Eq 'Feature status|Delivery paths' "$file"; then
@@ -696,11 +754,10 @@ if [ -n "$open_changes" ] && [ -f "$SCRIPT_DIR/record_signals.py" ] && command -
     record_parents="$(awk -F "$SEP" '{ gsub(/`/, "", $7); if ($7 != "" && $7 != "none") print $7 }' <<< "$open_changes")"
     merged_prs=""
     tried_prs=false
-    while IFS="$SEP" read -r id _ opened _ _ _ _ _ _ _ _ _ _ _ loc; do
+    while IFS="$SEP" read -r id _ opened _; do
         [ -n "$id" ] || continue
         file="specs/changes/$id.md"
-        [ "$loc" = . ] || file="$loc/$file"
-        path="$file"; case "$path" in /*) ;; *) path="$root/$path" ;; esac
+        path="$root/$file"
         if ! rows="$(verify_lf_file "$path" 2>/dev/null &&
             python3 -I -B -X utf8 "$SCRIPT_DIR/record_signals.py" doctor "$file" 2>/dev/null < "$path")"; then
             continue
@@ -735,7 +792,7 @@ planned_closed=""; planned_unknown=""
 rows="$(verify_lines spec_planned_at "$root")"
 while IFS="$SEP" read -r id where; do
     [ -n "$id" ] || continue
-    $archive_verified || continue
+    if ! $archive_verified || ! $compaction_verified; then continue; fi
     if spec_archive_log_covers "$archive_index" "$id"; then
         findings+=("Planned for a closed change: ${id%-} at $where is condensed in .prdkit/history/archive.md; remove the marker or re-plan it to an open change")
         continue
@@ -935,7 +992,7 @@ done <<< "$rows"
 open_count=0; oldest=""; undisposed=0; unparsed=""; resolved=0; processing=0
 if inbox="$(verify_lines spec_inbox "$root" 2>&1)"; then
     if $archive_verified && $compaction_verified; then
-        if rows="$(verify_lines diagnostic_inbox_escalations "$root" "$inbox" "$open_changes" doctor)"; then
+        if rows="$(verify_lines diagnostic_inbox_escalations "$root" "$inbox" "$reference_changes" doctor)"; then
             while IFS= read -r advisory; do [ -z "$advisory" ] || advisories+=("$advisory"); done <<< "$rows"
         else
             findings+=("Owner inbox: could not check escalations against open change tasks")
@@ -953,7 +1010,9 @@ fi
 while IFS="$SEP" read -r line date who state _ _ _ _ _ _ problems _; do
     [ -n "$line" ] || continue
     case "$state" in
-        open) open_count=$((open_count + 1)); { [ -n "$oldest" ] && [[ ! "$date" < "$oldest" ]]; } || oldest="$date" ;;
+        open)
+            open_count=$((open_count + 1))
+            if [ -n "$date" ] && { [ -z "$oldest" ] || [[ "$date" < "$oldest" ]]; }; then oldest="$date"; fi ;;
         processing) processing=$((processing + 1)) ;;
         unknown) undisposed=$((undisposed + 1)) ;;
         folded|declined|deferred) resolved=$((resolved + 1)) ;;
@@ -980,7 +1039,11 @@ if [ "$item_limit" != 0 ] && [ "$open_count" -gt 0 ]; then
         findings+=("Budget reader failed: specs/inbox.md; item reading budgets are unverified")
     fi
 fi
-[ "$open_count" -eq 0 ] || advisories+=("Owner inbox: $open_count open item(s), oldest from $oldest ($(spec_days_between "$oldest" "$today") days)")
+if [ "$open_count" -gt 0 ]; then
+    age_note=""
+    if [ -n "$oldest" ]; then age_note=", oldest from $oldest ($(spec_days_between "$oldest" "$today") days)"; fi
+    information+=("Owner inbox: $open_count open item(s)$age_note")
+fi
 [ "$processing" -eq 0 ] || advisories+=("Owner inbox: $processing item(s) awaiting agent processing, not another owner answer; incorporate and verify spec/policy, provenance and obligations with /prdkit-inbox")
 [ "$resolved" -eq 0 ] || advisories+=("Owner inbox: $resolved resolved-state item(s) retained; verify canonical decisions, provenance and remaining obligations, then remove them (spec.md, Resolve owner answers)")
 [ "$undisposed" -eq 0 ] || advisories+=("Owner inbox: $undisposed item(s) without an open, processing, folded, declined or deferred disposition")
@@ -1169,7 +1232,7 @@ else
 fi
 # A worktree directory removed without `git worktree remove` leaves a prunable registration
 # that a resuming session cannot re-enter. Detect only; pruning is cleanup-change.sh's job.
-if $in_git; then
+if $in_git && [ "$checkout_scope" != checkout ]; then
     wt_path=""
     rows="$(spec_worktrees "$root")"
     while IFS= read -r line; do

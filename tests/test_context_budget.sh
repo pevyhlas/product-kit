@@ -41,6 +41,97 @@ assert_contains "$OUTPUT" "Context budget: CLAUDE.md" "both checks run together"
 assert_eq 3 "$(printf '%s\n' "$OUTPUT" | jq '.budget_excess_reading_lines')" "only the spec's three excess lines count"
 rm specs/observed.md
 
+it "constitution policy has a separate 150 reading line budget"
+constitution=.prdkit/memory/constitution.md
+cp "$constitution" .git/constitution.before
+awk 'BEGIN { print "# Policy"; print "- **Rigor**: light"; for (i=0;i<148;i++) print "Policy." }' > "$constitution"
+run bash "$DOCTOR" --budget-snapshot
+assert_eq 'prdkit-reading-excess-v1' "$OUTPUT" "empty snapshot at the limit, no context bytes"
+printf '%0101d\n' 0 >> "$constitution"
+run bash "$DOCTOR" --json
+assert_eq 0 "$STATUS" "constitution overflow stays advisory"
+assert_contains "$OUTPUT" "Budget: .prdkit/memory/constitution.md has 151 lines that read as 152"
+assert_contains "$OUTPUT" "link procedures"
+assert_eq 2 "$(jq .budget_excess_reading_lines <<< "$OUTPUT")" "wrapped policy lines count"
+
+it "compare each file with a reviewed snapshot, never offset growth with reductions"
+baseline=".git/reading budget.tsv"
+awk 'BEGIN { for (i=0;i<160;i++) print "Notes." }' > specs/observed.md
+run bash "$DOCTOR" --budget-snapshot
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq $'prdkit-reading-excess-v1\n2\t.prdkit/memory/constitution.md\n10\tspecs/observed.md' "$OUTPUT" "only per-file excess, ordered by path"
+printf '%s\n' "$OUTPUT" > "$baseline"
+run bash "$DOCTOR" --budget-baseline "$baseline"
+assert_eq 0 "$STATUS" "unchanged excess passes despite other advisories"
+printf 'Policy.\n' >> "$constitution"
+rm specs/observed.md
+run bash "$DOCTOR" --budget-baseline "$baseline" --json
+assert_eq 1 "$STATUS" "the total shrank but a file grew"
+assert_contains "$(jq -r '.findings[]' <<< "$OUTPUT")" 'constitution.md: +1 reading line' "one line of growth fails"
+assert_contains "$(jq -r '.information[]' <<< "$OUTPUT")" 'observed.md: -10 reading lines' "removed excess is reported"
+cp .git/constitution.before "$constitution"
+run bash "$DOCTOR" --budget-baseline "$baseline"
+assert_eq 0 "$STATUS" "shrinking passes"
+assert_contains "$OUTPUT" 'constitution.md: -2 reading lines'
+run bash "$DOCTOR" --budget-snapshot
+assert_eq 'prdkit-reading-excess-v1' "$OUTPUT" "a separate snapshot can ratchet down to zero"
+printf '%s\n' "$OUTPUT" > "$baseline"
+awk 'BEGIN { for (i=0;i<151;i++) print "Notes." }' > specs/observed.md
+run bash "$DOCTOR" --budget-baseline "$baseline"
+assert_eq 1 "$STATUS" "new excess fails"
+assert_contains "$OUTPUT" 'observed.md: +1 reading line'
+run bash "$DOCTOR" --budget-snapshot
+printf '%s\n' "$OUTPUT" > "$baseline"
+mkdir -p .git/budget-bin
+cat > .git/budget-bin/awk <<'SH'
+#!/usr/bin/env bash
+case "$*" in *"$FAIL_MATCH"*) exit 2 ;; esac
+exec "$REAL_AWK" "$@"
+SH
+chmod +x .git/budget-bin/awk
+cp "$CONFIG" .git/config.before-budget
+printf '## Configuration\n- inbox-budget-lines: 200\n' > "$CONFIG"
+cp specs/observed.md specs/inbox.md
+for fault in key=inbox-budget-lines 'mode=budget'; do
+    run env REAL_AWK="$(command -v awk)" FAIL_MATCH="$fault" PATH="$PWD/.git/budget-bin:$PATH" \
+        bash "$DOCTOR" --budget-baseline "$baseline"
+    assert_eq 1 "$STATUS" "failed budget input: $fault"
+    assert_contains "$OUTPUT" 'reading budget is unverified'
+    assert_not_contains "$OUTPUT" 'Reading budget decreased'
+    assert_not_contains "$OUTPUT" 'Reading budget grew: specs/inbox.md'
+    run env REAL_AWK="$(command -v awk)" FAIL_MATCH="$fault" PATH="$PWD/.git/budget-bin:$PATH" \
+        bash "$DOCTOR" --budget-snapshot
+    assert_eq 1 "$STATUS" "cannot certify an incomplete snapshot"
+    assert_not_contains "$OUTPUT" 'prdkit-reading-excess-v1'
+done
+mv .git/config.before-budget "$CONFIG"
+rm specs/inbox.md
+mkdir -p specs/observed
+bad_note=$'specs/observed/extra\tpart.md'
+cp specs/observed.md "$bad_note"
+run bash "$DOCTOR" --budget-baseline "$baseline"
+assert_eq 1 "$STATUS" "unsafe observed path cannot disappear"
+assert_contains "$OUTPUT" 'observed path containing control characters'
+run bash "$DOCTOR" --budget-snapshot
+assert_eq 1 "$STATUS" "unsafe observed path prevents snapshot"
+rm "$bad_note"
+rm specs/observed.md
+
+it "invalid baselines are never read as allowances"
+for malformed in '' $'1\tspecs/observed.md\n' $'prdkit-reading-excess-v1\n01\tspecs/observed.md\n' \
+    $'prdkit-reading-excess-v1\n1\tspecs/observed.md\n2\tspecs/observed.md\n' \
+    $'prdkit-reading-excess-v1\n1\tspecs/../observed.md\n' $'prdkit-reading-excess-v1\n1\tspecs/observed.md'; do
+    printf '%s' "$malformed" > "$baseline"
+    run bash "$DOCTOR" --budget-baseline "$baseline" --json
+    assert_eq 1 "$STATUS" "invalid baseline"
+    assert_contains "$OUTPUT" "Invalid reading budget baseline"
+done
+printf 'not terminated' > specs/observed.md
+run bash "$DOCTOR" --budget-snapshot
+assert_eq 1 "$STATUS" "an unreadable measurement cannot mint a baseline"
+assert_not_contains "$OUTPUT" 'prdkit-reading-excess-v1'
+rm specs/observed.md
+
 it "--strict turns context-budget advisories into failing findings"
 run bash "$DOCTOR" --json --strict
 assert_eq 1 "$STATUS" "strict doctor fails on an over-budget file"

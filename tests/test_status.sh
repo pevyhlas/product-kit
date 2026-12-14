@@ -683,12 +683,25 @@ assert_not_contains "$OUTPUT" "No open changes." "main does not claim no open ch
 run bash "$P2/.prdkit/scripts/bash/status.sh" --json
 assert_contains "$OUTPUT" '"location":".worktrees/001-greet"' "location in JSON"
 
-it "a record in several checkouts is listed once, the change's own branch winning"
+run bash "$P2/.prdkit/scripts/bash/status.sh" --checkout-only --json
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq '[]' "$(jq -c .changes <<< "$OUTPUT")" "qualification ignores the sibling"
+
+it "each checkout sees its own version of the same record"
 mkdir -p specs/changes
-sed 's/^\*\*Step\*\*: .*/**Step**: stale copy/' .worktrees/001-greet/specs/changes/001-greet.md > specs/changes/001-greet.md
+sed 's/^\*\*Step\*\*: .*/**Step**: local copy/' .worktrees/001-greet/specs/changes/001-greet.md > specs/changes/001-greet.md
 run bash "$P2/.prdkit/scripts/bash/status.sh"
 assert_eq 1 "$(printf '%s\n' "$OUTPUT" | sed -n '/^In flight$/,/^Live$/p' | grep -c '001-greet — Warmer greeting')" "one in-flight row for the id"
-assert_not_contains "$OUTPUT" "stale copy" "the worktree copy wins"
+assert_contains "$OUTPUT" "local copy" "main shows its own copy"
+run bash -c 'cd .worktrees/001-greet && bash .prdkit/scripts/bash/status.sh --json'
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq . "$(jq -r '.changes[0].location' <<< "$OUTPUT")" "linked checkout sees its own copy"
+assert_not_contains "$OUTPUT" "local copy"
+cp .worktrees/001-greet/specs/changes/001-greet.md "$_SCRATCH_CWD/linked"
+printf 'unterminated' > .worktrees/001-greet/specs/changes/001-greet.md
+run bash "$P2/.prdkit/scripts/bash/status.sh" --json
+assert_eq 0 "$STATUS" "a shadowed sibling record is not parsed"
+mv "$_SCRATCH_CWD/linked" .worktrees/001-greet/specs/changes/001-greet.md
 rm -f specs/changes/001-greet.md
 
 it "task parts use the inventory of the checkout containing the winning record"

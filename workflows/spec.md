@@ -10,6 +10,8 @@ beside either form.
 
 | File | Level | Holds | Budget | Past its budget |
 |------|-------|-------|--------|-----------------|
+| `.prdkit/memory/constitution.md` | policy | authority, tiers, concerns and rigor | 150 | replace superseded rules in place and link procedures in project docs |
+| Root agent context files (`CLAUDE.md`, `AGENTS.md`, …) | orientation | stable pointers and essential instructions | 16,384 bytes each by default | move change detail to its record or linked docs |
 | `specs/product.md` | L0 summary | the executive page, read at a glance: one sentence, the stage, the problem and its pains, a diagram, who it is for, the core loop and supporting journeys, the most important items, the bet, a link to the inbox | 80 | detail moves down to `specs/product/` (all pains and personas to `users.md`); a line and a link stay |
 | `specs/product/users.md` | L0 | every pain and persona, once `product.md` shows only the main ones | 150 | `users/<area>.md`, 150 each |
 | `specs/product/journeys/j-NN-<slug>.md` | L0 | one journey: who, intent, situation, scenario, variations, success | 150 each | it is two journeys: one intent each, the first keeps its ID, each links the other |

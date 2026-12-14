@@ -11,6 +11,10 @@ code host for the merged PR count (`unknown` without complete host evidence). Fo
 reason it verifies the referenced entry in `specs/authority.md` and reports the reference, not the
 quote. A broken reference fails status with the records line number.
 
+The overview uses this checkout's copy of each change first. For a change found only
+in sibling worktrees, it prefers the branch named after the change. Use `--checkout-only`
+to show just this checkout's records and current branch when qualifying a change.
+
 To find an open change from a short handle, use the same status snapshot:
 
 ```bash

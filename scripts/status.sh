@@ -3,21 +3,22 @@
 # worktree), the owner inbox, records and local git. The configured host supplies the merged PR
 # count when available. Git itself never fetches objects. Readiness always needs evidence review.
 #
-# Usage: status.sh [--json] [--resolve-linked]
+# Usage: status.sh [--json] [--checkout-only] [--resolve-linked]
 set -euo pipefail
 SCRIPT_DIR="$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/common.sh"
 source "$SCRIPT_DIR/spec-lib.sh"
 source "$SCRIPT_DIR/install-lib.sh"
 source "$SCRIPT_DIR/diagnostics-lib.sh"
-json=false; resolve_linked=false
+json=false; resolve_linked=false; checkout_scope=overview
 cross_repo_read_token="${PRDKIT_CROSS_REPO_READ_TOKEN:-}"
 unset PRDKIT_CROSS_REPO_READ_TOKEN
-usage='Usage: status.sh [--json]'
+usage='Usage: status.sh [--json] [--checkout-only]'
 unknown_option() { echo "Unknown option: $1" >&2; exit 2; }
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --json) json=true ;;
+        --checkout-only) checkout_scope=checkout ;;
         --resolve-linked)
             install_manifest_spec_root "$(get_repo_root)/.prdkit/.manifest" "" probe || unknown_option "$1"
             resolve_linked=true ;;
@@ -72,7 +73,7 @@ later="$(if [ -n "$stage_now" ]; then
         !($2 in gone) && stage_rank($3) > stage_rank(now) { out = out (out ? ", " : "") $2 " (" $3 ")" }
         END { print out }'
 fi)"
-changes="$(verify_lines spec_open_changes "$root" "$archive_index")"
+changes="$(verify_lines spec_open_changes "$root" "$archive_index" "$checkout_scope")"
 # Once records have codes, filename order no longer suggests chronology.
 # Preserve existing order in all-numeric projects and list undated records last.
 if LC_ALL=C awk -F "$SEP" "$CHANGE_ID_AWK"'NF && change_key($1) == $1 { coded = 1 }
@@ -238,9 +239,15 @@ if git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
         fi
     else base="$(spec_default_branch "$root")"; base_label="$base"; fi
     if [ -n "$base" ]; then
-        branches="$(verify_lines git -C "$root" for-each-ref --no-merged="$base" --sort=committerdate \
-            --format="%(refname:short)$SEP%(committerdate:short)" refs/heads)"
-        # PR-scoped records still on default; a child in any checkout keeps its parent open.
+        if [ "$checkout_scope" = checkout ]; then
+            branches="$(verify_lines git -C "$root" for-each-ref --no-merged="$base" \
+                --format="%(HEAD)$SEP%(refname:short)$SEP%(committerdate:short)" refs/heads |
+                awk -F "$SEP" '$1=="*" { print $2 FS $3 }')"
+        else
+            branches="$(verify_lines git -C "$root" for-each-ref --no-merged="$base" --sort=committerdate \
+                --format="%(refname:short)$SEP%(committerdate:short)" refs/heads)"
+        fi
+        # PR-scoped records still on default; a child in scope keeps its parent open.
         if $objects_local; then
             unclosed=" $(spec_unclosed_changes "$root" "$base" |
                 awk -v named=" $(printf '%s\n' "$parents" | tr -d '`' | tr '\n' ' ') " 'index(named, " " $0 " ") == 0' | tr '\n' ' ')"
@@ -349,7 +356,7 @@ if [ -z "$pole" ]; then
     question="$(printf '%s\n' "$inbox" | awk -F '\037' '!found && $4 == "open" { print $2 "\037" $5; found = 1 }')"
     if [ -n "$question" ]; then
         IFS="$SEP" read -r qdate qwords <<< "$question"
-        pole="inbox item of $qdate: $qwords"; pole_waits="the owner"
+        pole="inbox item${qdate:+ of $qdate}: $qwords"; pole_waits="the owner"
     fi
 fi
 if [ -z "$pole" ]; then
@@ -608,12 +615,15 @@ while IFS="$SEP" read -r type id who scope until state check reason; do
 done <<< "$holds"
 
 printf '\nOwner queue\n'
+inbox_age() {
+    if [ -n "$1" ]; then printf '%s days' "$(age "$1")"; else printf 'age unknown'; fi
+}
 queued=0
 while IFS="$SEP" read -r line date who state words _ _ _ _ _ _ blocks _; do
     [ -n "$line" ] || continue
     [ "$state" = open ] || continue
     queued=$((queued + 1))
-    printf '  %s %s, %s days: %s%s\n' "$date" "$who" "$(age "$date")" "$words" "${blocks:+ (blocks $blocks)}"
+    printf '  %s %s, %s: %s%s\n' "${date:-undated}" "$who" "$(inbox_age "$date")" "$words" "${blocks:+ (blocks $blocks)}"
 done <<< "$inbox"
 [ "$queued" -gt 0 ] || printf '  Nothing open.\n'
 
@@ -622,7 +632,7 @@ queued=0
 while IFS="$SEP" read -r line date who state words _; do
     [ "$state" = processing ] || [ "$state" = unknown ] || continue
     queued=$((queued + 1))
-    printf '  %s %s, %s days: %s%s\n' "$date" "$who" "$(age "$date")" "$words" "$([ "$state" = unknown ] && echo ' (no disposition)')"
+    printf '  %s %s, %s: %s%s\n' "${date:-undated}" "$who" "$(inbox_age "$date")" "$words" "$([ "$state" = unknown ] && echo ' (no disposition)')"
 done <<< "$inbox"
 [ "$queued" -gt 0 ] || printf '  Nothing awaiting incorporation.\n'
 
