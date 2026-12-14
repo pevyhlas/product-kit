@@ -109,6 +109,9 @@ run bash "$STATUS_SH" --json
 assert_eq 0 "$STATUS"
 assert_eq '[false]' "$(jq -c '[.changes[] | select(.id == "001-plan") | .merged_unclosed]' <<< "$OUTPUT")" \
     "a legacy replacement read is unchanged"
+run bash "$STATUS_SH" --local-only --focus plan
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq true "$(jq -r '.change.merged_unclosed' <<< "$OUTPUT")" "local lookup ignores the replacement checkpoint"
 git replace -d "$legacy_oid" >/dev/null || exit 1
 # A committed opt-in holds even when a local replacement hides it.
 printf '# Change: Merged plan\n\n## State\n**Step**: specified\n\n- [ ] Deliver\n' > specs/changes/001-plan.md
@@ -121,6 +124,9 @@ run bash "$STATUS_SH" --json
 assert_eq 0 "$STATUS"
 assert_eq '[false]' "$(jq -c '[.changes[] | select(.id == "001-plan") | .merged_unclosed]' <<< "$OUTPUT")" \
     "a replacement cannot hide a committed opt-in"
+run bash "$STATUS_SH" --local-only --focus plan
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq false "$(jq -r '.change.merged_unclosed' <<< "$OUTPUT")" "local lookup uses the original specified blob"
 git replace -d "$specified_oid" >/dev/null &&
     git symbolic-ref --delete refs/remotes/origin/HEAD &&
     git update-ref -d "$default_ref" || exit 1

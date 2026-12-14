@@ -3106,7 +3106,7 @@ spec_git_unreplaced() { # git args -> checked lines, ignoring local replacement 
 # typed rows also include checkpoint-only and zero-task specified records.
 spec_unclosed_changes() ( # root rev [--rows]
     set -o pipefail
-    local root="$1" rev="$2" mode="${3:-}" path paths row record_text parsed tasks entry
+    local root="$1" rev="$2" mode="${3:-}" path paths row record_text parsed tasks entry object pinned
     # Legacy reads keep honouring local replacements; only the opt-in is pinned without them.
     # shellcheck disable=SC2031 # set locally for this reader as well.
     export GIT_NO_LAZY_FETCH=1
@@ -3114,16 +3114,28 @@ spec_unclosed_changes() ( # root rev [--rows]
     while IFS= read -r row; do
         path="${row#*$'\t'}"
         case "$path" in specs/changes/*.md) ;; *) continue ;; esac
-        # Keep the legacy read (and Git diagnostics for non-blobs such as gitlinks).
-        record_text="$(verify_lines git -C "$root" cat-file blob "$rev:$path")" || return 1
+        # Local-only status already ignores replacements. Its checked tree row
+        # pins both reads to one regular blob, even if the branch moves.
+        object="$rev:$path"; pinned=0
+        if [ "${GIT_NO_REPLACE_OBJECTS:-}" = 1 ] &&
+            [[ "$row" =~ ^100(644|755)\ blob\ ([0-9a-f]{40}([0-9a-f]{24})?)$'\t' ]]; then
+            object="${BASH_REMATCH[2]}"; pinned=1
+        fi
+        record_text="$(verify_lines git -C "$root" cat-file blob "$object")" || return 1
         [ -n "$record_text" ] || { printf 'Empty committed change record: %s\n' "$path" >&2; return 1; }
         parsed="$(printf '%s\n' "$record_text" |
-            awk -v id="$(spec_field "$(basename "$path" .md)")" "$SPEC_SKIP_AWK $SPEC_CHANGE_PARENT_AWK"'
+            awk -v pinned="$pinned" -v id="$(spec_field "$(basename "$path" .md)")" \
+                "$SPEC_SKIP_AWK $SPEC_CHANGE_PARENT_AWK $SPEC_SPECIFIED_LINES_AWK"'
+            pinned { specified_line($0) }
             { gsub(/\037/, " "); if (spec_skip($0)) next; $0 = change_without_tags($0) }
             /^## / { sec = $0; next }
             sec != "## State" { next }
             /^### Outcome checkpoint[[:space:]]*$/ { checkpoint = 1 }
-            END { print id "\037" change_parent() "\037" (checkpoint + 0) }')" || return 1
+            END { print id "\037" change_parent() "\037" (checkpoint + 0) (pinned ? "\037" specified_tasks() : "") }')" || return 1
+        if [ "$pinned" = 1 ]; then
+            printf '%s\n' "$parsed" || return 1
+            continue
+        fi
         # The opt-in and its task count come only from the regular blob committed at
         # this path, ignoring replacements; anything else never opts in.
         tasks=-

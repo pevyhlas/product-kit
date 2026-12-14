@@ -11,11 +11,11 @@ metadata:
 **Writes**: none during lookup.
 **Result**: the right worktree, what changed since handoff and the next eligible action or blocker.
 
-Follow this checkout's installed protocol first. From the project root, use
-`bash .prdkit/scripts/bash/status.sh --local-only --focus export-csv` to avoid
-host reads (ordinary GitHub status may query merged PR counts).
+Follow this checkout's installed protocol first. Use the requested topic directly:
+“resume export” → `bash .prdkit/scripts/bash/status.sh --local-only --focus export`.
+This resolves the ID and checks restrictions without listing records or querying the host.
 
-**Native skill only:** combine comparison and lookup in one call instead.
+**Native skill only:** use this single call instead of also reading the playbook.
 Set `skill` to the absolute path of the freshly loaded `SKILL.md`. If the
 comparison fails, follow the returned installed playbook instead of this copy.
 
@@ -27,7 +27,8 @@ else
 fi
 ```
 
-Substitute the supplied ID, slug or code. With no handle, use `status.sh --local-only` for
+Substitute the supplied ID, slug or code. Reuse that result while inputs are current.
+With no handle, use `status.sh --local-only` for
 the overview. If ambiguous, show the candidates and resolve the choice before editing.
 If lookup fails, report the error; don't open a replacement. For a known PR
 already closed on its branch, check `.prdkit/workflows/review.md` for the
