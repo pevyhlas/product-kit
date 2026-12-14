@@ -58,9 +58,9 @@ dev_policy_blob() (
     [ -n "$blob" ] || return 0
     file="$(mktemp)" || return 1
     trap 'rm -f "$file"' EXIT
-    _spec_history_git "$dev_root" cat-file blob "$blob" > "$file" &&
-        verify_lf_file "$file" &&
-        LC_ALL=C awk '
+    if ! _spec_history_git "$dev_root" cat-file blob "$blob" > "$file" ||
+        ! verify_lf_file "$file" ||
+        ! LC_ALL=C awk '
             /^$/ { next }
             /^## Configuration$/ && !section { section=1; next }
             section && /^- change-code-length: [2-6]$/ && !code++ { next }
@@ -68,10 +68,10 @@ dev_policy_blob() (
             section && /^- review-t0-paths: [^[:space:]]/ && !paths++ { next }
             { exit 1 }
             END { if (!section) exit 1 }
-        ' "$file" || {
+        ' "$file"; then
             echo "Unsupported or malformed source policy in memory/config.md at $1; see docs/self-hosting.md" >&2
             return 1
-        }
+    fi
     printf '%s\n' "$blob"
 )
 # Source in this process: no inherited environment switch can select this mode.

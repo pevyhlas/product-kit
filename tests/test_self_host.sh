@@ -224,7 +224,7 @@ assert_eq "$id" "$(jq -r --arg id "$id" '.changes[] | select(.id == $id) | .id' 
 run dev status --json --checkout-only
 assert_eq 0 "$(jq '.changes | length' <<< "$OUTPUT")"
 in_change() { (cd "$W" && bash scripts/maintainer/dev.sh "$@"); }
-printf '# Example\n\n**Tier**: T1\n\n## State\n- **Waiting on**: none\n- **Next**: close\n' > "$W/$record"
+printf '# Example\n\n**Tier**: T1\n\n## State\n**Waiting on**: none\n**Next**: close\n' > "$W/$record"
 printf '## Configuration\n- review-layer-floors: off\n' > "$W/memory/config.md"
 printf '\nArchitecture edit.\n' >> "$W/specs/architecture.md"
 git -C "$W" add -A && git -C "$W" commit -qm 'propose lowering the architecture floor' || exit 1
