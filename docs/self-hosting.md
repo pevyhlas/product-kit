@@ -1,6 +1,67 @@
 # Self-development with Product-Kit
 
-Product-Kit develops itself through an ordinary consumer probe rather than installing a duplicate copy of the toolkit into its source checkout.
+## Develop in a standalone clone
+
+Start with the [product](../specs/product.md), [architecture](../specs/architecture.md)
+and [constitution](../memory/constitution.md). Use a full clone with a local `main`.
+From its root, run the source driver. It needs no initialization, self-link or private
+repository. Run it only in a checkout whose scripts you trust.
+
+```bash
+dev() { bash scripts/maintainer/dev.sh "$@"; }
+dev status
+dev doctor --checkout-only --strict
+dev read-spec --index specs/product.md
+dev bounds --all
+```
+
+Resume matching work in the reported worktree. Otherwise, after agreeing the issue,
+open a change from `main`. For example:
+
+```bash
+dev new-change --short-name resume-status 'Show the next action when resuming a change'
+```
+
+Enter the reported worktree. Follow [change](../workflows/change.md) and
+[review](../workflows/review.md). Where an installed playbook names `.prdkit/workflows/`,
+`.prdkit/templates/` or `.prdkit/memory/`, use `workflows/`, `templates/` or `memory/`
+here. Use `dev` for the supported helpers instead of `.prdkit/scripts/bash/`.
+Open records live in `specs/changes/`. Replace template prompts with actual decisions,
+checks and state. Commit the record and implementation before checking them.
+
+```bash
+id=$(git branch --show-current)
+dev status --checkout-only
+dev check-review --json "$id"
+dev build-review-package "$id" "$(git merge-base main HEAD)"
+```
+
+Provide the package and acceptance evidence for independent review. Resolve findings
+and recheck changed inputs. When the record is ready to close, supply a short description:
+
+```bash
+dev close-change "$id" 'Show next action on resume — R-03 — implemented'
+dev check-review --json "$id"
+dev doctor --checkout-only --strict
+```
+
+Close commits the deletion and `.prdkit/history/log/<id>.md` referencing the preceding
+commit. Review packages stay in ignored `.prdkit/cache/`. These are data only. There is
+no installed manifest or second copy of the scripts. A consumer submodule refuses source
+mode. Test fixtures embed whole example products; only lines beginning with
+`# Product-Kit covers: ` in tests cite this product's IDs. Spec citations work as usual.
+
+Local `main` (fallback: `master`) supplies the committed constitution and optional
+`memory/config.md`. Source configuration is one `## Configuration` heading with
+one line per setting: `- change-code-length: 3` (2–6), `- review-layer-floors: on`
+(`on` or `off`) and `- review-t0-paths: docs/` (literal paths). Omit any setting for
+the normal default. Other settings are unsupported in this local workflow.
+`authority: structural` checks the record
+and history; it cannot grant approval. Follow [contribution rules](../CONTRIBUTING.md)
+for validation, the draft PR, independent review and CI on the final head.
+Historical operational evidence stays with its original project.
+
+## Check consumer compatibility
 
 The maintainer-only probe separates three revisions:
 
@@ -100,16 +161,9 @@ This workflow is shadow-only. Its run summary is advisory; it does not publish a
 result on the PR head or register a required check. Receiving-review authority and authenticated
 publication (stages 2–3) are separate, owner-activated work.
 
-## Control and probe repositories
-
-Recommended development roles are:
-
-- a private control repository: Product-Kit product intent, policy, bounded changes, owner questions, and closure records;
-- the public Product-Kit source repository: source CI, independent review, and release;
-- a private consumer probe repository: ordinary-consumer canary and upgrade evidence.
-
-A control record may add tier/lens obligations to a source PR, but source approvals, checks, release authority, and merge authority remain local to the source repository. A probe result is compatibility evidence, never source approval.
-
 ## Future activation work
 
-This maintainer probe is the P0 self-development primitive. A later change can bind Product-Kit's protected GitHub review launcher to P, candidate PR H, and control-repository carrier evidence, then publish a separately authenticated required status. Do not activate a candidate-installed evaluator on the same PR: protected-source registration, spoof rejection, review-event freshness, and recovery must be proven first.
+A later change can bind a protected GitHub review launcher to P, the candidate PR H and
+source-local change evidence. Before making a status required, prove protected-source
+registration, review-event freshness and recovery. The candidate must never evaluate
+its own approval.

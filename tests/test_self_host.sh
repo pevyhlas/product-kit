@@ -25,7 +25,15 @@ assert_eq 160000 "$(git -C "$C" ls-tree HEAD .product-kit | awk '{print $1}')" '
 assert_eq "$H_SHA" "$(git -C "$C" ls-tree HEAD .product-kit | awk '{print $3}')" 'gitlink is exact candidate H'
 assert_file "$C/.prdkit/.manifest" 'ordinary install is complete'
 assert_eq '' "$(git -C "$C" status --porcelain=v1 --untracked-files=all)" 'consumer remains clean after strict proof'
-assert_eq '' "$(git -C "$H" ls-tree "$H_SHA" -- .prdkit)" 'candidate H stays source-only'
+source_paths="$(git -C "$H" ls-tree -r --name-only "$H_SHA" -- .prdkit)" || exit 1
+assert_eq '' "$(awk '!/^\.prdkit\/history\//' <<< "$source_paths")" 'H contains no installation'
+consumer_paths="$(git -C "$C" ls-files specs .prdkit/history .prdkit/scripts/bash/maintainer)" || exit 1
+assert_eq '' "$consumer_paths" 'source records and driver stay in H'
+run bash -c 'cd "$1" && bash scripts/maintainer/dev.sh status' bash "$C/.product-kit"
+assert_eq 2 "$STATUS" 'submodule cannot enter source mode'
+assert_contains "$OUTPUT" "consumer's submodule"
+run bash "$H/scripts/maintainer/dev.sh" new-change 'Wrong working directory'
+assert_eq 2 "$STATUS" 'a caller outside the source root is refused'
 
 it 'a fresh clone of the retained consumer can recover exact H using local Git config'
 (
@@ -142,7 +150,7 @@ assert_contains "$OUTPUT" 'H must commit scripts/init.sh as a regular file' 'inv
 it 'preflight refuses a committed .prdkit in H'
 cp "$FIXTURES/init.orig" "$H2/scripts/init-real" &&
     mv -f "$H2/scripts/init-real" "$H2/scripts/init.sh" &&
-    mkdir "$H2/.prdkit" && touch "$H2/.prdkit/committed-fixture" &&
+    mkdir -p "$H2/.prdkit" && touch "$H2/.prdkit/committed-fixture" &&
     git -C "$H2" add -A && git -C "$H2" commit -qm 'commit an installation directory' || exit 1
 H2_SHA="$(git -C "$H2" rev-parse HEAD)" || exit 1
 run bash "$TOOL" probe --implementation "$H2" --head "$H2_SHA" --consumer "$BAD_C"
@@ -159,6 +167,127 @@ it 'ordinary init still refuses the Product-Kit source root'
 run bash "$H/scripts/init.sh" --target "$H"
 assert_eq 1 "$STATUS" 'normal installer keeps the source-root refusal'
 assert_contains "$OUTPUT" 'target is the Product-Kit repo itself' 'refusal remains explicit'
+
+it 'source development uses a standalone checkout, local policy and ordinary history'
+# Product-Kit covers: R-06
+D="$FIXTURES/source"
+git clone -q --no-local "$PK_ROOT" "$D" || exit 1
+git -C "$D" config user.name test
+git -C "$D" config user.email test@example.com
+git -C "$D" checkout -q --detach "$H_SHA" || exit 1
+if git -C "$D" show-ref --verify --quiet refs/remotes/origin/main; then
+    git -C "$D" branch -f main refs/remotes/origin/main || exit 1
+fi
+dev() { (cd "$D" && bash scripts/maintainer/dev.sh "$@"); }
+run dev doctor --checkout-only --strict --json
+assert_eq 0 "$STATUS" "source spec passes strict doctor: $OUTPUT"
+run dev status --checkout-only --json
+assert_eq 0 "$STATUS" "$OUTPUT"
+run jq -e 'all(.items[] | select((.id | test("^(J-|R-|Q-|P[0-9])")) and (.retired | not));
+    .maturity == "hypothesis" or .maturity == "validated")' <<< "$OUTPUT"
+assert_eq 0 "$STATUS" 'all live journeys, requirements, qualities and parts have a maturity'
+for command in new-change build-review-package; do
+    run dev "$command" --help
+    assert_eq 0 "$STATUS" "$OUTPUT"
+    assert_contains "$OUTPUT" "dev.sh $command "
+done
+run dev read-spec --index specs/product.md
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'Product-Kit'
+run dev bounds --all
+assert_contains "$OUTPUT" 'C-01'
+printf '# Fixture R-99997\n# Product-Kit covers: R-99998\n' > "$D/tests/coverage.sh"
+git -C "$D" add tests/coverage.sh || exit 1
+run dev doctor --checkout-only --strict --json
+assert_eq 1 "$STATUS" 'undefined source coverage fails doctor'
+assert_contains "$OUTPUT" 'R-99998'
+assert_not_contains "$OUTPUT" 'R-99997'
+git -C "$D" rm -qf tests/coverage.sh || exit 1
+# Create an independent fixture base without treating the candidate's in-flight
+# records as integrated changes. This checkout and its index are disposable.
+git -C "$D" remote remove origin || exit 1
+git -C "$D" rm -qr --ignore-unmatch -- specs/changes || exit 1
+printf '## Configuration\n- review-layer-floors: on\n- change-code-length: 3\n- review-t0-paths: docs/\n' > "$D/memory/config.md"
+git -C "$D" add memory/config.md || exit 1
+tree="$(git -C "$D" write-tree)" || exit 1
+base="$(git -C "$D" commit-tree "$tree" -m 'standalone source policy')" || exit 1
+git -C "$D" checkout -qB main "$base" || exit 1
+# An unrelated tracking default contributes history, not source configuration.
+git -C "$D" checkout -q --detach || exit 1
+printf '%s\n' '- change-code-length: 4' >> "$D/memory/config.md"
+git -C "$D" commit -qm 'unfinished policy on preview' -- memory/config.md || exit 1
+git -C "$D" update-ref refs/remotes/origin/preview HEAD || exit 1
+git -C "$D" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/preview || exit 1
+git -C "$D" checkout -q main || exit 1
+run dev new-change --json --short-name source-demo 'Exercise source mode'
+assert_eq 0 "$STATUS" "$OUTPUT" || finish
+id="$(head -1 <<< "$OUTPUT" | jq -er .CHANGE_ID)" || exit 1
+assert_eq 'source-demo-???' "${id%???}???" 'source allocator reads committed code length'
+record="specs/changes/$id.md"
+W="$D/.worktrees/$id"
+assert_contains "$(cat "$W/$record")" '## Acceptance' 'source change uses the full template'
+run dev status --json
+assert_eq "$id" "$(jq -r --arg id "$id" '.changes[] | select(.id == $id) | .id' <<< "$OUTPUT")" 'overview includes the isolated change'
+run dev status --json --checkout-only
+assert_eq 0 "$(jq '.changes | length' <<< "$OUTPUT")"
+in_change() { (cd "$W" && bash scripts/maintainer/dev.sh "$@"); }
+printf '# Example\n\n**Tier**: T1\n\n## State\n**Waiting on**: none\n**Next**: close\n' > "$W/$record"
+printf '## Configuration\n- review-layer-floors: off\n' > "$W/memory/config.md"
+printf '\nArchitecture edit.\n' >> "$W/specs/architecture.md"
+git -C "$W" add -A && git -C "$W" commit -qm 'propose lowering the architecture floor' || exit 1
+run in_change doctor --checkout-only --strict --json
+assert_eq 0 "$STATUS" "open record outside main is not integrated: $OUTPUT"
+run in_change check-review --json "$id"
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'floor is T3' 'base layer floor survives a proposed relaxation'
+run in_change close-change "$id" 'Attempt premature close'
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'floor is T3'
+assert_file "$W/$record"
+git -C "$W" restore --source="$base" -- specs/architecture.md || exit 1
+printf 'Changed implementation\n' > "$W/example"
+printf '%s\n' '- **Rigor**: light' > "$W/memory/constitution.md"
+git -C "$W" add -A && git -C "$W" commit -qm 'change and propose lighter policy' || exit 1
+reviewed="$(git -C "$W" rev-parse HEAD)"
+run in_change check-review --json "$id"
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq '["structural","full",false]' "$(jq -c '[.authority,.rigor,.base_trusted]' <<< "$OUTPUT")" 'source uses local base policy, never head policy or hosted approval'
+run in_change check-review --repo "$C" "$id"
+assert_eq 2 "$STATUS" 'cannot select another root'
+run in_change build-review-package "$id" "$base"
+assert_eq 0 "$STATUS" "$OUTPUT" || finish
+pkg="$(jq -er .PACKAGE_DIR <<< "$OUTPUT")" || exit 1
+assert_contains "$(cat "$pkg/context-manifest.tsv")" "$base"$'\tmemory/constitution.md\t' 'package binds base constitution'
+assert_contains "$(cat "$pkg/context-manifest.tsv")" "$base"$'\tmemory/config.md\t' 'package binds base configuration'
+assert_eq '' "$(git -C "$W" status --porcelain)" 'package cache stays local'
+run in_change close-change "$id" 'Source workflow — complete'
+assert_eq 0 "$STATUS" "$OUTPUT" || finish
+assert_contains "$OUTPUT" 'not host-verified'
+entry=".prdkit/history/log/$id.md"
+assert_contains "$(cat "$W/$entry")" "$reviewed"
+assert_eq "$(printf '%s\n' "$entry" "$record")" "$(git -C "$W" diff --name-only HEAD^ HEAD)" 'close touches only the log and record'
+run in_change check-review --json "$id"
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq false "$(jq .record_open <<< "$OUTPUT")"
+run env dev_root="$W" bash "$W/scripts/status.sh" --json
+assert_eq 2 "$STATUS" 'history and environment alone do not enable source mode'
+run bash "$TOOL" probe --implementation "$W" --head "$(git -C "$W" rev-parse HEAD)" --consumer "$FIXTURES/after-close" --json
+assert_eq 0 "$STATUS" "probe accepts closed source history: $OUTPUT"
+consumer_paths="$(git -C "$FIXTURES/after-close" ls-files specs .prdkit/history)" || exit 1
+assert_eq '' "$consumer_paths" 'closed history stays out of consumers'
+ln -s ../../../../VERSION "$W/.prdkit/history/log/999-symbolic.md" || exit 1
+git -C "$W" add .prdkit/history/log/999-symbolic.md && git -C "$W" commit -qm 'linked history' || exit 1
+run bash "$TOOL" probe --implementation "$W" --head "$(git -C "$W" rev-parse HEAD)" --json
+assert_eq 2 "$STATUS" 'a history symlink is not regular history'
+assert_contains "$OUTPUT" 'H contains .prdkit'
+touch "$W/.prdkit/.manifest"
+run in_change status
+assert_eq 2 "$STATUS" 'mixed consumer/source layout is refused'
+printf '## Configuration\n- unknown-setting: on\n' > "$D/memory/config.md"
+git -C "$D" commit -qm 'unsupported setting' -- memory/config.md || exit 1
+run dev new-change --short-name unsupported 'Refuse an unsupported setting'
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'Unsupported or malformed source policy'
 
 it 'preflight refuses a failed Git status query'
 printf 'invalid index\n' > "$H/.git/index" || exit 1

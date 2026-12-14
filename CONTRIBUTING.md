@@ -15,6 +15,9 @@ points small, operational contracts explicit, and examples generic.
 - **Never report a vulnerability in an issue or pull request.** Report it privately as
   [SECURITY.md](SECURITY.md) describes.
 - Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
+- Read the [product](specs/product.md) and [architecture](specs/architecture.md).
+  For substantive changes, use the [source workflow](docs/self-hosting.md) from a
+  standalone clone. Keep the spec, code and tests in the same pull request.
 
 ## Pull requests
 
@@ -44,7 +47,10 @@ points small, operational contracts explicit, and examples generic.
 - `scripts/`: deterministic helpers and the installer mapping. `scripts/maintainer/` holds
   kit-only tooling that the installer never ships to consumers.
 
-The kit's own development records are kept in the private control repository, not in this source tree. Product-Kit changes may be linked to a control record and must still earn their own source CI, reviews and release decision. The [maintainer self-development probe](docs/self-hosting.md) runs an already-under-review candidate's installer as the maintainer in a disposable consumer. The verdict uses the trusted checkout's verifier and never executes the candidate's installed checker. This is a compatibility check, not a sandbox or a new host gate.
+The [constitution](memory/constitution.md) governs contributions. Open records live in
+`specs/changes/`; closing leaves a short history entry. Cite the change ID in the PR and
+include acceptance evidence. Local structural review and the [consumer probe](docs/self-hosting.md#run-a-probe)
+are evidence for reviewers. Source CI, independent review and release decisions remain separate.
 
 Rules the tests enforce:
 

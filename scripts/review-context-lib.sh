@@ -634,16 +634,18 @@ review_context_build() {
         grep -Fxq absent "$PACKAGE_DIR/bounds-status.txt"; then no_spec_files=true; fi
     inventory bounds-inputs.tsv "object-materialized bounds inputs"
     # Policy is frozen at the trusted default; proposed policy remains in the full diff.
-    for path in .prdkit/memory/constitution.md .prdkit/memory/agents.md .prdkit/memory/config.md; do
+    local memory=.prdkit/memory
+    if kit_source_mode "$REPO_ROOT"; then memory=memory; fi
+    for path in "$memory/constitution.md" "$memory/agents.md" "$memory/config.md"; do
         if [ -z "$POLICY_AT" ]; then
             context_gap policy "no trusted policy binding for $path"
         else
             # No registry or optional settings is not an unreadable trusted-policy object.
-            if [ "$path" != .prdkit/memory/constitution.md ] &&
+            if [ "$path" != "$memory/constitution.md" ] &&
                 entry="$(git -C "$REPO_ROOT" ls-tree "$POLICY_AT" -- ":(literal)$path")" && [ -z "$entry" ]; then
                 continue
             fi
-            policy_end=all; [ "$path" != .prdkit/memory/config.md ] || policy_end=config
+            policy_end=all; [ "$path" != "$memory/config.md" ] || policy_end=config
             context_span "$POLICY_AT" "$path" 1 "$policy_end" policy "trusted default-branch policy"
         fi
     done

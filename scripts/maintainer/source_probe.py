@@ -139,8 +139,20 @@ class Probe:
 
 
 def source_shape(probe, repo, head, status):
-    if probe.git(repo, "ls-tree", head, "--", ".prdkit", status=status):
-        raise Refusal("Implementation is not a Product-Kit source-only checkout: H contains .prdkit", status)
+    # A closed source change adds ordinary history, never an installation.
+    # Check Git types as well as paths, including empty trees and gitlinks.
+    metadata = probe.git(repo, "ls-tree", "-rzt", head, "--", ".prdkit", status=status)
+    for row in metadata.split(b"\0"):
+        if not row:
+            continue
+        entry, _, path = row.partition(b"\t")
+        if entry.startswith(b"040000 tree ") and path in (
+                b".prdkit", b".prdkit/history", b".prdkit/history/log"):
+            continue
+        if entry.startswith(b"100644 blob ") and re.fullmatch(
+                rb"\.prdkit/history/(?:log|archive|log/[a-z0-9]+(?:-[a-z0-9]+)+)\.md", path):
+            continue
+        raise Refusal("Implementation is not a Product-Kit source-only checkout: H contains .prdkit installation or non-history data", status)
     entry = probe.git(repo, "ls-tree", head, "--", "scripts/init.sh", status=status)
     if not re.fullmatch(rb"100(?:644|755) blob " + SHA + rb"\tscripts/init\.sh\n", entry):
         raise Refusal("H must commit scripts/init.sh as a regular file", status)

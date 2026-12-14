@@ -11,6 +11,11 @@ change by change.
 
 ## [Unreleased]
 
+### Added
+
+- Maintainers can run the change workflow directly against a standalone source
+  checkout without installing the toolkit into itself ([#419](https://github.com/pevyhlas/product-kit/issues/419)).
+
 ## [3.12.0] — 2026-12-14 — topic-first change IDs and checkout diagnostics
 
 ### Adoption
@@ -2076,7 +2081,7 @@ for people first.
 - Templates: `journey`, `requirements`, `qualities`, `constraints`, `non-goals`, `lifecycle`,
   `architecture-topics`, `archive`.
 - Doctor: a finding for a change record deleted without its `specs/log.md` line, and advisories
-  for a machine's own paths (`/home/<user>`, `/Users/<user>`, `C:\Users\<user>`) in tracked
+  for machine-specific home directory paths in tracked
   Markdown outside 0.x folders and `specs/archive/`, and for one-line inbox items.
 - `specs/architecture/decisions.md` holds D- decisions as `## D-NN` sections with bold-label
   lines (decision, alternatives, revisit when), split into `decisions/<area>.md` past its budget;

@@ -165,7 +165,13 @@ if $in_git; then
 fi
 
 # --- Installation ------------------------------------------------------------------------------
-if rows="$(verify_lines install_findings "$root")"; then
+constitution=.prdkit/memory/constitution.md
+if kit_source_mode "$root"; then
+    constitution=memory/constitution.md
+    information+=("Source checkout: checking source assets, not an installed consumer")
+    [ -f "$root/specs/product.md" ] && [ -f "$root/specs/architecture.md" ] ||
+        findings+=("Source development requires specs/product.md and specs/architecture.md")
+elif rows="$(verify_lines install_findings "$root")"; then
     while IFS= read -r finding; do [ -z "$finding" ] || findings+=("$finding"); done <<< "$rows"
 else
     findings+=("Installation inventory did not complete")
@@ -185,9 +191,11 @@ for file in "$root"/specs/changes/*.md; do
         [ -z "$advisory" ] || advisories+=("${file#"$root"/}: $advisory")
     done <<< "$rows"
 done
-for file in .prdkit/workflows/protocol.md .prdkit/workflows/change.md .prdkit/workflows/review.md .prdkit/memory/constitution.md .prdkit/templates/change-template.md; do
-    [ -f "$root/$file" ] || findings+=("Missing installed file: $file")
-done
+if ! kit_source_mode "$root"; then
+    for file in .prdkit/workflows/protocol.md .prdkit/workflows/change.md .prdkit/workflows/review.md .prdkit/memory/constitution.md .prdkit/templates/change-template.md; do
+        [ -f "$root/$file" ] || findings+=("Missing installed file: $file")
+    done
+fi
 
 # --- Layout --------------------------------------------------------------------------------------
 if ! layout_problem="$(spec_require_layout "$root" 2>&1)"; then findings+=("$layout_problem"); fi
@@ -256,7 +264,7 @@ read_inbox_budget() { # key output_variable (preserve its default if unset or in
 before_budgets="${#findings[@]}"
 budget_excess_reading_lines=0
 budget_fix 150 "keep authority, tiers, concerns and rigor here; update policy in place and link procedures" \
-    "$root/.prdkit/memory/constitution.md"
+    "$root/$constitution"
 # In the 1.1 layout (beside specs/product/) product.md and architecture.md are one-page summaries;
 # the 1.0 single-file forms keep 150 and 300.
 if [ -d "$root/specs/product" ]; then

@@ -943,6 +943,9 @@ spec_integration_tips() ( # root -> distinct local commit IDs, no fetch
         case "$seen" in *" $rev "*) continue ;; esac
         seen="$seen$rev "; printf '%s\n' "$rev" || return 1
     done <<< "$refs"
+    # Source mode inventories the history tips above, but only local policy
+    # applies. It supports no additional review-integration-branches setting.
+    if kit_source_mode "$root"; then return 0; fi
     # Use the same committed policy as review. Read it at the frozen origin/HEAD
     # tip, never from the checkout or from a configured branch itself.
     case "$target" in refs/remotes/*) ;; *) return 0 ;; esac
@@ -2230,9 +2233,16 @@ spec_part_graph() { # items part-headings [partial]
 
 # Cited IDs: id, file:line, for every ID mentioned in the given files (relative to root).
 spec_citations() { # root file...
-    local root="$1"; shift
+    local root="$1" source_tests=0; shift
     [ "$#" -gt 0 ] || return 0
-    (cd "$root" && awk "$SPEC_SKIP_AWK $SPEC_ID_AWK"'
+    if kit_source_mode "$root"; then source_tests=1; fi
+    (cd "$root" && awk -v source_tests="$source_tests" "$SPEC_SKIP_AWK $SPEC_ID_AWK"'
+        # Source tests embed whole example products. Only explicit coverage
+        # comments cite the toolkit itself; spec files always use normal rules.
+        source_tests && FILENAME !~ /^specs\// {
+            if ($0 ~ /^[[:space:]]*# Product-Kit covers: /) spec_ids($0, FILENAME ":" FNR)
+            next
+        }
         FNR == 1 { fence = 0; comment = 0 }
         { if (spec_skip($0)) next; spec_ids($0, FILENAME ":" FNR) }
     ' "$@")
@@ -3021,8 +3031,12 @@ _spec_trusted_integration_policy() ( # root frozen default commit
         spec_open_history_view "$1" || return 1
         trap spec_close_history_view EXIT
     fi
-    # A symlink is customization, not policy. Neither follow it nor parse the link target.
-    blob="$(_spec_regular_blob_at "$1" "$2" .prdkit/memory/config.md --skip-symlink)" || return 1
+    if kit_source_mode "$1"; then
+        blob="$(dev_policy_blob "$2")" || return 1
+    else
+        # A symlink is customization, not policy. Neither follow it nor parse the link target.
+        blob="$(_spec_regular_blob_at "$1" "$2" .prdkit/memory/config.md --skip-symlink)" || return 1
+    fi
     [ -z "$blob" ] || _spec_history_git "$1" cat-file blob "$blob"
 )
 

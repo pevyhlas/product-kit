@@ -23,6 +23,13 @@ install_host_validate() {
 
 install_manifest_host() { # manifest path; missing is the legacy GitHub install
     local host
+    # The source driver uses the offline lifecycle, including status and allocation.
+    # Its checkout must never acquire a consumer manifest.
+    if [ -n "${dev_root:-}" ] && [ "$1" = "$dev_root/.prdkit/.manifest" ] && kit_source_mode "$dev_root"; then
+        [ ! -e "$1" ] && [ ! -L "$1" ] || return 1
+        printf 'none\n'
+        return 0
+    fi
     if [ ! -e "$1" ] && [ ! -L "$1" ]; then
         printf 'github\n'
         return 0

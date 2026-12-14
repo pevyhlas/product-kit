@@ -1,6 +1,8 @@
 <!--
 SYNC IMPACT REPORT
-- Version change: 1.1.5 → 1.2.0 (2026-11-12)
+- Version change: 1.3.0 → 1.4.0 (2026-12-14): source-owned product intent,
+  full review rigor and current runtime requirements. Supersedes the private layout.
+- Prior (1.1.5 → 1.2.0, 2026-11-12):
 - Principle III loses its retrospective-enrichment jq exception: the kit removes the execution
   ledger and the retrospective. The gh and jq exception for GitHub report checks is unchanged;
   the full test suite still requires jq.
@@ -23,9 +25,9 @@ SYNC IMPACT REPORT
 
 # Product-Kit Constitution
 
-**Version**: 1.3.0
+**Version**: 1.4.0
 **Ratified**: 2026-06-02
-**Last Amended**: 2026-11-24
+**Last Amended**: 2026-12-14
 
 > This is Product-Kit's *own* constitution — the principles governing the toolkit itself.
 > It is meta: Product-Kit ships a generic `templates/constitution-template.md` for projects
@@ -34,23 +36,25 @@ SYNC IMPACT REPORT
 ## Project Identity
 
 - **Name**: Product-Kit
+- **Rigor**: full
 - **Description**: A reusable, project-agnostic spec-driven-development command toolkit (`/prdkit-*`) installable into any software project.
 - **Type**: Developer tooling (commands + templates + bootstrap scripts)
-- **Mode**: non-user-facing — there are no end-user personas; correctness is verified by the unit tests over the scripts and by the cleanliness/structure checks. These principles are the acceptance criteria.
+- **Mode**: developer tooling. Check both the scripts and the experience of people using them.
 
 ## Product Direction
 
-Product-Kit dogfoods its own protocol. Its product definition, decisions and development records
-are kept privately and are not part of this repository; README.md and CHANGELOG.md describe the
-public product.
+The [product spec](../specs/product.md) and [architecture](../specs/architecture.md)
+govern Product-Kit. Update them with the implementation when a promise changes.
+Use [source development](../docs/self-hosting.md) for ordinary changes. Source review,
+merge and release follow [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Tech Stack
 
 <!-- Tech-stack summary. The internal plan operation preserves these managed markers. -->
 <!-- PRDKIT-MANAGED:TECH-STACK:BEGIN -->
-- **Languages**: Bash (scripts), Markdown (commands, templates, docs)
-- **Frameworks/Runtimes**: none — POSIX/bash only, no npm/pip/build step
-- **Optional tools**: gh and jq for opt-in GitHub review-report consistency
+- **Languages**: Bash, Markdown, Python standard library
+- **Frameworks/Runtimes**: Git and Bash, Python 3.11+ for selected helpers
+- **Optional tools**: gh and jq for GitHub integration
 - **Storage**: files on disk
 - **Platform/Deploy**: consumed as a git submodule (`.product-kit`) on macOS and Linux
 <!-- PRDKIT-MANAGED:TECH-STACK:END -->
@@ -67,7 +71,8 @@ bash tests/run.sh        # bash test runner; requires jq 1.6+
 
 ## Test Personas
 
-N/A — non-user-facing toolkit. Verification is automated (the test runner) and structural.
+Owner, contributor, reviewer and maintainer. Automated fixtures verify mechanics;
+real-agent trials and observed outcomes answer different questions.
 
 ## Principles
 
@@ -85,13 +90,13 @@ Product-Kit. Examples MUST use neutral, generic subjects.
 
 ### Principle III — Minimal dependencies and portability
 
-Scripts MUST run with bash + coreutils + git, identically on macOS and Linux, with one bounded
-optional-tool exception: explicitly requested GitHub review-report consistency uses gh and jq
-(2026-10-30). Offline review checks require no jq or network.
+Keep the core offline change and structural review loop portable across macOS and Linux
+with Bash, standard utilities and Git. Specialized evidence, diagnostics and integration
+helpers may use the Python standard library. Offline checks must not depend on a network.
 Missing optional tools MUST fail clearly when their mode is requested, and unavailable report
 checks MUST NOT claim verified links.
 No runtime package manager or compile step; the generator never installs dependencies.
-The full test suite requires jq.
+The full test suite requires jq and Python.
 
 ### Principle IV — Project-owned customization
 

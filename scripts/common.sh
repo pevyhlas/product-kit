@@ -16,11 +16,22 @@ get_repo_root() {
     fi
 }
 
+# Only the maintainer driver sources a command in the source checkout. Installed
+# scripts and child processes cannot inherit this call stack.
+kit_source_mode() {
+    [ "${dev_root:-}" = "$1" ] && [ "${#BASH_SOURCE[@]}" -ge 3 ] || return 1
+    local driver="${BASH_SOURCE[${#BASH_SOURCE[@]}-1]}"
+    # The driver starts at the root; close rechecks policy from inside history/log.
+    case "$driver" in /*) ;; *) driver="$1/$driver" ;; esac
+    [ "$driver" -ef "$1/scripts/maintainer/dev.sh" ]
+}
+
 # Stop a consumer-facing script run from the kit source (for example .product-kit/scripts/x.sh):
 # it resolves its root from its own location, so it would check or write the kit checkout
 # instead of the project. The installed copy lives in <project>/.prdkit/scripts/bash/.
 require_consumer_root() { # root script-name
-    [ -d "$1/.prdkit" ] && return 0
+    if kit_source_mode "$1"; then return 0; fi
+    if [ -d "$1/.prdkit" ] && [ ! "${BASH_SOURCE[0]}" -ef "$1/scripts/common.sh" ]; then return 0; fi
     echo "$2: resolved root $1 has no .prdkit/ (a kit-source run, or a project nested inside another Git repository); run the installed copy <project>/.prdkit/scripts/bash/$2 from a project whose Git root holds .prdkit/" >&2
     exit 2
 }

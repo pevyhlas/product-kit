@@ -215,7 +215,11 @@ review_path_config() ( # root policy commit work; write section, attempted line 
     export GIT_ALLOW_PROTOCOL=""
     : > "$work/path-config" && : > "$work/path-lines" && : > "$work/layer-lines" &&
         : > "$work/path-section-error" || return 1
-    blob="$(_spec_regular_blob_at "$root" "$at" .prdkit/memory/config.md 2>/dev/null)" || return 1
+    if kit_source_mode "$root"; then
+        blob="$(dev_policy_blob "$at")" || return 1
+    else
+        blob="$(_spec_regular_blob_at "$root" "$at" .prdkit/memory/config.md 2>/dev/null)" || return 1
+    fi
     if [ -n "$blob" ]; then
         _spec_history_git "$root" cat-file blob "$blob" > "$work/path-config" 2>/dev/null || return 1
     fi

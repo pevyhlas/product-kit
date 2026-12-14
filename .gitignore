@@ -6,3 +6,4 @@
 # Behavioral eval output (transcripts, results.jsonl) — local-only, never committed
 tests/evals/results/
 .worktrees/
+.prdkit/cache/

@@ -46,6 +46,11 @@ while [ "$#" -gt 0 ]; do
 done
 root="$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" || { echo "Not inside a Git checkout: $repo" >&2; exit 2; }
 host="$(install_manifest_host "$root/.prdkit/.manifest")" || exit 2
+constitution=.prdkit/memory/constitution.md
+if kit_source_mode "$root"; then
+    constitution=memory/constitution.md
+fi
+policy_config="${constitution%/*}/config.md"
 if [ -n "${PRDKIT_CLOSE_EXPECT_HOST:-}" ] && [ "$PRDKIT_CLOSE_EXPECT_HOST" != "$host" ]; then
     echo 'Product-Kit host changed during close; retry with the intended installation.' >&2
     exit 2
@@ -262,7 +267,7 @@ if [ -s "$work/layer-lines" ]; then
         [[ "$layer_assignment" =~ ^-\ review-layer-floors:[[:blank:]]*(off|on)[[:blank:]]*$ ]]; then
         layer_floors="${BASH_REMATCH[1]}"
     else
-        problems+=("Trusted .prdkit/memory/config.md must assign review-layer-floors once in ## Configuration: off or on")
+        problems+=("Trusted $policy_config must assign review-layer-floors once in ## Configuration: off or on")
     fi
 fi
 
@@ -278,7 +283,7 @@ path_policy_refuse() { # status code entry message; route failure before Python 
 if [ "$path_route" = active ]; then
     export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""
 elif [ "$path_route" = unreadable ] && [ "$host" = none ]; then
-    problems+=("Cannot read trusted .prdkit/memory/config.md at $policy_at to check review-path-policy")
+    problems+=("Cannot read trusted $policy_config at $policy_at to check review-path-policy")
 fi
 if [ -z "$policy_at" ]; then
     problems+=("No trusted integration base: origin/HEAD does not resolve here, so there is no policy to check against; establish it (git remote set-head origin --auto) with its history fetched")
@@ -294,7 +299,7 @@ if [ -n "$policy_at" ]; then
     policy_label='The trusted base'
     if [ "$host" = none ]; then
         policy_label="The local integration branch ($base_ref)"
-        if constitution_blob="$(_spec_regular_blob_at "$root" "$policy_at" .prdkit/memory/constitution.md)" &&
+        if constitution_blob="$(_spec_regular_blob_at "$root" "$policy_at" "$constitution")" &&
             [ -n "$constitution_blob" ] &&
             git -C "$root" cat-file blob "$constitution_blob" > "$work/constitution" 2>/dev/null &&
             verify_lf_file "$work/constitution"; then
@@ -302,7 +307,7 @@ if [ -n "$policy_at" ]; then
         fi
     else rigor="$(read_rigor "$policy_at")"; fi
     [ "$rigor" != unknown ] ||
-        problems+=("$policy_label's constitution must name exactly one Rigor, light or full (- **Rigor**: light); fix .prdkit/memory/constitution.md on the integration branch")
+        problems+=("$policy_label's constitution must name exactly one Rigor, light or full (- **Rigor**: light); fix $constitution on the integration branch")
 fi
 if [ "$host" = none ]; then authority=structural
 elif $topology_invalid; then
@@ -699,6 +704,9 @@ t0_violations() { # from to
         ok=false
         case "$old:$new" in 000000:100644|100644:100644|100644:000000) ok=true ;; esac
         if kit_policy_path "$file" || review_is_record_path "$file"; then ok=false; fi
+        if kit_source_mode "$root"; then
+            case "$file" in memory/*|scripts/*|templates/*|workflows/*|commands/*|.github/*|AGENTS.md|CLAUDE.md) ok=false ;; esac
+        fi
         for entry in "${spec_l01[@]}"; do
             case "$file" in "$entry"|"$entry"/*) ok=false ;; esac
         done
@@ -942,7 +950,7 @@ if $external || $record_read; then
         # The tier is checked, not taken as the record's claim.
         t0_policy_ok=true
         if [ "$host" = none ] && [ "$path_route" != active ]; then
-            if ! config_blob="$(_spec_regular_blob_at "$root" "$policy_at" .prdkit/memory/config.md)" ||
+            if ! config_blob="$(_spec_regular_blob_at "$root" "$policy_at" "$policy_config")" ||
                 { [ -n "$config_blob" ] &&
                     ! { git -C "$root" cat-file blob "$config_blob" > "$work/config" &&
                         verify_lf_file "$work/config" allow-empty &&
@@ -959,7 +967,7 @@ if $external || $record_read; then
             shown="$(printf '%s\n' "$t0_bad" | head -n 10 | tr '\n' ' ' | sed 's/ $//')"
             [ "$n_bad" -le 10 ] || shown="$shown and $((n_bad - 10)) more"
             if [ -z "$(t0_paths "$policy_at")" ]; then
-                problems+=("T0 is docs only, and the trusted base's .prdkit/memory/config.md lists no review-t0-paths, so T0 covers only the record and its validated closing metadata; this change also touches: $shown. Claim T1 or higher")
+                problems+=("T0 is docs only, and the trusted base's $policy_config lists no review-t0-paths, so T0 covers only the record and its validated closing metadata; this change also touches: $shown. Claim T1 or higher")
             else
                 problems+=("T0 is docs only: these changed paths are not regular files under the trusted base's review-t0-paths (or are policy, another change record or the L0/L1 spec): $shown. Claim T1 or higher")
             fi
