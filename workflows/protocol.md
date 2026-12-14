@@ -95,11 +95,12 @@ after a corrective change counts; a merged PR whose own checks pass while the
 outcome still fails counts too. Review allows at most three fix rounds after
 the initial failure. Carry open attempts, limits and holds into the PR and follow-up.
 
-After three attempts or two without new information, stop that line. Write an
-alternatives note in the change record: knowns, unknowns and at least two
-alternatives, one managed or off-the-shelf,
-and relaxing or dropping the forcing requirement. Route NEEDS_DECISION through
-the inbox. Only the owner grants further attempts, with a stated limit.
+After three attempts or two without new information, stop that line. In the
+change record write an alternatives note: knowns, unknowns, a managed or
+off-the-shelf option and one that relaxes or drops the forcing requirement.
+In `specs/inbox.md` label the [escalation](inbox.md#item-contract)
+`NEEDS_DECISION` and link to the note. Only the owner grants further attempts,
+with a stated limit.
 Separately, [reassess programme progress](implementation.md) across green child
 PRs too. Passing checks alone doesn't advance the critical path.
 
