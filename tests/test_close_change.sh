@@ -39,6 +39,112 @@ branch_with_code() { # id
     git add -A >/dev/null; git commit -qm "$1: code" >/dev/null
 }
 
+it "a numbered carrier does not hide a second record reusing a closed ID"
+target="refs/remotes/origin/$DEFAULT"
+branch_with_code 991-carrier
+record export-k4 T1 none
+git add specs/changes/export-k4.md && git commit -qm 'additional delivery record' || exit 1
+review_head
+approve_head || exit 1
+printf -- '- 2026-11-07 export-k4: earlier work\n' | trusted_edit "$target" .prdkit/history/log.md || exit 1
+run bash "$B/check-review.sh" --pr "$pr" 991-carrier
+assert_eq 1 "$STATUS" "a collision outside the carrier blocks review"
+assert_contains "$OUTPUT" "export-k4 is already in use"
+printf -- '- 2026-11-07 other-k4: earlier work\n' | trusted_edit "$target" .prdkit/history/log.md || exit 1
+run bash "$B/check-review.sh" --pr "$pr" 991-carrier
+assert_eq 0 "$STATUS" "a different slug sharing the code is fine: $OUTPUT"
+git update-ref "$target" HEAD || exit 1
+printf 'Continued.\n' >> specs/changes/export-k4.md
+git commit -qam 'continue inherited open record' || exit 1
+review_head
+approve_head || exit 1
+run bash "$B/check-review.sh" --pr "$pr" 991-carrier
+assert_eq 0 "$STATUS" "continuing an inherited record: $OUTPUT"
+git update-ref "$target" "$DEFAULT" || exit 1
+
+it "syncing an independently opened record cannot hide a prior close on the branch"
+branch_with_code sync-k4
+git show HEAD:specs/changes/sync-k4.md | trusted_edit "$target" specs/changes/sync-k4.md || exit 1
+git rm -q specs/changes/sync-k4.md || exit 1
+mkdir -p .prdkit/history/log
+printf -- '- 2026-11-07 sync-k4: first delivery\n' > .prdkit/history/log/sync-k4.md
+git add .prdkit/history/log/sync-k4.md && git commit -qm 'close before sync' || exit 1
+git merge -q --no-edit "$target" || exit 1
+approve_head || exit 1
+run bash "$B/check-review.sh" --pr "$pr" sync-k4
+assert_eq 1 "$STATUS" "target sync must not reopen an independent close"
+assert_contains "$OUTPUT" "sync-k4 is already in use"
+git update-ref "$target" "$DEFAULT" || exit 1
+
+it "identical independent additions are not inherited even when a sync hides the net diff"
+branch_with_code 992-carrier
+record duplicate-k4 T1 none
+git add specs/changes/duplicate-k4.md && git commit -qm 'additional topic' || exit 1
+git show HEAD:specs/changes/duplicate-k4.md | trusted_edit "$target" specs/changes/duplicate-k4.md || exit 1
+git merge -q --no-edit "$target" || exit 1
+approve_head || exit 1
+run bash "$B/check-review.sh" --pr "$pr" 992-carrier
+assert_eq 1 "$STATUS" "the other record has two origins"
+assert_contains "$OUTPUT" "duplicate-k4 is already in use"
+
+it "a record imported only from the target can be continued after a sync"
+branch_with_code 993-carrier
+git merge -q --no-edit "$target" || exit 1
+printf 'Continued.\n' >> specs/changes/duplicate-k4.md
+git commit -qam 'continue imported record' || exit 1
+approve_head || exit 1
+run bash "$B/check-review.sh" --pr "$pr" 993-carrier
+assert_eq 0 "$STATUS" "a real continuation is allowed: $OUTPUT"
+mkdir -p .prdkit/history
+printf -- '- 2026-11-07 duplicate-k4: already delivered\n' > .prdkit/history/log.md
+git add .prdkit/history/log.md && git commit -qm 'conflicting folded close' || exit 1
+approve_head || exit 1
+run bash "$B/check-review.sh" --pr "$pr" 993-carrier
+assert_eq 1 "$STATUS" "an open record cannot also be closed on the candidate"
+assert_contains "$OUTPUT" "duplicate-k4 is both open and closed"
+git update-ref "$target" "$DEFAULT" || exit 1
+
+it "review and close bind a coded ID even when its first segment is numeric"
+branch_with_code 1-k4m
+review_head
+run bash "$B/close-change.sh" --pr "$pr" 1-k4m "preview added — R-01 — #7"
+assert_eq 1 "$STATUS" "approval is still required"
+assert_contains "$OUTPUT" "T1 requires an independent review-publishers APPROVED review"
+approve_head || exit 1
+target="refs/remotes/origin/$DEFAULT"
+for collision in specs/changes/1-k4m.md .prdkit/history/log/1-k4m.md .prdkit/history/log.md; do
+    if [ "$collision" = specs/changes/1-k4m.md ]; then
+        # Stage an identical blob in a separate commit on the fixture target.
+        git show "HEAD:$collision" | trusted_edit "$target" "$collision" || exit 1
+    else
+        printf -- '- 2026-11-07 1-k4m: independent change\n' | trusted_edit "$target" "$collision" || exit 1
+    fi
+    run bash "$B/check-review.sh" --pr "$pr" 1-k4m
+    assert_eq 1 "$STATUS" "independent allocation at $collision"
+    assert_contains "$OUTPUT" "1-k4m is already in use" "exact collision requires reconciliation"
+    git update-ref "$target" "$DEFAULT" || exit 1
+done
+printf -- '- 2026-11-07 other-k4m: distinct change\n' | trusted_edit "$target" .prdkit/history/log.md || exit 1
+run bash "$B/check-review.sh" --pr "$pr" 1-k4m
+assert_eq 0 "$STATUS" "same code, another topic is independent: $OUTPUT"
+git update-ref "$target" "$DEFAULT" || exit 1
+run bash "$B/close-change.sh" --pr "$pr" 1-k4m "preview added — R-01 — #7"
+assert_eq 0 "$STATUS" "approved close: $OUTPUT"
+assert_eq '- 2026-11-09 1-k4m: preview added — R-01 — #7' "$(cat .prdkit/history/log/1-k4m.md)"
+assert_eq '' "$(git ls-files specs/changes/1-k4m.md)" "record removed"
+git checkout -q "$DEFAULT" || exit 1
+git worktree add -q .worktrees/1-k4m 1-k4m || exit 1
+git worktree add -qb other-k4m .worktrees/other-k4m || exit 1
+git update-ref "refs/remotes/origin/$DEFAULT" 1-k4m || exit 1
+run bash "$B/cleanup-change.sh" --closed
+assert_eq 0 "$STATUS" "cleanup from trusted close: $OUTPUT"
+run test ! -d .worktrees/1-k4m
+assert_eq 0 "$STATUS" "closed worktree retired"
+run test -d .worktrees/other-k4m
+assert_eq 0 "$STATUS" "open worktree sharing the code retained"
+git worktree remove .worktrees/other-k4m || exit 1
+git update-ref "refs/remotes/origin/$DEFAULT" "$DEFAULT" || exit 1
+
 it "help documents the ambient Git identity and the agent overrides"
 run bash "$B/close-change.sh" --pr "$pr" --help
 assert_eq 0 "$STATUS" "help succeeds without PR arguments"

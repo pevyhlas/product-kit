@@ -3,6 +3,34 @@
 # record from its template, JSON output, worktree isolation and branch creation.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
+it "change identity agrees across the installed readers and the standalone queue"
+source "$PK_ROOT/scripts/common.sh"
+ids="$TESTS_DIR/fixtures/change-ids.tsv"
+while IFS=$'\t' read -r name key; do
+    actual="$(change_key "$name")" || actual=-
+    assert_eq "$key" "$actual" "change key: $name"
+done < "$ids"
+# shellcheck disable=SC2016 # awk fields, not shell variables
+run env LC_ALL=C awk -F '\t' "$CHANGE_ID_AWK"'
+    ("x" change_key($1)) != ("x" ($2 == "-" ? "" : $2)) { print $1; bad=1 }
+    END { exit bad }' "$ids"
+assert_eq 0 "$STATUS" "awk ID mismatches: $OUTPUT"
+run python3 -IB -X utf8 -c '
+from pathlib import Path
+import sys
+sys.path.insert(0, sys.argv[1])
+import merge_queue, record_signals
+for row in Path(sys.argv[2]).read_text().splitlines():
+    name, key = row.split("\t")
+    for pattern, value in [(record_signals.CHANGE_ID, name), (merge_queue.CHANGE_ID, name.encode())]:
+        assert bool(pattern.fullmatch(value)) == (key != "-"), name
+' "$PK_ROOT/scripts" "$ids"
+assert_eq 0 "$STATUS" "Python ID mismatches: $OUTPUT"
+pattern="$(sed -n "s/^    local close_id_pattern='\(.*\)'$/\1/p" "$PK_ROOT/scripts/check-pr-review.sh")"
+run jq -Rse --arg re "$pattern" 'split("\n") | map(select(length > 0) | split("\t")) |
+    all(.[]; (.[0] | test($re)) == (.[1] != "-"))' "$ids"
+assert_eq 0 "$STATUS" "launcher close ID parity: $OUTPUT"
+
 it 'build the installed allocator fixture'
 project_template="$(TMPDIR="$_SCRATCH_CWD" make_inited_project)" || exit 1
 [ -f "$project_template/.prdkit/.manifest" ] || exit 1
@@ -141,6 +169,31 @@ for claim in valid letter overlong-zeros overlong-huge nonascii-tail nonascii-al
     done
 done
 git branch -q -D 122-base || exit 1
+
+it "coded branches cannot claim a number even when the first word starts with three digits"
+git branch 123b-x1 || exit 1
+git branch 122-base || exit 1
+mkdir -p specs || exit 1
+cat > specs/product.md <<'EOF'
+A planned: 123b-x1. Another planned: 123-project/org#1. (planned: 123-export/other)
+_planned: 2026-team/app#42_. (planned: __2027-team/other_app#3__)
+Unwrapped planned: 124-export/_. Wrapped _planned: 125-export/__.
+EOF
+run bash "$SCRIPT" --json --no-branch --short-name number-probe desc
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" '"CHANGE_ID":"123-number-probe"'
+assert_not_contains "$OUTPUT" 'Warning: skipped'
+for value in '_planned: 123-export_' 'planned: 123b-x' 'planned: 123-export_csv' 'planned: 123b-x_more' \
+    'planned: 123-export/' 'planned: 123-export/other/entry' 'planned: 123-project/org#oops' \
+    '_planned: 123-export/_' 'planned: __123-export/__'; do
+    rm -f specs/changes/*-number-probe.md
+    printf '%s\n' "$value" > specs/product.md
+    run bash "$SCRIPT" --json --no-branch --short-name number-probe desc
+    assert_contains "$OUTPUT" '"CHANGE_ID":"124-number-probe"' "$value retains the numeric claim"
+done
+rm specs/product.md
+git branch -q -D 122-base 123b-x1 || exit 1
+rm -f specs/changes/*-number-probe.md
 
 it "automatic numbering never exceeds nine digits"
 git branch 999999999-limit || exit 1

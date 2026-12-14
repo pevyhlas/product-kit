@@ -7,18 +7,29 @@ and evidence. Optional execution detail is ignored working material.
 
 A change is a transaction on the spec, the code or both. Open one only for bounded work; discuss a
 vague request (and ask its consequential questions) first. Create it with
-`.prdkit/scripts/bash/new-change.sh --json --short-name <name> "<intent>"`: it numbers the change,
+`.prdkit/scripts/bash/new-change.sh --json --short-name <name> "<intent>"`: it assigns an ID,
 renders `.prdkit/templates/change-template.md` and creates a worktree unless `--no-worktree` (a new
-branch in the current checkout; existing work carries over). It never hands out a number a
-`planned:` marker names. To open that planned change, pass its number and slug (`--number 12
---short-name export` for `planned: 012-export`) if it exceeds the largest allocated number.
-Otherwise, open the change with a fresh number and update the marker. The worktree starts from committed HEAD: it lists
+branch in the current checkout; existing work carries over). The worktree starts from committed HEAD: it lists
 uncommitted `specs/` paths left behind (`UNCARRIED_SPECS`); record the owner direction and spec
 context the change needs in the worktree. Use `--no-branch` for project-authorized
-existing-branch delivery: it creates only the numbered record in the current checkout. Pass the
+existing-branch delivery: it creates only the record in the current checkout. Pass the
 change ID explicitly to later helpers when it differs from the branch. Add `--programme` only
 when opening a programme parent or continuing follow-up queue; it includes the commented
 outcome checkpoint scaffold even if a customized change template omits it.
+
+Use the full ID in records, `planned:` markers, parent links, reviews and branches. Keep it
+stable after publication; edit the record title to clarify the name. Readers also accept
+topic-first IDs with a short code, for example `export-csv-k4m`.
+The code alone can belong to several changes. A first segment of three or more digits is
+reserved for numbered changes: use `page-404`, not `404-page`. For a new plan, open the
+record first and copy the returned ID. See [status.md](status.md) for lookup. If two clones
+independently selected the same full ID, stop before merging. Keep the integrated record,
+open a fresh change for the other work and repeat review against its new head.
+
+Automatic numbering skips numbers named by `planned:` markers.
+To open that planned change, pass its number and slug (`--number 12 --short-name export`
+for `planned: 012-export`) if it exceeds the largest allocated number. Otherwise, open the
+change with a fresh number and update the marker.
 
 Numbering requires the current history layout in the current checkout, the base of any new
 worktree, and the integration tips it reads. An unrelated checkout with the old layout is a

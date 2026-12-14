@@ -476,6 +476,61 @@ rm -f "$GH_STUB_DIR/failing-route"
 assert_eq 40 "$rows" 'every generated case ran through the installed gate'
 assert_eq '' "$mismatches"
 
+it 'the installed PR selector and gate accept only positive numbers and full coded keys'
+while IFS=$'\t' read -r name key; do
+    locator="kit/canon:$name"
+    if [ "$key" = "$name" ] || [[ "$name" =~ ^[1-9][0-9]*$ ]]; then
+        expected=external; message='needs host: github and --pr'
+    else
+        expected=invalid; message='Expected a change id'
+    fi
+    jq -cn --arg body "Change: $locator" --arg head "$worker_head" \
+        '{number:17,base:{repo:{full_name:"kit/linked"}},head:{sha:$head},body:$body}' > "$GH_STUB_DIR/selector-pr" || exit 1
+    run python3 -IB -X utf8 "$worker/.prdkit/scripts/bash/spec_topology.py" selector \
+        "$GH_STUB_DIR/selector-pr" kit/linked "$pr" "$worker_head"
+    assert_eq "$expected" "${OUTPUT%% *}" "PR declaration $locator: $OUTPUT"
+    run bash "$worker/.prdkit/scripts/bash/check-review.sh" --repo "$worker" "$locator"
+    assert_eq 2 "$STATUS" "no receiving PR for $locator"
+    assert_contains "$OUTPUT" "$message" "gate argument $locator"
+done < "$TESTS_DIR/fixtures/change-ids.tsv"
+
+it 'mixed carrier records bind by full coded ID or legacy number, including numeric-looking slugs'
+source_state specified || exit 1
+for name in 001-first 123-page-k4 1-x2 12-report-k4 123b-x1 export-csv-k4m 003b-malformed; do
+    fx_record_state "$carrier_source" specified "specs/changes/$name.md" "$(carrier_format)" || exit 1
+done
+fx_record_state "$carrier_source" specified specs/changes/other-k4m.md \
+    "$(carrier_format "${carrier_header/Tier\*\*: T1/Tier**: T3}")" &&
+    fx_record_state "$carrier_source" closed specs/changes/19-report-k4.md &&
+    git -C "$carrier_source" push -q origin product/canon || exit 1
+for pair in 1:001-first 123:123-page-k4 1-x2:1-x2 12-report-k4:12-report-k4 123b-x1:123b-x1 export-csv-k4m:export-csv-k4m; do
+    locator="kit/canon:${pair%:*}"
+    declare_carrier "Change: $locator" || exit 1
+    run carrier_gate "$locator"
+    assert_eq 0 "$STATUS" "$locator: $OUTPUT"
+    assert_eq "$locator $locator specs/changes/${pair#*:}.md T1 17" "$(jq -r '
+        [.change,.multi_repo.carrier.locator,.multi_repo.carrier.record,.tier,.multi_repo.carrier.receiving.pr] | join(" ")
+    ' <<< "$OUTPUT")" "$locator"
+done
+declare_carrier 'Change: kit/canon:other-k4m' || exit 1
+run carrier_gate kit/canon:other-k4m
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'T3 also requires a review-owner APPROVED review'
+run carrier_gate kit/canon:export-csv-k4m
+assert_contains "$OUTPUT" 'declares kit/canon:other-k4m but the check names kit/canon:export-csv-k4m'
+while IFS='|' read -r key message; do
+    declare_carrier "Change: kit/canon:$key" || exit 1
+    run carrier_gate "kit/canon:$key"
+    assert_eq 1 "$STATUS" "$key: $OUTPUT"
+    assert_contains "$OUTPUT" "$message" "$key"
+done <<'MISSING'
+3|expected one regular change record
+12|has no record
+19|has no record
+19-report-k4|is closed
+missing-k4m|has no record
+MISSING
+
 it 'an external carrier binds the pinned source record and the receiving PR, without source credit'
 source_state specified || exit 1
 source_sha="$(git --git-dir="$root_git" rev-parse refs/heads/product/canon)" || exit 1
@@ -561,6 +616,11 @@ Change: kit/canon:3\nChange: kit/canon:3|more than one Change: line
  Change: kit/canon:3|Malformed Change: line
 Change: kit/canon:3 |Malformed Change: line
 Change: kit/canon:03|Malformed Change: line
+Change: kit/canon:0|Malformed Change: line
+Change: kit/canon:123-page-k4|Malformed Change: line
+Change: kit/canon:export-csv|Malformed Change: line
+Change: kit/canon:k4m|Malformed Change: line
+Change: kit/canon:3\nChange: kit/canon:export-csv-k4m|more than one Change: line
 Change: kit/canon:3\n\tChange: kit/canon:4|more than one Change: line
 Change: kit/decoy:3|but the check names kit/canon:3
 BODIES
@@ -1079,6 +1139,12 @@ pr_body='Change: kit/canon:03'
 run launch
 assert_eq 1 "$STATUS" "$OUTPUT"
 assert_eq 'select carrier-declaration' "$(tail -n 1 <<< "$OUTPUT" | jq -r '.error | "\(.stage) \(.code)"')"
+carrier_record=specs/changes/export-csv-k4m.md source_state specified || exit 1
+pr_body='Change: kit/canon:export-csv-k4m'
+run launch
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq 'kit/canon:export-csv-k4m specs/changes/export-csv-k4m.md' \
+    "$(jq -r '.native | [.change,.multi_repo.carrier.record] | join(" ")' <<< "$OUTPUT")"
 git -C "$worker" checkout -q "$saved_change" || exit 1
 change="$saved_change"; worker_head="$saved_head"; pr_body='Change: kit/canon:3'
 run launch
@@ -1159,7 +1225,7 @@ assert_not_contains "$(cat "$GH_STUB_DIR/requests")" 'kit/decoy' 'queue membersh
 it 'a queue member that declares an external carrier refuses with a stable code'
 member_pr="$fixtures/kit/linked/pulls/$pr.json"
 cp "$member_pr" "$GH_STUB_DIR/member-pr.json" || exit 1
-for body in 'Change: kit/canon:3' 'Change: kit/canon:03'; do
+for body in 'Change: kit/canon:3' 'Change: kit/canon:03' 'Change: kit/canon:export-csv-k4m'; do
     jq --arg body "$body" '.body = $body' "$GH_STUB_DIR/member-pr.json" > "$member_pr" || exit 1
     run env -i GH_TOKEN=receiving-token PRDKIT_CROSS_REPO_READ_TOKEN=fixture-token GITHUB_EVENT_NAME=merge_group \
         GITHUB_REPOSITORY=kit/linked GITHUB_REPOSITORY_ID=42 GITHUB_SHA="$group" GITHUB_REF="$queue_ref" \
@@ -1567,7 +1633,8 @@ for author in 1003 1004; do for type in User Bot; do for app in none app; do for
         printf '%s|%s|%s|%s|right|%s\n' "$author" "$type" "$app" "$edited" "$line"
     done
 done; done; done; done > "$GH_STUB_DIR/ride-drop-shapes"
-for line in 'Drops: ACME/Root:19 T002' 'Drops: acme/root:20 T002' ' Drops: acme/root:19 T002' \
+for line in 'Drops: ACME/Root:19 T002' 'Drops: acme/root:20 T002' 'Drops: acme/root:export-csv-k4m T002' \
+    ' Drops: acme/root:19 T002' \
     'Drops: acme/root:19 T002 later' 'Drops: acme/root:19 T2' 'drops: acme/root:19 T002'; do
     printf '1003|User|none|no|right|%s\n' "$line"
 done >> "$GH_STUB_DIR/ride-drop-shapes"
@@ -1580,7 +1647,7 @@ while IFS='|' read -r author type app edited url line; do
         "$(jq -r '.multi_repo.closes[0].state' <<< "$OUTPUT")" "$author $type $app $edited $url [$line]"
     ride_shapes=$((ride_shapes + 1))
 done < "$GH_STUB_DIR/ride-drop-shapes"
-assert_eq 40 "$ride_shapes"
+assert_eq 41 "$ride_shapes"
 ride_drop 1003 User none no right 'Drops: acme/root:19 T002' &&
     jq '. + [.[0] + {id:5002}]' "$ride_comments" > "$ride_comments.next" && mv "$ride_comments.next" "$ride_comments" || exit 1
 run ride_diag status.sh --resolve-linked --json

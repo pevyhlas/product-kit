@@ -274,7 +274,8 @@ use the gate's effective tier, including any path floor. Dispatch each named req
 need approvals given on the checked SHA, including at T0.
 
 Run `.prdkit/scripts/bash/check-review.sh --pr <url> --head <sha> <change-id>` and the
-required checks. A receiving PR that declares `Change: org/repo:N` passes `org/repo:N` as the id
+required checks. A receiving PR passes its declared `Change:` locator as the ID:
+`org/repo:N` for a numbered change or `org/repo:export-csv-k4m` for a coded change
 ([linked spec gates](../docs/ci-gates.md#linked-spec-gates)). With merge authority, merge only
 the checked SHA (`--match-head-commit`).
 Without `--pr` a successful structural preview exits 3 and cannot authorize merge.

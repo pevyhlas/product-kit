@@ -11,6 +11,18 @@ code host for the merged PR count (`unknown` without complete host evidence). Fo
 reason it verifies the referenced entry in `specs/authority.md` and reports the reference, not the
 quote. A broken reference fails status with the records line number.
 
+To find an open change from a short handle, use the same status snapshot:
+
+```bash
+bin=.prdkit/scripts/bash
+bash "$bin/status.sh" --json | python3 -IB -X utf8 "$bin/record_signals.py" resolve export-csv
+```
+
+Lookup tries the full ID, exact code, code prefix (at least three characters), exact slug,
+then slug prefix. An ambiguous match lists candidates with their step and opening date.
+Use the full ID for writes and review. When there are coded changes, the list is ordered
+by opening date, then ID, with undated entries last.
+
 The adoption summary separates recorded install version and observed spec layout.
 With a `spec-root`, `ride-along close` rows (JSON `multi_repo.closes`) say whether each
 distributed record is ready to close; offline they say `terminal state not checked`, and only

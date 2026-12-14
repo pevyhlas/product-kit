@@ -15,7 +15,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 try:
-    from record_signals import receiving_pr, repository_slug as slug
+    from record_signals import CHANGE_ID, receiving_pr, repository_slug as slug
 finally:
     sys.path.pop(0)
 spec = importlib.util.spec_from_file_location("multi_repo_github", HERE / "multi_repo_github.py")
@@ -39,13 +39,10 @@ CHANGES = "specs/changes"
 HISTORY = ".prdkit/history/log"
 # An external carrier: one unindented whole line in the receiving PR's live body.
 RESERVED = re.compile(r"[ \t]*Change:")
-CHANGE_LINE = re.compile(r"Change: ([^\s:]+):([1-9][0-9]*)")
-CARRIER = re.compile(r"([^\s:]+):([1-9][0-9]*)")
 LENS = re.compile(r"[a-z0-9][a-z0-9_.-]*")
 # An owner's drop of one task: one whole line in a host-authenticated comment on the closed, unmerged PR.
 DROPS = re.compile(r"Drops: ([^\s:]+):([1-9][0-9]*) (T[0-9]{3})")
 COMMENTS = 100
-CHANGE_ID = re.compile(r"[0-9]{3,}-[a-z0-9]+(?:-[a-z0-9]+)*")
 
 
 def beneath(path, prefixes, *, fold=False):
@@ -156,6 +153,16 @@ def root_manifest(work, data):
         raise Unavailable("The configured root must commit spec-root: self and select GitHub.")
 
 
+def coded_change(name):
+    # A legacy number takes precedence even when the last word looks like a code.
+    return not re.match(r"[0-9]{3,}-", name) and CHANGE_ID.fullmatch(name) is not None
+
+
+def valid_carrier(locator):
+    source, _, key = locator.partition(":")
+    return slug(source) and (re.fullmatch(r"[1-9][0-9]*", key) is not None or coded_change(key))
+
+
 def carrier_line(pr_path, repo, number, head):
     """Read the external carrier line from a PR record bound to repo, number and head."""
     with open(pr_path, "rb") as source:
@@ -184,10 +191,10 @@ def carrier_line(pr_path, repo, number, head):
         return "none", ""
     if len(reserved) > 1:
         return "invalid", "The pull request body has more than one Change: line."
-    match = CHANGE_LINE.fullmatch(reserved[0])
-    if not match or not slug(match[1]):
-        return "invalid", "Malformed Change: line: expected exactly Change: org/repo:N."
-    return "external", f"{match[1]}:{match[2]}"
+    locator = reserved[0].removeprefix("Change: ")
+    if not valid_carrier(locator):
+        return "invalid", "Malformed Change: line: expected exactly Change: org/repo:N or Change: org/repo:export-csv-k4m."
+    return "external", locator
 
 
 def table(material, receiving, root, architecture=None):
@@ -506,7 +513,7 @@ def read_distributed(record, label, where, declared=None, visit=None):
 
 def carrier_record(work, api, carrier, number, receiving, root, parts):
     """Resolve an external carrier at its repository's pinned default branch."""
-    source, wanted = CARRIER.fullmatch(carrier).groups()
+    source, wanted = carrier.split(":")
     owners = {owner.lower() for owner, _ in parts.values()} | {root.lower()}
     if source.lower() not in owners:
         raise Unavailable(f"External carrier {carrier}: {source} is not in the trusted spec topology.")
@@ -518,18 +525,28 @@ def carrier_record(work, api, carrier, number, receiving, root, parts):
         raise Unavailable(f"External carrier {carrier}: {source} does not commit the same spec topology.")
     tree = api.tree(snapshot)
 
-    def numbered(prefix):
+    def candidates(prefix):
+        if not wanted.isdigit():
+            path = f"{prefix}/{wanted}.md"
+            return [path] if path in tree else []
         found = []
         for path in tree:
             name = path[len(prefix) + 1:]
+            if not path.startswith(prefix + "/") or "/" in name:
+                continue
             digits = re.match(r"[0-9]*", name)[0]
-            if path.startswith(prefix + "/") and "/" not in name and digits and digits.lstrip("0") == wanted:
-                found.append(path)
+            if digits.lstrip("0") != wanted:
+                continue
+            # Keep malformed numeric candidates visible for refusal. Only a
+            # valid coded ID (e.g. 1-x2 or 123b-x1) owns a different key.
+            if name.endswith(".md") and coded_change(name[:-3]):
+                continue
+            found.append(path)
         return found
 
-    found = numbered(CHANGES)
+    found = candidates(CHANGES)
     if not found:
-        state = "is closed" if numbered(HISTORY) else "has no record"
+        state = "is closed" if candidates(HISTORY) else "has no record"
         raise Unavailable(f"External carrier {carrier} {state} on the {source} default branch.")
     path = found[0]
     change = path[len(CHANGES) + 1:].removesuffix(".md")
@@ -897,8 +914,7 @@ def snapshots(work, repo, selector, receiving, policy_ref, policy, start, head, 
         receiving = local.repository()
     if not slug(receiving):
         raise Unavailable("Cannot establish the receiving GitHub repository identity.")
-    if carrier and (not CARRIER.fullmatch(carrier) or not slug(carrier.rsplit(":", 1)[0])
-                    or not re.fullmatch(r"[1-9][0-9]*", number)):
+    if carrier and (not valid_carrier(carrier) or not re.fullmatch(r"[1-9][0-9]*", number)):
         raise Unavailable(f"Malformed external carrier {carrier}.")
     if carrier and carrier.rsplit(":", 1)[0].lower() == receiving.lower():
         raise Unavailable(f"External carrier {carrier} names the receiving repository; use its local record.")

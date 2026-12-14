@@ -922,9 +922,9 @@ case "$path_route" in
 esac
 }
 
-# With a spec topology, one unindented `Change: org/repo:N` line in the bound PR body selects an
+# With a spec topology, one unindented `Change: org/repo:<number-or-coded-id>` line selects an
 # external carrier. The trusted reader parses the body already read with the receiving credential.
-carrier_declaration() { # before|after; sets declared to none or external <org/repo:N>
+carrier_declaration() { # before|after; sets declared to none or external <locator>
     declared=none
     [ -n "$topology" ] || return 0
     # Without Python 3.11+ the native topology gate refuses and names the runtime it needs.
@@ -1003,6 +1003,7 @@ producers_pr() {
 }
 
 validate_native() {
+    local close_id_pattern='\A(?:[0-9]{3,}-[a-z0-9]+(?:-[a-z0-9]+)*|[a-z0-9]+(?:-[a-z0-9]+)*-(?=[a-z0-9]*[0-9])(?=[a-z0-9]*[a-z])[0-9a-hjkmnp-tv-z]{2,6})\z'
 jq -e '
     (.problems|type) == "array" and (.authority|type) == "string" and
     (.result == "pass" or .result == "fail" or .result == "preview")
@@ -1075,12 +1076,12 @@ if [ "$native_exit" -eq 0 ]; then
         carrier="${declared:-none}"; carrier="${carrier#none}"
         jq -e --arg selector "$topology" --arg repo "$repository" --arg p "$policy" --arg ref "$policy_source" \
             --argjson local_id "$GITHUB_REPOSITORY_ID" --arg h "$head" --arg s "$start" \
-            --arg carrier "${carrier#external }" --argjson pr "$pr" '
+            --arg carrier "${carrier#external }" --argjson pr "$pr" --arg close_id "$close_id_pattern" '
             .multi_repo |
             .status == "verified" and
             (if has("closes") then $carrier == "" and
                 (.closes | type == "array" and length > 0 and all(.[];
-                    (.change | type == "string" and test("^[0-9]{3,}-[a-z0-9-]+\\z")) and
+                    (.change | type == "string" and test($close_id)) and
                     .record == "specs/changes/\(.change).md" and (.tier | IN("T0","T1","T2","T3")) and
                     (.commit | type == "string" and test("^[0-9a-f]{40}\\z")) and
                     (.prs | type == "array" and length > 0 and

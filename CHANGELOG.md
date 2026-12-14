@@ -11,6 +11,13 @@ change by change.
 
 ## [Unreleased]
 
+### Added
+
+- Readers accept topic-first IDs such as `export-csv-k4m` alongside numbered changes.
+  Upgrade the trusted workflow, receiving repositories and any local title, CI or history
+  parsers that assume a leading number before using coded IDs. Keep existing names and
+  numeric archives. `new-change.sh` still assigns numbers ([#407](https://github.com/pevyhlas/product-kit/issues/407)).
+
 ### Changed
 
 - Editing a PR title reruns regression replay without restarting Linux validation. Editing only the description preserves both runs. Retargeting still runs both ([#406](https://github.com/pevyhlas/product-kit/issues/406)).

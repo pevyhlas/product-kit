@@ -19,7 +19,8 @@ git checkout -qb "$ID"
 cat > "specs/changes/$ID.md" <<'EOF'
 # Change: targeted
 
-**Tier**: T2 · **Parts**: P1 · **Parent**: 900-programme · **Opened**: 2026-01-01
+**Tier**: T2 · **Parts**: P1 · **Parent**: 900-programme <!-- active --> · **Opened**: 2026-01-01
+**Hint**: Example <!-- · **Parent**: 998-comment · **Note**: hidden -->
 **Tags**: sample **Parent**: 999-not-a-parent
 
 ## Spec edits
@@ -93,8 +94,15 @@ while IFS=$'\t' read -r file bytes oid source; do
     assert_eq "$oid" "$(git hash-object --no-filters "$PKG/$file")" "inventory exact: $file"
 done < "$PKG/manifest.tsv"
 
+it "a path fragment cannot select another record as a parent"
+sed 's|Parent\*\*: 900-programme|Parent**: ../900-programme|' "specs/changes/$ID.md" > .git/record
+cp .git/record "specs/changes/$ID.md"; git commit -qam 'unsupported parent field'
+package
+assert_contains "$(cat "$PKG/context-gaps.txt")" 'unsupported Parent field'
+assert_not_contains "$(cat "$PKG"/context-sections/*.txt)" 'Required child obligation' 'no accidental parent selection'
+
 it "Standalone changes, symlink context and deleted child provenance stay explicit"
-sed 's/Parent\*\*: 900-programme/Parent**: —/' "specs/changes/$ID.md" > .git/record
+sed 's|Parent\*\*: ../900-programme|Parent**: —|' "specs/changes/$ID.md" > .git/record
 cp .git/record "specs/changes/$ID.md"; git add "specs/changes/$ID.md"; git commit -qm 'standalone change'
 advance context-gaps
 package

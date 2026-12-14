@@ -18,7 +18,8 @@ Preserve this checkpoint here before a child record is deleted or the session is
 exclusions. Explain only decisions a reviewer needs, not a second feature specification.>
 
 <!-- For tasks of another repository's cross-repo record, this PR has no local record: add one
-unindented line `Change: org/repo:N` naming that record (workflows/spec.md). -->
+unindented line `Change: org/repo:N` for a numbered record or `Change: org/repo:export-csv-k4m`
+with the full coded ID (workflows/spec.md). -->
 
 ## Implementation
 

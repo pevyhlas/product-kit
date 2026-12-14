@@ -25,12 +25,34 @@ require_consumer_root() { # root script-name
     exit 2
 }
 
-# A change id is NNN-short-name: digits, a hyphen, then lowercase/digit words joined by
-# single hyphens. It never contains a slash, a dot segment or whitespace, so it is safe
-# to join into a path.
+# A numeric first segment of three or more digits always means a legacy
+# number, even when the last word looks like a code. Read every supported
+# code length independently of the current allocation setting.
 is_change_id() {
-    [[ "$1" =~ ^[0-9]{3,}-[a-z0-9]+(-[a-z0-9]+)*$ ]]
+    local LC_ALL=C code="${1##*-}"
+    [[ "$1" =~ ^[a-z0-9]+(-[a-z0-9]+)+$ ]] || return 1
+    [[ "${1%%-*}" =~ ^[0-9]{3,}$ ]] && return 0
+    [[ "$code" =~ ^[0-9a-hjkmnp-tv-z]{2,6}$ && "$code" =~ [0-9] && "$code" =~ [a-z] ]]
 }
+
+change_key() {
+    local LC_ALL=C key="$1"
+    is_change_id "$1" || return 1
+    if [[ "${1%%-*}" =~ ^[0-9]{3,}$ ]]; then key="${1%%-*}"; fi
+    printf '%s\n' "$key"
+}
+
+# Keep portable awk readers on the same contract (tests/fixtures/change-ids.tsv).
+# shellcheck disable=SC2034,SC2016 # embedded awk for spec and history readers
+CHANGE_ID_AWK='
+    function change_key(id,    part, n, code) {
+        if (id !~ /^[a-z0-9]+(-[a-z0-9]+)+$/) return ""
+        n = split(id, part, "-")
+        if (part[1] ~ /^[0-9][0-9][0-9]+$/) return part[1]
+        code = part[n]
+        if (length(code) > 6 || code ~ /[^0-9a-hjkmnp-tv-z]/ || code !~ /[0-9]/ || code !~ /[a-z]/) return ""
+        return id
+    }'
 
 # Byte checks must not use awk or shell strings: either can discard NUL.
 # Return 0 for NUL-free input, 1 for NUL, 2 for an unreadable input/check failure.

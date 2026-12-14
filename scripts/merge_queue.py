@@ -24,7 +24,12 @@ LIMIT = 4 * 1024 * 1024
 PAGE = 50
 MEMBERS = 8
 SHA = re.compile(r"[0-9a-f]{40}")
-CHANGE_ID = re.compile(rb"[0-9]{3,}-[a-z0-9]+(?:-[a-z0-9]+)*")
+# The workflow extracts this worker on its own. Check byte/string parity
+# against the installed readers with tests/fixtures/change-ids.tsv.
+CHANGE_ID = re.compile(
+    rb"[0-9]{3,}-[a-z0-9]+(?:-[a-z0-9]+)*|"
+    rb"[a-z0-9]+(?:-[a-z0-9]+)*-(?=[a-z0-9]*[0-9])(?=[a-z0-9]*[a-z])[0-9a-hjkmnp-tv-z]{2,6}"
+)
 ACTIVE = {"AWAITING_CHECKS", "MERGEABLE"}
 INCOMPLETE = "queue-incomplete"
 UNPROVEN = "queue-group-unproven"
