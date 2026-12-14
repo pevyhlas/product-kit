@@ -11,28 +11,30 @@ change by change.
 
 ## [Unreleased]
 
+## [3.12.0] — 2026-12-14 — topic-first change IDs and checkout diagnostics
+
+### Adoption
+
+- Numbered changes remain the default. Keep existing names and numeric archives. Before enabling topic-first IDs, upgrade the trusted workflow, receiving repositories and any title, CI or history parsers that assume a leading number.
+- To opt in, commit `- change-code-length: 3` under `## Configuration` in `.prdkit/memory/config.md` on the default branch. Use the full ID, such as `export-csv-k4m`, for writes and review.
+- To qualify one worktree, run `bash .prdkit/scripts/bash/doctor.sh --checkout-only --strict` and `bash .prdkit/scripts/bash/status.sh --checkout-only --json` from its root.
+- For a reading budget baseline, [capture a reviewed snapshot](https://github.com/pevyhlas/product-kit/blob/v3.12.0/docs/ci-gates.md#reading-budget-baseline) and compare against the copy from the trusted target revision.
+
+### Changed (breaking)
+
+- Doctor now reports the open inbox count and age in `information` rather than `advisories`. A well-formed question alone no longer fails `--strict`. Unanswered escalations blocking open tasks remain advisories. Strict checks can now fail on noncanonical inbox IDs or a constitution over 150 reading lines.
+- Status prefers the current checkout's record when several worktrees contain the same ID. Doctor checks record hygiene locally. Both commands fail if they cannot inventory local change directories. If doctor stops before measuring, `budget_excess_reading_lines` is `null` in JSON.
+
 ### Added
 
-- `status.sh` and `doctor.sh` accept `--checkout-only` for isolated qualification.
-  Local records take precedence in the overview. Doctor checks record hygiene locally
-  and reports open inbox counts as information, including under `--strict`.
-  Unanswered escalations that block open tasks remain advisories
-  ([#383](https://github.com/pevyhlas/product-kit/issues/383)).
-- Doctor advises above 150 reading lines in the constitution. `--budget-snapshot` and
-  `--budget-baseline FILE` let CI reject growth in any file's excess while existing
-  overages shrink ([#175](https://github.com/pevyhlas/product-kit/issues/175),
-  [#178](https://github.com/pevyhlas/product-kit/issues/178)).
-- Readers accept topic-first IDs such as `export-csv-k4m` alongside numbered changes.
-  Upgrade the trusted workflow, receiving repositories and any local title, CI or history
-  parsers that assume a leading number before using coded IDs. Keep existing names and
-  numeric archives. After upgrading, opt in with `- change-code-length: 3` under
-  `## Configuration` in the committed default branch's `.prdkit/memory/config.md`.
-  Lengths 2–6 are supported. Omit the setting to keep numbering ([#407](https://github.com/pevyhlas/product-kit/issues/407)).
+- `new-change.sh` can allocate topic-first IDs with codes of 2–6 characters. Readers accept coded and numbered changes side by side ([#407](https://github.com/pevyhlas/product-kit/issues/407)).
+- `--checkout-only` excludes sibling worktrees from doctor and status. The default status overview still includes them ([#383](https://github.com/pevyhlas/product-kit/issues/383)).
+- `doctor.sh --budget-snapshot` and `--budget-baseline FILE` let CI reject growth in any file's excess while existing overages shrink. Agent context byte limits stay separate ([#175](https://github.com/pevyhlas/product-kit/issues/175), [#178](https://github.com/pevyhlas/product-kit/issues/178)).
 
 ### Changed
 
 - `init.sh` compares local files directly during installation, checks and upgrades. It still records SHA-256 hashes in the manifest ([#410](https://github.com/pevyhlas/product-kit/issues/410)).
-- Editing a PR title reruns regression replay without restarting Linux validation. Editing only the description preserves both runs. Retargeting still runs both ([#406](https://github.com/pevyhlas/product-kit/issues/406)).
+- In Product-Kit's own CI, editing a PR title reruns regression replay without restarting Linux validation. Editing only the description preserves both runs. Retargeting still runs both ([#406](https://github.com/pevyhlas/product-kit/issues/406)).
 
 ### Fixed
 
