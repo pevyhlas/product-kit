@@ -78,7 +78,12 @@ spec_objects_local "$(git rev-parse --show-toplevel 2>/dev/null || echo .)" || {
 
 case "${1:-}" in
     --help|-h)
-        sed -n '/^# Usage:/,/^# Exit status/p' "$0" | sed 's/^# \{0,1\}//'
+        if kit_source_mode "$(get_repo_root)"; then
+            echo 'Usage: bash scripts/maintainer/dev.sh build-review-package CHANGE_ID BASE_SHA [HEAD_SHA] [options]'
+            echo 'Use the merge base with local main as BASE_SHA. Options: --since REV, --context PATH, --evidence PATH, --facts.'
+        else
+            sed -n '/^# Usage:/,/^# Exit status/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+        fi
         exit 0
         ;;
 esac
@@ -160,6 +165,10 @@ fi
 trusted_refs="$(printf '%s\n' "$trusted_tips" | cut -f1)"
 base_is_merge_base=false; merge_bases=""; BASE_REF=""; BASE_AT=""
 POLICY_AT="$(printf '%s\n' "$trusted_tips" | sed -n 1p | cut -f2)"
+if kit_source_mode "$REPO_ROOT"; then
+    [ -n "$POLICY_AT" ] || { echo 'ERROR: source review needs local main or master' >&2; exit 1; }
+    dev_policy_blob "$POLICY_AT" >/dev/null || exit 1
+fi
 while IFS=$'\t' read -r trusted tip; do
     [ -n "$trusted" ] || continue
     git -C "$REPO_ROOT" merge-base --is-ancestor "$BASE_SHA" "$tip" || continue

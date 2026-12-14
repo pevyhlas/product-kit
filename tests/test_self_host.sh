@@ -171,13 +171,26 @@ assert_contains "$OUTPUT" 'target is the Product-Kit repo itself' 'refusal remai
 it 'source development uses a standalone checkout, local policy and ordinary history'
 # Product-Kit covers: R-06
 D="$FIXTURES/source"
-git clone -q --no-local "$H" "$D" || exit 1
+git clone -q --no-local "$PK_ROOT" "$D" || exit 1
 git -C "$D" config user.name test
 git -C "$D" config user.email test@example.com
-git -C "$D" checkout -qB main HEAD || exit 1
+git -C "$D" checkout -q --detach "$H_SHA" || exit 1
+if git -C "$D" show-ref --verify --quiet refs/remotes/origin/main; then
+    git -C "$D" branch -f main refs/remotes/origin/main || exit 1
+fi
 dev() { (cd "$D" && bash scripts/maintainer/dev.sh "$@"); }
 run dev doctor --checkout-only --strict --json
 assert_eq 0 "$STATUS" "source spec passes strict doctor: $OUTPUT"
+run dev status --checkout-only --json
+assert_eq 0 "$STATUS" "$OUTPUT"
+run jq -e 'all(.items[] | select((.id | test("^(J-|R-|Q-|P[0-9])")) and (.retired | not));
+    .maturity == "hypothesis" or .maturity == "validated")' <<< "$OUTPUT"
+assert_eq 0 "$STATUS" 'all live journeys, requirements, qualities and parts have a maturity'
+for command in new-change build-review-package; do
+    run dev "$command" --help
+    assert_eq 0 "$STATUS" "$OUTPUT"
+    assert_contains "$OUTPUT" "dev.sh $command "
+done
 run dev read-spec --index specs/product.md
 assert_eq 0 "$STATUS" "$OUTPUT"
 assert_contains "$OUTPUT" 'Product-Kit'
@@ -190,19 +203,41 @@ assert_eq 1 "$STATUS" 'undefined source coverage fails doctor'
 assert_contains "$OUTPUT" 'R-99998'
 assert_not_contains "$OUTPUT" 'R-99997'
 git -C "$D" rm -qf tests/coverage.sh || exit 1
-base="$(git -C "$D" rev-parse HEAD)"
+# Create an independent fixture base without treating the candidate's in-flight
+# records as integrated changes. This checkout and its index are disposable.
+git -C "$D" remote remove origin || exit 1
+git -C "$D" rm -qr --ignore-unmatch -- specs/changes || exit 1
+printf '## Configuration\n- review-layer-floors: on\n- change-code-length: 3\n- review-t0-paths: docs/\n' > "$D/memory/config.md"
+git -C "$D" add memory/config.md || exit 1
+tree="$(git -C "$D" write-tree)" || exit 1
+base="$(git -C "$D" commit-tree "$tree" -m 'standalone source policy')" || exit 1
+git -C "$D" checkout -qB main "$base" || exit 1
 run dev new-change --json --short-name source-demo 'Exercise source mode'
 assert_eq 0 "$STATUS" "$OUTPUT" || finish
 id="$(head -1 <<< "$OUTPUT" | jq -er .CHANGE_ID)" || exit 1
+assert_eq 'source-demo-???' "${id%???}???" 'source allocator reads committed code length'
 record="specs/changes/$id.md"
 W="$D/.worktrees/$id"
 assert_contains "$(cat "$W/$record")" '## Acceptance' 'source change uses the full template'
 run dev status --json
-assert_eq "$id" "$(jq -r '.changes[] | select(.id | endswith("-source-demo")) | .id' <<< "$OUTPUT")" 'overview includes the isolated change'
+assert_eq "$id" "$(jq -r --arg id "$id" '.changes[] | select(.id == $id) | .id' <<< "$OUTPUT")" 'overview includes the isolated change'
 run dev status --json --checkout-only
-assert_eq 0 "$(jq '[.changes[] | select(.id | endswith("-source-demo"))] | length' <<< "$OUTPUT")"
+assert_eq 0 "$(jq '.changes | length' <<< "$OUTPUT")"
 in_change() { (cd "$W" && bash scripts/maintainer/dev.sh "$@"); }
 printf '# Example\n\n**Tier**: T1\n\n## State\n- **Waiting on**: none\n- **Next**: close\n' > "$W/$record"
+printf '## Configuration\n- review-layer-floors: off\n' > "$W/memory/config.md"
+printf '\nArchitecture edit.\n' >> "$W/specs/architecture.md"
+git -C "$W" add -A && git -C "$W" commit -qm 'propose lowering the architecture floor' || exit 1
+run in_change doctor --checkout-only --strict --json
+assert_eq 0 "$STATUS" "open record outside main is not integrated: $OUTPUT"
+run in_change check-review --json "$id"
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'floor is T3' 'base layer floor survives a proposed relaxation'
+run in_change close-change "$id" 'Attempt premature close'
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'floor is T3'
+assert_file "$W/$record"
+git -C "$W" restore --source="$base" -- specs/architecture.md || exit 1
 printf 'Changed implementation\n' > "$W/example"
 printf '%s\n' '- **Rigor**: light' > "$W/memory/constitution.md"
 git -C "$W" add -A && git -C "$W" commit -qm 'change and propose lighter policy' || exit 1
@@ -216,6 +251,7 @@ run in_change build-review-package "$id" "$base"
 assert_eq 0 "$STATUS" "$OUTPUT" || finish
 pkg="$(jq -er .PACKAGE_DIR <<< "$OUTPUT")" || exit 1
 assert_contains "$(cat "$pkg/context-manifest.tsv")" "$base"$'\tmemory/constitution.md\t' 'package binds base constitution'
+assert_contains "$(cat "$pkg/context-manifest.tsv")" "$base"$'\tmemory/config.md\t' 'package binds base configuration'
 assert_eq '' "$(git -C "$W" status --porcelain)" 'package cache stays local'
 run in_change close-change "$id" 'Source workflow — complete'
 assert_eq 0 "$STATUS" "$OUTPUT" || finish
@@ -240,6 +276,11 @@ assert_contains "$OUTPUT" 'H contains .prdkit'
 touch "$W/.prdkit/.manifest"
 run in_change status
 assert_eq 2 "$STATUS" 'mixed consumer/source layout is refused'
+printf '## Configuration\n- unknown-setting: on\n' > "$D/memory/config.md"
+git -C "$D" commit -qm 'unsupported setting' -- memory/config.md || exit 1
+run dev new-change --short-name unsupported 'Refuse an unsupported setting'
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'Unsupported or malformed source policy'
 
 it 'preflight refuses a failed Git status query'
 printf 'invalid index\n' > "$H/.git/index" || exit 1

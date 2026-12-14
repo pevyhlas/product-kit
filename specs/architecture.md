@@ -10,10 +10,10 @@ can be verified mechanically. Git connects those decisions to the implementation
 
 | Part | What it is | Why it exists | Components | Maturity | Spec |
 |------|------------|---------------|------------|----------|------|
-| P1 Intent and planning | Agent operations | J-01, J-03: record direction and resolve uncertainty (R-01, R-02, Q-01) | commands, workflows, templates | experimental | none yet |
-| P2 Change lifecycle | Git and Markdown helpers | J-02, J-03: isolate and resume bounded work (R-03, Q-03) | readers, worktrees, doctor, history | experimental | none yet |
-| P3 Review and evidence | Local checks and optional host integration | J-02, J-03: check the right revision under the right policy (R-04) | packages, checks, review adapters | experimental | none yet |
-| P4 Adoption | Installer and verification | J-04: separate kit files and project decisions (R-05, R-06, Q-02) | mapping, manifest, upgrades, probes | experimental | none yet |
+| P1 Intent and planning | Agent operations | J-01, J-03: record direction and resolve uncertainty (R-01, R-02, Q-01) | commands, workflows, templates | hypothesis | none yet |
+| P2 Change lifecycle | Git and Markdown helpers | J-02, J-03: isolate and resume bounded work (R-03, Q-03) | readers, worktrees, doctor, history | hypothesis | none yet |
+| P3 Review and evidence | Local checks and optional host integration | J-02, J-03: check the right revision under the right policy (R-04) | packages, checks, review adapters | hypothesis | none yet |
+| P4 Adoption | Installer and verification | J-04: separate kit files and project decisions (R-05, R-06, Q-02) | mapping, manifest, upgrades, probes | hypothesis | none yet |
 
 ## Core loop
 

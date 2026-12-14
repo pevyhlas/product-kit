@@ -3028,8 +3028,12 @@ _spec_trusted_integration_policy() ( # root frozen default commit
         spec_open_history_view "$1" || return 1
         trap spec_close_history_view EXIT
     fi
-    # A symlink is customization, not policy. Neither follow it nor parse the link target.
-    blob="$(_spec_regular_blob_at "$1" "$2" .prdkit/memory/config.md --skip-symlink)" || return 1
+    if kit_source_mode "$1"; then
+        blob="$(dev_policy_blob "$2")" || return 1
+    else
+        # A symlink is customization, not policy. Neither follow it nor parse the link target.
+        blob="$(_spec_regular_blob_at "$1" "$2" .prdkit/memory/config.md --skip-symlink)" || return 1
+    fi
     [ -z "$blob" ] || _spec_history_git "$1" cat-file blob "$blob"
 )
 

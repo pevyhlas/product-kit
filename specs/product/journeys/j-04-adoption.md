@@ -1,4 +1,4 @@
-# J-04 Adopt and maintain
+# J-04 Adopt and maintain (hypothesis)
 
 **Who**: project maintainer · **Area**: tooling · **Surfaces**: checkout and agent harness
 

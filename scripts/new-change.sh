@@ -26,7 +26,11 @@ source "$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/common.sh"
 source "$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/spec-lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/manifest-host-lib.sh"
 
-usage() { echo "Usage: $0 [--json] [--short-name <name>] [--number N] [--programme] [--no-worktree|--no-branch] <intent>"; }
+usage() {
+    local command="$0"
+    if kit_source_mode "$(get_repo_root)"; then command="bash scripts/maintainer/dev.sh new-change"; fi
+    echo "Usage: $command [--json] [--short-name <name>] [--number N] [--programme] [--no-worktree|--no-branch] <intent>"
+}
 
 decimal_number() {
     [[ "$1" =~ ^[0-9]{1,9}$ ]] || return 1
@@ -671,8 +675,15 @@ if [ "$HAS_GIT" = true ]; then
     INTEGRATION_TIPS="$(spec_integration_tips "$REPO_ROOT")" ||
         { echo "[prdkit] Error: could not identify local integration tips" >&2; exit 1; }
     if [ -n "$POLICY_TIP" ]; then
-        CODE_LENGTH="$(change_code_length "$POLICY_TIP")" ||
-            { echo '[prdkit] Error: check committed .prdkit/memory/config.md; set change-code-length once to a digit from 2 to 6, or omit it.' >&2; exit 1; }
+        if ! CODE_LENGTH="$(change_code_length "$POLICY_TIP")"; then
+            config=.prdkit/memory/config.md
+            if kit_source_mode "$REPO_ROOT"; then config=memory/config.md; fi
+            echo "[prdkit] Error: check committed $config; set change-code-length once to a digit from 2 to 6, or omit it." >&2
+            exit 1
+        fi
+    elif kit_source_mode "$REPO_ROOT"; then
+        echo '[prdkit] Error: source development requires a local integration branch (main or master).' >&2
+        exit 1
     fi
 fi
 if [ -n "$CODE_LENGTH" ]; then

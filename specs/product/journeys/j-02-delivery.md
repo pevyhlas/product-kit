@@ -1,4 +1,4 @@
-# J-02 Deliver a change
+# J-02 Deliver a change (hypothesis)
 
 **Who**: contributor, agent and reviewer · **Area**: delivery · **Surfaces**: Git and review
 

@@ -1,4 +1,4 @@
-# J-03 Check progress and learn
+# J-03 Check progress and learn (hypothesis)
 
 **Who**: owner and agent · **Area**: outcomes · **Surfaces**: status, inbox and observations
 

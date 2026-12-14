@@ -1,4 +1,4 @@
-# J-01 Establish direction
+# J-01 Establish direction (hypothesis)
 
 **Who**: product owner and agent · **Area**: discovery · **Surfaces**: conversation and Git
 

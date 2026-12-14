@@ -45,10 +45,35 @@ esac
 shift
 if [[ "$dev_command" == check-review || "$dev_command" == close-change ]]; then
     for arg in "$@"; do
-        case "$arg" in --repo|--pr) refuse_dev "source review checks local structure only" ;; esac
+        case "$arg" in --repo|--pr|--base) refuse_dev "source review checks local structure against the local default only" ;; esac
     done
 fi
 export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""
+# Called by allocation, review and packaging at their own pinned integration
+# revision. Refuse settings the source workflow cannot enforce. Never read a
+# proposed configuration as the policy for its own change.
+dev_policy_blob() (
+    local blob file
+    blob="$(_spec_regular_blob_at "$dev_root" "$1" memory/config.md)" || return 1
+    [ -n "$blob" ] || return 0
+    file="$(mktemp)" || return 1
+    trap 'rm -f "$file"' EXIT
+    _spec_history_git "$dev_root" cat-file blob "$blob" > "$file" &&
+        verify_lf_file "$file" &&
+        LC_ALL=C awk '
+            /^$/ { next }
+            /^## Configuration$/ && !section { section=1; next }
+            section && /^- change-code-length: [2-6]$/ && !code++ { next }
+            section && /^- review-layer-floors: (on|off)$/ && !layers++ { next }
+            section && /^- review-t0-paths: [^[:space:]]/ && !paths++ { next }
+            { exit 1 }
+            END { if (!section) exit 1 }
+        ' "$file" || {
+            echo "Unsupported or malformed source policy in memory/config.md at $1; see docs/self-hosting.md" >&2
+            return 1
+        }
+    printf '%s\n' "$blob"
+)
 # Source in this process: no inherited environment switch can select this mode.
 readonly dev_root dev_command
 # shellcheck disable=SC1090 # command names are enumerated above

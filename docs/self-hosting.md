@@ -51,7 +51,12 @@ no installed manifest or second copy of the scripts. A consumer submodule refuse
 mode. Test fixtures embed whole example products; only lines beginning with
 `# Product-Kit covers: ` in tests cite this product's IDs. Spec citations work as usual.
 
-The local integration branch supplies policy. `authority: structural` checks the record
+Local `main` (fallback: `master`) supplies the committed constitution and optional
+`memory/config.md`. Source configuration is one `## Configuration` heading with
+one line per setting: `- change-code-length: 3` (2–6), `- review-layer-floors: on`
+(`on` or `off`) and `- review-t0-paths: docs/` (literal paths). Omit any setting for
+the normal default. Other settings are unsupported in this local workflow.
+`authority: structural` checks the record
 and history; it cannot grant approval. Follow [contribution rules](../CONTRIBUTING.md)
 for validation, the draft PR, independent review and CI on the final head.
 Historical operational evidence stays with its original project.
