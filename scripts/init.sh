@@ -371,14 +371,16 @@ render_manifest_header() {
     if has_harness agents; then printf 'agents-section: %s\n' "$(render_agents_section | install_hash_stream)"; fi
 }
 
-# sha256 of a file's content. Follows symlinks, so a symlinked command hashes
-# its target content. sha256sum (Linux) with a shasum fallback (macOS).
-hash_file() {
-    if command -v sha256sum >/dev/null 2>&1; then
-        sha256sum "$1" | cut -d' ' -f1
-    else
-        shasum -a 256 "$1" | cut -d' ' -f1
+# Only ownership evidence needs a digest. Both readers follow command links.
+hash_file() { install_hash_stream < "$1"; }
+
+same_bytes() {
+    if cmp -s "$1" "$2"; then return 0
+    elif [ "$?" -eq 1 ]; then return 1
     fi
+    # Called in conditionals, where errexit cannot distinguish errors from drift.
+    printf 'Cannot compare %s and %s\n' "$1" "$2" >&2
+    exit 1
 }
 
 # Emit every file the kit installs as "<kit-source><TAB><path-relative-to-target>".
@@ -457,17 +459,24 @@ recorded_hash() {
     return 0
 }
 
+# Recovery and publication use the same pristine hash for preserved edits.
+manifest_entry() { # source, installed or rendered file, relative path
+    local kit rec=""
+    kit="$(hash_file "$1")" || return 1
+    if ! same_bytes "$1" "$2"; then rec="$(recorded_hash "$3")" || return 1; fi
+    printf '%s  %s\n' "${rec:-$kit}" "$3"
+}
+
 # True when an installed file diverges from the pristine hash recorded at install
 # time — i.e. the consumer edited it. Used to warn before --upgrade overwrites a
 # kit-owned command/script. Returns false on a fresh install (no recorded hash),
 # for a symlinked command (hashing follows the link to the kit source), and when
 # the file already matches the kit version.
 file_locally_edited() {
-    local rel="$1" src="$2" dest="$TARGET/$1" cur kit rec
+    local rel="$1" src="$2" dest="$TARGET/$1" cur rec
     [ -e "$dest" ] || return 1
-    cur="$(hash_file "$dest")"
-    kit="$(hash_file "$src")"
-    [ "$cur" = "$kit" ] && return 1
+    same_bytes "$dest" "$src" && return 1
+    cur="$(hash_file "$dest")" || exit 1
     rec="$(recorded_hash "$rel")"
     [ -n "$rec" ] && [ "$cur" != "$rec" ]
 }
@@ -658,9 +667,8 @@ if $CHECK; then
             NEWFILES+=("$rel")
             continue
         fi
+        same_bytes "$installed" "$src" && continue
         cur="$(hash_file "$installed")"
-        kit="$(hash_file "$src")"
-        [ "$cur" = "$kit" ] && continue
         rec="$(recorded_hash "$rel")"
         if [ -n "$rec" ] && [ "$cur" = "$rec" ] && ! keep_unmarked_constitution "$src" "$rel"; then
             OUTDATED+=("$rel")
@@ -866,8 +874,11 @@ if ! (set -C; printf 'pid: %s\nhost: %s\n' "$$" "$(hostname)" > "$INSTALL_LOCK")
     exit 1
 fi
 INSTALL_DONE=false; INSTALL_PHASE=preflight; INSTALL_PATH=.prdkit/.manifest
+writing_manifest=false
 finish_install() {
     local status=$?
+    # Recovery accepts a complete staged manifest, never a partial rendering.
+    if $writing_manifest; then rm -f "$manifest_tmp" || echo 'Cannot remove incomplete temporary manifest' >&2; fi
     if [ "$status" -ne 0 ] && ! $INSTALL_DONE; then
         printf 'Incomplete install: phase=%s path=%s (exit %s). Earlier files may already be updated; no global rollback was performed.\n' "$INSTALL_PHASE" "$INSTALL_PATH" "$status" >&2
         echo 'Retain the source revision and .prdkit/.install-state, run --check, then retry the same source with --upgrade. A completed manifest publication may already be current.' >&2
@@ -938,7 +949,7 @@ if has_harness opencode; then mkdir -p "$OC_CMD_DIR"; fi
 #   kept       → consumer edited it: preserved untouched
 #   symlinked  → a symlink, project-owned: never written through, even with --force
 install_conffile() {
-    local src="$1" rel="$2" dest="$TARGET/$2" cur kit rec
+    local src="$1" rel="$2" dest="$TARGET/$2" cur rec
     if [ -L "$dest" ]; then
         echo symlinked
         return 0
@@ -953,12 +964,11 @@ install_conffile() {
         echo refreshed
         return 0
     fi
-    cur="$(hash_file "$dest")"
-    kit="$(hash_file "$src")"
-    if [ "$cur" = "$kit" ]; then
+    if same_bytes "$dest" "$src"; then
         echo current
         return 0
     fi
+    cur="$(hash_file "$dest")" || return 1
     rec="$(recorded_hash "$rel")"
     if [ -n "$rec" ] && [ "$cur" = "$rec" ]; then
         if keep_unmarked_constitution "$src" "$rel"; then
@@ -1219,21 +1229,16 @@ fi
 manifest_tmp="$MANIFEST.tmp"
 record_progress manifest .prdkit/.manifest
 rm -f "$manifest_tmp"
+writing_manifest=true
 {
     render_manifest_header
     while IFS=$'\t' read -r src rel; do
         dest="$TARGET/$rel"
         [ -e "$dest" ] || continue
-        cur="$(hash_file "$dest")"
-        kit="$(hash_file "$src")"
-        if [ "$cur" = "$kit" ]; then
-            echo "$kit  $rel"
-        else
-            rec="$(recorded_hash "$rel")"
-            echo "${rec:-$kit}  $rel"
-        fi
+        manifest_entry "$src" "$dest" "$rel"
     done <<< "$KIT_FILES"
 } > "$manifest_tmp"
+writing_manifest=false
 # A symlinked manifest is replaced, never written through or moved into.
 [ ! -L "$MANIFEST" ] || rm -f "$MANIFEST"
 mv "$manifest_tmp" "$MANIFEST"

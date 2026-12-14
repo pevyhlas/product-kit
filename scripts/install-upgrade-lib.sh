@@ -73,7 +73,7 @@ upgrade_same_file() { # real file rendered regular file link-metadata
     elif [ -L "$1" ] || [ -L "$2" ]; then
         return 1
     elif [ -f "$1" ] && [ -f "$2" ]; then
-        { { [ -x "$1" ] && [ -x "$2" ]; } || { [ ! -x "$1" ] && [ ! -x "$2" ]; }; } && cmp -s "$1" "$2"
+        { { [ -x "$1" ] && [ -x "$2" ]; } || { [ ! -x "$1" ] && [ ! -x "$2" ]; }; } && same_bytes "$1" "$2"
     else [ ! -e "$1" ] && [ ! -e "$2" ]; fi
 }
 
@@ -144,7 +144,7 @@ upgrade_destinations_safe() (
 )
 
 upgrade_render_expected() { # caller-owned work directory -> head/, rendered/, paths (NUL)
-    local work="$1" src rel entry rec cur kit ignore hash dest trailing
+    local work="$1" src rel entry rec cur ignore dest trailing
     mkdir -p "$work/head/.prdkit" "$work/rendered" || return 1
     upgrade_head_file .prdkit/.manifest "$work/head/.prdkit/.manifest" "$work/head-links/.prdkit/.manifest" || return 1
     # The last committed manifest, never a dirty intermediate, is the ownership baseline.
@@ -170,10 +170,10 @@ upgrade_render_expected() { # caller-owned work directory -> head/, rendered/, p
                     mkdir -p "$work/rendered-links/$(dirname "$rel")" && : > "$work/rendered-links/$rel" || return 1
                     continue
                 fi
-                if [ -f "$work/head/$rel" ] && ! $FORCE; then
-                    cur="$(hash_file "$work/head/$rel")"; rec="$(recorded_hash "$rel")"
-                    kit="$(hash_file "$src")"
-                    if [ "$cur" != "$rec" ] && [ "$cur" != "$kit" ]; then cp -p "$work/head/$rel" "$dest"; continue; fi
+                if [ -f "$work/head/$rel" ] && ! $FORCE && ! same_bytes "$work/head/$rel" "$src"; then
+                    cur="$(hash_file "$work/head/$rel")" || return 1
+                    rec="$(recorded_hash "$rel")" || return 1
+                    if [ "$cur" != "$rec" ]; then cp -p "$work/head/$rel" "$dest" || return 1; continue; fi
                 fi ;;
         esac
         if [ -f "$work/head/$rel" ] && { [[ "$rel" = .prdkit/templates/* ]] || [[ "$rel" = .prdkit/memory/* ]]; }; then
@@ -231,16 +231,14 @@ upgrade_render_expected() { # caller-owned work directory -> head/, rendered/, p
         render_manifest_header
         while IFS=$'\t' read -r src rel; do
             dest="$work/rendered/$rel"
-            kit="$(hash_file "$src")"
             if [ -f "$work/rendered-links/$rel" ]; then
                 case "$rel" in
-                    .claude/commands/*|.opencode/commands/*) cur="$kit" ;;
-                    *) [ -e "$TARGET/$rel" ] || continue; cur="$(hash_file "$TARGET/$rel")" ;;
+                    .claude/commands/*|.opencode/commands/*) dest="$src" ;;
+                    *) dest="$TARGET/$rel" ;;
                 esac
-            else [ -e "$dest" ] || continue; cur="$(hash_file "$dest")"; fi
-            hash="$kit"
-            if [ "$cur" != "$kit" ]; then rec="$(recorded_hash "$rel")"; hash="${rec:-$kit}"; fi
-            printf '%s  %s\n' "$hash" "$rel"
+            fi
+            [ -e "$dest" ] || continue
+            manifest_entry "$src" "$dest" "$rel" || return 1
         done < "$work/files"
     } > "$work/rendered/.prdkit/.manifest"
     printf '.prdkit/.manifest.tmp\0' >> "$work/paths" || return 1

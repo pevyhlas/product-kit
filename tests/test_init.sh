@@ -120,6 +120,29 @@ assert_eq 0 "$STATUS" "repeat upgrade succeeds"
 assert_not_contains "$OUTPUT" "Added '.prdkit/cache/'" "not added twice"
 assert_eq 1 "$(grep -cxF '.prdkit/cache/' "$PROJ/.gitignore")" "entry present exactly once"
 
+it "a current installation needs no per-file checksums to check for drift"
+tools="$(mktemp -d)"; track_tmp "$tools"
+for tool in sha256sum shasum; do
+    command -v "$tool" >/dev/null 2>&1 || continue
+    {
+        printf '#!/usr/bin/env bash\n'
+        printf 'echo hash >> %q\n' "$tools/calls"
+        printf 'exec %q "$@"\n' "$(command -v "$tool")"
+    } > "$tools/$tool"
+    chmod +x "$tools/$tool"
+done
+: > "$tools/calls"
+run env PATH="$tools:$PATH" bash .product-kit/scripts/init.sh --check
+assert_eq 0 "$STATUS" "current install"
+if [ "$(wc -l < "$tools/calls")" -le 3 ]; then _ok "only installation metadata hashed"
+else _no "unexpected per-file hashing" "$(wc -l < "$tools/calls") hashes"; fi
+printf '#!/usr/bin/env bash\nexit 2\n' > "$tools/cmp"
+chmod +x "$tools/cmp"
+run env PATH="$tools:$PATH" bash .product-kit/scripts/init.sh --check
+assert_eq 1 "$STATUS" "comparison error refuses the check"
+assert_contains "$OUTPUT" "Cannot compare"
+assert_not_contains "$OUTPUT" "OUTDATED"
+
 it "fresh install and committed upgrade name blocking ignore rules without changing them"
 IGNORE_PROJ="$(make_project)"; track_tmp "$IGNORE_PROJ"
 # A targeted rule blocks only entries, not the archive or folded log.
