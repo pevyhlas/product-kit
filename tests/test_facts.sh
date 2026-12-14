@@ -175,6 +175,42 @@ it 'the round attaches the bound facts pair at shallow, relative paths'
 run bash "$BIN/build-review-package.sh" "$ID" "$BASE" "$HEAD_SHA" --facts
 assert_eq 0 "$STATUS" "$OUTPUT"
 pkg="$(jq -r '.PACKAGE_DIR' <<< "$OUTPUT")"; paired="$pkg/evidence/facts"
+it 'the coordinator can check the collected and packaged pair without collecting again'
+# Product-Kit covers: R-04
+pair() { run env PRDKIT_FACTS_SNAPSHOT_MAX_BYTES=1 bash "$BIN/facts.sh" "$ID" --base "$BASE" --head "$HEAD_SHA" --check-pair "$@"; }
+pair "$CACHE"
+assert_eq 0 "$STATUS" "$OUTPUT"
+stamp="$OUTPUT"
+assert_eq "$(python3 -IB -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())' < "$INDEX")" \
+    "$stamp" "the stamp is the SHA-256 of the entire original index"
+assert_contains "$(cat "$SUMMARY")" "$stamp"
+pair "$paired" --expect-index "$stamp"
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq "$stamp" "$OUTPUT" "same observations on both sides of attachment"
+for args in "002-other $BASE $HEAD_SHA" "$ID $HEAD_SHA $BASE" "$ID $BASE HEAD"; do
+    read -r candidate from to <<< "$args"
+    run bash "$BIN/facts.sh" "$candidate" --base "$from" --head "$to" --check-pair "$paired"
+    assert_eq 2 "$STATUS" "wrong binding: $args"
+done
+pair "$paired" --verify
+assert_eq 2 "$STATUS" "recompute is a separate operation"
+bad_pair="$(mktemp -d)"; track_tmp "$bad_pair"
+cp "$INDEX" "$SUMMARY" "$bad_pair/"
+printf 'Extra claim\n' >> "$bad_pair/summary.md"
+pair "$bad_pair"
+assert_eq 2 "$STATUS" "a retained digest cannot excuse altered claims"
+cp "$SUMMARY" "$bad_pair/"
+sed 's/clean/dirty/g' "$INDEX" > "$bad_pair/index.json"
+pair "$bad_pair"
+assert_eq 2 "$STATUS" 'mixed pair'
+printf '{' > "$bad_pair/index.json"
+pair "$bad_pair"
+assert_eq 2 "$STATUS" "unreadable index"
+rm "$bad_pair/index.json"
+ln -s "$PROJ/$INDEX" "$bad_pair/index.json"
+pair "$bad_pair"
+assert_eq 2 "$STATUS" 'no linked index'
+it 'attachment preserves both files'
 for file in "$SUMMARY" "$INDEX"; do
     run cmp "$file" "$paired/${file##*/}"
     assert_eq 0 "$STATUS" "attached $file: $OUTPUT"
@@ -408,6 +444,52 @@ assert_eq true "$(jq --arg head "$NEXT_SHA" '
        {name:"Verify",state:"reported",status:"COMPLETED",conclusion:"FAILURE"}]
 ' "$INDEX")"
 assert_contains "$(cat "$SUMMARY")" '1/4 required check(s) green'
+check_online() { run bash "$BIN/facts.sh" "$ID" --base "$BASE" --head "$NEXT_SHA" --check-pair "$@"; }
+check_online "$CACHE"
+assert_eq 0 "$STATUS" "$OUTPUT"
+check_online "$CACHE" --expect-index "$stamp"
+assert_eq 2 "$STATUS" 'a different valid collection cannot substitute for the original'
+assert_contains "$OUTPUT" 'previously checked pair'
+it 'self-consistent rendering cannot rescue contradictory CI or absent provenance'
+rm "$bad_pair/index.json"
+for defect in revision provenance diff doctor path-result missing-ci bounds-exit bounds-pin bounds-scope; do
+    python3 -IB - "$BIN" "$INDEX" "$bad_pair" "$defect" <<'PY' || exit 1
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import facts
+pack = json.loads(Path(sys.argv[2]).read_bytes())
+target = Path(sys.argv[3])
+if sys.argv[4] == "revision":
+    pack["facts"]["ci"]["details"]["head_sha"] = pack["key"]["base"]
+    pack["inputs"]["ci_sha256"] = facts.digest(facts.json_bytes(pack["facts"]["ci"]))
+elif sys.argv[4] == "diff":
+    pack["facts"]["diff_check"].update(result="clean", exit_status=2)
+elif sys.argv[4] == "doctor":
+    pack["facts"]["doctor"]["details"] = None
+    pack["facts"]["doctor"]["result"] = "pass: 0 finding(s), 0 advisory item(s)"
+elif sys.argv[4] == "path-result":
+    rows = pack["facts"]["path_checks"]["paths"]["src/nested/deep.txt"]
+    next(row for row in rows if row["name"] == "Verify")["conclusion"] = "SUCCESS"
+elif sys.argv[4] == "missing-ci":
+    ci = pack["facts"]["ci"]
+    ci.update(command=None, exit_status=None, details=None, result="not collected: host is none")
+    pack["inputs"]["ci_sha256"] = facts.digest(facts.json_bytes(ci))
+elif sys.argv[4] == "bounds-exit":
+    pack["facts"]["bounds"]["exit_status"] = 1
+elif sys.argv[4] == "bounds-pin":
+    pack["facts"]["bounds"]["helper_pin"]["matches"] = False
+elif sys.argv[4] == "bounds-scope":
+    del pack["facts"]["bounds"]["scope_revision"]
+else:
+    del pack["inputs"]
+index = facts.json_bytes(pack)
+(target / "index.json").write_bytes(index)
+(target / "summary.md").write_bytes(facts.summary(pack, index))
+PY
+    check_online "$bad_pair"
+    assert_eq 2 "$STATUS" "$defect"
+done
 run bash "$BIN/build-review-package.sh" "$ID" "$BASE" "$NEXT_SHA" --facts
 assert_eq 0 "$STATUS" "$OUTPUT"
 pkg="$(jq -r .PACKAGE_DIR <<<"$OUTPUT")"
@@ -623,6 +705,8 @@ compare_bounds() { # expected state, package gap or expected output fragment, op
     run "$@" bash "$BIN/build-review-package.sh" "$ID" "$BASE" --facts
     assert_eq 0 "$STATUS" "$OUTPUT" || return
     pkg="$(jq -er .PACKAGE_DIR <<< "$OUTPUT")"
+    run bash "$BIN/facts.sh" "$ID" --base "$BASE" --head "$(git rev-parse HEAD)" --check-pair "$pkg/evidence/facts"
+    assert_eq 0 "$STATUS" "valid $expected bounds: $OUTPUT"
     facts_state="$(jq -r '.facts.bounds.state' "$pkg/evidence/facts/index.json")"
     details="$(jq -r '.facts.bounds.details // ""' "$pkg/evidence/facts/index.json")"
     assert_eq "$expected" "$facts_state" 'expected facts state'

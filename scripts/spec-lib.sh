@@ -2748,11 +2748,16 @@ spec_worktrees() { # root -> Git porcelain, checked before exposing any rows
 spec_checkouts() { # root [checkout to skip sibling discovery]
     local root="$1" top line path="" branch="" real rows
     case "$root" in *"$SPEC_SEP"*|*$'\n'*|*$'\r'*) printf 'Cannot read status rows from a checkout path containing a record separator\n' >&2; return 1 ;; esac
-    if [ "${2:-}" = checkout ] || ! git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    if ! git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
         printf '%s\037\037.\n' "$root"
         return
     fi
-    branch="$(git -C "$root" symbolic-ref --quiet --short HEAD 2>/dev/null)" || { [ "$?" -eq 1 ] || return 1; }
+    branch="$(git -C "$root" symbolic-ref --quiet HEAD 2>/dev/null)" || { [ "$?" -eq 1 ] || return 1; }
+    branch="${branch#refs/heads/}"
+    if [ "${2:-}" = checkout ]; then
+        printf '%s\037%s\037.\n' "$root" "$branch"
+        return
+    fi
     top="$(CDPATH="" cd "$root" && pwd -P)" || return 1
     rows="$(spec_worktrees "$root")" || return 1
     printf '%s\037%s\037.\n' "$root" "$branch"
@@ -2780,12 +2785,13 @@ _spec_closed_ids() {
 
 # Current records win. For sibling-only IDs, prefer the branch named after
 # the change. In references mode sibling rows contain just ID and location.
-spec_open_changes() ( # root, validated archive log index [overview|checkout|references]
+spec_open_changes() ( # root, validated archive log index [overview|checkout|references] [checked inventory]
     local root="$1" path branch loc row checkouts changes
     set -o pipefail
     # A worktree branched before a close may still carry the record: the current log and
     # archive have the final word. Doctor checks for a conflicting record in the current checkout.
-    checkouts="$(verify_lines spec_checkouts "$root" "${3:-overview}")" || return 1
+    if [ "$#" -ge 4 ]; then checkouts="$4"
+    else checkouts="$(verify_lines spec_checkouts "$root" "${3:-overview}")" || return 1; fi
     [ -n "$checkouts" ] || return 1
     {
         # Folded history can exceed argv limits. Feed one field per close before

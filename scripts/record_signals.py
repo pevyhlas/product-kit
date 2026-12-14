@@ -573,16 +573,43 @@ def resolve_change(handle, changes):
     raise ValueError(f"no open change matches {handle}")
 
 
+def focused_status(change_id, snapshot):
+    """Keep global restrictions intact: a handle says nothing about their scope."""
+    change = next(row for row in snapshot["changes"] if row["id"] == change_id)
+    related = {change_id, change["parent"]}
+    result = {key: snapshot[key] for key in ("date", "stage", "holds", "inbox", "readiness")}
+    result["change"] = change
+    result["checkout_scope"] = snapshot["checkout_scope"]
+    result["matching_checkouts"] = [
+        {"location": row["location"], "branch": row["branch"],
+         "has_record": change_id in row["records"]}
+        for row in snapshot["checkouts"]
+        if row["branch"] == change_id or change_id in row["records"]
+    ]
+    result["outcome_progress"] = [
+        row for row in snapshot["outcome_progress"] if row["id"] in related
+    ]
+    if "multi_repo" in snapshot:
+        result["multi_repo"] = snapshot["multi_repo"]
+    return result
+
+
 def main():
     if len(sys.argv) < 2 or sys.argv[1] in {"-h", "--help"}:
         print("Usage: record_signals.py diff [--repo DIR] [--state-limit N] [--task-pointers] BASE HEAD")
         print("       status.sh --json | record_signals.py resolve HANDLE")
+        print("       status.sh --focus HANDLE")
         return 0 if len(sys.argv) > 1 else 2
     mode, *args = sys.argv[1:]
-    if mode == "resolve":
+    if mode in {"resolve", "focus"}:
         try:
             handle, = args
-            print(resolve_change(handle, json.load(sys.stdin)["changes"]))
+            snapshot = json.load(sys.stdin)
+            change_id = resolve_change(handle, snapshot["changes"])
+            if mode == "focus":
+                print(json.dumps(focused_status(change_id, snapshot), ensure_ascii=False))
+            else:
+                print(change_id)
         except (ValueError, KeyError, TypeError) as exc:
             print(f"Cannot resolve open change: {exc}", file=sys.stderr)
             return 1

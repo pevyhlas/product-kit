@@ -27,6 +27,7 @@ one history entry. P1 uses later observations to propose changes to direction.
 - D-01: store intent with the implementation; retain execution detail in Git and review.
 - D-02: reuse the same operations in a source checkout and an installed project.
 - D-03: keep compatibility, structural checks and approval independent.
+- D-04: tools derive facts; agents judge what those facts mean for the requested outcome.
 
 See [decisions and alternatives](architecture/decisions.md).
 

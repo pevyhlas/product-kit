@@ -36,6 +36,8 @@ BOUNDS_TOOLS = ("review-bounds-lib.sh", "bounds.sh", "review-policy-lib.sh",
                 "spec-lib.sh", "spec-navigation-lib.sh", "common.sh")
 DIFF = ("git", "diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none",
         "--no-relative", "--no-color")
+BOUNDS_RESULTS = {"absent": "No spec bounds apply at this revision.",
+                  "collected": "applicable bounds listed below and in index.json"}
 
 
 class Refusal(Exception):
@@ -338,28 +340,42 @@ def read_optional(path):
         return None
 
 
+def local_result(data, exit_status, doctor):
+    result, findings = data["result"], data["findings"]
+    advisories = data["advisories"] if doctor else []
+    require((result, exit_status) in {("pass", 0), ("fail", 1)} and
+            all(isinstance(rows, list) and all(isinstance(line, str) for line in rows)
+                for rows in (findings, advisories)) and bool(findings) == (result == "fail"),
+            "inconsistent collector result")
+    suffix = f", {len(advisories)} advisory item(s)" if doctor else " (default installation checks)"
+    return f"{result}: {len(findings)} finding(s){suffix}"
+
+
 def local_json(snapshot, command, *, doctor):
     fact, raw = snapshot.capture(command)
     try:
         data = json.loads(raw, object_pairs_hook=review_check_map.unique_object)
-        result = data["result"]
-        findings = data["findings"]
-        advisories = data["advisories"] if doctor else []
-        require((result, fact["exit_status"]) in {("pass", 0), ("fail", 1)} and
-                all(isinstance(rows, list) and all(isinstance(line, str) for line in rows)
-                    for rows in (findings, advisories)) and bool(findings) == (result == "fail"),
-                "inconsistent collector result")
+        result = local_result(data, fact["exit_status"], doctor)
         # Check that the full payload is safe to serialize, not just the fields summarized.
         json_bytes(data)
-        for rows in (findings, advisories):
+        for rows in (data["findings"], data["advisories"] if doctor else []):
             rows[:] = map(snapshot.normalize, rows)
         fact["details"] = data
-        fact["result"] = f"{result}: {len(findings)} finding(s)"
-        fact["result"] += f", {len(advisories)} advisory item(s)" if doctor else " (default installation checks)"
+        fact["result"] = result
     except (ValueError, TypeError, AttributeError, KeyError, Refusal, RecursionError):
         fact["result"] += ": no valid collector report"
         fact["details"] = snapshot.text(raw) if raw is not None else None
     return fact
+
+
+def ci_result(checks):
+    require(isinstance(checks, list) and
+            all(isinstance(check[key], str) for check in checks for key in ("name", "status")) and
+            all(check[key] is None or isinstance(check[key], str)
+                for check in checks for key in ("conclusion", "link")), "invalid required check")
+    require(len({check["name"] for check in checks}) == len(checks), "duplicate required check")
+    green = sum(check["status"] == "COMPLETED" and check["conclusion"] == "SUCCESS" for check in checks)
+    return f"{green}/{len(checks)} required check(s) green" if checks else "no required checks reported"
 
 
 def ci_fact(collector, snapshot, pr, head, snapshot_gap):
@@ -383,19 +399,14 @@ def ci_fact(collector, snapshot, pr, head, snapshot_gap):
             require(isinstance(data["required_checks"], list), "missing required check inventory")
             checks = [{key: check[key] for key in ("name", "status", "conclusion", "link")}
                       for check in data["required_checks"]]
-            require(all(isinstance(check[key], str) for check in checks for key in ("name", "status")) and
-                    all(check[key] is None or isinstance(check[key], str)
-                        for check in checks for key in ("conclusion", "link")), "invalid required check")
+            result = ci_result(checks)
             checks.sort(key=lambda check: check["name"])
-            require(len({check["name"] for check in checks}) == len(checks), "duplicate required check")
             # Keep only the binding and required-check inventory, not fetched_at or reviews.
             observed = {key: data[key] for key in ("repo", "number", "head_sha", "base_ref", "base_sha")}
             observed["required_checks"] = checks
             json_bytes(observed)
             fact["details"] = observed
-            green = sum(check["status"] == "COMPLETED" and check["conclusion"] == "SUCCESS" for check in checks)
-            fact["result"] = (f"{green}/{len(checks)} required check(s) green" if checks
-                              else "no required checks reported")
+            fact["result"] = result
             return fact
         except (ValueError, TypeError, KeyError, Refusal, RecursionError) as exc:
             reason = f"unusable pr-state report ({one_line(str(exc))})"
@@ -479,9 +490,8 @@ def bounds_fact(snapshot, change_id, base, head, unsafe_path, tools, stamps, top
     state, _, payload = (bounds["details"] or "").partition("\n")
     scope, _, details = payload.partition("\n")
     bounds["scope_revision"] = scope if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", scope) else None
-    if bounds["exit_status"] == 0 and state in {"absent", "collected"} and bounds["scope_revision"] and details:
-        bounds.update(state=state, details=details, result=(
-            details if state == "absent" else "applicable bounds listed below and in index.json"))
+    if bounds["exit_status"] == 0 and state in BOUNDS_RESULTS and bounds["scope_revision"] and details:
+        bounds.update(state=state, details=details, result=BOUNDS_RESULTS[state])
     else:
         bounds.update(state="unavailable", details=None,
                       result=f"bounds not collected ({bounds['result']})")
@@ -547,6 +557,13 @@ def map_paths(collector, span, rules, ci):
     complete = proc.returncode == 0 and (not proc.stdout or proc.stdout.endswith(b"\0"))
     if complete:
         paths = sorted(set(os.fsdecode(name) for name in proc.stdout.split(b"\0")[:-1]))
+    mapped, result = project_paths(paths, rules, ci, complete)
+    return {"command": command, "exit_status": proc.returncode, "result": result,
+            "stderr": collector.text(proc.stderr), "config": CONFIG, "rules": rules, "paths": mapped}
+
+
+def project_paths(paths, rules, ci, complete):
+    """Derive the path observations from the captured inventory, without Git or a host read."""
     mapped = {}
     reported = {check["name"]: check for check in (ci["details"] or {}).get("required_checks", [])}
     for path in paths:
@@ -558,8 +575,7 @@ def map_paths(collector, span, rules, ci):
     configuration = "absent" if rules is None else "present"
     result = (f"configuration {configuration}; {sum(map(bool, mapped.values()))}/{len(paths)} changed paths matched"
               if complete else f"configuration {configuration}; changed paths not collected")
-    return {"command": command, "exit_status": proc.returncode, "result": result,
-            "stderr": collector.text(proc.stderr), "config": CONFIG, "rules": rules, "paths": mapped}
+    return mapped, result
 
 
 def summary(pack, index):
@@ -616,6 +632,123 @@ def summary(pack, index):
     text = "\n".join(lines) + "\n"
     require(len(text.splitlines()) <= SUMMARY_LIMIT, "internal error: summary exceeded line limit")
     return text.encode("utf-8")
+
+
+def check_bounds(fact, tools, oid_pattern):
+    state, pin, scope = fact["state"], fact["helper_pin"], fact["scope_revision"]
+    if scope is not None:
+        # Closing can recover a record from a historical revision.
+        require(re.fullmatch(oid_pattern, scope), "invalid bounds scope revision")
+    if pin["matches"] is not None:
+        expected = pin["sha256"]
+        require(re.fullmatch(oid_pattern, pin["manifest_blob"]) and set(expected) == set(BOUNDS_TOOLS)
+                and all(re.fullmatch(r"[a-f0-9]{64}", value) for value in expected.values())
+                and pin["matches"] is (expected == tools), "inconsistent bounds helper pin")
+    if state == "unavailable":
+        require(fact["details"] is None and (fact["result"].startswith("bounds not collected")
+                or fact["result"] in {"trusted install manifest unavailable",
+                                       "composite spec bounds unavailable from local-only capture"}),
+                "bounds claim without observation")
+        return
+    require(state in BOUNDS_RESULTS and fact["exit_status"] == 0 and pin["matches"] is True and scope
+            and fact["result"] == BOUNDS_RESULTS[state] and isinstance(fact["details"], str)
+            and fact["details"].strip() and (fact["details"] == BOUNDS_RESULTS["absent"]) == (state == "absent"),
+            "inconsistent bounds evidence")
+
+
+def check_paths(fact, config, ci):
+    paths, rules = fact["paths"], fact["rules"]
+    require(isinstance(paths, dict) and fact["config"] == CONFIG
+            and (rules is None) == (config["kind"] == "absent"), "invalid path inventory")
+    if rules is not None:
+        require(review_check_map.parse_map(json_bytes(rules))[0] == rules, "invalid path rules")
+    complete = fact["exit_status"] == 0
+    # A truncated NUL inventory has no paths even when Git exited successfully.
+    if not paths and fact["result"].endswith("; changed paths not collected"):
+        complete = False
+    require(type(fact["exit_status"]) is int and (complete or not paths)
+            and project_paths(paths, rules, ci, complete) == (paths, fact["result"]),
+            "inconsistent mapped checks")
+
+
+def check_provenance(pack, base, head):
+    """Reject missing collector stamps and claims about a different revision."""
+    inputs, facts = pack["inputs"], pack["facts"]
+    oid_pattern = r"[a-f0-9]{%d}" % len(head)
+    for key in ("base_tree", "head_tree"):
+        require(re.fullmatch(oid_pattern, inputs[key]), f"invalid {key}")
+    for key in ("collector_sha256", "local_tools_sha256", "doctor_date_sha256", "ci_sha256"):
+        require(re.fullmatch(r"[a-f0-9]{64}", inputs[key]), f"invalid {key}")
+    require(inputs["shallow_sha256"] is None or re.fullmatch(r"[a-f0-9]{64}", inputs["shallow_sha256"]),
+            "invalid shallow stamp")
+    config, tools = inputs["config"], inputs["installed_bounds_tools_sha256"]
+    require(config == {"kind": "absent"} or
+            (config["kind"] == "file" and re.fullmatch(r"[a-f0-9]{64}", config["sha256"])),
+            "invalid configuration stamp")
+    require(set(tools) == set(BOUNDS_TOOLS) and
+            all(value is None or re.fullmatch(r"[a-f0-9]{64}", value) for value in tools.values()),
+            "incomplete bounds stamps")
+    for name in ("doctor", "bounds", "diff_check", "adoption", "ci", "path_checks"):
+        fact = facts[name]
+        command = fact["command"]
+        require(fact["audience"] == "maintainer-rerun-only" and
+                (fact["exit_status"] is None or type(fact["exit_status"]) is int) and
+                ((name == "ci" and command is None) or
+                 (isinstance(command, list) and command and all(isinstance(arg, str) for arg in command))),
+                f"invalid {name} provenance")
+    for name, script in (("doctor", "doctor.sh"), ("adoption", "check-adoption.sh")):
+        fact = facts[name]
+        require(fact["command"] == ["bash", f"{SCRIPTS}/{script}", "--json"], f"invalid {name} command")
+        if isinstance(fact["details"], dict):
+            require(fact["result"] == local_result(fact["details"], fact["exit_status"], name == "doctor"),
+                    f"inconsistent {name} result")
+        else:
+            require(fact["result"].startswith("not collected:") or
+                    fact["result"].endswith(": no valid collector report"), f"missing {name} report")
+    span = f"{base}..{head}"
+    require(facts["bounds"]["command"] == ["bash", f"{SCRIPTS}/{BOUNDS_TOOLS[0]}", ".", base, head, pack["change_id"]] and
+            facts["diff_check"]["command"] == [*DIFF, "--check", span, "--"] and
+            facts["path_checks"]["command"] == [*DIFF, "--name-only", "-z", "--no-renames", span, "--"],
+            "facts commands do not match range")
+    require((facts["diff_check"]["result"] == "clean") == (facts["diff_check"]["exit_status"] == 0),
+            "inconsistent diff check")
+    ci = facts["ci"]
+    require(digest(json_bytes(ci)) == inputs["ci_sha256"], "CI input stamp mismatch")
+    details = ci["details"]
+    if details is None:
+        require(ci["result"].startswith("not collected:"), "CI claim without observation")
+    else:
+        require(ci["exit_status"] == 0 and details["head_sha"] == head and
+                ci["command"] == ["bash", f"{SCRIPTS}/pr-state.sh", str(details["number"])] and
+                ci["result"] == ci_result(details["required_checks"]), "inconsistent exact-head CI evidence")
+    check_bounds(facts["bounds"], tools, oid_pattern)
+    check_paths(facts["path_checks"], config, ci)
+
+
+def check_pair(directory, change_id, base, head, expected_index):
+    """Check a freshly collected pair or its copy, without running any collectors."""
+    require(re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", base or "")
+            and re.fullmatch(r"[a-f0-9]{%d}" % len(base), head or ""),
+            "--check-pair requires full --base and --head commit IDs")
+    require(stat.S_ISDIR(mode(directory)) and
+            all(stat.S_ISREG(mode(directory / name)) for name in FILES),
+            "expected a facts directory with regular index.json and summary.md")
+    index = (directory / "index.json").read_bytes()
+    if expected_index is not None:
+        require(expected_index == digest(index), "facts differ from the previously checked pair")
+    try:
+        pack = json.loads(index)
+        require(json_bytes(pack) == index, "noncanonical facts index")
+        require(pack["change_id"] == change_id and
+                pack["key"] == {"version": VERSION, "base": base, "head": head},
+                "facts do not match this change, version and range")
+        check_provenance(pack, base, head)
+        expected = summary(pack, index)
+    except (AttributeError, KeyError, TypeError, ValueError, RecursionError) as exc:
+        raise Refusal("malformed facts index") from exc
+    require((directory / "summary.md").read_bytes() == expected,
+            "facts summary does not match the index")
+    print(digest(index))
 
 
 def cache_dir(collector, change_id, verify):
@@ -704,9 +837,17 @@ def main():
     parser.add_argument("--head", metavar="REV", help="require checkout HEAD to resolve to REV (default: HEAD)")
     parser.add_argument("--pr", metavar="N", help="collect required checks via pr-state.sh using gh")
     parser.add_argument("--verify", action="store_true", help="recompute and compare; do not write")
+    parser.add_argument("--check-pair", type=Path, metavar="DIR",
+                        help="check change, full --base/--head IDs and rendered pair; print index SHA-256 without recollecting")
+    parser.add_argument("--expect-index", metavar="SHA256", help="require the same index on a copied pair")
     args = parser.parse_args()
     try:
         require(record_signals.CHANGE_ID.fullmatch(args.change_id), "invalid change id")
+        if args.check_pair is not None:
+            require(not args.verify and args.pr is None, "--check-pair cannot collect or recompute")
+            check_pair(args.check_pair, args.change_id, args.base, args.head, args.expect_index)
+            return 0
+        require(args.expect_index is None, "--expect-index requires --check-pair")
         require(args.pr is None or re.fullmatch(r"[1-9][0-9]{0,8}", args.pr), "--pr expects a positive PR number")
         budget = os.environ.get("PRDKIT_FACTS_SNAPSHOT_MAX_BYTES", str(SNAPSHOT_MAX_BYTES))
         require(re.fullmatch(r"[1-9][0-9]{0,17}", budget),

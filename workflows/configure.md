@@ -1,31 +1,38 @@
 # Configuration
 
-To change installation mode, preview `init.sh --check --host <mode>` and, with project
-authorization, run `init.sh --upgrade --host <mode>` from a clean checkout. The mode is
-`none` or `github`; `review-host:` in project policy is a GitHub gate setting, not the installer selector.
+**Inputs**: owner request, current policy, installation and open changes.
+**Writes**: authorized `.prdkit/memory/` edits, agent definitions and projections or installer upgrades.
+**Result**: report what changed, when it takes effect, affected work and remaining findings.
 
-**Inputs**: the requested policy or capability change, existing project files.
-**Writes**: files under `.prdkit/memory/`, optional `.prdkit/agents/` definitions.
-**Result**: the applied change and its effect on open changes.
+Explain material effects on open changes (`bash .prdkit/scripts/bash/status.sh --json`)
+before editing. Configuration cannot authorize itself. Run `bash .prdkit/scripts/bash/doctor.sh`
+afterward.
 
-Edit `.prdkit/memory/constitution.md` as the owner directs, explaining a material change's effect
-on open changes first; a configuration edit never grants itself authority. `agents.md` maps
-capabilities to agents or humans. Optional neutral definitions
-(`.prdkit/templates/agent-definition-template.md`) name a tier, never a model; render projections
-with `.prdkit/scripts/bash/render-agents.sh` and `--check`, never by hand. Both install with
-`init.sh --upgrade --with agent-tiers`; propose that to the owner first when they are missing. `config.md` holds
-optional settings. Run doctor afterward.
+In `.prdkit/memory/`, edit `constitution.md` for policy, `agents.md` for capabilities
+assigned to agents or humans, `config.md` for optional settings. For `.prdkit/agents/`
+use `.prdkit/templates/agent-definition-template.md` and name tiers, never models.
+Generate projections with `bash .prdkit/scripts/bash/render-agents.sh`, then verify with
+`--check`; never edit generated fields by hand.
+
+## Installation changes
+
+Use the selected kit's `scripts/init.sh` from the project root. Preview host switches with
+`init.sh --check --host <mode>` (`none` or `github`); `review-host:` only sets GitHub
+gate policy. For a missing renderer or template, propose `--with agent-tiers` to the owner
+and preview with `--check`.
+
+Review drift first. Only with authorization, run `init.sh --upgrade` with the same options
+from a clean, committed checkout. Preserve customizations; never force past conflicts.
+If interrupted, retain `.prdkit/.install-state` and follow same-source recovery instructions.
 
 ## Change IDs
 
-When setting up a project, show the owner the current naming mode and the proposed
-`change-code-length` in the configuration choices. Leave it unset for numbered changes.
-For independent clones, suggest **2** for a small project, **3** for medium and **4** for
-large. Longer codes make short lookups less ambiguous; the whole ID identifies a change.
+Show current naming and proposed `change-code-length` at setup: unset for numbered IDs;
+for independent clones suggest 2/3/4 for small/medium/large projects. Use the full ID;
+codes can collide. Upgrade all readers first, including receiving repositories, pinned
+launchers and title and history parsers.
 
-Upgrade every reader first, including any receiving repositories, pinned launchers and
-local title or history parsers. To enable topic-first IDs, commit one line such as
-`- change-code-length: 3` in `## Configuration` of `.prdkit/memory/config.md` on the
-default branch. GitHub installations read the local `origin/HEAD` mapping; `host: none`
-uses local `main` or `master`. Without a mapped default, allocation stays numbered.
-Changing the length (2–6) or removing the setting affects only new changes.
+Follow `.prdkit/templates/config-template.md`: one `- change-code-length: 3` (2–6) under
+`## Configuration` in `.prdkit/memory/config.md`. Only committed default-branch policy
+affects new IDs (`origin/HEAD` locally for GitHub; local `main` or `master` for `host: none`).
+Without a mapped default, allocation stays numbered.
