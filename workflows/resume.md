@@ -21,12 +21,14 @@ Substitute the supplied ID, slug or code. With no handle, use `status.sh` for
 the overview. If ambiguous, show the candidates and resolve the choice before editing.
 If lookup fails, report the error; don't open a replacement. Use the full ID thereafter.
 
-The snapshot locates the record. In the reported worktree check local policy, holds,
-inbox answers, the current spec, `specs/changes/<id>.md`, its parent checkpoint and
-actual Git state. Run `bash .prdkit/scripts/bash/bounds.sh <id>` there. A sibling's
-local files can differ. Reconcile attempts, evidence, remaining allocation and changed
-dependencies before relying on **Next**.
+Use the snapshot to find `specs/changes/<id>.md` and its parent checkpoint.
+In the reported worktree check Git state, local policy and the relevant spec;
+run `bash .prdkit/scripts/bash/bounds.sh <id>` there. Reuse the snapshot's
+holds and inbox unless the checkout differs or inputs changed. Follow evidence
+links rather than scanning the repository. Reconcile attempts, allocation and
+dependency changes before relying on **Next**.
 
-For a question, stop with the answer. For authorized work, continue under
+For a question, stop with the answer. Verification alone leaves Tasks unchanged,
+including the task just verified. For authorized work, continue under
 `.prdkit/workflows/change.md` or `.prdkit/workflows/review.md` as appropriate.
 Neither lookup nor a handoff grants permission or resets a limit.

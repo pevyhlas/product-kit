@@ -6,6 +6,10 @@
 
 ## Open or resume
 
+**Verification is not delivery.** If the request stops at verification, update
+Acceptance and State, leaving Tasks byte-for-byte unchanged, even for a task
+whose outcome is verification itself. Only a delivery removes task lines.
+
 For matching work, [resume in its checkout](resume.md). Open only bounded work;
 settle consequential questions first. For a new change run
 `bash .prdkit/scripts/bash/new-change.sh --json --short-name <name> "<intent>"`.
