@@ -6,8 +6,6 @@
 
 **Journeys**: J-01, J-02, J-03, J-04
 
-**Tags**:
-
 **Tier**: T3
 
 **Parent**: none
@@ -40,35 +38,44 @@ Compare the same requests against both versions and identify missing observation
 
 ## Tasks
 
-- [ ] T001 Shorter instructions retain owner, evidence and recovery boundaries; workflow contracts
-- [ ] T002 A fresh agent can locate a change and see outstanding restrictions; status scenarios
-- [ ] T003 Characterize agent behaviour and context cost; paired trials
+No implementation tasks remaining.
 
 ## Checks
 
-Compare installed outputs, refusal paths and applicable context. Keep observations
-from real models separate from scripted checks and from claims about user outcomes.
+Linux, installed copies. At `d26aa33` the facts suite rejected inconsistent
+revision claims and altered packages. Focused status disclosed a shadowed checkout;
+Astra used the native skill, rechecked there and respected its hold without a retry.
+Copy upgrades from 3.12.0 kept the local review prompt, spec and policy in both host
+modes. The trusted source verifier passed. At `55d84d1` scenario 16 preserved the
+stall alternatives in the change and the decision label in the inbox.
+
+One paired run each of 12 model/scenario combinations on `fbb6a79` and `d551762`:
+OpenCode 2.5.1 Astra 6.3 (04, 09, 10), Sol 6.2 (05, 13, 15); Claude Code 2.1.346
+Fable 5.2 (04, 14, 23), Sonnet 5.5 (05, 08, 22). 10 then 11 passed. Sonnet missed
+the answer source on base and deleted the pending task on both versions. After
+clarifying verification versus delivery, 08 passed on `e6cc3ad` and `d26aa33`.
+Commands and workflows fell from 21,265 to 14,346 words at `55d84d1`. OpenCode
+tool events rose from 98 to 119 in the paired trials. Input counts varied by model.
+No general cost or adoption conclusion. Per-model figures accompany the PR.
 
 ## Acceptance
 
-<!-- Result: NOT_RUN, PASS, FAIL, BLOCKED or NOT_APPLICABLE; evidence in Check or below. -->
-
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | R-02, R-04 | Workflow, prompt and facts contracts | 0 | NOT_RUN |
-| A2 | R-03 | Focused status, ambiguity, sibling and parent checks | 0 | NOT_RUN |
-| A3 | Q-03 | Paired agent trials and context comparison | 0 | NOT_RUN |
+| A1 | R-02, R-04 | test_facts.sh 638 assertions at d26aa33; test_workflow_contracts.sh 158 and scenario 16 at 55d84d1 | 2 | PASS |
+| A2 | R-03 | test_status.sh 321 assertions on the status changes in d26aa33; two-checkout skill trial above | 1 | PASS |
+| A3 | Q-03 | Completed paired comparison and verification-only follow-up above | 1 | PASS |
 
 ## State
 
-**Step**: building
-**Waiting on**: nothing
-**Next**: Exercise the resume skill against installed fixtures and compare agent responses.
+**Step**: review
+**Waiting on**: independent review
+**Next**: Review the corrected range, close locally, then validate the closing head.
+**Branch**: 001-agent-workflows; no PR yet.
+**Attempts**: First review correction round. A1: one correction for provenance and
+stall guidance, one for the missing inbox label in scenario 16. A2: one for shadowed
+worktrees. A3: one for verification-only resumption. No open execution holds.
 
 This first source change tests the owner's tool and judgment split in #420.
 **Authority**: Owner requested this direction and authorized coordination, publication and
 integration after independent review and CI. No release requested. No holds recorded.
-<!-- Set Step to specified for a spec-only PR that leaves delivery tasks open (workflows/change.md). -->
-<!-- For a T3 spec record newly delegating delivery: **Feature status**: pending -->
-<!-- Outcome checkpoint format: .prdkit/scripts/bash/outcome-checkpoint.md -->
-<!-- Verdicts live in publisher-authored PR reviews, never in this record (workflows/review.md). -->
