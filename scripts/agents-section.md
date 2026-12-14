@@ -2,10 +2,11 @@
 ## Product-Kit workflow
 
 For product or development requests read `.prdkit/workflows/protocol.md` and
-`.prdkit/memory/constitution.md`. Select the operation in `.prdkit/workflows/README.md`
-with or without slash commands. A plan never grants action authority.
+`.prdkit/memory/constitution.md`. Go directly to the requested operation, with
+or without slash commands. A plan never grants action authority.
 
-- Resume via `.prdkit/workflows/resume.md` from the actual checkout and
+- Open or build via `.prdkit/workflows/change.md`. To continue, use
+  `.prdkit/workflows/resume.md` (native reuse per protocol) from the actual checkout and
   `specs/changes/<id>.md`, not chat memory. Check `.prdkit/scripts/bash/bounds.sh <id>` before building.
   Respect holds and stage limits. Take conflicts to the owner.
 - For owner questions follow `.prdkit/workflows/inbox.md`. Reconcile answers before

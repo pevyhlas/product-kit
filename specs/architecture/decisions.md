@@ -33,6 +33,10 @@ serve as a skill. For example, a tool can identify an open change and its record
 holds; only the agent can reconcile them with a new request and explain what can
 proceed. The owner still decides intent and grants authority.
 
+Discovery is optional when the operation is known. A native skill can stand in for
+the installed operation only if its content is demonstrably the same in this
+checkout. Reusing instructions never replaces checking current project state.
+
 Keep an explicit sequence where doing things out of order could lose evidence,
 apply the wrong policy or cause an unintended action. Otherwise describe the outcome
 and limits. Share operations across models. A protocol server would add setup and

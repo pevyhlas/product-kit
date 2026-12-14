@@ -1,8 +1,9 @@
 # Agent workflow guide
 
-The operational source is [protocol.md](../workflows/protocol.md), then only the operation
-needed from the [operation index](../workflows/README.md). The playbooks install under
-`.prdkit/workflows/` for every harness; public command wrappers route there.
+Start with [protocol.md](../workflows/protocol.md), then go straight to the requested
+operation under `.prdkit/workflows/`. For example, `continue` goes to
+[resume](../workflows/resume.md). The [index](../workflows/README.md) helps when
+the route is unclear. Reuse current instructions, not yesterday's checkout state.
 
 ## Context
 
