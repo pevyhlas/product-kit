@@ -12,7 +12,7 @@ PRDKIT_UNCONFIRMED_DEFAULT='[prdkit:unconfirmed]'
 install_file_selected() { # source-path options host
     case "$1" in
         scripts/github-reviews-lib.sh|scripts/review_checks.py|scripts/pr-facts.py|scripts/pr-state.sh|scripts/ci-wait.sh|scripts/check-pr-review.sh|\
-        scripts/review_merge.py|scripts/review_merge_equivalence.py)
+        scripts/review_merge.py|scripts/review_merge_equivalence.py|scripts/review_dispatch.py|scripts/review_dispatch_host.py|scripts/review_provenance.py|scripts/review_handoff.py)
             [ "$3" = github ]; return ;;
         scripts/review_onboarding_github.py|scripts/review_onboarding_owner.py|scripts/multi_repo_github.py|scripts/merge_queue.py|scripts/review_producers.py|scripts/review-delivery.sh|scripts/review_delivery.py)
             [ "$3" = github ]; return ;;
@@ -32,7 +32,8 @@ install_file_targets() { # source-path harnesses options host [literal output pr
         workflows/*.md) printf '%s.prdkit/workflows/%s\n' "$prefix" "$base" ;;
         scripts/init.sh) ;;
         scripts/*.sh|scripts/pr-facts.py|scripts/facts.py|scripts/record_signals.py|scripts/review_checks.py|scripts/review_check_map.py|scripts/review_path_policy.py|scripts/review_onboarding.py|scripts/review_onboarding_github.py|scripts/review_onboarding_owner.py|scripts/review_delivery.py|scripts/spec_topology.py|scripts/multi_repo_github.py|scripts/merge_queue.py|scripts/review_producers.py|\
-        scripts/review_merge.py|scripts/review_merge_equivalence.py|scripts/agents-section.md|scripts/outcome-checkpoint.md|scripts/template-residue.tsv)
+        scripts/review_merge.py|scripts/review_merge_equivalence.py|scripts/review_dispatch.py|scripts/review_dispatch_host.py|scripts/review_provenance.py|scripts/review_handoff.py|\
+        scripts/agents-section.md|scripts/outcome-checkpoint.md|scripts/template-residue.tsv)
             printf '%s.prdkit/scripts/bash/%s\n' "$prefix" "$base" ;;
         templates/*.md)
             printf '%s.prdkit/templates/%s\n' "$prefix" "$base" || return 1

@@ -39,7 +39,8 @@ review_registry() { # agents.md on stdin -> identity, role, policy line
 
 review_eligibility() { # registry identity -> reviewer|maker|ambiguous|unregistered
     printf '%s\n' "$1" | awk -F '\037' -v id="$2" '
-        $1 == id { n++; if ($2 == "maker") maker = 1; if ($2 != "reviewer") invalid = 1 }
+        # Registry identities are literal strings, including decimal-looking names.
+        ("x" $1) == ("x" id) { n++; if ($2 == "maker") maker = 1; if ($2 != "reviewer") invalid = 1 }
         END {
             if (maker) print "maker"
             else if (n > 1 || invalid) print "ambiguous"

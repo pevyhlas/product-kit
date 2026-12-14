@@ -15,6 +15,12 @@ Check the gate's effective tier before dispatch. If the floor comes from an earl
 of another change record, inspect the named revision, raise the carrier's declaration if
 needed and obtain the resulting tier's reviews.
 
+For a GitHub change with explicit lens requirements, use the
+[review dispatch procedure](https://github.com/pevyhlas/product-kit/blob/main/docs/review-dispatch.md)
+to build the package and per-lens briefs together. Resolve every `UNATTRIBUTED`
+commit and exclude all contributors before assigning a reviewer. Keep each
+brief's expected digest outside reviewer write access.
+
 Check task deletions against the delivery. A deleted task is delivered unless the PR description
 or durable local change evidence lists it on a `Drops: <change-id> T004, T005` line. Do not check off, annotate
 or log delivered tasks.
