@@ -47,8 +47,8 @@ missing evidence and stale declarations. No live dispatch or publication.
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | R-06 | Real Git fixtures and retrospective #422 range replay below | 3 | PASS |
-| A2 | R-04 | Shadow binding, freshness and separate evidence fixtures below | 3 | PASS |
+| A1 | R-06 | Real Git fixtures and retrospective #422 range replay below | 2 | PASS |
+| A2 | R-04 | Shadow binding, freshness and separate evidence fixtures below | 1 | PASS |
 
 At `97d5f83` on Linux, Git 2.43.0 and Python 3.12.3:
 
@@ -61,14 +61,31 @@ At `97d5f83` on Linux, Git 2.43.0 and Python 3.12.3:
 - `dev check-review --json --diagnostics 004-source-review`: structural pass,
   T3/full against `38b8bc5`; no verified approvals.
 
-The script safety suite passed 99 assertions during implementation. Docker smoke,
-live Actions, full-suite validation and independent review remain unverified here.
-ShellCheck was unavailable on PATH.
+The script safety suite passed 99 assertions during implementation. ShellCheck
+was unavailable on PATH then.
+
+### Review fix round 1
+
+Independent review of `d6ee6c4` found an incorrect T0 recommendation (medium)
+and indistinguishable invalid PR and main revisions (low). New regressions
+reproduced both before correction. At `2752883` on the same Linux setup:
+
+- A1: split source T0 paths only on commas. Literal spaced file and directory
+  paths qualify; a post-close edit under `tests/` no longer qualifies through
+  `docs/Integration tests/`. A disposable installed local check retained T0
+  for `docs/ README.md, guide/` with edits to all three paths.
+- A2: null PR and main SHAs refuse with distinct endpoint-specific reasons.
+- `bash tests/test_source_gate_shadow.sh`: exit 0, 54 assertions and 49 Python
+  cases. ShellCheck 0.11.0 with `--exclude=SC1091` passed all changed shell files.
+
+Attempts count the original stale-range fixture correction for A1 and one
+review correction for each item. Added coverage and baseline runs do not count.
+Docker smoke, live Actions and full-suite validation remain unverified here.
 
 ## State
 
 **Step**: review
-**Waiting on**: independent review
-**Next**: Review the trusted adapter and workflow, run full validation, and resolve findings before closing.
+**Waiting on**: independent re-review after fix round 1
+**Next**: Repackage after release integration, re-review both fixes and complete full validation before closing.
 **Branch**: 004-source-review, LOCAL_ONLY, no PR.
 **Authority**: #356 maker assignment: local implementation, targeted checks and commits only.
