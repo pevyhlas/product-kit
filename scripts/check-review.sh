@@ -46,6 +46,10 @@ while [ "$#" -gt 0 ]; do
 done
 root="$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" || { echo "Not inside a Git checkout: $repo" >&2; exit 2; }
 host="$(install_manifest_host "$root/.prdkit/.manifest")" || exit 2
+constitution=.prdkit/memory/constitution.md
+if kit_source_mode "$root"; then
+    constitution=memory/constitution.md
+fi
 if [ -n "${PRDKIT_CLOSE_EXPECT_HOST:-}" ] && [ "$PRDKIT_CLOSE_EXPECT_HOST" != "$host" ]; then
     echo 'Product-Kit host changed during close; retry with the intended installation.' >&2
     exit 2
@@ -294,7 +298,7 @@ if [ -n "$policy_at" ]; then
     policy_label='The trusted base'
     if [ "$host" = none ]; then
         policy_label="The local integration branch ($base_ref)"
-        if constitution_blob="$(_spec_regular_blob_at "$root" "$policy_at" .prdkit/memory/constitution.md)" &&
+        if constitution_blob="$(_spec_regular_blob_at "$root" "$policy_at" "$constitution")" &&
             [ -n "$constitution_blob" ] &&
             git -C "$root" cat-file blob "$constitution_blob" > "$work/constitution" 2>/dev/null &&
             verify_lf_file "$work/constitution"; then
@@ -302,7 +306,7 @@ if [ -n "$policy_at" ]; then
         fi
     else rigor="$(read_rigor "$policy_at")"; fi
     [ "$rigor" != unknown ] ||
-        problems+=("$policy_label's constitution must name exactly one Rigor, light or full (- **Rigor**: light); fix .prdkit/memory/constitution.md on the integration branch")
+        problems+=("$policy_label's constitution must name exactly one Rigor, light or full (- **Rigor**: light); fix $constitution on the integration branch")
 fi
 if [ "$host" = none ]; then authority=structural
 elif $topology_invalid; then

@@ -252,9 +252,15 @@ esac
 check_args=(${pr_args[@]+"${pr_args[@]}"})
 if $before_review; then check_args=(); fi
 check() {
+    local checker=("$SCRIPT_DIR/check-review.sh")
+    if kit_source_mode "$root"; then
+        checker=("$SCRIPT_DIR/maintainer/dev.sh" check-review)
+    else
+        checker+=(--repo "$root")
+    fi
     PRDKIT_CLOSE_CHECK_HISTORY=1 PRDKIT_CLOSE_EXPECT_HOST="$host" PRDKIT_CLOSE_EXPECT_BASE="${local_tip:-}" \
-        bash "$SCRIPT_DIR/check-review.sh" \
-        ${check_args[@]+"${check_args[@]}"} --repo "$root" --head "$reviewed" ${base_args[@]+"${base_args[@]}"} "$carrier" 2>&1
+        bash "${checker[@]}" \
+        ${check_args[@]+"${check_args[@]}"} --head "$reviewed" ${base_args[@]+"${base_args[@]}"} "$carrier" 2>&1
 }
 check_structural() { check || [ "$?" -eq 3 ]; } # exit 3 is a passing preview without host authority
 if [ "$host" = none ] || $before_review; then
@@ -344,6 +350,7 @@ publish_entry() (
     )
 )
 (
+    if kit_source_mode "$root" && [ ! -e "$root/.prdkit" ]; then mkdir "$root/.prdkit" || exit 1; fi
     cd -P "$root/.prdkit" && [ "$(pwd -P)" = "$root/.prdkit" ] || exit 1
     if [ ! -d ./history ]; then
         mkdir ./history || exit 1

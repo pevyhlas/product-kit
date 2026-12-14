@@ -5,18 +5,22 @@ definitions, markdown templates, and portable bash scripts that install
 into consumer projects via `scripts/init.sh`. There is no application code here —
 the docs, templates, and scripts *are* the product.
 
+Start with [the source workflow](AGENTS.md), [product](specs/product.md) and
+[architecture](specs/architecture.md). Use `bash scripts/maintainer/dev.sh` here;
+installed paths in the playbooks refer to consumer projects.
+
 ## Validate before any PR
 
 ```bash
-bash tests/run.sh                                                  # full suite; requires jq 1.6+
+bash tests/run.sh                                                  # full suite; requires jq 1.6+ and Python 3.11+
 git diff --check 4b825dc642cb6eb9a060e54bf8d69288fbee4904 HEAD      # no whitespace errors in any tracked file
 find scripts tests -name '*.sh' -print0 | xargs -0 shellcheck --exclude=SC1091   # ShellCheck 0.11.0, as in CI
 ```
 
 CI runs exactly these three on a GitHub-hosted Ubuntu 24.04 runner, with a pinned,
 checksum-verified ShellCheck 0.11.0. CI also checks jq availability (the tests use it).
-Online review gating requires gh and jq. Local structure previews retain
-their Bash/standard-utilities contract and never authorize merging (preview pass is exit 3).
+Online review gating requires gh and jq. A GitHub-mode offline preview passes with exit 3.
+Source mode uses local structural checks (pass: exit 0); neither authorizes merging.
 Linux CI additionally runs the adoption-gate and doctor suites with checksum-pinned Debian 12
 mawk (1.3.4 20200120), whose regex engine lacks interval-expression support.
 Installer, upgrade, change, status, doctor and adoption-gate suites

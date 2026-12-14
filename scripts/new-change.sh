@@ -834,6 +834,10 @@ CREATED_WORKTREE=false
 TEMPLATE=.prdkit/templates/change-template.md
 SCAFFOLD=.prdkit/scripts/bash/outcome-checkpoint.md
 POINTER='<!-- Outcome checkpoint format: .prdkit/scripts/bash/outcome-checkpoint.md -->'
+if kit_source_mode "$REPO_ROOT"; then
+    TEMPLATE=templates/change-template.md
+    SCAFFOLD=scripts/outcome-checkpoint.md
+fi
 TODAY="${PRDKIT_TODAY:-$(date +%Y-%m-%d)}"
 RECORD_TMP="$(mktemp -d)"
 RENDERED_RECORD="$RECORD_TMP/record"

@@ -80,6 +80,14 @@ diagnostic_adoption() { # root [--text] -> local observations
     fi
     if spec_require_layout "$root" 2>/dev/null; then layout="$(spec_layout "$root")"; else layout=unsupported; fi
     [ -z "$(spec_mixed_forms "$root")" ] || mixed=true
+    if kit_source_mode "$root"; then
+        if [ "${2:-}" = --text ]; then
+            printf 'Product-Kit source checkout\nSpec layout: %s\n' "$layout"
+        else
+            printf '{"mode":"source","installed_version":null,"spec_layout":"%s","mixed_spec_forms":%s}' "$layout" "$mixed"
+        fi
+        return
+    fi
     if [ "${2:-}" = --text ]; then
         printf 'Installed kit version (manifest): %s\nSpec layout: %s\n' "${version:-unknown}" "$layout"
         if [ "$host" = none ]; then printf 'Product-Kit host: none\nLocal integration branch: %s\n' "${ref:-unavailable}"; fi

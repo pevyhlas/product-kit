@@ -2230,9 +2230,16 @@ spec_part_graph() { # items part-headings [partial]
 
 # Cited IDs: id, file:line, for every ID mentioned in the given files (relative to root).
 spec_citations() { # root file...
-    local root="$1"; shift
+    local root="$1" source_tests=0; shift
     [ "$#" -gt 0 ] || return 0
-    (cd "$root" && awk "$SPEC_SKIP_AWK $SPEC_ID_AWK"'
+    if kit_source_mode "$root"; then source_tests=1; fi
+    (cd "$root" && awk -v source_tests="$source_tests" "$SPEC_SKIP_AWK $SPEC_ID_AWK"'
+        # Source tests embed whole example products. Only explicit coverage
+        # comments cite the toolkit itself; spec files always use normal rules.
+        source_tests && FILENAME !~ /^specs\// {
+            if ($0 ~ /^[[:space:]]*# Product-Kit covers: /) spec_ids($0, FILENAME ":" FNR)
+            next
+        }
         FNR == 1 { fence = 0; comment = 0 }
         { if (spec_skip($0)) next; spec_ids($0, FILENAME ":" FNR) }
     ' "$@")

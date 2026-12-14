@@ -211,7 +211,7 @@ echo "Mark each in the record's Bounds: holds (how), or conflict (to the owner i
 if [ -n "$state_file" ]; then printf 'collected\n' > "$state_file"; fi
 }
 
-if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+if [ "${BASH_SOURCE[0]}" = "$0" ] || { [ "${dev_command:-}" = bounds ] && kit_source_mode "$(get_repo_root)"; }; then
     set -euo pipefail
     root="$(get_repo_root)"
     require_consumer_root "$root" bounds.sh
