@@ -54,6 +54,31 @@ jobs:
         run: >-
           printf '### Shadow source gate: REFUSED\n\n- Reason: no evidence (entry-unavailable)\n' >> "$GITHUB_STEP_SUMMARY"
 
+  review:
+    needs: bind
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check out bound policy anonymously
+        id: policy
+        env:
+          BOUND_P: ${{ needs.bind.outputs.policy }}
+        run: |
+          env -i PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+            GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https \
+            git -c http.followRedirects=false clone -q --no-checkout --depth=1 --no-tags --branch main \
+            -- https://github.com/pevyhlas/product-kit.git "$RUNNER_TEMP/shadow-policy"
+          git -C "$RUNNER_TEMP/shadow-policy" -c core.hooksPath=/dev/null checkout -q --detach "$BOUND_P"
+      - name: Report receiving obligations for the final head
+        env:
+          SUBJECT: ${{ needs.bind.outputs.subject }}
+        run: python3 -IB "$RUNNER_TEMP/shadow-policy/scripts/maintainer/source_gate_shadow.py" review
+      - name: Report unavailable policy
+        if: failure() && steps.policy.outcome == 'failure'
+        run: >-
+          printf '### Receiving review (advisory only)\n\n- REFUSED: policy-unavailable\n' >> "$GITHUB_STEP_SUMMARY"
+
   install:
     needs: bind
     runs-on: ubuntu-24.04

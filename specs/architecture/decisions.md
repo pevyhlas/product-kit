@@ -17,9 +17,11 @@ Revisit if source and installed behaviour diverge beyond asset paths and host se
 
 ## D-03 Evaluate each claim independently
 
-Local checks use the integration branch's constitution. Independent review and source CI
-decide whether the proposal is fit to merge. A separate trusted revision verifies a candidate
-installed into a disposable consumer. Letting a candidate supply its own verdict would make
+Local checks use the integration branch's constitution. For a source PR, trusted integration
+policy determines review obligations over the final change range. A closed record comes
+from the verified close's parent; later corrections still need review. Independent review
+and source CI decide whether the proposal is fit to merge. A separate trusted revision verifies
+a candidate installed into a disposable consumer. Letting a candidate supply its own verdict would make
 changes to the evaluator self-approving. Revisit automated enforcement only with a protected
 evaluator and reliable evidence for the exact revision.
 

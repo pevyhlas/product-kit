@@ -21,6 +21,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
@@ -85,7 +86,10 @@ def github(path, token=None):
             data = response.read(MAX_JSON + 1)
         require(len(data) <= MAX_JSON, "github-response-size")
         return json.loads(data)
-    except (OSError, ValueError):
+    except urllib.error.HTTPError as exc:
+        reason = {403: "forbidden", 404: "not-found", 429: "rate-limited"}.get(exc.code, "http")
+        raise NoEvidence(f"github-{reason}") from None
+    except (OSError, ValueError, http.client.HTTPException):
         raise NoEvidence("github-read") from None
 
 
@@ -102,13 +106,39 @@ def pr_identity(pr):
 
 
 def live_subject(api, pr):
-    pull = api(f"pulls/{pr}")
-    identity = pr_identity(pull)
-    require(pull["state"] == "open" and identity["pr"] == pr
-            and pull["base"]["repo"]["full_name"] == REPOSITORY, "live-pr")
-    main = api("git/ref/heads/main")
-    require(main["ref"] == MAIN and main["object"]["type"] == "commit", "live-main")
-    return {**identity, "p": oid(main["object"]["sha"])}
+    from source_review import declaration
+
+    def read(target, path):
+        try:
+            return api(path)
+        except NoEvidence as exc:
+            raise NoEvidence(f"{target}-{category(exc)}") from None
+
+    try:
+        pull = read("pr", f"pulls/{pr}")
+        identity = pr_identity(pull)
+        require(pull["state"] == "open" and identity["pr"] == pr
+                and pull["base"]["repo"]["full_name"] == REPOSITORY, "live-pr")
+    except (KeyError, TypeError):
+        raise NoEvidence("pr-github-incomplete") from None
+    try:
+        main = read("main", "git/ref/heads/main")
+        require(main["ref"] == MAIN and main["object"]["type"] == "commit", "live-main")
+        policy = oid(main["object"]["sha"])
+    except (KeyError, TypeError):
+        raise NoEvidence("main-github-incomplete") from None
+    state, change = declaration(pull.get("body", False))
+    return {**identity, "p": policy, "claim": state, "change": change}
+
+
+def recheck(subject, *, receiving=False):
+    live = live_subject(github, subject["pr"])
+    for key, value in live.items():
+        if key in ("claim", "change"):
+            if receiving:
+                require(subject[key] == value, "change-moved")
+        else:
+            require(subject[key] == value, "main-moved" if key == "p" else "pr-moved")
 
 
 def wake_identity(run):
@@ -176,9 +206,9 @@ def bind(work, env):
     subject = bind_subject(json.loads(data), env["GITHUB_EVENT_NAME"], env["GITHUB_REF"],
                            lambda path: github(path, token))
     repo = fetch_bound(work, subject, history=True)
-    base = work.git(repo, "merge-base", "--all", subject["p"], subject["h"], error="merge-base")
+    base = work.git(repo, "merge-base", "--all", subject["p"], subject["h"], error="merge-base-unavailable")
     bases = base.decode().splitlines()
-    require(len(bases) == 1, "merge-base")
+    require(len(bases) == 1, "merge-base-ambiguous")
     subject.update(s=oid(bases[0]), run=number(env["GITHUB_RUN_ID"]), attempt=number(env["GITHUB_RUN_ATTEMPT"]))
     output(env, subject=json.dumps(subject, separators=(",", ":")), policy=subject["p"])
 
@@ -351,7 +381,8 @@ def download_bundle(env, attempt, artifact_digest):
 
 
 def summary(env, verdict, reason, subject=None, c=None, artifact_digest=None):
-    lines = [f"### Shadow source gate: {verdict}", "", f"- Reason: {reason}"]
+    scope = "consumer compatibility" if subject else "binding"
+    lines = [f"### Shadow source gate: {verdict} ({scope})", "", f"- Reason: {reason}"]
     if subject:
         lines += [f"- PR: #{subject['pr']} (attempt {subject['attempt']})",
                   f"- P: `{subject['p']}`", f"- H: `{subject['h']}`"]
@@ -380,12 +411,49 @@ def verify(work, env):
                           "--source-repo", source, "--head", subject["h"], "--bundle", bundle,
                           error="adoption-evidence")
         c = oid(json.loads(result)["consumer_revision"])
-        live = live_subject(github, subject["pr"])
-        require(all(subject[key] == value for key, value in live.items()), "pr-or-main-moved")
+        recheck(subject)
     except ERRORS as exc:
         summary(env, "REFUSED", category(exc), subject, artifact_digest=artifact_digest)
         raise
     summary(env, "PASS", "installation-verified", subject, c, artifact_digest)
+
+
+def review(work, env):
+    from source_review import evaluate
+
+    lines = ["### Receiving review (advisory only)", "",
+             "Approvals, acceptance and CI have not been verified."]
+    try:
+        subject = read_subject(env)
+        check_generation(work, subject, env)
+        lines += [f"- PR: #{subject['pr']} (attempt {subject['attempt']})",
+                  f"- Policy P: `{subject['p']}`", f"- Merge base S: `{subject['s']}`",
+                  f"- Final head H: `{subject['h']}`"]
+        require(subject["claim"] == "declared", f"change-{subject['claim']}")
+        source = fetch_bound(work, subject, history=True)
+        result = evaluate(work, source, subject["p"], subject["s"], subject["h"], subject["change"])
+        recheck(subject, receiving=True)
+        minimum = {
+            "T0": "no independent review minimum for eligible documentation",
+            "T1": "one independent reviewer",
+            "T2": "one independent reviewer per applicable concern",
+            "T3": "independent design review plus the owner",
+        }[result["tier"]]
+        lines += [f"- Change: `{subject['change']}`",
+                  f"- Record at `{result['at']}` (blob `{result['blob']}`)",
+                  f"- Close: `{result['close'] or 'open at H'}`",
+                  f"- Rigor: {result['rigor']}; source policy: {result['config']}; layer floors: {result['layers']}",
+                  f"- Declared: {result['declared']}; floor source: {result['rule']}",
+                  f"- Minimum on H: **{result['tier']}** — {minimum}"]
+        if result["raised"]:
+            lines.append("- Structural refusal: raise the declaration to the computed minimum.")
+            raise NoEvidence("tier-too-low")
+    except ERRORS as exc:
+        lines.append(f"- REFUSED: {category(exc)}")
+        raise
+    finally:
+        with Path(env["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as file:
+            file.write("\n".join(lines) + "\n")
 
 
 ERRORS = (NoEvidence, Refusal, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError)
@@ -405,7 +473,7 @@ def main():
         return
     with tempfile.TemporaryDirectory(prefix="prdkit-shadow.", dir=env["RUNNER_TEMP"]) as scratch:
         work = Probe(Path(scratch), verifying=True)
-        {"bind": bind, "install": install, "verify": verify}[phase](work, env)
+        {"bind": bind, "install": install, "verify": verify, "review": review}[phase](work, env)
 
 
 if __name__ == "__main__":

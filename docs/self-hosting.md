@@ -142,6 +142,40 @@ GitHub supplies no unique PR association (which can happen for forks), dispatch 
 moved or unavailable subject produces no evidence. Use a new dispatch or rerun **all** jobs:
 artifacts from earlier attempts cannot be reused.
 
+### Receiving review
+
+Put exactly one unindented line in the PR description with the full source change ID:
+
+```text
+Change: 007-export
+```
+
+Use the allocated ID, including any code. The branch name, issue number and external
+record locators cannot supply it. Keep the acceptance summary and independent review
+on the PR: a squash on `main` need not preserve the intermediate commits.
+
+The **review** job runs independently of installation. It fetches the PR and `main`
+into a fresh Git object store. The only checkout on that runner is trusted `main` (P).
+It checks the declaration against the commits from the unique merge base S to the
+bound head H. For an open record, read it at H. For a closed one, verify the single
+deletion and matching new log entry in a two-path commit, including the full parent
+SHA in the log. The summary identifies the record commit and blob separately from H.
+
+P runs its own `dev.sh check-review` over **S to H**, even after a post-close fix.
+Read the declared and effective tiers, rigor and reviewer minimum against
+[review tiers](../workflows/protocol.md#review-tiers). An earlier record or a spec
+edit can raise the minimum; a T0 change outside trusted documentation paths needs
+reclassification. H cannot relax P's constitution, layer floors or T0 paths.
+The [source settings](#develop-in-a-standalone-clone) apply; unsupported settings
+such as installed-project lens and check mappings refuse rather than being ignored.
+
+This pilot supports one newly opened source record on a linear PR of at most 500
+commits. A reused ID, competing record or history edit, merge, log rewrite, missing
+object or malformed policy leaves review unresolved. Check the `Change:` line, PR
+commits and policy at P. Do not treat refusal as T0 or as a failed installation.
+
+### Consumer compatibility
+
 The install job fetches the PR's exact head H anonymously and runs its ordinary installer as a
 non-root user in a network-disabled Docker container. The container has a read-only root and
 source, bounded scratch, CPU, memory, process count and output, and no runner credentials,
@@ -155,15 +189,20 @@ only the install job's artifact ID and digest for that run attempt. It fetches H
 and uses the bound `main` revision P to verify the committed consumer C for the fixed GitHub
 copy profile (`claude,opencode,agents`). The summary records the revisions, artifact digest and
 verdict when available. A pass establishes compatibility for that installation and those
-revisions. GitHub refs can move after the final read.
+revisions. A proposed change to the install map cannot update P's verifier.
 
-This workflow is shadow-only. Its run summary is advisory; it does not publish an authenticated
-result on the PR head or register a required check. Receiving-review authority and authenticated
-publication (stages 2–3) are separate, owner-activated work.
+### Freshness and recovery
+
+Each observation requires a final live PR and `main` read. Review also rechecks
+the declaration. The reads are anonymous; `pr-github-*` and `main-github-*`
+identify the unavailable read. Even after a successful install or evaluation,
+a failed read or moved subject leaves **no final evidence** for that observation.
+Rebind with a new dispatch from `main` after correcting the input or restoring
+access. GitHub refs and descriptions can move again after the last read.
 
 ## Future activation work
 
-A later change can bind a protected GitHub review launcher to P, the candidate PR H and
-source-local change evidence. Before making a status required, prove protected-source
-registration, review-event freshness and recovery. The candidate must never evaluate
-its own approval.
+Both summaries are advisory. They do not check actual approvals, acceptance or CI,
+publish an authenticated result on H, or register a required check. Enforcement needs
+owner action and proof of protected-source registration, review-event freshness and
+recovery. The candidate must never evaluate its own approval.

@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 gate = runpy.run_path(sys.argv[1])
+import source_review
 NoEvidence = gate["NoEvidence"]
 MAIN = gate["MAIN"]
 H, P = "a" * 40, "b" * 40
@@ -42,12 +44,14 @@ class BindTests(unittest.TestCase):
         self.event = {"action": "completed", "repository": REPO.copy(), "workflow_run": run}
         self.host = {
             RUN_ROUTE: copy.deepcopy(run),
-            PR_ROUTE: {**copy.deepcopy(association), "state": "open", "draft": True},
+            PR_ROUTE: {**copy.deepcopy(association), "state": "open", "draft": True,
+                       "body": "Summary\r\nChange: 007-demo\r\n"},
             MAIN_ROUTE: {"ref": MAIN, "object": {"type": "commit", "sha": P}},
         }
         self.api = Mock(side_effect=self.host.__getitem__)
         self.expected = {"pr": 7, "pr_id": 123, "base_repo": REPO["id"], "base_ref": "main",
-                         "head_repo": FORK["id"], "head_ref": "topic", "p": P, "h": H}
+                         "head_repo": FORK["id"], "head_ref": "topic", "p": P, "h": H,
+                         "claim": "declared", "change": "007-demo"}
 
     def bind(self, ref=MAIN):
         return gate["bind_subject"](self.event, "workflow_run", ref, self.api)
@@ -125,6 +129,257 @@ class BindTests(unittest.TestCase):
         with self.assertRaisesRegex(NoEvidence, "^invalid-number$"):
             bind(dispatch, "workflow_dispatch", MAIN, self.api)
 
+    def test_only_one_exact_local_declaration_and_no_body_in_output(self):
+        for body, state, change in (
+            (None, "missing", ""), ("summary", "missing", ""),
+            ("Change: 007-demo\n Change: 007-demo", "ambiguous", ""),
+            ("Change: 007-demo\nChange: 008-demo", "ambiguous", ""),
+            ("Change: owner/project:7", "invalid", ""), ("Change: 007", "invalid", ""),
+            ("Change: x-only", "invalid", ""), (" Change: 007-demo", "invalid", ""),
+            ("Change: 007-demo `content`", "invalid", ""),
+            ("private text\nChange: export-k4m", "declared", "export-k4m"),
+        ):
+            with self.subTest(body=body):
+                self.host[PR_ROUTE]["body"] = body
+                self.assertEqual(self.bind(), {**self.expected, "claim": state, "change": change})
+        del self.host[PR_ROUTE]["body"]
+        self.assertEqual(self.bind()["claim"], "unavailable")
+
+    def test_final_read_failures_are_distinct(self):
+        recheck = gate["recheck"]
+        for route, reason in ((PR_ROUTE, "pr-github-read"), (MAIN_ROUTE, "main-github-read")):
+            def unavailable(path):
+                if path == route:
+                    raise NoEvidence("github-read")
+                return self.host[path]
+            with patch.dict(recheck.__globals__, {"github": unavailable}):
+                with self.assertRaisesRegex(NoEvidence, f"^{reason}$"):
+                    recheck(self.expected, receiving=True)
+
+    def test_incomplete_live_inputs_identify_the_read(self):
+        for route, reason in ((PR_ROUTE, "pr-github-incomplete"), (MAIN_ROUTE, "main-github-incomplete")):
+            with patch.dict(self.host, {route: {}}), self.assertRaisesRegex(NoEvidence, f"^{reason}$"):
+                self.bind()
+
+
+# Product-Kit covers: R-04
+# Product-Kit covers: R-06
+class ReceivingTests(unittest.TestCase):
+    change = "007-demo"
+    record = f"specs/changes/{change}.md"
+    log = f".prdkit/history/log/{change}.md"
+
+    def git(self, *args):
+        return subprocess.check_output(("git", "-C", self.policy, *args),
+                                       env=self.work.env, text=True).strip()
+
+    def commit(self, files):
+        for name, value in files.items():
+            path = self.policy / name
+            if value is None:
+                path.unlink()
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(value.encode())
+        self.git("add", "-A")
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-qm", "fixture")
+        return self.git("rev-parse", "HEAD")
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.work = gate["Probe"](Path(scratch.name), verifying=True)
+        self.policy = gate["initialized"](self.work, "policy")
+        root = gate["ROOT"]
+        for name in ("scripts", "templates", "workflows"):
+            shutil.copytree(root / name, self.policy / name)
+        self.start = self.commit({"memory/constitution.md": "- **Rigor**: light\n",
+                                  "commands/demo": "fixture\n", "tests/demo": "fixture\n"})
+        self.p = self.commit({"memory/constitution.md": "- **Rigor**: full\n",
+                              "memory/config.md": "## Configuration\n- review-layer-floors: on\n"
+                                                  "- review-t0-paths: docs/\n"})
+        self.git("checkout", "-q", "--detach", self.start)
+        self.summary = self.work.work / "summary"
+
+    def close(self, parent, **extra):
+        return self.commit({self.record: None, self.log: f"- 2026-12-14 {self.change}: Done — commit {parent}\n",
+                            **extra})
+
+    def observe(self, change=None, live_updates=None, **changes):
+        # Materialize only P on the evaluator side, and use a fresh bare store for H.
+        head = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "--detach", self.p)
+        repo = gate["initialized"](self.work, "source.git", bare=True)
+        self.work.git(repo, "fetch", "-q", "--no-tags", self.policy.as_uri(), self.p, head)
+        live = dict(pr=7, p=self.p, h=head, claim="declared", change=change or self.change)
+        env = dict(SUBJECT=json.dumps({**live, "run": 12, "attempt": 1, "s": self.start, **changes}),
+                   GITHUB_RUN_ID="12", GITHUB_RUN_ATTEMPT="1", GITHUB_STEP_SUMMARY=str(self.summary))
+        review = gate["review"]
+        fetch = Mock(return_value=repo)
+        final = Mock(return_value={**live, **(live_updates or {})})
+        with patch.object(source_review, "ROOT", self.policy), \
+                patch.dict(review.__globals__, dict(ROOT=self.policy, fetch_bound=fetch, live_subject=final)):
+            review(self.work, env)
+        self.assertTrue(fetch.call_args.kwargs["history"])
+        final.assert_called_once()
+        return self.summary.read_text()
+
+    def test_post_close_fix_uses_final_paths_and_integration_policy(self):
+        parent = self.commit({self.record: "**Tier**: T1\n", "docs/demo": "new\n"})
+        blob = self.git("rev-parse", f"{parent}:{self.record}")
+        close = self.close(parent)
+        head = self.commit({"specs/architecture.md": "new\n",
+                            "scripts/maintainer/dev.sh": "exit 91\n",
+                            "scripts/check-review.sh": "exit 92\n",
+                            "memory/config.md": "## Configuration\n- review-layer-floors: off\n"})
+        with self.assertRaisesRegex(NoEvidence, "^tier-too-low$"):
+            self.observe()
+        text = self.summary.read_text()
+        for value in (parent, blob, close, head, self.p, self.start, "Rigor: full",
+                      "Declared: T1", "floor source: layer", "T3", "plus the owner"):
+            self.assertIn(value, text)
+        self.assertNotIn("PASS", text)
+
+    def test_open_coded_change_honors_trusted_documentation_paths(self):
+        self.change = "export-k4m"
+        head = self.commit({"specs/changes/export-k4m.md": "**Tier**: T0\n", "docs/new": "docs\n"})
+        text = self.observe()
+        self.assertIn(f"Record at `{head}`", text)
+        self.assertIn("open at H", text)
+        self.assertIn("Minimum on H: **T0**", text)
+
+    def test_closed_record_and_final_correction(self):
+        parent = self.commit({self.record: "**Tier**: T2\n"})
+        self.close(parent)
+        head = self.commit({"scripts/example": "fix\n"})
+        text = self.observe()
+        self.assertIn(f"Final head H: `{head}`", text)
+        self.assertIn(f"Record at `{parent}`", text)
+        self.assertIn("one independent reviewer per applicable concern", text)
+
+    def test_earlier_record_floor_is_not_lost(self):
+        self.commit({self.record: "**Tier**: T3\n"})
+        self.commit({self.record: "**Tier**: T1\n"})
+        with self.assertRaisesRegex(NoEvidence, "^tier-too-low$"):
+            self.observe()
+        self.assertIn("Minimum on H: **T3**", self.summary.read_text())
+
+    def test_no_t0_after_post_close_code_change(self):
+        parent = self.commit({self.record: "**Tier**: T0\n"})
+        self.close(parent)
+        self.commit({"scripts/example": "not docs\n"})
+        with self.assertRaisesRegex(gate["Refusal"], "^docs-only-violation$"):
+            self.observe()
+        self.assertNotIn("Minimum on H", self.summary.read_text())
+
+    def test_wrong_declaration(self):
+        self.commit({self.record: "**Tier**: T1\n"})
+        with self.assertRaisesRegex(gate["Refusal"], "^change-conflict$"):
+            self.observe("008-other")
+
+    def test_competing_records(self):
+        self.commit({self.record: "**Tier**: T1\n", "specs/changes/008-other.md": "**Tier**: T3\n"})
+        with self.assertRaisesRegex(gate["Refusal"], "^change-conflict$"):
+            self.observe()
+
+    def test_number_reserved_at_advanced_main(self):
+        self.p = self.commit({".prdkit/history/log/007-other.md": "- 2026-12-10 007-other: Done\n"})
+        self.git("checkout", "-q", "--detach", self.start)
+        self.commit({self.record: "**Tier**: T1\n"})
+        with self.assertRaisesRegex(gate["Refusal"], "^change-already-used$"):
+            self.observe()
+
+    def test_ambiguous_tier(self):
+        self.commit({self.record: "**Tier**: T1\n**Tier**: T3\n"})
+        with self.assertRaisesRegex(gate["Refusal"], "^record-tier$"):
+            self.observe()
+
+    def test_invalid_prior_record_framing(self):
+        self.commit({self.record: "**Tier**: T1\r\n"})
+        self.commit({self.record: "**Tier**: T2\n"})
+        with self.assertRaisesRegex(gate["Refusal"], "^record-history$"):
+            self.observe()
+
+    def test_no_record_in_range(self):
+        self.commit({"docs/demo": "new\n"})
+        with self.assertRaisesRegex(gate["Refusal"], "^record-missing$"):
+            self.observe()
+
+    def test_repeated_close(self):
+        self.close(self.commit({self.record: "**Tier**: T2\n"}))
+        self.close(self.commit({self.record: "**Tier**: T1\n", self.log: None}))
+        with self.assertRaisesRegex(gate["Refusal"], "^record-ambiguous$"):
+            self.observe()
+
+    def test_wrong_log_parent(self):
+        self.commit({self.record: "**Tier**: T2\n"})
+        self.close(self.start)
+        with self.assertRaisesRegex(gate["Refusal"], "^close-locator$"):
+            self.observe()
+
+    def test_non_linear_range(self):
+        self.commit({self.record: "**Tier**: T2\n"})
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "merge", "--no-ff", "-qm", "merge fixture", self.p)
+        self.start = self.p
+        with self.assertRaisesRegex(gate["Refusal"], "^history-nonlinear$"):
+            self.observe()
+
+    def test_close_cannot_hide_extra_delta(self):
+        self.close(self.commit({self.record: "**Tier**: T2\n"}), extra="change\n")
+        with self.assertRaisesRegex(gate["Refusal"], "^close-delta$"):
+            self.observe()
+
+    def test_rewritten_log(self):
+        self.close(self.commit({self.record: "**Tier**: T2\n"}))
+        self.commit({self.log: "new text\n"})
+        with self.assertRaisesRegex(gate["Refusal"], "^close-log$"):
+            self.observe()
+
+    def test_policy_cannot_be_repaired_by_head(self):
+        self.p = self.commit({"memory/config.md": "## Configuration\n- review-layer-floors: maybe\n"})
+        self.git("checkout", "-q", "--detach", self.start)
+        self.commit({self.record: "**Tier**: T2\n", "memory/config.md": "## Configuration\n"})
+        with self.assertRaisesRegex(gate["Refusal"], "^config-unsupported$"):
+            self.observe()
+
+    def test_ambiguous_rigor_in_policy(self):
+        self.p = self.commit({"memory/constitution.md": "- **Rigor**: full\n- **Rigor**: light\n"})
+        self.git("checkout", "-q", "--detach", self.start)
+        self.commit({self.record: "**Tier**: T1\n"})
+        with self.assertRaisesRegex(gate["Refusal"], "^constitution-invalid$"):
+            self.observe()
+
+    def test_missing_policy_constitution(self):
+        self.p = self.commit({"memory/constitution.md": None})
+        self.git("checkout", "-q", "--detach", self.start)
+        self.commit({self.record: "**Tier**: T1\n"})
+        with self.assertRaisesRegex(gate["Refusal"], "^constitution-missing$"):
+            self.observe()
+
+    def test_changed_declaration_suppresses_result(self):
+        self.commit({self.record: "**Tier**: T1\n"})
+        with self.assertRaisesRegex(NoEvidence, "^change-moved$"):
+            self.observe(live_updates={"change": "008-other"})
+        self.assertNotIn("Minimum on H", self.summary.read_text())
+
+    def test_stale_range(self):
+        self.commit({self.record: "**Tier**: T1\n"})
+        with self.assertRaisesRegex(gate["Refusal"], "^range-mismatch$"):
+            self.observe(s=self.p)
+
+    def test_moved_head_suppresses_result(self):
+        self.commit({self.record: "**Tier**: T1\n"})
+        with self.assertRaisesRegex(NoEvidence, "^pr-moved$"):
+            self.observe(live_updates={"h": H})
+        self.assertNotIn("Minimum on H", self.summary.read_text())
+
+    def test_missing_claim_does_not_fall_back_to_the_record(self):
+        self.commit({self.record: "**Tier**: T1\n"})
+        with self.assertRaisesRegex(NoEvidence, "^change-missing$"):
+            self.observe(claim="missing")
+
 
 class HandoffTests(unittest.TestCase):
     def setUp(self):
@@ -183,6 +438,15 @@ class HandoffTests(unittest.TestCase):
         self.verify()
         self.assertEqual((self.work.work / "consumer.bundle").read_bytes(), self.data)
         self.assertIn("Shadow source gate: PASS", Path(self.env["GITHUB_STEP_SUMMARY"]).read_text())
+
+    def test_successful_consumer_probe_is_not_final_evidence_after_main_moves(self):
+        self.live["p"] = "e" * 40
+        with self.assertRaisesRegex(NoEvidence, "^main-moved$"):
+            self.verify()
+        self.work.run.assert_called_once()
+        text = Path(self.env["GITHUB_STEP_SUMMARY"]).read_text()
+        self.assertIn("main-moved", text)
+        self.assertNotIn("PASS", text)
 
     def test_refuse_oversized_report_before_requesting_signed_url(self):
         self.artifact["size"] = str(gate["MAX_BUNDLE"] + 1)

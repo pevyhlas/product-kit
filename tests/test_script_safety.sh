@@ -931,7 +931,8 @@ import sys
 root = Path(sys.argv[1])
 for name, local in (
     ("maintainer/source_probe.py", set()),
-    ("maintainer/source_gate_shadow.py", {"source_probe"}),
+    ("maintainer/source_gate_shadow.py", {"source_probe", "source_review"}),
+    ("maintainer/source_review.py", {"source_probe", "record_signals"}),
     ("review_workflow.py", set()),
 ):
     source = (root / name).read_text(encoding="utf-8")
@@ -949,10 +950,12 @@ PY
 assert_eq 0 "$STATUS" "source gate tools and the review recipe use the approved Python stdlib and trusted sibling only: $OUTPUT"
 run check_safety_headers "$PK_ROOT/scripts/maintainer/source_gate_shadow.py"
 assert_eq 0 "$STATUS" "shadow source gate declares its invariants and threat model: $OUTPUT"
+run check_safety_headers "$PK_ROOT/scripts/maintainer/source_review.py"
+assert_eq 0 "$STATUS" "source review declares its invariants and threat model: $OUTPUT"
 while IFS= read -r -d '' file; do scripts+=("$file"); done < <(
     cd "$PK_ROOT" && find scripts -type f ! -path scripts/agents-section.md ! -path scripts/outcome-checkpoint.md \
         ! -path scripts/template-residue.tsv ! -path scripts/maintainer/generate-template-residue.py \
-        ! -path scripts/maintainer/source_probe.py ! -path scripts/maintainer/source_gate_shadow.py \
+        ! -path scripts/maintainer/source_probe.py ! -path scripts/maintainer/source_gate_shadow.py ! -path scripts/maintainer/source_review.py \
         ! -path scripts/pr-facts.py ! -path scripts/facts.py ! -path scripts/review_checks.py \
         ! -path scripts/review_check_map.py ! -path scripts/review_path_policy.py \
         ! -path scripts/review_merge.py ! -path scripts/review_merge_equivalence.py \
