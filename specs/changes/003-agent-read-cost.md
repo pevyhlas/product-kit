@@ -8,7 +8,7 @@
 
 **Tags**:
 
-**Tier**: T2
+**Tier**: T3
 
 **Parent**: none
 
@@ -63,8 +63,7 @@ accounting, verification-only Tasks and evidence requirements.
 | A2 | Q-03, R-02, R-03, R-04 | Paired real-agent trials and larger-workload evaluation: fewer duplicate reads, total effort and correct outcomes | 0 | NOT_RUN |
 | A3 | Q-03, R-03 | Large local lookup: compare elapsed time, output size and fidelity to overview including outcome, restrictions and matching checkouts | 0 | NOT_RUN |
 
-A1: Linux, Bash 5.2.21, 38b8bc5 plus this record's introducing change
-(protocol blob 40e41d7, resume a674e5e, wiring e2dade4). Ran with Bash under
+A1: Linux, Bash 5.2.21, routing changes committed as 5da4d03. Ran with Bash under
 `tests/`: `test_wiring.sh` PASS 129 assertions (including stale and missing
 copies, lookup failure), `test_workflow_contracts.sh` PASS 158,
 `test_generalization.sh` PASS 57 and `test_workflow_doc_coverage.sh` PASS 20.
@@ -80,4 +79,5 @@ ShellCheck unavailable. These checks do not establish agent behaviour or savings
 LOCAL_ONLY on 003-agent-read-cost, no PR. The maker assignment permits local edits,
 targeted checks and commits here only. No network, publication, close or other
 checkouts. Coordinator runs A2 and reconciles the separate lookup work for A3.
-No recorded holds or blockers.
+No recorded holds. The first structural check flagged the L1 tier floor;
+raised to T3 for D-04. Independent design and owner review remain pending.
