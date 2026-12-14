@@ -2780,12 +2780,13 @@ _spec_closed_ids() {
 
 # Current records win. For sibling-only IDs, prefer the branch named after
 # the change. In references mode sibling rows contain just ID and location.
-spec_open_changes() ( # root, validated archive log index [overview|checkout|references]
+spec_open_changes() ( # root, validated archive log index [overview|checkout|references] [checked inventory]
     local root="$1" path branch loc row checkouts changes
     set -o pipefail
     # A worktree branched before a close may still carry the record: the current log and
     # archive have the final word. Doctor checks for a conflicting record in the current checkout.
-    checkouts="$(verify_lines spec_checkouts "$root" "${3:-overview}")" || return 1
+    if [ "$#" -ge 4 ]; then checkouts="$4"
+    else checkouts="$(verify_lines spec_checkouts "$root" "${3:-overview}")" || return 1; fi
     [ -n "$checkouts" ] || return 1
     {
         # Folded history can exceed argv limits. Feed one field per close before

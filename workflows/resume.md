@@ -11,22 +11,29 @@ metadata:
 **Writes**: none during lookup.
 **Result**: the right worktree, what changed since handoff and the next eligible action or blocker.
 
-From the project root, follow the protocol. For example, to find `export-csv`:
+From the project root, follow the protocol. For example, to find `export-csv`
+without a host read (ordinary GitHub status may query merged PR counts):
 
 ```bash
-bash .prdkit/scripts/bash/status.sh --focus export-csv
+bash .prdkit/scripts/bash/status.sh --local-only --focus export-csv
 ```
 
-Substitute the supplied ID, slug or code. With no handle, use `status.sh` for
+Substitute the supplied ID, slug or code. With no handle, use `status.sh --local-only` for
 the overview. If ambiguous, show the candidates and resolve the choice before editing.
-If lookup fails, report the error; don't open a replacement. Use the full ID thereafter.
+If lookup fails, report the error; don't open a replacement. For a known PR
+already closed on its branch, check `.prdkit/workflows/review.md` for the
+closing-head review. Use the full ID thereafter.
 
-Use the snapshot to find `specs/changes/<id>.md` and its parent checkpoint.
-In the reported worktree check Git state, local policy and the relevant spec;
-run `bash .prdkit/scripts/bash/bounds.sh <id>` there. Reuse the snapshot's
-holds and inbox unless the checkout differs or inputs changed. Follow evidence
-links rather than scanning the repository. Reconcile attempts, allocation and
-dependency changes before relying on **Next**.
+**A unique ID can have several checkouts.** Status prefers its local copy, even
+on main. Reconcile `matching_checkouts` with the delivery branch and handoff.
+Before edits or retries, stop if the active checkout is unclear. In a different
+worktree rerun focused status there with `--checkout-only`; holds and inbox
+come from the invoking checkout. Respect restrictions from either copy.
+
+Check `specs/changes/<id>.md`, parent checkpoint, Git state, policy and relevant
+spec in the delivery worktree. Run `bash .prdkit/scripts/bash/bounds.sh <id>`
+there. Follow evidence links. Reconcile attempts, allocation and dependency
+changes before relying on **Next**.
 
 For a question, stop with the answer. Verification alone leaves Tasks unchanged,
 including the task just verified. For authorized work, continue under

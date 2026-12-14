@@ -338,28 +338,42 @@ def read_optional(path):
         return None
 
 
+def local_result(data, exit_status, doctor):
+    result, findings = data["result"], data["findings"]
+    advisories = data["advisories"] if doctor else []
+    require((result, exit_status) in {("pass", 0), ("fail", 1)} and
+            all(isinstance(rows, list) and all(isinstance(line, str) for line in rows)
+                for rows in (findings, advisories)) and bool(findings) == (result == "fail"),
+            "inconsistent collector result")
+    suffix = f", {len(advisories)} advisory item(s)" if doctor else " (default installation checks)"
+    return f"{result}: {len(findings)} finding(s){suffix}"
+
+
 def local_json(snapshot, command, *, doctor):
     fact, raw = snapshot.capture(command)
     try:
         data = json.loads(raw, object_pairs_hook=review_check_map.unique_object)
-        result = data["result"]
-        findings = data["findings"]
-        advisories = data["advisories"] if doctor else []
-        require((result, fact["exit_status"]) in {("pass", 0), ("fail", 1)} and
-                all(isinstance(rows, list) and all(isinstance(line, str) for line in rows)
-                    for rows in (findings, advisories)) and bool(findings) == (result == "fail"),
-                "inconsistent collector result")
+        result = local_result(data, fact["exit_status"], doctor)
         # Check that the full payload is safe to serialize, not just the fields summarized.
         json_bytes(data)
-        for rows in (findings, advisories):
+        for rows in (data["findings"], data["advisories"] if doctor else []):
             rows[:] = map(snapshot.normalize, rows)
         fact["details"] = data
-        fact["result"] = f"{result}: {len(findings)} finding(s)"
-        fact["result"] += f", {len(advisories)} advisory item(s)" if doctor else " (default installation checks)"
+        fact["result"] = result
     except (ValueError, TypeError, AttributeError, KeyError, Refusal, RecursionError):
         fact["result"] += ": no valid collector report"
         fact["details"] = snapshot.text(raw) if raw is not None else None
     return fact
+
+
+def ci_result(checks):
+    require(isinstance(checks, list) and
+            all(isinstance(check[key], str) for check in checks for key in ("name", "status")) and
+            all(check[key] is None or isinstance(check[key], str)
+                for check in checks for key in ("conclusion", "link")), "invalid required check")
+    require(len({check["name"] for check in checks}) == len(checks), "duplicate required check")
+    green = sum(check["status"] == "COMPLETED" and check["conclusion"] == "SUCCESS" for check in checks)
+    return f"{green}/{len(checks)} required check(s) green" if checks else "no required checks reported"
 
 
 def ci_fact(collector, snapshot, pr, head, snapshot_gap):
@@ -383,19 +397,14 @@ def ci_fact(collector, snapshot, pr, head, snapshot_gap):
             require(isinstance(data["required_checks"], list), "missing required check inventory")
             checks = [{key: check[key] for key in ("name", "status", "conclusion", "link")}
                       for check in data["required_checks"]]
-            require(all(isinstance(check[key], str) for check in checks for key in ("name", "status")) and
-                    all(check[key] is None or isinstance(check[key], str)
-                        for check in checks for key in ("conclusion", "link")), "invalid required check")
+            result = ci_result(checks)
             checks.sort(key=lambda check: check["name"])
-            require(len({check["name"] for check in checks}) == len(checks), "duplicate required check")
             # Keep only the binding and required-check inventory, not fetched_at or reviews.
             observed = {key: data[key] for key in ("repo", "number", "head_sha", "base_ref", "base_sha")}
             observed["required_checks"] = checks
             json_bytes(observed)
             fact["details"] = observed
-            green = sum(check["status"] == "COMPLETED" and check["conclusion"] == "SUCCESS" for check in checks)
-            fact["result"] = (f"{green}/{len(checks)} required check(s) green" if checks
-                              else "no required checks reported")
+            fact["result"] = result
             return fact
         except (ValueError, TypeError, KeyError, Refusal, RecursionError) as exc:
             reason = f"unusable pr-state report ({one_line(str(exc))})"
@@ -618,7 +627,58 @@ def summary(pack, index):
     return text.encode("utf-8")
 
 
-def check_pair(directory, change_id, base, head):
+def check_provenance(pack, base, head):
+    """Reject missing collector stamps and claims about a different revision."""
+    inputs, facts = pack["inputs"], pack["facts"]
+    for key in ("base_tree", "head_tree"):
+        require(re.fullmatch(r"[a-f0-9]{%d}" % len(head), inputs[key]), f"invalid {key}")
+    for key in ("collector_sha256", "local_tools_sha256", "doctor_date_sha256", "ci_sha256"):
+        require(re.fullmatch(r"[a-f0-9]{64}", inputs[key]), f"invalid {key}")
+    require(inputs["shallow_sha256"] is None or re.fullmatch(r"[a-f0-9]{64}", inputs["shallow_sha256"]),
+            "invalid shallow stamp")
+    config, tools = inputs["config"], inputs["installed_bounds_tools_sha256"]
+    require(config == {"kind": "absent"} or
+            (config["kind"] == "file" and re.fullmatch(r"[a-f0-9]{64}", config["sha256"])),
+            "invalid configuration stamp")
+    require(set(tools) == set(BOUNDS_TOOLS) and
+            all(value is None or re.fullmatch(r"[a-f0-9]{64}", value) for value in tools.values()),
+            "incomplete bounds stamps")
+    for name in ("doctor", "bounds", "diff_check", "adoption", "ci", "path_checks"):
+        fact = facts[name]
+        command = fact["command"]
+        require(fact["audience"] == "maintainer-rerun-only" and
+                (fact["exit_status"] is None or type(fact["exit_status"]) is int) and
+                ((name == "ci" and command is None) or
+                 (isinstance(command, list) and command and all(isinstance(arg, str) for arg in command))),
+                f"invalid {name} provenance")
+    for name, script in (("doctor", "doctor.sh"), ("adoption", "check-adoption.sh")):
+        fact = facts[name]
+        require(fact["command"] == ["bash", f"{SCRIPTS}/{script}", "--json"], f"invalid {name} command")
+        if isinstance(fact["details"], dict):
+            require(fact["result"] == local_result(fact["details"], fact["exit_status"], name == "doctor"),
+                    f"inconsistent {name} result")
+        else:
+            require(fact["result"].startswith("not collected:") or
+                    fact["result"].endswith(": no valid collector report"), f"missing {name} report")
+    span = f"{base}..{head}"
+    require(facts["bounds"]["command"] == ["bash", f"{SCRIPTS}/{BOUNDS_TOOLS[0]}", ".", base, head, pack["change_id"]] and
+            facts["diff_check"]["command"] == [*DIFF, "--check", span, "--"] and
+            facts["path_checks"]["command"] == [*DIFF, "--name-only", "-z", "--no-renames", span, "--"],
+            "facts commands do not match range")
+    require((facts["diff_check"]["result"] == "clean") == (facts["diff_check"]["exit_status"] == 0),
+            "inconsistent diff check")
+    ci = facts["ci"]
+    require(digest(json_bytes(ci)) == inputs["ci_sha256"], "CI input stamp mismatch")
+    details = ci["details"]
+    if details is None:
+        require(ci["result"].startswith("not collected:"), "CI claim without observation")
+    else:
+        require(ci["exit_status"] == 0 and details["head_sha"] == head and
+                ci["command"] == ["bash", f"{SCRIPTS}/pr-state.sh", str(details["number"])] and
+                ci["result"] == ci_result(details["required_checks"]), "inconsistent exact-head CI evidence")
+
+
+def check_pair(directory, change_id, base, head, expected_index):
     """Check a freshly collected pair or its copy, without running any collectors."""
     require(re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", base or "")
             and re.fullmatch(r"[a-f0-9]{%d}" % len(base), head or ""),
@@ -627,12 +687,15 @@ def check_pair(directory, change_id, base, head):
             all(stat.S_ISREG(mode(directory / name)) for name in FILES),
             "expected a facts directory with regular index.json and summary.md")
     index = (directory / "index.json").read_bytes()
+    if expected_index is not None:
+        require(expected_index == digest(index), "facts differ from the previously checked pair")
     try:
         pack = json.loads(index)
         require(json_bytes(pack) == index, "noncanonical facts index")
         require(pack["change_id"] == change_id and
                 pack["key"] == {"version": VERSION, "base": base, "head": head},
                 "facts do not match this change, version and range")
+        check_provenance(pack, base, head)
         expected = summary(pack, index)
     except (AttributeError, KeyError, TypeError, ValueError, RecursionError) as exc:
         raise Refusal("malformed facts index") from exc
@@ -729,13 +792,15 @@ def main():
     parser.add_argument("--verify", action="store_true", help="recompute and compare; do not write")
     parser.add_argument("--check-pair", type=Path, metavar="DIR",
                         help="check change, full --base/--head IDs and rendered pair; print index SHA-256 without recollecting")
+    parser.add_argument("--expect-index", metavar="SHA256", help="require the same index on a copied pair")
     args = parser.parse_args()
     try:
         require(record_signals.CHANGE_ID.fullmatch(args.change_id), "invalid change id")
         if args.check_pair is not None:
             require(not args.verify and args.pr is None, "--check-pair cannot collect or recompute")
-            check_pair(args.check_pair, args.change_id, args.base, args.head)
+            check_pair(args.check_pair, args.change_id, args.base, args.head, args.expect_index)
             return 0
+        require(args.expect_index is None, "--expect-index requires --check-pair")
         require(args.pr is None or re.fullmatch(r"[1-9][0-9]{0,8}", args.pr), "--pr expects a positive PR number")
         budget = os.environ.get("PRDKIT_FACTS_SNAPSHOT_MAX_BYTES", str(SNAPSHOT_MAX_BYTES))
         require(re.fullmatch(r"[1-9][0-9]{0,17}", budget),

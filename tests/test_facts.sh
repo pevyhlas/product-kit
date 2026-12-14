@@ -181,8 +181,10 @@ pair() { run env PRDKIT_FACTS_SNAPSHOT_MAX_BYTES=1 bash "$BIN/facts.sh" "$ID" --
 pair "$CACHE"
 assert_eq 0 "$STATUS" "$OUTPUT"
 stamp="$OUTPUT"
+assert_eq "$(python3 -IB -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())' < "$INDEX")" \
+    "$stamp" "the stamp is the SHA-256 of the entire original index"
 assert_contains "$(cat "$SUMMARY")" "$stamp"
-pair "$paired"
+pair "$paired" --expect-index "$stamp"
 assert_eq 0 "$STATUS" "$OUTPUT"
 assert_eq "$stamp" "$OUTPUT" "same observations on both sides of attachment"
 for args in "002-other $BASE $HEAD_SHA" "$ID $HEAD_SHA $BASE" "$ID $BASE HEAD"; do
@@ -442,6 +444,39 @@ assert_eq true "$(jq --arg head "$NEXT_SHA" '
        {name:"Verify",state:"reported",status:"COMPLETED",conclusion:"FAILURE"}]
 ' "$INDEX")"
 assert_contains "$(cat "$SUMMARY")" '1/4 required check(s) green'
+check_online() { run bash "$BIN/facts.sh" "$ID" --base "$BASE" --head "$NEXT_SHA" --check-pair "$@"; }
+check_online "$CACHE"
+assert_eq 0 "$STATUS" "$OUTPUT"
+check_online "$CACHE" --expect-index "$stamp"
+assert_eq 2 "$STATUS" 'a different valid collection cannot substitute for the original'
+assert_contains "$OUTPUT" 'previously checked pair'
+it 'self-consistent rendering cannot rescue contradictory CI or absent provenance'
+rm "$bad_pair/index.json"
+for defect in revision provenance diff doctor; do
+    python3 -IB - "$BIN" "$INDEX" "$bad_pair" "$defect" <<'PY' || exit 1
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import facts
+pack = json.loads(Path(sys.argv[2]).read_bytes())
+target = Path(sys.argv[3])
+if sys.argv[4] == "revision":
+    pack["facts"]["ci"]["details"]["head_sha"] = pack["key"]["base"]
+    pack["inputs"]["ci_sha256"] = facts.digest(facts.json_bytes(pack["facts"]["ci"]))
+elif sys.argv[4] == "diff":
+    pack["facts"]["diff_check"].update(result="clean", exit_status=2)
+elif sys.argv[4] == "doctor":
+    pack["facts"]["doctor"]["details"] = None
+    pack["facts"]["doctor"]["result"] = "pass: 0 finding(s), 0 advisory item(s)"
+else:
+    del pack["inputs"]
+index = facts.json_bytes(pack)
+(target / "index.json").write_bytes(index)
+(target / "summary.md").write_bytes(facts.summary(pack, index))
+PY
+    check_online "$bad_pair"
+    assert_eq 2 "$STATUS" "$defect"
+done
 run bash "$BIN/build-review-package.sh" "$ID" "$BASE" "$NEXT_SHA" --facts
 assert_eq 0 "$STATUS" "$OUTPUT"
 pkg="$(jq -r .PACKAGE_DIR <<<"$OUTPUT")"

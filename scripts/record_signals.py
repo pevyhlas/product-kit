@@ -579,6 +579,13 @@ def focused_status(change_id, snapshot):
     related = {change_id, change["parent"]}
     result = {key: snapshot[key] for key in ("date", "stage", "holds", "inbox", "readiness")}
     result["change"] = change
+    result["checkout_scope"] = snapshot["checkout_scope"]
+    result["matching_checkouts"] = [
+        {"location": row["location"], "branch": row["branch"],
+         "has_record": change_id in row["records"]}
+        for row in snapshot["checkouts"]
+        if row["branch"] == change_id or change_id in row["records"]
+    ]
     result["outcome_progress"] = [
         row for row in snapshot["outcome_progress"] if row["id"] in related
     ]
@@ -590,7 +597,8 @@ def focused_status(change_id, snapshot):
 def main():
     if len(sys.argv) < 2 or sys.argv[1] in {"-h", "--help"}:
         print("Usage: record_signals.py diff [--repo DIR] [--state-limit N] [--task-pointers] BASE HEAD")
-        print("       status.sh --json | record_signals.py {resolve|focus} HANDLE")
+        print("       status.sh --json | record_signals.py resolve HANDLE")
+        print("       status.sh --focus HANDLE")
         return 0 if len(sys.argv) > 1 else 2
     mode, *args = sys.argv[1:]
     if mode in {"resolve", "focus"}:

@@ -212,10 +212,13 @@ then check the copied pair at `evidence/facts/summary.md` and `evidence/facts/in
 dispatch. The builder checks copy integrity, not the pair's binding or review readiness.
 
 Use the full commit IDs. After successful collection, run the following against the
-returned facts directory. Repeat with `dir` set to the package's `evidence/facts`.
+returned facts directory. Only on success, attach with `--facts` and check its copy:
 
 ```bash
-bash .prdkit/scripts/bash/facts.sh "$id" --base "$base" --head "$head" --check-pair "$dir"
+stamp=$(bash .prdkit/scripts/bash/facts.sh "$id" --base "$base" --head "$head" --check-pair "$dir")
+# After attachment, with pkg set to the resulting package directory:
+bash .prdkit/scripts/bash/facts.sh "$id" --base "$base" --head "$head" \
+  --check-pair "$pkg/evidence/facts" --expect-index "$stamp"
 ```
 
 Both invocations must succeed and print the same index SHA-256. The helper checks

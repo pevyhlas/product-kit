@@ -6,8 +6,10 @@
 
 Run `bash .prdkit/scripts/bash/status.sh` from the project root. Use `--json`
 for structured data, `--focus HANDLE` for one open change ([resume](resume.md)),
-`--checkout-only` to exclude siblings. Only `--resolve-linked` requests linked
-PR states in a distributed spec. An unavailable or failed check proves nothing.
+`--checkout-only` to exclude siblings. This checkout wins over siblings, then
+the branch named for the change. GitHub mode can query merged PR counts; use
+`--local-only` to skip host reads. Only `--resolve-linked` requests linked PR
+states in a distributed spec. An unavailable or failed check proves nothing.
 
 Answer the owner's question first. For a narrow question include only relevant
 context and restrictions. For an overview cover:

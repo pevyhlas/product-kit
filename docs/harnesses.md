@@ -71,7 +71,7 @@ and skill loader separately.
 ## Resume skill
 
 `/prdkit continue` and plain Markdown readers use the same [resume operation](../workflows/resume.md).
-It pairs a deterministic lookup (`status.sh --focus export-csv`) with a judgment:
+It pairs a deterministic lookup (`status.sh --local-only --focus export-csv`) with a judgment:
 does the current request still fit the open work and its limits? For native skill
 discovery you can also copy the installed operation into a supported project skill
 root. For example, from a consumer root with a trusted `.agents/skills` directory:

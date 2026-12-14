@@ -700,6 +700,22 @@ sed 's/^\*\*Step\*\*: .*/**Step**: local copy/' .worktrees/001-greet/specs/chang
 run bash "$P2/.prdkit/scripts/bash/status.sh"
 assert_eq 1 "$(printf '%s\n' "$OUTPUT" | sed -n '/^In flight$/,/^Live$/p' | grep -c '001-greet — Warmer greeting')" "one in-flight row for the id"
 assert_contains "$OUTPUT" "local copy" "main shows its own copy"
+printf 'HOLD H-9 owner=alex scope=001-greet since=2026-10-01 until=review — pause greeting\n' > .worktrees/001-greet/specs/records.md
+use_gh_stub
+git remote add origin https://github.com/owner/example.git || exit 1
+run bash "$P2/.prdkit/scripts/bash/status.sh" --focus greet --local-only
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq '' "$(cat "$GH_STUB_DIR/requests")" 'local-only skips the configured host'
+assert_eq '[".",[],[".",".worktrees/001-greet"],"001-greet"]' \
+    "$(jq -c '[.change.location,.holds,[.matching_checkouts[].location],.matching_checkouts[1].branch]' <<< "$OUTPUT")" \
+    'focus discloses the named delivery branch even when this checkout wins'
+run bash "$P2/.prdkit/scripts/bash/status.sh" --focus greet --checkout-only
+assert_eq '["checkout",["."]]' "$(jq -c '[.checkout_scope,[.matching_checkouts[].location]]' <<< "$OUTPUT")"
+assert_contains "$(cat "$GH_STUB_DIR/requests")" 'graphql' 'ordinary status can query merged PR counts'
+git remote remove origin || exit 1
+run bash -c 'cd .worktrees/001-greet && bash .prdkit/scripts/bash/status.sh --focus 001-greet --checkout-only'
+assert_eq '[".","H-9"]' "$(jq -c '[.change.location,.holds[0].id]' <<< "$OUTPUT")" 'delivery copy has its own hold'
+rm .worktrees/001-greet/specs/records.md
 run bash -c 'cd .worktrees/001-greet && bash .prdkit/scripts/bash/status.sh --json'
 assert_eq 0 "$STATUS" "$OUTPUT"
 assert_eq . "$(jq -r '.changes[0].location' <<< "$OUTPUT")" "linked checkout sees its own copy"

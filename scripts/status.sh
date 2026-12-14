@@ -3,21 +3,22 @@
 # worktree), the owner inbox, records and local git. The configured host supplies the merged PR
 # count when available. Git itself never fetches objects. Readiness always needs evidence review.
 #
-# Usage: status.sh [--json] [--focus HANDLE] [--checkout-only] [--resolve-linked]
+# Usage: status.sh [--json] [--focus HANDLE] [--checkout-only] [--local-only|--resolve-linked]
 set -euo pipefail
 SCRIPT_DIR="$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/common.sh"
 source "$SCRIPT_DIR/spec-lib.sh"
 source "$SCRIPT_DIR/install-lib.sh"
 source "$SCRIPT_DIR/diagnostics-lib.sh"
-json=false; resolve_linked=false; checkout_scope=overview; focus=""
+json=false; resolve_linked=false; local_only=false; checkout_scope=overview; focus=""
 cross_repo_read_token="${PRDKIT_CROSS_REPO_READ_TOKEN:-}"
 unset PRDKIT_CROSS_REPO_READ_TOKEN
-usage='Usage: status.sh [--json] [--checkout-only] [--focus HANDLE]'
+usage='Usage: status.sh [--json] [--checkout-only] [--focus HANDLE] [--local-only]'
 unknown_option() { echo "Unknown option: $1" >&2; exit 2; }
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --json) json=true ;;
+        --local-only) local_only=true ;;
         --focus)
             if [ -n "$focus" ] || ! [[ "${2:-}" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
                 echo "$usage" >&2; exit 2
@@ -36,6 +37,9 @@ while [ "$#" -gt 0 ]; do
     esac
     shift
 done
+if $local_only && $resolve_linked; then
+    echo 'Cannot resolve linked PRs with --local-only' >&2; exit 2
+fi
 root="$(get_repo_root)"
 require_consumer_root "$root" status.sh
 host="$(install_manifest_host "$root/.prdkit/.manifest")" || exit 2
@@ -46,7 +50,7 @@ if [ -n "$topology" ] && ! diagnostic_topology "$root" "$topology" "$resolve_lin
     topology_text='Cannot read spec topology diagnostics: upgrade Product-Kit and use Python 3.11 or newer.'
     topology_json="$(printf '{"configured_root":"%s","status":"unavailable","message":"%s"}' "$topology" "$topology_text")"
 fi
-if [ "$host" = none ]; then export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""; fi
+if [ "$host" = none ] || $local_only; then export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""; fi
 diagnostic_require_inventory "$root" || exit 1
 spec_require_history_layout "$root" || exit 1
 spec_require_layout "$root" || exit 1
@@ -79,7 +83,8 @@ later="$(if [ -n "$stage_now" ]; then
         !($2 in gone) && stage_rank($3) > stage_rank(now) { out = out (out ? ", " : "") $2 " (" $3 ")" }
         END { print out }'
 fi)"
-changes="$(verify_lines spec_open_changes "$root" "$archive_index" "$checkout_scope")"
+checkouts="$(verify_lines spec_checkouts "$root" "$checkout_scope")"
+changes="$(verify_lines spec_open_changes "$root" "$archive_index" "$checkout_scope" "$checkouts")"
 # Once records have codes, filename order no longer suggests chronology.
 # Preserve existing order in all-numeric projects and list undated records last.
 if LC_ALL=C awk -F "$SEP" "$CHANGE_ID_AWK"'NF && change_key($1) == $1 { coded = 1 }
@@ -91,7 +96,8 @@ inbox="$(verify_lines spec_inbox "$root")"
 escalations="$(verify_lines diagnostic_inbox_escalations "$root" "$inbox" "$changes" status)"
 escalations=$'\n'"$escalations"
 records="$(verify_lines spec_records "$root")"
-merged_prs="$(diagnostic_merged_pr_counts "$root" "$host" "$changes")"
+merged_prs=""
+if ! $local_only; then merged_prs="$(diagnostic_merged_pr_counts "$root" "$host" "$changes")"; fi
 planned_rows=""
 if [ -n "$changes" ]; then planned_rows="$(verify_lines spec_planned_at "$root")"; fi
 
@@ -464,6 +470,25 @@ status_json() {
     printf '],"longest_pole":{"item":%s,"waits_on":%s},"readiness":"requires-evidence-review","adoption":%s' \
         "$(js "$pole")" "$(js "$pole_waits")" "$(diagnostic_adoption "$root")"
     [ -z "$topology_json" ] || printf ',"multi_repo":%s' "$topology_json"
+    if [ -n "$focus" ]; then
+        # A specified record on main may shadow a different delivery copy.
+        # Carry locations from the same inventory, without reading shadowed files.
+        printf ',"checkout_scope":%s,"checkouts":[' "$(js "$checkout_scope")"
+        sep=""
+        while IFS="$SEP" read -r path branch loc; do
+            printf '%s{"location":%s,"branch":%s,"records":[' "$sep" "$(js "$loc")" "$(js "$branch")"
+            sep=""
+            for record in "$path"/specs/changes/*.md; do
+                [ -f "$record" ] || continue
+                name="${record##*/}"
+                printf '%s%s' "$sep" "$(js "${name%.md}")"
+                sep=,
+            done
+            printf ']}'
+            sep=,
+        done <<< "$checkouts"
+        printf ']'
+    fi
     printf '}\n'
 }
 

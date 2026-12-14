@@ -66,7 +66,7 @@ add `--pr <number>` on GitHub when available. Recollect after switching modes.
 Only after collection exits 0, verify the pair before attaching. Use the returned directory:
 
 ```bash
-bash .prdkit/scripts/bash/facts.sh "$id" --base "$base" --head "$head" --check-pair "$dir"
+stamp=$(bash .prdkit/scripts/bash/facts.sh "$id" --base "$base" --head "$head" --check-pair "$dir")
 ```
 
 The helper checks the binding (`index.json` fields `change_id`, `key.base` and `key.head`
@@ -76,8 +76,8 @@ index bytes. Facts are evidence, never a gate decision.
 - **Standard package**: run `.prdkit/scripts/bash/build-review-package.sh <change-id> <base> [head]`.
   For a verified pair, attach both files via `--facts`. Before dispatch repeat the change/range
   and SHA-256 checks on the copies at `evidence/facts/summary.md` and `evidence/facts/index.json`.
-  Run the same command with the package's `evidence/facts` directory. Require both exits
-  zero and identical output. On refusal or mismatch omit the facts, never reuse the old cache; rebuild without bad copies
+  Repeat with the package's `evidence/facts` directory and `--expect-index "$stamp"`.
+  Require both exits zero. On refusal or mismatch omit the facts, never reuse the old cache; rebuild without bad copies
   and supply verified fallback evidence. `facts.sh --verify` optionally recomputes in CI.
   Use `--context <path>` for tracked HEAD files and `--evidence <path>` for completed local
   results. `manifest.tsv` locates attachments under `evidence/`; `facts/` is reserved.
@@ -122,10 +122,11 @@ verify required CI separately.
 
 ### Reports
 
-Send the format from `review-report.sh --help`. With a configured tier map, save the original
+Send the format from `review-report.sh --help`. For a mapped reviewer and harness save the original
 `review-report.sh scaffold` and send a copy. Check the assigned lens header (including
 `Lens: spec-fit`) before linting. Before publication run `review-report.sh lint --strict` with trusted
-`--rigor` and `--scaffold <saved-original>`; omit `--scaffold` without a map. Only comparison
+`--rigor` and `--scaffold <saved-original>`. Omit `--scaffold` only for an allowed
+unstamped manual report, never to bypass a failed required lookup. Only comparison
 with the original verifies stamps, and only in the opening header. Lint checks format,
 not approval. Keep reports verbatim on the PR or in durable local evidence, outside the
 temporary record and cache.

@@ -15,11 +15,13 @@ change by change.
 
 - Maintainers can run the change workflow directly against a standalone source
   checkout without installing the toolkit into itself ([#419](https://github.com/pevyhlas/product-kit/issues/419)).
-- `status.sh --focus HANDLE` returns one open change, its outcome context and
-  project restrictions as JSON. The [resume skill](workflows/resume.md) works as
+- `status.sh --focus HANDLE` returns one open change, matching checkouts, outcome
+  context and the invoking checkout's restrictions as JSON. Add `--local-only`
+  to skip host reads. The [resume skill](workflows/resume.md) works as
   an installed playbook or an optional native skill.
 - `facts.sh --check-pair DIR` checks the change, review range and entire rendered
-  summary before and after packaging without repeating collection.
+  summary without repeating collection. `--expect-index SHA256` checks the copy
+  against the original index after packaging.
 
 ### Changed
 
