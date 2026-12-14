@@ -73,8 +73,8 @@ policy. Check linked details against existing workflows, strict doctor and bound
 |------|--------|-------|----------|--------|
 | A1 | R-01, R-07, R-08 | Walk from a customer's problem to a promise, its parts and a choice between alternatives; identify what could change the choice | 1 | PASS |
 | A2 | Q-01, R-03, R-04, R-05, R-06 | Trace the kit's own parts back to journeys, check interfaces and limits against source; strict doctor and bounds | 1 | PASS |
-| A3 | R-07, R-09, R-10 | Reconcile commands, playbooks, templates, configuration and design with the linked spec; recheck A1/A2 on the expanded scope | 1 | FAIL |
-| A4 | R-04, R-11, R-12 | Trace a compliant and a conflicting change across local, hosted and linked delivery; check adapter, CI and workflow coverage against source | 1 | PASS |
+| A3 | R-07, R-09, R-10 | Reconcile commands, playbooks, templates, configuration and design with the linked spec; recheck A1/A2 on the expanded scope | 2 | PASS |
+| A4 | R-04, R-11, R-12 | Trace a compliant and a conflicting change across local, hosted and linked delivery; check adapter, CI and workflow coverage against source | 2 | PASS |
 | A5 | R-06, Q-01 | Verify code paths and maturity in a standalone clone and check each live part obligation has an owner | 1 | PASS |
 
 Local Linux, `62debd47d29e73933a36058a316ec2205d12098e`, spec walkthrough:
@@ -124,6 +124,17 @@ Independent review of `2d7c553` identified an A3 gap: the configuration template
 inventory missed a separate policy for protected paths and lead identity. A4 also
 needed a qualification about eligible objections.
 
+Linux `b6da50434de7067ab09742130133b47017e91ddf`, corrective round 1:
+
+- A3: checked P7 against `scripts/review_merge.py`, its policy cases and the
+  three JSON policies referenced by the installer’s helpers. Verification can use
+  built-in paths alone. Creating a merge requires explicit identity. Inventory
+  passed again with 170 local links including 48 anchors; strict doctor and
+  bounds passed with the same scope.
+- A4: P5 now distinguishes eligible objections. Compared `tests/test_review_gate.sh`
+  with the account filter in `scripts/github-reviews-lib.sh`: author and unlisted
+  objections do not block T0, but an eligible reviewer’s unresolved one does.
+
 ## State
 
 **Step**: review
@@ -131,4 +142,4 @@ needed a qualification about eligible objections.
 **Next**: Close after review, check the final range and publish a draft for #428.
 **Branch**: 005-product-direction; no PR yet. Owner direction for the spec;
 standing coordination for validation and draft publication. Maintainer integration only.
-No holds. First corrective review round: recheck A3 and A4 before closure.
+No holds. All five items passed. First corrective review round pending.
