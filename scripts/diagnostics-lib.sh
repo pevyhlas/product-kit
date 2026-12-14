@@ -3,6 +3,24 @@
 # libraries first; configuration inventory also needs agent-tiers.
 # Never probes a CLI, imports plugins, fetches Git objects or interprets policy as authority.
 
+# An unsearchable parent hides even named files. An unlistable directory makes a
+# glob look empty. Check the local inventory before deriving status or budgets.
+diagnostic_require_inventory() { # root
+    local root="$1" dir
+    for dir in "$root"/{specs,.prdkit,.prdkit/memory,.prdkit/history}; do
+        [ -e "$dir" ] || [ -L "$dir" ] || continue
+        [ -d "$dir" ] && [ -x "$dir" ] ||
+            { printf 'Cannot inventory %s: expected a searchable directory\n' "${dir#"$root"/}" >&2; return 1; }
+    done
+    for dir in "$root"/.prdkit/history/log "$root"/specs/{changes,product,architecture,parts,decisions} \
+               "$root"/specs/{product,architecture,parts}/*/; do
+        dir="${dir%/}"
+        [ -e "$dir" ] || [ -L "$dir" ] || continue
+        [ -d "$dir" ] && [ -r "$dir" ] && [ -x "$dir" ] ||
+            { printf 'Cannot inventory %s: expected a readable and searchable directory\n' "${dir#"$root"/}" >&2; return 1; }
+    done
+}
+
 diagnostic_config_value() { # root key; same section/first-key contract as check-adoption.sh
     [ -f "$1/.prdkit/memory/config.md" ] || return 0
     sed -n '/^##[[:space:]]*Configuration/,/^##[[:space:]]/p' "$1/.prdkit/memory/config.md" |

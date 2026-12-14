@@ -117,6 +117,37 @@ assert_eq 1 "$STATUS" "unsafe observed path prevents snapshot"
 rm "$bad_note"
 rm specs/observed.md
 
+it "an inaccessible directory is not an empty checkout or a budget reduction"
+if [ "$(id -u)" -ne 0 ]; then
+    mkdir -p specs/changes specs/architecture/storage
+    {
+        printf '%s\n' '# Change: Import' '## State' '**Waiting on**: none' '**Next**: do it'
+        awk 'BEGIN { for (i=0;i<156;i++) print "Notes." }'
+    } > specs/changes/import-k4m.md
+    run bash "$DOCTOR" --budget-snapshot
+    assert_eq 0 "$STATUS" "$OUTPUT"
+    assert_contains "$OUTPUT" $'10\tspecs/changes/import-k4m.md'
+    printf '%s\n' "$OUTPUT" > "$baseline"
+    for denied in specs/changes specs specs/architecture/storage; do
+        mode=111; [ "$denied" != specs ] || mode=600
+        chmod "$mode" "$denied" || exit 1
+        run bash "$DOCTOR" --budget-baseline "$baseline" --checkout-only --json
+        assert_eq 1 "$STATUS" "incomplete inventory at $denied"
+        assert_contains "$(jq -r '.findings[]' <<< "$OUTPUT")" "Cannot inventory $denied:"
+        assert_eq null "$(jq .budget_excess_reading_lines <<< "$OUTPUT")" "unknown excess is not zero"
+        assert_not_contains "$OUTPUT" 'Reading budget decreased'
+        run bash "$DOCTOR" --budget-snapshot
+        assert_eq 1 "$STATUS" "no snapshot without $denied"
+        assert_not_contains "$OUTPUT" 'prdkit-reading-excess-v1'
+        run bash "${DOCTOR%/*}/status.sh" --checkout-only --json
+        chmod 755 "$denied" || exit 1
+        assert_eq 1 "$STATUS" "status refuses an incomplete checkout"
+        assert_contains "$OUTPUT" "Cannot inventory $denied:"
+    done
+    rm specs/changes/import-k4m.md
+    rmdir specs/architecture/storage
+fi
+
 it "invalid baselines are never read as allowances"
 for malformed in '' $'1\tspecs/observed.md\n' $'prdkit-reading-excess-v1\n01\tspecs/observed.md\n' \
     $'prdkit-reading-excess-v1\n1\tspecs/observed.md\n2\tspecs/observed.md\n' \

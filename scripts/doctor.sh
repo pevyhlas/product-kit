@@ -78,7 +78,7 @@ report() {
         printf '{"result":"%s","findings":%s,"advisories":%s,"trace":{%s},"strict":%s,"readiness":"not-evaluated"' \
             "$result" "$(json_array ${findings[@]+"${findings[@]}"})" "$(json_array ${advisories[@]+"${advisories[@]}"})" "$trace_json" "$strict"
         printf ',"adoption":%s' "$(diagnostic_adoption "$root")"
-        printf ',"budget_excess_reading_lines":%s' "$budget_excess_reading_lines"
+        printf ',"budget_excess_reading_lines":%s' "${budget_excess_reading_lines:-null}"
         [ "${#information[@]}" -eq 0 ] || printf ',"information":%s' "$(json_array "${information[@]}")"
         if [ "${#authority_records[@]}" -gt 0 ]; then printf ',"authority_records":%s' "$(json_array "${authority_records[@]}")"; fi
         if $inventory; then printf ',"configuration":%s' "$(diagnostic_configuration "$root")"; fi
@@ -89,7 +89,7 @@ report() {
         diagnostic_adoption "$root" --text
         if [ -n "$topology_text" ]; then printf '%s\n' "$topology_text"; fi
         if [ -n "$topology_parts" ]; then printf '%s\n' "$topology_parts"; fi
-        printf 'Reading lines over budget (total): %s\n' "$budget_excess_reading_lines"
+        printf 'Reading lines over budget (total): %s\n' "${budget_excess_reading_lines:-unverified}"
         for reason in ${findings[@]+"${findings[@]}"}; do printf '  %s\n' "$reason"; done
         for reason in ${advisories[@]+"${advisories[@]}"}; do printf '  advisory: %s\n' "$reason"; done
         [ "${#advisories[@]}" -eq 0 ] || printf 'Advisories do not fail doctor; --strict makes them failing findings.\n'
@@ -103,7 +103,12 @@ report() {
     fi
     [ "$result" = pass ]
 }
-trace_json=""; budget_excess_reading_lines=0; authority_records=()
+trace_json=""; budget_excess_reading_lines=""; authority_records=()
+if ! inventory_problem="$(diagnostic_require_inventory "$root" 2>&1)"; then
+    findings+=("$inventory_problem; reading budget is unverified")
+    report
+    exit 1
+fi
 if history_problem="$(spec_require_history_layout "$root" --head 2>&1)"; then :
 elif [ "$?" -eq 2 ]; then
     advisories+=("$history_problem")
@@ -249,6 +254,7 @@ read_inbox_budget() { # key output_variable (preserve its default if unset or in
     fi
 }
 before_budgets="${#findings[@]}"
+budget_excess_reading_lines=0
 budget_fix 150 "keep authority, tiers, concerns and rigor here; update policy in place and link procedures" \
     "$root/.prdkit/memory/constitution.md"
 # In the 1.1 layout (beside specs/product/) product.md and architecture.md are one-page summaries;

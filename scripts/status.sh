@@ -42,6 +42,7 @@ if [ -n "$topology" ] && ! diagnostic_topology "$root" "$topology" "$resolve_lin
     topology_json="$(printf '{"configured_root":"%s","status":"unavailable","message":"%s"}' "$topology" "$topology_text")"
 fi
 if [ "$host" = none ]; then export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""; fi
+diagnostic_require_inventory "$root" || exit 1
 spec_require_history_layout "$root" || exit 1
 spec_require_layout "$root" || exit 1
 today="$(spec_today)"

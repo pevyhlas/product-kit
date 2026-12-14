@@ -2278,14 +2278,18 @@ spec_inbox() { # root
                 if (stale || answer == "") state = "open"
                 else if (state == "open") state = "processing"
             } else if (state == "open" || state == "processing") {
-                if (stale && kind != "direction" && (who == "agent" || kind ~ /^(decision|clarification|feedback)$/)) state = "open"
+                if (kind == "direction") {
+                    if (state == "open") problem("direction belongs in processing")
+                    if (answer == "") problem("direction needs an Answer")
+                    state = "processing"
+                } else if (stale && (who == "agent" || kind ~ /^(decision|clarification|feedback)$/)) state = "open"
                 else if (state == "open" && (who == "owner" || answer != "")) state = "processing"
             }
             if (id != "" && seen[id]++) problem("duplicate ID " id)
             if (state == "open" || state == "processing" || state == "unknown") {
                 if (title == "") problem("missing title")
                 if (id == "") problem("missing ID")
-                else if (id !~ /^[A-Za-z][A-Za-z0-9._-]*$/) problem("invalid ID; use a stable single token")
+                else if (length(id) != 15 || id !~ /^IN-[0123456789abcdef]+$/) problem("invalid ID; expected IN- followed by 12 lowercase hexadecimal characters")
                 if (revision !~ /^[1-9][0-9]*$/) problem("missing or invalid Revision")
                 if (kind !~ /^(decision|clarification|feedback|direction|escalation)$/) problem("missing or invalid Kind")
                 if (kind == "escalation") {

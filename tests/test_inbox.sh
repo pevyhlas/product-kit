@@ -304,7 +304,7 @@ lookup_calls() ( # parsed inbox lines; report one call marker (yes/no) per row a
         index=$((index + 1))
         for mode in status doctor; do
             called="$(PATH="$matrix/lookup-bin:$PATH" diagnostic_inbox_escalations "$PROJ" "$row" "" "$mode")" || exit 1
-            printf 'IN-%s\t%s\t%s\n' "$index" "$mode" "${called:-no}"
+            printf 'IN-%012x\t%s\t%s\n' "$index" "$mode" "${called:-no}"
         done
     done <<< "$1"
 )
@@ -333,7 +333,7 @@ for fixture_kind in escalation feedback; do
     while read -r kind disposition answer target; do
         [ "$kind" = "$fixture_kind" ] || continue
         n=$((n + 1))
-        id="IN-$n"; task="$(printf 'T%03d' "$n")"
+        id="$(printf 'IN-%012x' "$n")"; task="$(printf 'T%03d' "$n")"
         record=001-delivery; actor=owner
         [ "$disposition" != open ] || actor=agent
         case "$target" in
@@ -512,6 +512,24 @@ assert_contains "$OUTPUT" "info: Owner inbox: 1 open item(s)"
 
 it "only real questions with calendar dates qualify"
 cp specs/inbox.md .git/question
+sed 's/decision/clarification/' .git/question > specs/inbox.md
+run bash "$DOCTOR" --checkout-only --strict --json
+assert_eq 0 "$STATUS" "$OUTPUT"
+sed 's/decision/direction/' .git/question > specs/inbox.md
+run bash "$DOCTOR" --checkout-only --strict --json
+assert_eq 1 "$STATUS" "a relayed instruction is not an unanswered question"
+assert_contains "$OUTPUT" "direction needs an Answer"
+assert_not_contains "$OUTPUT" "1 open item(s)"
+run bash "$STATUS_SH" --checkout-only --json
+assert_eq 'processing' "$(jq -r '.inbox[0].state' <<< "$OUTPUT")"
+assert_eq '' "$(jq -r '.inbox[0].answer' <<< "$OUTPUT")" "do not invent an answer"
+assert_eq 'the agent processing recorded direction' "$(jq -r '.longest_pole.waits_on' <<< "$OUTPUT")"
+sed 's/IN-111111111111/TBD/' .git/question > specs/inbox.md
+run bash "$DOCTOR" --strict --json
+assert_eq 1 "$STATUS" "a placeholder ID needs attention"
+assert_contains "$OUTPUT" "IN- followed by 12 lowercase hexadecimal characters"
+run bash "$STATUS_SH" --json
+assert_eq 'TBD' "$(jq -r '.inbox[0].id' <<< "$OUTPUT")" "preserve noncanonical IDs for reconciliation"
 sed 's/^### Which punctuation?/### /' .git/question > specs/inbox.md
 run bash "$DOCTOR" --strict --json
 assert_eq 1 "$STATUS" "empty title"

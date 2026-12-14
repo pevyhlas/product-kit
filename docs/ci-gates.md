@@ -1235,6 +1235,8 @@ Text and JSON also report total reading lines over budget (`budget_excess_readin
 the sum of each reading-budget file's excess, not its whole size or the advisory count.
 The total uses the same reading-line count as the advisories: validated generated
 navigation is excluded, and a reader failure makes the total incomplete and fails doctor.
+If doctor cannot inventory the checkout before measuring, the total is `null` in JSON
+and no snapshot is produced. Status also fails on inaccessible local record directories.
 Byte-based agent context budgets are separate. Compaction due is an advisory at ten closes
 since the latest compaction line in either log order, including pending `.prdkit/history/log/<id>.md`
 files.
