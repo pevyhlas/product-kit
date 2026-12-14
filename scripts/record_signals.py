@@ -601,11 +601,19 @@ def main():
         print("       status.sh --focus HANDLE")
         return 0 if len(sys.argv) > 1 else 2
     mode, *args = sys.argv[1:]
-    if mode in {"resolve", "focus"}:
+    if mode in {"resolve", "focus", "select"}:
         try:
             handle, = args
-            snapshot = json.load(sys.stdin)
-            change_id = resolve_change(handle, snapshot["changes"])
+            if mode == "select":
+                # The checked, ordered inventory before status enriches each row.
+                changes = []
+                for line in sys.stdin:
+                    name, opened, step = line.removesuffix("\n").split(SEP)
+                    changes.append({"id": name, "opened": opened, "step": step})
+            else:
+                snapshot = json.load(sys.stdin)
+                changes = snapshot["changes"]
+            change_id = resolve_change(handle, changes)
             if mode == "focus":
                 print(json.dumps(focused_status(change_id, snapshot), ensure_ascii=False))
             else:

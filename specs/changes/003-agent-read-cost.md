@@ -45,9 +45,7 @@ time separately from agent reads.
 
 ## Tasks
 
-- [ ] T001 Route explicit work directly and reuse only current guidance; A1.
 - [ ] T002 Compare correct handoffs and total effort on representative and larger work; depends on T001; A2.
-- [ ] T003 Reduce focused lookup time without losing relevant context or restrictions; A3.
 
 ## Checks
 
@@ -68,16 +66,17 @@ A1: Linux, Bash 5.2.21, routing changes committed as 5da4d03. Ran with Bash unde
 copies, lookup failure), `test_workflow_contracts.sh` PASS 158,
 `test_generalization.sh` PASS 57 and `test_workflow_doc_coverage.sh` PASS 20.
 `test_init.sh` PASS 363 before final protocol and change wording clarifications.
-ShellCheck unavailable. These checks do not establish agent behaviour or savings.
+The coordinator checked `test_wiring.sh` with ShellCheck 0.11.0. These checks do
+not establish agent behaviour or savings.
 
 ## State
 
 **Step**: building
-**Waiting on**: coordinator trials and focused lookup work
-**Next**: Reconcile lookup changes, then compare baseline and candidate for A2 and A3.
+**Waiting on**: coordinator trials
+**Next**: Compare baseline and candidate for A2 and A3, then review the evidence.
 
-LOCAL_ONLY on 003-agent-read-cost, no PR. The maker assignment permits local edits,
-targeted checks and commits here only. No network, publication, close or other
-checkouts. Coordinator runs A2 and reconciles the separate lookup work for A3.
+Local branch 003-agent-read-cost, no PR. The lookup resolves the complete
+inventory before enriching the selected change. `test_status.sh` passed 335
+assertions in the maker checkout, including parent and escalation parity.
 No recorded holds. The first structural check flagged the L1 tier floor;
 raised to T3 for D-04. Independent design and owner review remain pending.
