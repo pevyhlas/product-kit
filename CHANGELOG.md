@@ -19,6 +19,9 @@ change by change.
 
 ### Changed
 
+- [Product-Kit's own spec](specs/product.md) now shows how to connect a customer
+  problem to the parts of a product and use that understanding to decide what to
+  build next ([#428](https://github.com/pevyhlas/product-kit/issues/428)).
 - Agents go directly to known operations. A freshly loaded [local resume skill](docs/harnesses.md#resume-skill)
   can replace a second playbook read only after matching the installed file in that
   checkout. Review project-owned copies on upgrade ([#423](https://github.com/pevyhlas/product-kit/issues/423)).

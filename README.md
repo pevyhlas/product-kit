@@ -2,7 +2,7 @@
 
 # Product-Kit
 
-### One short, current spec of what your product must be.<br>Your coding agent changes it together with the code.
+### A living spec of what your software does for customers,<br>how its parts fit together and where it’s headed.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Version](https://img.shields.io/github/v/tag/pevyhlas/product-kit?label=version&color=informational)](CHANGELOG.md)
@@ -18,9 +18,9 @@
 
 <br>
 
-In many teams, the answer to *"what is this product supposed to be?"* lives in people's heads, old documents, tickets and chats. Coding agents raise the stakes: they change code quickly, and each new session starts without that context.
+Why does a booking service keep the original appointment until a replacement is confirmed? The code may tell you when it releases a slot. To decide whether to simplify that flow, you need to know why it exists: customers need to be able to look for a better time without risking the booking they have.
 
-Product-Kit keeps the answer in one short spec inside the repository: the problem, who it's for, the user journeys, what must be true, how the system is built, and the bet you're making. People own it. Agents read it before a change and update it in the same pull request, so it stays current.
+Product-Kit helps you clarify and maintain that kind of product knowledge. One spec in your repository connects customer problems to user journeys, the promises each part of the system must keep and the reasons behind your choices. Use it to decide what to build next. Your coding agent works from the spec and updates it alongside the code when those choices change.
 
 ## Compared
 

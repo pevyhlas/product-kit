@@ -1,8 +1,29 @@
 # Requirements
 
-- **R-01 Preserve intent** (hypothesis): distinguish an owner decision from an inferred behaviour,
-  an agent default and a hypothesis. Keep the reason for consequential decisions.
+## Understanding the product
+
+- **R-07 Connect problems to parts** (hypothesis): a reader can follow a customer’s
+  problem through a journey and its promises to the parts that fulfil them. Starting
+  from a part, a reader can explain which journeys would suffer if it changed.
+  Flag missing connections for investigation rather than inventing a purpose.
+  Journeys: J-01, J-02.
+- **R-01 Preserve intent** (hypothesis): distinguish an owner decision from an inferred
+  behaviour, an agent default and a hypothesis. Keep the reason for consequential
+  decisions, including why a plausible alternative was rejected.
   Journeys: J-01, J-03.
+- **R-08 Guide the next choice** (hypothesis): use the intended outcome, current
+  commitments and exclusions to explain why a proposed change fits, conflicts or
+  needs a decision. Identify evidence that would call the direction into question.
+  Journeys: J-01, J-02, J-03.
+
+Source for R-01, R-07 and R-08: owner, 2026-12-14, product direction conversation
+([#428](https://github.com/pevyhlas/product-kit/issues/428)):
+“Core feature is that it helps to clarify and keep spec about what consumer product is,
+what parts it has, how it solves customer issues and what are intentions behind it.
+Which direction is consumer project supposed to go with.”
+
+## Maintaining the spec as the product changes
+
 - **R-02 Respect authority** (hypothesis): ask when the choice affects the outcome or exceeds delegated
   scope. A recommendation, plan or green check cannot grant new permissions.
   Journeys: J-01, J-02.
