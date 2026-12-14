@@ -1287,7 +1287,7 @@ Prose under a section heading
 ### A heading without its meta line
 MD
 run bash "$DOCTOR"
-assert_contains "$OUTPUT" "advisory: Owner inbox: 1 open item(s), oldest from 2026-10-03 (14 days)" "headed open question"
+assert_contains "$OUTPUT" "info: Owner inbox: 1 open item(s), oldest from 2026-10-03 (14 days)" "headed open question"
 assert_contains "$OUTPUT" "advisory: Owner inbox: 1 item(s) without an open" "a meta line without a disposition"
 assert_contains "$OUTPUT" "are not inbox items" "a heading without a meta line"
 assert_not_contains "$OUTPUT" "line(s) 22" "prose in a headed inbox is ordinary text"
@@ -2775,13 +2775,37 @@ mkdir -p "$WINNER/specs/changes"
 progress_record "$EX/specs/changes/041-progress.md" pending 1 exact
 progress_record "$WINNER/specs/changes/041-progress.md" pending 1 duplicate
 run bash -c 'cd "$1" && bash .prdkit/scripts/bash/status.sh --json' _ "$EX"
-assert_eq null "$(jq -r '.changes[] | select(.id=="041-progress").feature_status' <<< "$OUTPUT")" 'uses the winning record'
+assert_eq pending "$(jq -r '.changes[] | select(.id=="041-progress").feature_status' <<< "$OUTPUT")" 'uses local progress'
 run bash -c 'cd "$1" && bash .prdkit/scripts/bash/status.sh' _ "$EX"
-assert_contains "$OUTPUT" 'feature status: unknown'
+assert_contains "$OUTPUT" 'feature status: pending'
+printf 'invalid sibling' > "$WINNER/specs/changes/042-other.md"
 run bash -c 'cd "$1" && bash .prdkit/scripts/bash/doctor.sh --strict --json' _ "$EX"
 assert_eq 0 "$STATUS" "$OUTPUT"
-assert_eq true "$(jq 'any(.information[]?; contains(".worktrees/041-progress/specs/changes/041-progress.md:"))' \
-    <<< "$OUTPUT")" 'strict reports the winning record without promoting the issue'
+assert_not_contains "$OUTPUT" ".worktrees/041-progress/" "strict does not diagnose sibling records"
+run bash -c 'cd "$1" && bash .prdkit/scripts/bash/doctor.sh --checkout-only --strict --json' _ "$EX"
+assert_eq 0 "$STATUS" "checkout qualification ignores malformed sibling: $OUTPUT"
+it "only exact sibling IDs resolve plans and a local close wins"
+printf 'backup' > "$WINNER/specs/changes/export-csv-k4m (copy).md"
+printf '# Change: active\n' > "$WINNER/specs/changes/active-p7.md"
+mkdir -p "$EX/.prdkit/history"
+printf -- '- 2026-10-10 export-csv-k4m: done\n' > "$EX/.prdkit/history/log.md"
+printf '# Demo\n\nExample planned: export-csv-k4m.\nAlso planned: active-p7.\n' > "$EX/specs/SPEC.md"
+for mode in overview checkout; do
+    args=(); expected=0
+    if [ "$mode" = checkout ]; then args=(--checkout-only); expected=1; fi
+    run bash "$EX/.prdkit/scripts/bash/doctor.sh" --strict --json ${args[@]+"${args[@]}"}
+    assert_eq 1 "$STATUS" "closed plan: $mode"
+    assert_eq 1 "$(jq '.trace["planned-closed"]' <<< "$OUTPUT")" "a backup cannot claim an ID: $mode"
+    assert_eq "$expected" "$(jq '.trace["planned-unknown"]' <<< "$OUTPUT")" "real sibling: $mode"
+done
+printf '# History' > "$EX/.prdkit/history/log.md"
+run bash "$EX/.prdkit/scripts/bash/doctor.sh" --json
+assert_eq 1 "$STATUS" "unverified close history"
+assert_contains "$OUTPUT" "compaction status is unverified"
+assert_contains "$OUTPUT" '"planned-unknown":0' "unverified inventory cannot establish a missing plan"
+rm "$WINNER/specs/changes/export-csv-k4m (copy).md" "$WINNER/specs/changes/active-p7.md"
+rm "$EX/.prdkit/history/log.md" "$EX/specs/SPEC.md"
+rm "$WINNER/specs/changes/042-other.md"
 rm "$WINNER/specs/changes/041-progress.md" "$EX/specs/changes/041-progress.md"
 git -C "$EX" worktree remove "$WINNER" || exit 1
 

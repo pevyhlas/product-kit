@@ -1198,7 +1198,7 @@ on the default branch and in the checkout with no child, committed `specified` s
 outcome checkpoint (merged without closing, including T0 and records with no verdict), trace
 drift (`Code:` paths not in the repository, stale `planned:` markers, unallocated R/Q items and
 parts, change records restating or citing undefined IDs), past-due hold reminders and expired waivers,
-open inbox items and their age, retained resolved items, local machine paths in
+retained resolved inbox items, local machine paths in
 specs and agent context, links to missing files in the spec and `.prdkit/history/archive.md`, spec files
 that no chain of links from
 `product.md`, `architecture.md` or the optional `design.md` reaches (1.1 layout; retired files exempt) and `observed.md`
@@ -1235,6 +1235,8 @@ Text and JSON also report total reading lines over budget (`budget_excess_readin
 the sum of each reading-budget file's excess, not its whole size or the advisory count.
 The total uses the same reading-line count as the advisories: validated generated
 navigation is excluded, and a reader failure makes the total incomplete and fails doctor.
+If doctor cannot inventory the checkout before measuring, the total is `null` in JSON
+and no snapshot is produced. Status also fails on inaccessible local record directories.
 Byte-based agent context budgets are separate. Compaction due is an advisory at ten closes
 since the latest compaction line in either log order, including pending `.prdkit/history/log/<id>.md`
 files.
@@ -1245,6 +1247,52 @@ The default-branch checks need the ref and its tree and blob objects locally; th
 need branch ancestry. Fetch full history (for example, use
 `actions/checkout` with `fetch-depth: 0`) for the separate history-based "Closed without
 a log entry" check.
+
+### Checkout qualification
+
+Use `doctor.sh --checkout-only --strict` and `status.sh --checkout-only --json` from
+`.prdkit/scripts/bash/` to qualify one worktree. This skips sibling records and stale worktree
+registrations. The committed integration branch and history checks still apply. Plans and
+inbox escalations must resolve within the selected scope.
+
+By default, status includes all registered worktrees. This checkout's record always wins;
+for a sibling-only change, the branch with the same name wins. Doctor checks local records
+and can resolve explicit references to sibling changes. A well-formed open inbox question
+and its age are information, including under `--strict`. An unanswered escalation that
+blocks an open task is still an advisory. Malformed items, pending processing and
+missing escalations still need attention.
+
+### Reading budget baseline
+
+Doctor advises when the constitution exceeds 150 reading lines. Keep policy there, link
+procedures, and replace superseded rules in place. The separate byte limit for agent
+context files is unaffected.
+
+To allow existing reading overages while blocking new ones, capture the installed doctor's
+output on a reviewed starting revision:
+
+```bash
+bash .prdkit/scripts/bash/doctor.sh --budget-snapshot > reading-budget.tsv
+```
+
+Check the exit status before accepting the file. The first line is `prdkit-reading-excess-v1`.
+Each following line gives positive excess in reading lines, a tab, and the repository-relative
+path. A header alone means no excess. Review the file and commit it. For CI, read the
+baseline from the trusted target revision, then compare the proposed checkout:
+
+```bash
+set -e
+baseline=$(mktemp)
+trap 'rm -f "$baseline"' EXIT
+git show "$base:reading-budget.tsv" > "$baseline"
+bash .prdkit/scripts/bash/doctor.sh --budget-baseline "$baseline" --json
+```
+
+Each increase is a finding, including a new over-budget path. Shrinking or removing a file's
+excess is informational and cannot offset another file's growth. A rename counts as a new
+path. Other findings still fail; `--strict` still promotes all advisories. A missing or
+malformed baseline fails. To lower allowances, capture a new snapshot separately and review
+the reductions. Doctor never edits the baseline.
 
 ### Check changed records
 

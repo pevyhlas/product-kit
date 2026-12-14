@@ -98,6 +98,15 @@ capture() { # payload, script, args...
     local payload="$1" script="$2" rc=0
     shift 2
     bash "$installed/$script" "$@" > "$scratch/$payload.stdout" 2> "$scratch/$payload.stderr" || rc=$?
+    # Account for new standalone options only in the expected
+    # usage line; compare actual output and exit status unchanged.
+    if [ "$payload:$script:$rc" = oracle:doctor.sh:2 ]; then
+        sed 's/^Usage: doctor.sh \[--json\] \[--strict\] \[--inventory\]$/& [--checkout-only] [--budget-baseline FILE] | doctor.sh --budget-snapshot/' \
+            "$scratch/oracle.stderr" > "$scratch/usage" && mv "$scratch/usage" "$scratch/oracle.stderr" || exit 1
+    elif [ "$payload:$script:$rc" = oracle:status.sh:0 ] && [ "${1:-}" = --help ]; then
+        sed 's/^Usage: status.sh \[--json\]$/& [--checkout-only]/' "$scratch/oracle.stdout" > "$scratch/usage" &&
+            mv "$scratch/usage" "$scratch/oracle.stdout" || exit 1
+    fi
     printf '%s\n' "$rc" > "$scratch/$payload.exit"
     if [ "$script" = new-change.sh ]; then rm -f specs/changes/042-parity-created.md || exit 1; fi
 }

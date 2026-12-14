@@ -9,7 +9,7 @@ files over their reading budgets, cited
 IDs that are undefined or retired, malformed records, a closed change without its log entry,
 a malformed `.prdkit/history/log/<id>.md`, a close row over 200 characters, a spec link to
 history, old history paths (move them as the diagnostic says), a reviewed record merged without closing,
-past-due hold reminders and expired waivers, open inbox items by age, pending answers, retained resolved and
+past-due hold reminders and expired waivers, pending answers, retained resolved and
 missing inbox metadata/provenance, duplicate IDs/option keys and stale answer
 revisions, local machine
 paths, links to missing files in the spec and `.prdkit/history/archive.md`, spec files no summary links
@@ -23,6 +23,14 @@ advisories (an oversized State, delivered task or review residue) at their sourc
 close, duplicate inbox identities/fields/option keys and mismatched answer revisions are errors;
 the rest are advisories that `--strict` fails. The kit's `scripts/init.sh --check` reports
 installation drift. Never repair during diagnosis or read a clean report as readiness.
+
+Doctor checks the current checkout's records. It can resolve plans and explicit inbox
+links to changes in other registered worktrees. For isolated qualification, pass
+`--checkout-only` to exclude siblings and stale registrations. Open questions and the age
+of the oldest one are information even under `--strict`. Unanswered escalations blocking
+open tasks, missing escalations, invalid links and incomplete dispositions still require
+attention. Incoming direction belongs in processing with the owner's words in Answer.
+Reconcile noncanonical inbox IDs without silently renumbering them.
 
 `template-placeholder` locates literal fill-in slots in project-owned seeds, not reusable
 templates or their explanatory examples. `unconfirmed-default` locates seeded Rigor still
@@ -49,6 +57,14 @@ for reading budgets, not the number of advisories or the files' whole lengths. T
 100-character accounting drives each Budget advisory: validated generated navigation is
 excluded, malformed blocks still count, and a reader failure is a finding, not evidence
 of zero excess. Byte-based agent context budgets are separate.
+
+For CI in a project already over budget, run `.prdkit/scripts/bash/doctor.sh --budget-snapshot`
+on a reviewed revision. Check its exit status and review the resulting per-file allowances
+before committing them. Compare with `.prdkit/scripts/bash/doctor.sh --budget-baseline FILE`,
+using the baseline from the trusted target branch. Growth in any file is a finding, even
+when total excess falls. Review reductions in a separate snapshot. `--strict` still
+promotes every advisory.
+
 Compaction due is an advisory at ten closes since the latest compaction
 line, in either log order, plus every pending `.prdkit/history/log/<id>.md` entry. If the folded
 log cannot be read, doctor reports a finding instead of a count.

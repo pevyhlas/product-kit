@@ -119,7 +119,7 @@ git worktree add -q -b 001-programme "$WT" HEAD
 sed 's/^\*\*No-progress changes\*\*: 3/**No-progress changes**: 2/' "$record" > "$WT/$record"
 run status_json
 row="$(checkpoint)"
-assert_eq 2 "$(printf '%s' "$row" | jq -r .no_progress_changes)" "own branch wins over stale root"
+assert_eq 3 "$(printf '%s' "$row" | jq -r .no_progress_changes)" "current checkout wins over named branch"
 assert_eq "$(printf '%s' "$OUTPUT" | jq -r '.changes[0].location')" "$(printf '%s' "$row" | jq -r .location)" "same provenance"
 printf -- '- 2026-10-05 001-programme: complete — R-01 — PR 4\n' >> .prdkit/history/log.md
 run status_json

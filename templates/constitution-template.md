@@ -11,6 +11,10 @@ independent review of every substantive change while keeping medium findings adv
 `light` and state the extra review under **Review and checks**. The review check reads Rigor
 from the trusted integration branch, so a change to it applies after it merges.
 
+Keep authority, review tiers, concerns and rigor here. Update a rule in place rather than
+adding an amendment history. Link detailed procedures from project docs. The advisory
+budget is 150 reading lines; each 100 characters of a long line count as another line.
+
 ## Action policy
 
 <Commit, branch push, PR, merge, release, deploy and spending, each stated separately, with who
