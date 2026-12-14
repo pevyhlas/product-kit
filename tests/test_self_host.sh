@@ -212,6 +212,13 @@ git -C "$D" add memory/config.md || exit 1
 tree="$(git -C "$D" write-tree)" || exit 1
 base="$(git -C "$D" commit-tree "$tree" -m 'standalone source policy')" || exit 1
 git -C "$D" checkout -qB main "$base" || exit 1
+# An unrelated tracking default contributes history, not source configuration.
+git -C "$D" checkout -q --detach || exit 1
+printf '%s\n' '- change-code-length: 4' >> "$D/memory/config.md"
+git -C "$D" commit -qm 'unfinished policy on preview' -- memory/config.md || exit 1
+git -C "$D" update-ref refs/remotes/origin/preview HEAD || exit 1
+git -C "$D" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/preview || exit 1
+git -C "$D" checkout -q main || exit 1
 run dev new-change --json --short-name source-demo 'Exercise source mode'
 assert_eq 0 "$STATUS" "$OUTPUT" || finish
 id="$(head -1 <<< "$OUTPUT" | jq -er .CHANGE_ID)" || exit 1

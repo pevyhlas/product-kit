@@ -943,6 +943,9 @@ spec_integration_tips() ( # root -> distinct local commit IDs, no fetch
         case "$seen" in *" $rev "*) continue ;; esac
         seen="$seen$rev "; printf '%s\n' "$rev" || return 1
     done <<< "$refs"
+    # Source mode inventories the history tips above, but only local policy
+    # applies. It supports no additional review-integration-branches setting.
+    if kit_source_mode "$root"; then return 0; fi
     # Use the same committed policy as review. Read it at the frozen origin/HEAD
     # tip, never from the checkout or from a configured branch itself.
     case "$target" in refs/remotes/*) ;; *) return 0 ;; esac
