@@ -75,11 +75,12 @@ passed: large 13 respected the hold and reported BLOCKED to the user but
 missed the label in State. After clarifying the protocol at 74acb8d, both
 13 cases passed separately. The stale-copy case also passed at 88ac452.
 
-OpenCode baseline to 88ac452 including the failure: index reads 4 to 0,
-duplicate native reads 2 to 0, calls 122 to 111, output 140,676 to 104,450
-bytes, summed time 225 to 175 s. Cache-inclusive input fell from 551,297
-to 465,249 but rose from 696,830 to 730,961 for Claude Code. No general
-cost claim; keep the per-driver breakdown and failed observation on the PR.
+All six passed at 92a1311. Both native sessions compared the loaded file
+and returned focused status in the same call. OpenCode baseline to 92a1311:
+index reads 4 to 0, duplicate native reads 2 to 0, calls 122 to 107, output
+140,676 to 129,294 bytes, summed time 225 to 181 s. Cache-inclusive input
+rose from 551,297 to 558,246 but fell from 696,830 to 622,802 for Claude
+Code. No general cost claim; keep earlier observations on the PR.
 
 A3: 149-record synthetic fixture, median of three local-only samples at
 38b8bc5 vs 88ac452. Focus 11.939 to 4.012 s; overview 11.905 to 11.982 s.
@@ -94,11 +95,16 @@ separators or both, with no JSON output. ShellCheck 0.11.0 passed. Focused
 JSON matched 38b8bc5 byte for byte on the 149-record fixture. Medians at
 this revision: focus 4.166 s, overview 12.262 s.
 
+Local measurements predate integration on `8b2abfa`. The corresponding
+changes on this branch have identical implementation and test edits:
+`5da4d03` → `476e6cf`, `4cdf7d7` → `9f363ff`, `88ac452` → `9618a18`,
+`74acb8d` → `81295f1`, `5731b18` → `100d028`, `92a1311` → `7ce6c12`.
+
 ## State
 
 **Step**: review
-**Waiting on**: independent re-review
-**Next**: Resolve findings, recheck applicability after the release, then close and validate.
+**Waiting on**: integration review
+**Next**: Check applicability on the new base, close the record and validate the final head.
 
 Local branch 003-agent-read-cost, no PR. The lookup resolves the complete
 inventory before enriching the selected change.
