@@ -778,7 +778,7 @@ this documentation cannot establish that registration. Without it enforcement is
 
 #### Direct required-workflow recipe
 
-The [recipe](https://github.com/pevyhlas/product-kit/blob/main/examples/prdkit-review.yml) is
+The [recipe](../examples/prdkit-review.yml) is
 for GitHub.com PRs and, with the same registration, merge groups. It lives outside the installer because the workflow belongs in
 the owner's protected workflow source, alongside a reviewed copy of the launcher. Keep
 builds and baseline CI in their own workflows.
@@ -874,9 +874,10 @@ that capability does not make GitHub dispatch them to W.
    event no longer binds, the run cannot be rerun, or the ruleset still accepts an
    earlier green result, **hold the merge**. Never waive a failed or missing run.
 
-The [installed review workflow](https://github.com/pevyhlas/product-kit/blob/main/workflows/review.md#github-required-workflow-refresh-and-land)
-links an optional `pull_request_review` signal and trusted `workflow_run` pilot. The
-signal has no write access. The worker runs from the protected default branch, binds the
+The [review playbook](../workflows/review.md#github-required-workflow-refresh-and-land)
+lists the paths for the optional [`pull_request_review` signal](../examples/prdkit-review-signal.yml)
+and [trusted `workflow_run` pilot](../examples/prdkit-review-refresh.yml).
+The signal has no write access. The worker runs from the protected default branch, binds the
 signal to one same-repository PR/head/target, then matches the active immutable review
 registration to the executed workflow file and latest attempt. GitHub may update a
 run's PR association, even when a new PR reuses the same branch and head SHA. The

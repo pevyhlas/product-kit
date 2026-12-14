@@ -1,8 +1,12 @@
 # Prepare independent review briefs
 
-Use `review_dispatch.py` for an open, same-repository GitHub PR with a change
-record at its head. The PR gate's selector must choose that record. For
-multi-repository specs, use the manual procedure. One invocation builds one [review package](review-packages.md)
+Automated dispatch is optional. Mapping review lenses does not opt a project in.
+By default, build the [standard package](review-packages.md) and assign reviewers
+manually for every required lens. Multi-repository specs use that route too.
+
+If the project has adopted automated dispatch, use `review_dispatch.py` for
+an open, same-repository GitHub PR with a change record at its head. The PR
+gate's selector must choose that record. One invocation builds one package
 and a brief for each required lens. It reads GitHub; it does not post reviews,
 start workflows, push commits or authorize merging.
 

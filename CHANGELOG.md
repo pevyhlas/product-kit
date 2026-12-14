@@ -31,6 +31,12 @@ change by change.
   details and rendering the result. It still checks the full record inventory,
   owner restrictions and related outcome checkpoints.
 
+### Fixed
+
+- The review playbook keeps [automated dispatch](docs/review-dispatch.md) optional
+  even with required lenses and directs operators to procedures at the adopted
+  kit revision ([#429](https://github.com/pevyhlas/product-kit/issues/429)).
+
 ## [3.12.1] — 2026-12-14 — focused resume and review evidence
 
 ### Adoption
