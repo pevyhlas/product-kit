@@ -7,6 +7,8 @@ For anything beyond a small fix, open an issue first and agree on the change the
 
 Closes #
 
+<!-- For a source change, add one line here using its full ID, e.g. Change: 007-export -->
+
 ## Checklist
 
 - [ ] Opened as a draft, and linked to its issue above (a small fix may skip the issue)

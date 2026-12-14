@@ -35,18 +35,21 @@ assert_contains "$(job bind)" 'SHADOW_READ_TOKEN:' 'token is scoped to the bindi
 assert_contains "$(cat "$WF")" 'github.event.workflow_run.pull_requests[0].number' 'wake-up concurrency uses the PR number'
 assert_contains "$(cat "$WF")" "format('pr-{0}', inputs.pr)" 'dispatch uses the same PR group'
 assert_eq "    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'pull_request'" "$(job bind | grep -E '^    if:' || true)" 'non-PR CI wakes skip Bind at job level'
-for phase in bind install verify; do
+for phase in bind review install verify; do
     assert_contains "$(job "$phase")" 'runs-on: ubuntu-24.04' "$phase runs on a GitHub-hosted runner"
     assert_contains "$(job "$phase")" 'timeout-minutes:' "$phase has a timeout"
 done
 
 it 'only the sandbox runs H and only its current attempt artifact reaches Verify'
-for phase in install verify; do
+for phase in review install verify; do
     assert_eq '    permissions: {}' "$(job "$phase" | grep '^    permissions:')" "$phase has no token scopes"
     # shellcheck disable=SC2016 # Match the workflow's literal shell variable.
     assert_contains "$(job "$phase")" 'checkout -q --detach "$BOUND_P"' "$phase checks out P anonymously"
     assert_not_contains "$(job "$phase")" 'actions/checkout@' "$phase does not use a checkout token"
 done
+assert_eq '    needs: bind' "$(job review | grep '^    needs:')" 'receiving review needs no installation'
+assert_contains "$(job review)" 'source_gate_shadow.py" review' 'P evaluates receiving obligations independently'
+assert_not_contains "$(job review)" 'artifact' 'no installer handoff to receiving review'
 assert_contains "$(job install)" 'source_gate_shadow.py" install' 'the host calls the trusted wrapper'
 assert_not_contains "$(job install)" 'scripts/init.sh' 'the workflow does not invoke H directly'
 assert_eq 1 "$(grep -c 'actions/upload-artifact@' "$WF")" 'only one upload'

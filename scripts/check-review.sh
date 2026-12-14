@@ -580,7 +580,15 @@ t0_paths() { # rev -> configured entries, one per line
         /^- review-t0-paths:/ {
             n++; value = $0; sub(/^- review-t0-paths:[[:space:]]*/, "", value)
         }
-        END { if (n == 1) { gsub(/,/, " ", value); print value } }' | tr -s ' \t\r' '\n' |
+        END { if (n == 1) print value }' |
+        if kit_source_mode "$root"; then
+            # Only commas separate source paths. An internal space must never
+            # turn the tail of a directory name into another T0 exemption.
+            tr ',' '\n' | LC_ALL=C sed 's/^[[:blank:]]*//;s/[[:blank:]]*$//'
+        else
+            # Preserve the installed check's legacy whitespace separators.
+            tr -s ', \t\r' '\n'
+        fi |
         grep -v -e '^$' -e '^/' -e '[][*?\\"]' -e '^\.\./' -e '/\.\./' -e '/\.\.$' -e '^\.\.$' || true
 }
 metadata_mode_problems() { # rev -> the record or log path when it is there but not a regular file
@@ -1126,6 +1134,18 @@ if $json; then
     if $diagnostics; then
         printf ',"diagnostics":{"base_ref":"%s","base_at":"%s","policy_ref":"%s","policy_at":"%s","head":"%s"}' \
             "$(json_escape "$base_canonical")" "$import_base" "$(json_escape "$trusted_default")" "$policy_at" "$head"
+        # Source adapters need the actual rule, not free-form problems containing PR paths.
+        if kit_source_mode "$root"; then
+            config_state="$path_route"
+            if [ "$path_route" = absent ]; then
+                if [ -s "$work/path-config" ]; then config_state=configured; else config_state=defaults; fi
+            fi
+            t0_violation=false
+            if [ -n "${t0_bad:-}" ]; then t0_violation=true; fi
+            printf ',"source_review":{"start":"%s","config":"%s","layers":"%s","declared":"%s","floor":"%s","rule":"%s","t0_violation":%s,"history_clean":%s}' \
+                "$start" "$config_state" "$layer_floors" "$declared_tier" "$floor" "$floor_kind" \
+                "$t0_violation" "$record_history_clean"
+        fi
     fi
     printf '}\n'
 elif [ "$result" = pass ]; then

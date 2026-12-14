@@ -11,6 +11,12 @@ change by change.
 
 ## [Unreleased]
 
+### Added
+
+- The advisory [source gate](docs/self-hosting.md#shadow-source-gate) reports review
+  obligations for the final PR head separately from consumer compatibility
+  ([#356](https://github.com/pevyhlas/product-kit/issues/356)).
+
 ## [3.12.1] — 2026-12-14 — focused resume and review evidence
 
 ### Adoption

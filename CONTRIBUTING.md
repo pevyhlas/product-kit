@@ -48,8 +48,10 @@ points small, operational contracts explicit, and examples generic.
   kit-only tooling that the installer never ships to consumers.
 
 The [constitution](memory/constitution.md) governs contributions. Open records live in
-`specs/changes/`; closing leaves a short history entry. Cite the change ID in the PR and
-include acceptance evidence. Local structural review and the [consumer probe](docs/self-hosting.md#run-a-probe)
+`specs/changes/`; closing leaves a short history entry. Put one unindented `Change: 007-export`
+line in the PR description, replacing the example with the full source ID for
+[advisory review](docs/self-hosting.md#shadow-source-gate). Include acceptance evidence.
+Local structural review and the [consumer probe](docs/self-hosting.md#run-a-probe)
 are evidence for reviewers. Source CI, independent review and release decisions remain separate.
 
 Rules the tests enforce:
