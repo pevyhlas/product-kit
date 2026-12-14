@@ -31,9 +31,10 @@ change by change.
 - `status.sh --focus HANDLE` returns one open change, matching checkouts, outcome
   context and the invoking checkout's restrictions as JSON. Add `--local-only`
   to skip host reads. Recheck restrictions in the delivery checkout before acting.
-- `facts.sh --check-pair DIR` checks the change, review range and entire rendered
-  summary without repeating collection. `--expect-index SHA256` checks the copy
-  against the original index after packaging.
+- [Check a facts pair](https://github.com/pevyhlas/product-kit/blob/v3.12.1/docs/review-packages.md#exact-head-facts-pack)
+  with `facts.sh ID --base BASE --head HEAD --check-pair DIR` using full commit IDs.
+  This verifies the change, review range and rendered summary without repeating
+  collection. Add `--expect-index SHA256` to compare the packaged copy with the original.
 
 ### Changed
 
