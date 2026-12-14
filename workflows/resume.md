@@ -11,14 +11,24 @@ metadata:
 **Writes**: none during lookup.
 **Result**: the right worktree, what changed since handoff and the next eligible action or blocker.
 
-From the project root, follow the protocol. For example, to find `export-csv`
-without a host read (ordinary GitHub status may query merged PR counts):
+Follow this checkout's installed protocol first. Use the requested topic directly:
+“resume export” → `bash .prdkit/scripts/bash/status.sh --local-only --focus export`.
+This resolves the ID and checks restrictions without listing records or querying the host.
+
+**Native skill only:** use this single call instead of also reading the playbook.
+Set `skill` to the absolute path of the freshly loaded `SKILL.md`. If the
+comparison fails, follow the returned installed playbook instead of this copy.
 
 ```bash
-bash .prdkit/scripts/bash/status.sh --local-only --focus export-csv
+if cmp -s "$skill" .prdkit/workflows/resume.md; then
+  bash .prdkit/scripts/bash/status.sh --local-only --focus export-csv
+else
+  cat .prdkit/workflows/resume.md
+fi
 ```
 
-Substitute the supplied ID, slug or code. With no handle, use `status.sh --local-only` for
+Substitute the supplied ID, slug or code. Reuse that result while inputs are current.
+With no handle, use `status.sh --local-only` for
 the overview. If ambiguous, show the candidates and resolve the choice before editing.
 If lookup fails, report the error; don't open a replacement. For a known PR
 already closed on its branch, check `.prdkit/workflows/review.md` for the
@@ -27,8 +37,9 @@ closing-head review. Use the full ID thereafter.
 **A unique ID can have several checkouts.** Status prefers its local copy, even
 on main. Reconcile `matching_checkouts` with the delivery branch and handoff.
 Before edits or retries, stop if the active checkout is unclear. In a different
-worktree rerun focused status there with `--checkout-only`; holds and inbox
-come from the invoking checkout. Respect restrictions from either copy.
+worktree check its installed guidance and rerun focused status there with
+`--local-only --checkout-only`; holds and inbox come from the invoking checkout.
+Respect restrictions from either copy.
 
 Check `specs/changes/<id>.md`, parent checkpoint, Git state, policy and relevant
 spec in the delivery worktree. Run `bash .prdkit/scripts/bash/bounds.sh <id>`

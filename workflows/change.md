@@ -10,8 +10,9 @@
 Acceptance and State, leaving Tasks byte-for-byte unchanged, even for a task
 whose outcome is verification itself. Only a delivery removes task lines.
 
-For matching work, [resume in its checkout](resume.md). Open only bounded work;
-settle consequential questions first. For a new change run
+For matching work, [resume in its checkout](resume.md). If you just completed
+those checks there and inputs are unchanged, continue from that result.
+Open only bounded work; settle consequential questions first. For a new change run
 `bash .prdkit/scripts/bash/new-change.sh --json --short-name <name> "<intent>"`.
 Work in `WORKTREE_PATH` on the rendered `CHANGE_FILE`. A fresh worktree starts at committed
 HEAD: bring over needed owner direction and spec context from `UNCARRIED_SPECS`.

@@ -7,12 +7,14 @@ $ARGUMENTS
 ```
 
 Read `.prdkit/workflows/protocol.md`. Answer questions from the spec and code.
-For action, use the matching operation in `.prdkit/workflows/README.md`.
+Go directly to the requested operation:
 
 - `--explore`: no edits.
-- `--plan`: change record and proportional plan, no implementation.
-- `--execute`: carry out the bounded change.
-- `continue`: reconcile State with the checkout via `.prdkit/workflows/resume.md`.
+- Open or build: `.prdkit/workflows/change.md`. `--plan`: change record and
+  proportional plan, no implementation. `--execute`: carry out the bounded change.
+- `continue`: reconcile State with the checkout via `.prdkit/workflows/resume.md`
+  (native reuse per protocol).
+- Review, merge or close: `.prdkit/workflows/review.md`.
 
 Apply `.prdkit/workflows/spec.md` to spec edits. Keep pending direction in the
-inbox until incorporated with provenance.
+inbox (`.prdkit/workflows/inbox.md`) until incorporated with provenance.

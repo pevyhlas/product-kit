@@ -82,9 +82,17 @@ mkdir .agents/skills/product-kit-resume &&
   cp .prdkit/workflows/resume.md .agents/skills/product-kit-resume/SKILL.md
 ```
 
-The fresh directory avoids replacing an existing skill. The copy is project-owned;
-compare it with the installed operation on upgrade. Use the root your harness loads,
+The fresh directory avoids replacing an existing skill. Use the root your harness loads
 and verify it discovers `product-kit-resume` before relying on automatic selection.
+The copy is project-owned. Compare it on upgrade and refresh it deliberately.
+
+The [installed protocol](../workflows/protocol.md#context-order) takes precedence.
+A fresh, complete native load saves a playbook read only if the actual loaded file
+matches this checkout's installed operation byte for byte. A skill name, another copy
+at the example path or a cached load is insufficient. On doubt or difference use
+the installed text; if unavailable, stop. Repeat in a different checkout and check
+both sets of restrictions. This is agent guidance, not a harness-enforced check.
+
 No native skill loader or protocol server is needed to follow the playbook directly.
 The [optional projection](customization.md#optional-skill-projection) controls access
 for configured agents separately.

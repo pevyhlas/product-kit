@@ -1,8 +1,9 @@
 # Product-Kit protocol
 
 Work toward the requested outcome. The spec rules out expensive wrong choices;
-code and tests define exact behavior. Use the [matching operation](README.md)
-and its helpers for facts. Judge intent, conflicts and evidence yourself.
+code and tests define exact behavior. Go directly to the requested operation;
+use the [index](README.md) only if the route is unclear. Use helpers for facts.
+Judge intent, conflicts and evidence yourself.
 
 ## Authority
 
@@ -19,9 +20,10 @@ record and act on them. An agent's paraphrase, summary or allocation is informat
 
 Record a stop as a HOLD in `specs/records.md` with the owner's exact words,
 source, date and stated scope. Clarify before changing scope. `until=` reminds;
-only the issuer can explicitly name and lift the hold. While held, record only
-read-only observations and attempt classification in State. Preserve held Tasks,
-Acceptance and evidence; reporting a hold is no rerun.
+only the issuer can explicitly name and lift the hold. When asked to update a
+held record, write `BLOCKED` and the hold ID in State with who can lift it.
+Limit other State notes to read-only observations and attempt classification.
+Preserve held Tasks, Acceptance and evidence; reporting a hold is no rerun.
 
 For long HOLD or WAIVER quotes use `.prdkit/templates/authority-template.md`
 and a unique heading in `specs/authority.md`. Paste the output of
@@ -65,7 +67,15 @@ are distinct claims. Never invent usage, approval or results.
 
 ## Context order
 
-For changes, start with the request, [open record](resume.md) and parent outcome.
+Reuse complete, current playbooks already in context here. Still refresh live inputs.
+Before following a native `product-kit-resume`, run
+`cmp -s "$skill" .prdkit/workflows/resume.md` with the actual loaded file's path.
+Only exit 0 for a fresh, complete load from that unchanged file saves a second read.
+Otherwise ignore the copy and read the installed operation; stop if unavailable.
+Recheck in each checkout.
+
+For changes, start with the request, open record and parent outcome.
+Use [resume](resume.md) to recover existing work and check the delivery checkout.
 Read product and architecture summaries in full, relevant design and parts on
 both sides of touched interfaces, then code and tests. Read legacy material only
 when linked by a part. Build for the current lifecycle stage; later stages need

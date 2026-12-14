@@ -84,7 +84,15 @@ later="$(if [ -n "$stage_now" ]; then
         END { print out }'
 fi)"
 checkouts="$(verify_lines spec_checkouts "$root" "$checkout_scope")"
-changes="$(verify_lines spec_open_changes "$root" "$archive_index" "$checkout_scope" "$checkouts")"
+inventory_scope="$checkout_scope"
+if [ -n "$focus" ]; then
+    if [ ! -f "$SCRIPT_DIR/record_signals.py" ] || ! command -v python3 >/dev/null; then
+        echo 'Focused status needs record_signals.py and Python 3.11+; use status.sh for the overview.' >&2
+        exit 1
+    fi
+    inventory_scope=focus
+fi
+changes="$(verify_lines spec_open_changes "$root" "$archive_index" "$inventory_scope" "$checkouts")"
 # Once records have codes, filename order no longer suggests chronology.
 # Preserve existing order in all-numeric projects and list undated records last.
 if LC_ALL=C awk -F "$SEP" "$CHANGE_ID_AWK"'NF && change_key($1) == $1 { coded = 1 }
@@ -96,8 +104,25 @@ inbox="$(verify_lines spec_inbox "$root")"
 escalations="$(verify_lines diagnostic_inbox_escalations "$root" "$inbox" "$changes" status)"
 escalations=$'\n'"$escalations"
 records="$(verify_lines spec_records "$root")"
+# All children count when deciding whether a parent is required or unclosed.
+parents="$(printf '%s\n' "$changes" | awk -F '\037' '$7 != "" && $7 != "none" { print $7 }' | sort -u)"
+focus_id=""; focus_parent=""
+metadata_rows="$changes"; progress_rows="$changes"
+if [ -n "$focus" ]; then
+    focus_id="$(awk -F "$SEP" 'NF && NF != 16 { exit 1 } NF { print $1 FS $3 FS $4 }' <<< "$changes" |
+        python3 -IB -X utf8 "$SCRIPT_DIR/record_signals.py" select "$focus")"
+    is_change_id "$focus_id" || exit 1
+    focus_parent="$(awk -F "$SEP" -v id="$focus_id" '$1 == id { print $7 }' <<< "$changes")"
+    # Keep the winning record and its parent checkpoint. Run the normal
+    # readers also where a duplicate header, sibling part lookup or unscoped
+    # checkpoint could fail. Strip the inventory-only hint (field 15).
+    metadata_rows="$(awk -F "$SEP" -v id="$focus_id" '
+        $1 == id || $15 ~ /header/ || ($16 != "." && $15 ~ /part/)' <<< "$changes" | cut -d "$SEP" -f1-14,16)"
+    progress_rows="$(awk -F "$SEP" -v id="$focus_id" -v parent="$focus_parent" '
+        $1 == id || $1 == parent || $15 ~ /progress/' <<< "$changes" | cut -d "$SEP" -f1-14,16)"
+fi
 merged_prs=""
-if ! $local_only; then merged_prs="$(diagnostic_merged_pr_counts "$root" "$host" "$changes")"; fi
+if ! $local_only; then merged_prs="$(diagnostic_merged_pr_counts "$root" "$host" "$metadata_rows")"; fi
 planned_rows=""
 if [ -n "$changes" ]; then planned_rows="$(verify_lines spec_planned_at "$root")"; fi
 
@@ -130,6 +155,7 @@ change_metadata() { # open rows -> same rows with PR/marker counts and task meta
             graph="$(verify_lines spec_part_graph "$other_items" "$other_headers" "${topology:+partial}")" || return 1
             known="$(known_task_parts "$graph")" || return 1
         fi
+        [ -z "$focus_id" ] || [ "$id" = "$focus_id" ] || continue
         tallies="$(printf '%s\n' "$metadata" | awk -F "$SEP" -v known="$known" -v missing="$missing" '
             $1 == "tags" { tag_rows++; tags = $2; next }
             $1 == "specified" { open = $2; next }
@@ -166,7 +192,7 @@ change_metadata() { # open rows -> same rows with PR/marker counts and task meta
         printf '%s\037%s\037%s\037%s\037%s\n' "$row" "$merged" "$planned" "$owner_tasks" "$tallies" || return 1
     done <<< "$1"
 }
-detailed_changes="$(verify_lines change_metadata "$changes")"
+detailed_changes="$(verify_lines change_metadata "$metadata_rows")"
 
 change_metadata_json() { # tags, part tallies, unassigned tally, invalid assignments
     local tags="$1" tallies="$2" unassigned="$3" tag tally part counts sep=""
@@ -216,7 +242,6 @@ invalid_task_parts() { # tab-separated line:reason:part records
 
 # Use the same winning worktree record. Children reference the parent; ordinary standalone
 # changes have no outcome row. A referenced but missing/incomplete parent stays visibly unknown.
-parents="$(printf '%s\n' "$changes" | awk -F '\037' '$7 != "" && $7 != "none" { print $7 }' | sort -u)"
 progress="$(while IFS="$SEP" read -r id title _ _ _ _ parent _ _ _ _ _ _ _ loc; do
     [ -n "$id" ] || continue
     required=false
@@ -225,9 +250,11 @@ progress="$(while IFS="$SEP" read -r id title _ _ _ _ parent _ _ _ _ _ _ _ loc; 
     change_root="$(change_root_at "$loc")"
     [ -f "$change_root/specs/changes/$id.md" ] || exit 1
     checkpoint="$(verify_lines spec_change_progress "$change_root/specs/changes/$id.md" "$required")" || exit 1
+    [ -z "$focus_id" ] || [ "$id" = "$focus_id" ] || [ "$id" = "$focus_parent" ] || continue
     [ -z "$checkpoint" ] || printf '%s\037%s\037%s\037%s\n' "$id" "$title" "$loc" "$checkpoint"
-done <<< "$changes"
+done <<< "$progress_rows"
 while IFS= read -r parent; do
+    [ -z "$focus_id" ] || [ "$parent" = "$focus_parent" ] || continue
     is_change_id "$parent" || continue
     if ! printf '%s\n' "$changes" | cut -d "$SEP" -f1 | grep -qxF "$parent"; then
         checkpoint="$(verify_lines spec_change_progress /dev/null true)" || exit 1
@@ -476,15 +503,10 @@ status_json() {
         printf ',"checkout_scope":%s,"checkouts":[' "$(js "$checkout_scope")"
         sep=""
         while IFS="$SEP" read -r path branch loc; do
-            printf '%s{"location":%s,"branch":%s,"records":[' "$sep" "$(js "$loc")" "$(js "$branch")"
-            sep=""
-            for record in "$path"/specs/changes/*.md; do
-                [ -f "$record" ] || continue
-                name="${record##*/}"
-                printf '%s%s' "$sep" "$(js "${name%.md}")"
-                sep=,
-            done
-            printf ']}'
+            record=""
+            if [ -f "$path/specs/changes/$focus_id.md" ]; then record="$(js "$focus_id")"; fi
+            [ -n "$record" ] || [ "$branch" = "$focus_id" ] || continue
+            printf '%s{"location":%s,"branch":%s,"records":[%s]}' "$sep" "$(js "$loc")" "$(js "$branch")" "$record"
             sep=,
         done <<< "$checkouts"
         printf ']'
@@ -493,11 +515,10 @@ status_json() {
 }
 
 if [ -n "$focus" ]; then
-    if [ ! -f "$SCRIPT_DIR/record_signals.py" ] || ! command -v python3 >/dev/null; then
-        echo 'Focused status needs record_signals.py and Python 3.11+; use status.sh for the overview.' >&2
-        exit 1
-    fi
-    status_json | python3 -IB -X utf8 "$SCRIPT_DIR/record_signals.py" focus "$focus"
+    # These overview collections have already been checked. Avoid rendering
+    # (and then discarding) every spec item, deployment and branch.
+    items=""; part_graph=""; deploys=""; branches=""
+    status_json | python3 -IB -X utf8 "$SCRIPT_DIR/record_signals.py" focus "$focus_id"
     exit 0
 elif $json; then
     status_json

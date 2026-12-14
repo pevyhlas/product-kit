@@ -2505,7 +2505,8 @@ spec_records() { # root
 
 # Open changes: id, title, opened, step, waiting on, next, parent, acceptance total, passed,
 # failed or blocked, highest attempts, stalled items (not passed, and attempts >= 3 or BLOCKED;
-# comma-separated), Waiting on and Next field status.
+# comma-separated), Waiting on and Next field status. Focus also flags records
+# that may need the full readers even when they are not the requested change.
 spec_changes() { # root [current checkout] [scope]
     local root="$1" path expected name
     for path in "$root"/specs/changes/*.md; do
@@ -2524,19 +2525,36 @@ spec_changes() { # root [current checkout] [scope]
         fi
         verify_lf_file "$path" || { printf 'Invalid change record text: %s\n' "$path" >&2; return 1; }
         expected="$(wc -l < "$path")" || return 1
-        awk -v expected="$expected" -v id="$(spec_field "$(basename "$path" .md)")" "$SPEC_SKIP_AWK $SPEC_CHANGE_PARENT_AWK"'
+        awk -v expected="$expected" -v id="$(spec_field "$(basename "$path" .md)")" -v scope="${3:-}" \
+            "$SPEC_SKIP_AWK $SPEC_CHANGE_PARENT_AWK $SPEC_SPECIFIED_LINES_AWK"'
             BEGIN { gsub(/[\037\r\n]/, " ", id) }
             function trim(s) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); return s }
             function field(line, name,   v) {
                 v = line; sub("^.*\\*\\*" name "\\*\\*:[[:space:]]*", "", v); sub(/[[:space:]]+·.*/, "", v); return trim(v)
             }
             function presence(n,v) { return !n ? "missing" : n>1 ? "duplicate" : v=="" ? "blank" : "present" }
+            scope == "focus" {
+                # Ambiguity reports use the same literal Step override as status.
+                specified_line($0)
+                # Duplicate headers fail status. Count even examples and inline
+                # fields here; only the full metadata reader decides validity.
+                s = $0
+                parts += gsub(/\*\*Parts\*\*:/, "", s)
+                journeys += gsub(/\*\*Journeys\*\*:/, "", s)
+                tags += gsub(/\*\*Tags\*\*:/, "", s)
+                if (index($0, "(P")) assignment = 1
+                # Row encoding can change Markdown visibility. In that case
+                # defer the whole record to the unmodified progress reader.
+                if (index($0, "\037")) checkpoint = 1
+            }
             {
                 gsub(/\037/, " "); sub(/\r$/, "")
                 # Only visible Markdown can declare a parent. Inline comments
                 # in State values are literal field text, as before.
                 raw = $0
                 if (spec_skip($0)) next
+                # Match visible keys, including words split by inline comments.
+                if (scope == "focus" && /^\*\*(Outcome|No-progress changes|Progress limit)\*\*:/) checkpoint = 1
                 $0 = change_without_tags($0)
                 if (sec == "State" && raw ~ /^\*\*(Step|Waiting on|Next)\*\*:/) $0 = raw
             }
@@ -2569,7 +2587,12 @@ spec_changes() { # root [current checkout] [scope]
                 if (fields["Parent"] == 1 && header["Parent"] == "none") parent = "none"
                 if (note_count == 1 && (!fields["Parent"] || parent == "none")) parent = note_parent
                 gsub(/\t/, " ", title); gsub(/\t/, " ", waiting); gsub(/\t/, " ", nxt)
-                print id "\037" title "\037" opened "\037" step "\037" (nw==1 ? waiting : "") "\037" (nn==1 ? nxt : "") "\037" parent "\037" total + 0 "\037" passed + 0 "\037" failed + 0 "\037" maxatt + 0 "\037" stalled "\037" presence(nw,waiting) "\037" presence(nn,nxt)
+                if (scope == "focus") {
+                    if (specified_tasks() != "-") step = "specified"
+                    checks = "\037" (parts > 1 || journeys > 1 || tags > 1 ? "header" : "") \
+                        (assignment ? "part" : "") (checkpoint ? "progress" : "")
+                }
+                print id "\037" title "\037" opened "\037" step "\037" (nw==1 ? waiting : "") "\037" (nn==1 ? nxt : "") "\037" parent "\037" total + 0 "\037" passed + 0 "\037" failed + 0 "\037" maxatt + 0 "\037" stalled "\037" presence(nw,waiting) "\037" presence(nn,nxt) checks
             }' "$path" || { printf 'Change record reader failed: %s (expected %s lines)\n' "$path" "$expected" >&2; return 1; }
     done
     return 0
@@ -2785,7 +2808,7 @@ _spec_closed_ids() {
 
 # Current records win. For sibling-only IDs, prefer the branch named after
 # the change. In references mode sibling rows contain just ID and location.
-spec_open_changes() ( # root, validated archive log index [overview|checkout|references] [checked inventory]
+spec_open_changes() ( # root, validated archive log index [overview|checkout|references|focus] [checked inventory]
     local root="$1" path branch loc row checkouts changes
     set -o pipefail
     # A worktree branched before a close may still carry the record: the current log and
@@ -3086,7 +3109,7 @@ spec_git_unreplaced() { # git args -> checked lines, ignoring local replacement 
 # typed rows also include checkpoint-only and zero-task specified records.
 spec_unclosed_changes() ( # root rev [--rows]
     set -o pipefail
-    local root="$1" rev="$2" mode="${3:-}" path paths row record_text parsed tasks entry
+    local root="$1" rev="$2" mode="${3:-}" path paths row record_text parsed tasks entry object pinned
     # Legacy reads keep honouring local replacements; only the opt-in is pinned without them.
     # shellcheck disable=SC2031 # set locally for this reader as well.
     export GIT_NO_LAZY_FETCH=1
@@ -3094,16 +3117,28 @@ spec_unclosed_changes() ( # root rev [--rows]
     while IFS= read -r row; do
         path="${row#*$'\t'}"
         case "$path" in specs/changes/*.md) ;; *) continue ;; esac
-        # Keep the legacy read (and Git diagnostics for non-blobs such as gitlinks).
-        record_text="$(verify_lines git -C "$root" cat-file blob "$rev:$path")" || return 1
+        # Local-only status already ignores replacements. Its checked tree row
+        # pins both reads to one regular blob, even if the branch moves.
+        object="$rev:$path"; pinned=0
+        if [ "${GIT_NO_REPLACE_OBJECTS:-}" = 1 ] &&
+            [[ "$row" =~ ^100(644|755)\ blob\ ([0-9a-f]{40}([0-9a-f]{24})?)$'\t' ]]; then
+            object="${BASH_REMATCH[2]}"; pinned=1
+        fi
+        record_text="$(verify_lines git -C "$root" cat-file blob "$object")" || return 1
         [ -n "$record_text" ] || { printf 'Empty committed change record: %s\n' "$path" >&2; return 1; }
         parsed="$(printf '%s\n' "$record_text" |
-            awk -v id="$(spec_field "$(basename "$path" .md)")" "$SPEC_SKIP_AWK $SPEC_CHANGE_PARENT_AWK"'
+            awk -v pinned="$pinned" -v id="$(spec_field "$(basename "$path" .md)")" \
+                "$SPEC_SKIP_AWK $SPEC_CHANGE_PARENT_AWK $SPEC_SPECIFIED_LINES_AWK"'
+            pinned { specified_line($0) }
             { gsub(/\037/, " "); if (spec_skip($0)) next; $0 = change_without_tags($0) }
             /^## / { sec = $0; next }
             sec != "## State" { next }
             /^### Outcome checkpoint[[:space:]]*$/ { checkpoint = 1 }
-            END { print id "\037" change_parent() "\037" (checkpoint + 0) }')" || return 1
+            END { print id "\037" change_parent() "\037" (checkpoint + 0) (pinned ? "\037" specified_tasks() : "") }')" || return 1
+        if [ "$pinned" = 1 ]; then
+            printf '%s\n' "$parsed" || return 1
+            continue
+        fi
         # The opt-in and its task count come only from the regular blob committed at
         # this path, ignoring replacements; anything else never opts in.
         tasks=-

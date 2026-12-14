@@ -17,6 +17,15 @@ change by change.
   obligations for the final PR head separately from consumer compatibility
   ([#356](https://github.com/pevyhlas/product-kit/issues/356)).
 
+### Changed
+
+- Agents go directly to known operations. A freshly loaded [local resume skill](docs/harnesses.md#resume-skill)
+  can replace a second playbook read only after matching the installed file in that
+  checkout. Review project-owned copies on upgrade ([#423](https://github.com/pevyhlas/product-kit/issues/423)).
+- `status.sh --focus HANDLE` now resolves the change before collecting task
+  details and rendering the result. It still checks the full record inventory,
+  owner restrictions and related outcome checkpoints.
+
 ## [3.12.1] — 2026-12-14 — focused resume and review evidence
 
 ### Adoption

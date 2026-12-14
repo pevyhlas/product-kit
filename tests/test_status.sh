@@ -109,6 +109,9 @@ run bash "$STATUS_SH" --json
 assert_eq 0 "$STATUS"
 assert_eq '[false]' "$(jq -c '[.changes[] | select(.id == "001-plan") | .merged_unclosed]' <<< "$OUTPUT")" \
     "a legacy replacement read is unchanged"
+run bash "$STATUS_SH" --local-only --focus plan
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq true "$(jq -r '.change.merged_unclosed' <<< "$OUTPUT")" "local lookup ignores the replacement checkpoint"
 git replace -d "$legacy_oid" >/dev/null || exit 1
 # A committed opt-in holds even when a local replacement hides it.
 printf '# Change: Merged plan\n\n## State\n**Step**: specified\n\n- [ ] Deliver\n' > specs/changes/001-plan.md
@@ -121,6 +124,9 @@ run bash "$STATUS_SH" --json
 assert_eq 0 "$STATUS"
 assert_eq '[false]' "$(jq -c '[.changes[] | select(.id == "001-plan") | .merged_unclosed]' <<< "$OUTPUT")" \
     "a replacement cannot hide a committed opt-in"
+run bash "$STATUS_SH" --local-only --focus plan
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq false "$(jq -r '.change.merged_unclosed' <<< "$OUTPUT")" "local lookup uses the original specified blob"
 git replace -d "$specified_oid" >/dev/null &&
     git symbolic-ref --delete refs/remotes/origin/HEAD &&
     git update-ref -d "$default_ref" || exit 1
@@ -721,7 +727,10 @@ run bash -c 'cd .worktrees/001-greet && bash .prdkit/scripts/bash/status.sh --js
 assert_eq 0 "$STATUS" "$OUTPUT"
 assert_eq . "$(jq -r '.changes[0].location' <<< "$OUTPUT")" "linked checkout sees its own copy"
 assert_not_contains "$OUTPUT" "local copy"
-cp .worktrees/001-greet/specs/changes/001-greet.md "$_SCRATCH_CWD/linked"
+mv .worktrees/001-greet/specs/changes/001-greet.md "$_SCRATCH_CWD/linked"
+run bash "$P2/.prdkit/scripts/bash/status.sh" --focus greet --local-only
+assert_eq '[true,false]' "$(jq -c '[.matching_checkouts[].has_record]' <<< "$OUTPUT")" \
+    'focus still lists the named delivery branch when only the invoking checkout has a record'
 printf 'unterminated' > .worktrees/001-greet/specs/changes/001-greet.md
 run bash "$P2/.prdkit/scripts/bash/status.sh" --json
 assert_eq 0 "$STATUS" "a shadowed sibling record is not parsed"
@@ -1002,8 +1011,8 @@ assert_eq 1 "$STATUS" "a short prefix does not select a code"
 run bash "$mixed/.prdkit/scripts/bash/status.sh" --focus k4m
 assert_eq 1 "$STATUS" "focus never guesses between two identical codes"
 assert_contains "$OUTPUT" 'ambiguous change'
-assert_contains "$OUTPUT" 'export-csv-k4m'
-assert_contains "$OUTPUT" '1-k4m'
+assert_contains "$OUTPUT" "export-csv-k4m (step 'building', opened '2026-10-10')"
+assert_contains "$OUTPUT" "1-k4m (step 'building', opened '2026-10-11')"
 run bash "$mixed/.prdkit/scripts/bash/status.sh" --focus
 assert_eq 2 "$STATUS" "an empty focus must not silently return all changes"
 run bash "$mixed/.prdkit/scripts/bash/status.sh" --focus export --focus p7
@@ -1047,6 +1056,83 @@ assert_eq '["child-k4","export-k4",null,"H-1","requires-evidence-review",false,f
     "$(jq -c '[.change.id,.outcome_progress[0].id,.outcome_progress[0].no_progress_changes,.holds[0].id,.readiness,has("changes"),has("items")]' <<< "$OUTPUT")"
 assert_contains "$OUTPUT" "Which scope?"
 rm "$mixed/specs/records.md" "$mixed/specs/inbox.md"
+
+it "focus enriches the requested change without processing the backlog's task metadata"
+# Product-Kit covers: R-02, R-03, Q-03
+cat > "$mixed/specs/changes/export-k4.md" <<'MD'
+# Change: Export
+## State
+### Outcome checkpoint
+**Outcome**: Share a file
+**Progress**: Preview is ready
+**No-progress changes**: 3
+MD
+printf '\n## Tasks\n- [ ] T001 Confirm the format\n' >> "$child"
+cat > "$mixed/specs/inbox.md" <<'MD'
+### Which format?
+*2026-10-01 · agent · open*
+
+**ID**: IN-111111111111
+**Revision**: 1
+**Kind**: escalation
+**Blocks**: child-k4 T001
+MD
+run bash "$mixed/.prdkit/scripts/bash/status.sh" --local-only --json
+assert_eq 0 "$STATUS" "$OUTPUT"
+expected="$(jq -c '[.changes[] | select(.id == "child-k4")] + [.outcome_progress,.inbox]' <<< "$OUTPUT")"
+# Observe calls to the real reader rather than asserting elapsed time.
+mkdir "$_SCRATCH_CWD/trace"
+cat > "$_SCRATCH_CWD/trace/awk" <<'SH'
+#!/usr/bin/env bash
+file="${!#}"
+case "$*" in *'mode=status '*'/specs/changes/'*.md) printf '%s\n' "${file##*/}" >> "$READS" ;; esac
+exec "$REAL_AWK" "$@"
+SH
+chmod +x "$_SCRATCH_CWD/trace/awk"
+reads="$_SCRATCH_CWD/metadata"
+run env REAL_AWK="$(command -v awk)" READS="$reads" PATH="$_SCRATCH_CWD/trace:$PATH" \
+    bash "$mixed/.prdkit/scripts/bash/status.sh" --local-only --focus child
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq "$expected" "$(jq -c '[.change,.outcome_progress,.inbox]' <<< "$OUTPUT")" "same change, parent and escalation as overview"
+assert_eq '["the owner",["T001"],"reassess"]' "$(jq -c '[.change.waiting_on,.change.owner_blocked_tasks,.outcome_progress[0].count_signal]' <<< "$OUTPUT")"
+assert_eq 'child-k4.md' "$(cat "$reads")" "only the selected record needs task metadata"
+run bash "$mixed/.prdkit/scripts/bash/status.sh" --local-only --focus export-k4
+assert_eq '["export-k4","reassess"]' "$(jq -c '.outcome_progress[0] | [.id,.count_signal]' <<< "$OUTPUT")" "the focused parent keeps its own checkpoint"
+printf '# Change: Export\n' > "$mixed/specs/changes/export-k4.md"
+run bash "$mixed/.prdkit/scripts/bash/status.sh" --local-only --focus export-k4
+assert_eq '["export-k4","unknown"]' "$(jq -c '.outcome_progress[0] | [.id,.count_signal]' <<< "$OUTPUT")" "an unselected child still requires its parent checkpoint"
+rm "$mixed/specs/inbox.md" "$mixed/specs/changes/export-k4.md"
+
+it "focus cannot hide a failed inventory, duplicate header or misplaced outcome fields"
+other="$mixed/specs/changes/other-p9.md"
+printf 'unterminated' > "$other"
+run bash "$mixed/.prdkit/scripts/bash/status.sh" --focus child
+assert_eq 1 "$STATUS"
+assert_contains "$OUTPUT" 'Invalid change record text'
+printf '# Change: Other\n**Parts**: P1 · **Parts**: P2\n' > "$other"
+run bash "$mixed/.prdkit/scripts/bash/status.sh" --focus child
+assert_eq 1 "$STATUS"
+assert_contains "$OUTPUT" 'Duplicate Parts field'
+# Row encoding must not turn a separator into Markdown indentation. Inline
+# comments inside a key disappear from the visible text in both modes.
+for fields in '**No-progress changes**: 1' \
+    $'\037<!-- example\n**No-progress changes**: 3\n-->' \
+    '**No-progress<!-- x --> changes**: 3' \
+    $'\037<!-- example\n**Progress<!-- note --> limit**: 2\n-->' \
+    $'**Out<!-- todo -->come**: Ship\n**Milestone**: First\n**Progress**: Ready'; do
+    printf '# Change: Other\n## State\n%s\n' "$fields" > "$other"
+    for mode in overview focus; do
+        args=(--json)
+        if [ "$mode" = focus ]; then args=(--focus child); fi
+        run bash -c 'out=$1; shift; bash "$@" > "$out"' _ "$_SCRATCH_CWD/status-out" \
+            "$mixed/.prdkit/scripts/bash/status.sh" --local-only "${args[@]}"
+        assert_eq 1 "$STATUS" "$mode rejects misplaced checkpoint fields"
+        assert_contains "$OUTPUT" 'expected programme checkpoint fields'
+        assert_eq 0 "$(wc -c < "$_SCRATCH_CWD/status-out" | tr -d '[:space:]')" "$mode emitted no JSON"
+    done
+done
+rm "$other"
+
 printf '# Change: Child\n\n**Opened**: 2026-01-02 <!-- · **Parent**: export-k4 · **Note**: example -->\n' > "$child"
 run bash "$mixed/.prdkit/scripts/bash/status.sh" --json
 assert_eq '[]' "$(jq -c .outcome_progress <<< "$OUTPUT")" "a commented Parent does not create an outcome"
