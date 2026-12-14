@@ -1,0 +1,1 @@
+- 2026-12-14 001-agent-workflows: Simplify agent workflows and verify review evidence — R-02 R-03 R-04 P1–P4 — implemented (#420) — commit b8dc2b7e1fadf7735bf325560befc9b69a572e10
