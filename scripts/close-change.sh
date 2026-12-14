@@ -12,9 +12,9 @@
 #        close-change.sh --ride-along --pr <url> [--date YYYY-MM-DD] [-m <message>] <record-id> "<log text>"
 #   In GitHub mode --pr is required. Local mode appends the reviewed commit to the row.
 #   --before-review closes a single-PR change before its final review: the same preflight and
-#   structural pass, without the host approval requirement. Push the close, then run CI and the final
-#   review once on the head that holds it; the gate reads the closed record at the close's parent,
-#   so fix commits after the close keep passing. It is not valid with --ride-along.
+#   structural pass, without the host approval requirement. The gate reads the closed record at
+#   the close's parent. The final head must pass CI and review; later fixes may need fresh
+#   approvals or a higher tier. Do not combine with --ride-along.
 #   --ride-along closes an unchanged record from the trusted default inside the PR for
 #   the carrier change named by the current branch. A same-repo record must no longer be
 #   specified; a distributed record must be specified and every listed PR merged or dropped.
@@ -85,6 +85,11 @@ host="$(install_manifest_writer_host "$root/.prdkit/.manifest")" || exit 2
 if [ "$host" = github ] && [ -z "$pr" ]; then echo "$github_usage" >&2; exit 2; fi
 carrier="$id"
 if $before_review && $ride_along; then refuse "--before-review closes this change's own record; it cannot combine with --ride-along"; fi
+if $before_review && [ "$host" = github ]; then
+    # The structural preview below deliberately omits --pr.
+    source "$SCRIPT_DIR/github-reviews-lib.sh"
+    github_review_parse_pr "$pr" || { echo "$RC_ERROR" >&2; exit 2; }
+fi
 distributed=false; carrier_tip=""
 if $ride_along; then
     [ "$host" = github ] || refuse "--ride-along needs host: github"
@@ -257,7 +262,9 @@ if [ "$host" = none ] || $before_review; then
         printf '%s\n' "$out" >&2
         refuse "check-review.sh did not pass structurally at $reviewed"
     fi
-elif ! out="$(verify_lines check)" || [ -z "$out" ]; then
+# Hosted checks can return complete problem lines with a failing status.
+# Validate the stream separately; pipefail still refuses either failure.
+elif ! out="$(check | verify_lines cat)" || [ -z "$out" ]; then
     printf '%s\n' "$out" >&2
     refuse "check-review.sh does not pass at HEAD; resolve its problems and meet the tier's approval minimum first"
 fi
@@ -384,7 +391,7 @@ if $ride_along; then
     exit 0
 fi
 if $before_review; then
-    printf 'Closed %s in %s before review. Push this commit; CI and the final review run once on this head, and the gate needs every role to approve it.\n' "$id" "$head"
+    printf 'Closed %s in %s before review. Push this commit. The final head must pass CI and the review gate; obtain any fresh approvals it requires.\n' "$id" "$head"
     exit 0
 fi
 printf 'Closed %s in %s. Push this commit and rerun check-review.sh before merging; obtain any fresh approvals it requires.\n' "$id" "$head"

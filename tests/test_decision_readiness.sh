@@ -189,6 +189,37 @@ done <<< "$cases"
 assert_eq 32 "$rows" "the table covers every row"
 assert_eq 22 "$readiness_rows" "the opted-in rows produce every expected readiness row"
 
+it "only a distributed decision takes its check from the receiving PR"
+for delivery in distributed suffix invalid-repo ordinary example; do
+    write_record "$PROJ" yes present row present bullet bullet unnamed specified yes >/dev/null || exit 1
+    awk -v delivery="$delivery" '
+        /^\*\*Tier\*\*/ {
+            print "**Parts**: P2"
+            print "**Lenses**: none"
+            if (delivery != "ordinary" && delivery != "example") print "**Delivery**: cross-repo"
+            if (delivery == "example") print "<!-- **Delivery**: cross-repo -->"
+        }
+        /^- \[ \] T001 / {
+            repo = delivery == "invalid-repo" ? "org/repo.git" : "org/repo"
+            print "- [ ] (P2) T001 Show the report timestamp — PR: https://github.com/" repo "/pull/42" \
+                (delivery == "suffix" ? "; reporting checks" : "")
+            next
+        }
+        /^- \[ \] T002 / { next }
+        { print }
+    ' "$PROJ/$FILE" > "$_SCRATCH_CWD/task-record" || exit 1
+    cp "$_SCRATCH_CWD/task-record" "$PROJ/$FILE" || exit 1
+    capture "$PROJ" "$delivery"
+    notes="$(jq -r '.information[]? | select(contains(": Decision readiness"))' "$_SCRATCH_CWD/$delivery.json")" || exit 1
+    if [ "$delivery" = distributed ]; then
+        assert_eq "" "$notes" "a receiving PR is the check, with no trailing text"
+    elif [ "$delivery" = suffix ] || [ "$delivery" = invalid-repo ]; then
+        assert_contains "$notes" "task T001 must end with — PR:" "guide malformed tasks back to the carrier format"
+    else
+        assert_contains "$notes" "task T001 names no check" "$delivery: the URL alone cannot opt in"
+    fi
+done
+
 it "readiness rows are informational text, never findings or advisories"
 write_record "$PROJ" yes absent absent absent absent absent unnamed specified yes > /dev/null || exit 1
 run bash -c 'cd "$1" && bash .prdkit/scripts/bash/doctor.sh' _ "$PROJ"

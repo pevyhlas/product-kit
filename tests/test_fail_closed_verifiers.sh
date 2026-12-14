@@ -354,13 +354,41 @@ failed 'local producer failure'
 
 it 'close preflight refuses an incomplete duplicate scan without changing HEAD, index or record'
 # A gate stub isolates preflight; the real host-review integration is covered in test_close_change.
-printf '#!/usr/bin/env bash\nprintf "review passed\\n"\n' > "$B/check-review.sh"
+cat > "$B/check-review.sh" <<'SH'
+#!/usr/bin/env bash
+case "${VERIFY_FAULT:-}" in
+    gate-refused) printf 'FAIL: blocked\n  missing issuer policy\n'; exit 1 ;;
+    gate-preview) printf 'preview only\n'; exit 3 ;;
+    gate-short) printf 'truncated verdict' ;;
+    gate-nul) printf 'truncated verdict\000\n' ;;
+    gate-cr) printf 'truncated verdict\r\n' ;;
+    gate-empty) exit 0 ;;
+    *) printf 'review passed\n' ;;
+esac
+SH
 git add "$B/check-review.sh" && git commit -qm 'stub delegated review' || exit 1
 record=specs/changes/001-example.md
 printf '# Change: Example\n\n**Tags**: sample\n' > "$record"
 git add "$record" && git commit -qm 'open record' || exit 1
 before_head="$(git rev-parse HEAD)"; before_index="$(git hash-object .git/index)"
 close_args=(--pr https://example.test/pull/1 001-example 'Update behavior — R-01 — complete — #1')
+it 'hosted close reports complete review failures on stderr and still rejects broken streams'
+for format in refused preview short nul cr empty; do
+    rc=0
+    VERIFY_FAULT="gate-$format" bash "$B/close-change.sh" "${close_args[@]}" \
+        > "$_SCRATCH_CWD/close.out" 2> "$_SCRATCH_CWD/close.err" || rc=$?
+    assert_eq 1 "$rc" "gate $format: refused"
+    assert_eq "" "$(cat "$_SCRATCH_CWD/close.out")" "gate $format: no success output"
+    err="$(cat "$_SCRATCH_CWD/close.err")"
+    assert_contains "$err" 'check-review.sh does not pass' "gate $format: reached the check"
+    if [ "$format" = refused ]; then
+        assert_contains "$err" $'FAIL: blocked\n  missing issuer policy' 'reports the original problems'
+    fi
+    assert_not_contains "$err" 'truncated verdict' "gate $format: malformed output withheld"
+    assert_eq "$before_head" "$(git rev-parse HEAD)" "gate $format: HEAD unchanged"
+    assert_eq "$before_index" "$(git hash-object .git/index)" "gate $format: index unchanged"
+    assert_file "$record"
+done
 it 'status, doctor and close reject a short optional metadata inventory'
 for verifier in status doctor; do
     fault metadata-short bash "$B/$verifier.sh" --json

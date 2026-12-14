@@ -50,6 +50,7 @@ branch_with_code 001-greet
 START="$(git merge-base HEAD "$DEFAULT")"; REVIEWED="$(git rev-parse HEAD)"; review_head
 run bash "$B/close-change.sh" --pr "$pr" 001-greet "warmer greeting — R-01 — #1"
 assert_eq 1 "$STATUS" "refuses before a passing Review line is recorded"
+assert_contains "$OUTPUT" "T1 requires an independent review-publishers APPROVED review on the exact PR head $REVIEWED" "shows the gate's actionable refusal"
 assert_contains "$OUTPUT" "meet the tier's approval minimum" "says what is missing"
 assert_eq "$REVIEWED" "$(git rev-parse HEAD)" "nothing committed on refusal"
 assert_eq '' "$(git status --porcelain)" "nothing staged or written on refusal"
@@ -909,10 +910,29 @@ run bash "$B/close-change.sh" --before-review --ride-along --pr "$pr" 032-guard 
 assert_eq 1 "$STATUS" "refuses a ride-along combination"; assert_contains "$OUTPUT" "cannot combine with --ride-along"
 run bash "$B/close-change.sh" --before-review 032-guard "guard — R-01 — #7"
 assert_eq 2 "$STATUS" "GitHub mode still needs --pr"
+for bad in --base '#7' https://github.com/owner/repo/pull/0 https://github.com/owner/repo/issues/7; do
+    run bash "$B/close-change.sh" --before-review --pr "$bad" 032-guard "guard — R-01 — #7"
+    assert_eq 2 "$STATUS" "reject invalid early-close locator: $bad"
+    assert_contains "$OUTPUT" "--pr must be a github.com pull request URL"
+done
 run bash "$B/close-change.sh" --before-review --pr "$pr" 032-guard "guard — R-01 — #7"
 assert_eq 0 "$STATUS" "then closes: $OUTPUT"
 assert_eq "$GUARD" "$(git rev-parse HEAD~1)" "refusals left HEAD alone"
 run bash "$B/close-change.sh" --before-review --pr "$pr" 032-guard "again — R-01 — #7"
 assert_eq 1 "$STATUS" "a closed change cannot close twice"
+git checkout -q "$DEFAULT"
+
+it "a failed structural preview leaves the open record intact"
+branch_with_code 034-refuse
+record 034-refuse T0 none
+git commit -qam 'lower the recorded tier' || exit 1
+before="$(git rev-parse HEAD)"
+run bash "$B/close-change.sh" --before-review --pr "$pr" 034-refuse "refuse — #7"
+assert_eq 1 "$STATUS" "failed preview blocks early close"
+assert_contains "$OUTPUT" "its floor is T1"
+assert_contains "$OUTPUT" "did not pass structurally"
+assert_eq "$before" "$(git rev-parse HEAD)"
+assert_file specs/changes/034-refuse.md
+assert_eq '' "$(git status --porcelain)"
 git checkout -q "$DEFAULT"
 finish

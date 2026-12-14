@@ -13,6 +13,11 @@ from pathlib import Path
 
 # Isolated Python deliberately excludes the script directory from sys.path.
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+try:
+    from record_signals import receiving_pr, repository_slug as slug
+finally:
+    sys.path.pop(0)
 spec = importlib.util.spec_from_file_location("multi_repo_github", HERE / "multi_repo_github.py")
 transport = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(transport)
@@ -30,23 +35,17 @@ PARTS = "specs/parts"
 LOCATOR = re.compile(r"`(specs/parts/[A-Za-z0-9][A-Za-z0-9._-]*\.md)`")
 COMPONENT = re.compile(rf"{PARTS}/[^/]+/[^/]+\.md")
 DIVIDER = re.compile(r":?-{1,}:?")
-SLUG = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9._-]{1,100}")
 CHANGES = "specs/changes"
 HISTORY = ".prdkit/history/log"
 # An external carrier: one unindented whole line in the receiving PR's live body.
 RESERVED = re.compile(r"[ \t]*Change:")
 CHANGE_LINE = re.compile(r"Change: ([^\s:]+):([1-9][0-9]*)")
 CARRIER = re.compile(r"([^\s:]+):([1-9][0-9]*)")
-CARRIER_TASK = re.compile(r"(T[0-9]{3})[ \t]+\S.* — PR: https://github\.com/([^/\s]+/[^/\s]+)/pull/([1-9][0-9]*)")
 LENS = re.compile(r"[a-z0-9][a-z0-9_.-]*")
 # An owner's drop of one task: one whole line in a host-authenticated comment on the closed, unmerged PR.
 DROPS = re.compile(r"Drops: ([^\s:]+):([1-9][0-9]*) (T[0-9]{3})")
 COMMENTS = 100
 CHANGE_ID = re.compile(r"[0-9]{3,}-[a-z0-9]+(?:-[a-z0-9]+)*")
-
-
-def slug(value):
-    return bool(SLUG.fullmatch(value)) and value.split("/")[1].lower() not in {".", ".."} and not value.lower().endswith(".git")
 
 
 def beneath(path, prefixes, *, fold=False):
@@ -494,8 +493,8 @@ def read_distributed(record, label, where, declared=None, visit=None):
         declared.update(re.split(r"[\s,]+", fields["Parts"].strip()))
     keys, tasks = set(), []
     for part, checked, line, issue, body in rows_of_tasks:
-        match = CARRIER_TASK.fullmatch(body)
-        if not match or not slug(match[2]) or match[1] in keys:
+        match = receiving_pr(body)
+        if not match or match[1] in keys:
             raise Unavailable(f"{where}:{line}: expected a unique task key and a receiving PR locator.")
         keys.add(match[1])
         task = (match[1], part, checked, line, issue, match[2], match[3])

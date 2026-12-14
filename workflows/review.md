@@ -370,9 +370,10 @@ its parent, and never copies its plan, findings or evidence there.
 
 Close a single-PR change before its final review: run `.prdkit/scripts/bash/close-change.sh --before-review --pr <url> <id> "<intent> — <IDs> — <disposition;
 runtime unknown if relevant> — <PR>"`, which writes the log entry `.prdkit/history/log/<id>.md` and deletes
-the record after the structural checks, without the host approval requirement. CI and the final review then
-run once on a head that holds the close, every role approves that exact head, and fix commits after the close
-keep passing (the gate reads the closed record at the close's parent). Without `--before-review`, run the same
+the record after the structural checks. This checks the GitHub PR URL's syntax, not live approvals.
+The final head must pass CI and the review gate. Early close adds no approval carry. After a fix,
+the gate reads the record at the close's parent and may require fresh approvals or a higher tier.
+Without `--before-review`, run the same
 command after the current head passes, when the log text depends on the review; it needs `check-review.sh` to pass
 first and a fresh gate run on the closing head. Keep the full row within 200 characters, including
 date, change ID and any tags. Carried findings and follow-ups go to the parent's row or the

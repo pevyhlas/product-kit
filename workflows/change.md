@@ -130,7 +130,9 @@ blocks closing. See [approval and delegated delivery](review.md#approval-and-del
 for the carrier option.
 
 A `**Delivery**: cross-repo` record is the exception: its tasks name PRs in other repositories
-and stay in the record. Its owner drops a task by commenting `Drops: org/repo:N T003` on the
+and stay in the record. The receiving PR is the task's check, including for a decision.
+End the line with its URL: `- [ ] (P2) T003 Show the report date — PR: https://github.com/org/repo/pull/42`.
+Do not append `; <check name>`. The owner drops a task by commenting `Drops: org/repo:N T003` on the
 closed, unmerged receiving PR. Once every named PR is merged or dropped, the record closes riding
 along with the next PR for another change in its repository
 ([spec.md](spec.md#ownership-across-repositories), [review.md](review.md#closing)).
