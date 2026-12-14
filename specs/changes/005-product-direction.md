@@ -73,7 +73,7 @@ policy. Check linked details against existing workflows, strict doctor and bound
 |------|--------|-------|----------|--------|
 | A1 | R-01, R-07, R-08 | Walk from a customer's problem to a promise, its parts and a choice between alternatives; identify what could change the choice | 1 | PASS |
 | A2 | Q-01, R-03, R-04, R-05, R-06 | Trace the kit's own parts back to journeys, check interfaces and limits against source; strict doctor and bounds | 1 | PASS |
-| A3 | R-07, R-09, R-10 | Reconcile commands, playbooks, templates, configuration and design with the linked spec; recheck A1/A2 on the expanded scope | 1 | PASS |
+| A3 | R-07, R-09, R-10 | Reconcile commands, playbooks, templates, configuration and design with the linked spec; recheck A1/A2 on the expanded scope | 1 | FAIL |
 | A4 | R-04, R-11, R-12 | Trace a compliant and a conflicting change across local, hosted and linked delivery; check adapter, CI and workflow coverage against source | 1 | PASS |
 | A5 | R-06, Q-01 | Verify code paths and maturity in a standalone clone and check each live part obligation has an owner | 1 | PASS |
 
@@ -120,6 +120,10 @@ Expanded review inputs: Linux `d56c1f1821d082b446093b00f9ffd80f307037e3`.
   record sets a minimum but cannot replace the receiving project’s review.
   These are walkthrough and inventory checks, not a live enforcement pilot.
 
+Independent review of `2d7c553` identified an A3 gap: the configuration template
+inventory missed a separate policy for protected paths and lead identity. A4 also
+needed a qualification about eligible objections.
+
 ## State
 
 **Step**: review
@@ -127,4 +131,4 @@ Expanded review inputs: Linux `d56c1f1821d082b446093b00f9ffd80f307037e3`.
 **Next**: Close after review, check the final range and publish a draft for #428.
 **Branch**: 005-product-direction; no PR yet. Owner direction for the spec;
 standing coordination for validation and draft publication. Maintainer integration only.
-No holds. All five items passed. Initial review covered only the earlier scope.
+No holds. First corrective review round: recheck A3 and A4 before closure.

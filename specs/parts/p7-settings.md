@@ -44,7 +44,7 @@ supports only ID length, layer floors and T0 paths in `memory/config.md`.
 | How much review is required? | `review-t0-paths` limits documentation eligibility. `review-layer-floors` and `review-path-policy` can raise minimum tiers or require particular lenses. |
 | Can an earlier approval count? | `owner-approval` and `publisher-approval` default to `exact-head`. See [exceptions and opt-ins](../../workflows/review.md#approval-carry), including the closing-parent rule. |
 
-Two optional policy files address different questions:
+Three optional files in `.prdkit/memory/` govern hosted checks and integration:
 
 - [`review-checks.json`](../../docs/review-packages.md#path-to-check-map) maps
   changed paths to checks. The legacy map supplies evidence; the trusted v2 map
@@ -52,6 +52,11 @@ Two optional policy files address different questions:
 - [`review-onboarding.json`](../../docs/ci-gates.md#review-onboarding) describes
   unconditional required checks. Version 2 can also declare rulesets, target,
   bypass expectations, registered workflow and producers for host comparison.
+- [`review-merge.json`](../../docs/base-merges.md#create-one-required-merge) on
+  the trusted default branch can extend the base-merge proof to protect additional
+  paths such as a governance directory. Verification works without the file.
+  Creating a required merge with the kit needs an explicit lead identity in it;
+  the helper never falls back to the operator’s Git identity.
 
 ### Agents and harnesses
 
