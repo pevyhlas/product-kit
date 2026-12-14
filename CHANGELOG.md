@@ -31,6 +31,7 @@ change by change.
 
 ### Changed
 
+- `init.sh` compares local files directly during installation, checks and upgrades. It still records SHA-256 hashes in the manifest ([#410](https://github.com/pevyhlas/product-kit/issues/410)).
 - Editing a PR title reruns regression replay without restarting Linux validation. Editing only the description preserves both runs. Retargeting still runs both ([#406](https://github.com/pevyhlas/product-kit/issues/406)).
 
 ### Fixed

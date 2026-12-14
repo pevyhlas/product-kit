@@ -3,13 +3,18 @@
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$PK_ROOT/scripts/install-lib.sh"
 REAL_CP="$(command -v cp)"; REAL_MV="$(command -v mv)"; REAL_MKTEMP="$(command -v mktemp)"; REAL_RM="$(command -v rm)"
-export REAL_CP REAL_MV REAL_MKTEMP REAL_RM
+REAL_CMP="$(command -v cmp)"
+export REAL_CP REAL_MV REAL_MKTEMP REAL_RM REAL_CMP
 SHIMS="$(mktemp -d)"; track_tmp "$SHIMS"
 cat > "$SHIMS/fault" <<'EOF'
 #!/usr/bin/env bash
 tool="${0##*/}"; last="${!#}"
 source_path="${1:-}"; [ "$source_path" != -p ] || source_path="${2:-}"
 case "$tool:$FAULT" in
+    cmp:comparison)
+        if [ "$2" = "$FAULT_ROOT/.product-kit/commands/prdkit.md" ] &&
+            [ "$last" = "$FAULT_ROOT/.claude/commands/prdkit.md" ]; then exit 2; fi
+        exec "$REAL_CMP" "$@" ;;
     cp:copy|cp:interrupt|cp:kill)
         if [ "$source_path" = "$FAULT_ROOT/.product-kit/templates/change-template.md" ] &&
             [[ "$last" == "$FAULT_ROOT"/.prdkit/templates/change-template.md.prdkit-install.*/payload ]]; then
@@ -61,7 +66,7 @@ it 'build the all-harness recovery fixture'
 fault_base="$(TMPDIR="$_SCRATCH_CWD" make_project)" || exit 1
 printf 'User prefix.\n' > "$fault_base/AGENTS.md" || exit 1
 bash "$fault_base/.product-kit/scripts/init.sh" --target "$fault_base" --harness all >/dev/null || exit 1
-for fault in copy interrupt kill agents manifest storage; do
+for fault in copy interrupt kill agents manifest storage comparison; do
     it "$fault failure remains explicit and the same-source retry preserves consumer bytes"
     PROJ="$(copy_fixture "$fault_base")" || exit 1
     # The installer canonicalizes /var to /private/var on macOS; fault operands
@@ -88,6 +93,7 @@ for fault in copy interrupt kill agents manifest storage; do
     snapshot_upgrade_fixture "$PROJ" || exit 1
     topology_args=()
     if [ "$fault" = interrupt ]; then topology_args=(--spec-root owner/root); fi
+    if [ "$fault" = comparison ]; then ln -s fault "$SHIMS/cmp" || exit 1; fi
     # shellcheck disable=SC2016 # The child expands its own PID, not the test runner's.
     run env PATH="$SHIMS:$PATH" FAULT="$fault" FAULT_ROOT="$PROJ" bash -c '
         export INSTALL_PID=$$
@@ -99,6 +105,12 @@ for fault in copy interrupt kill agents manifest storage; do
     assert_not_contains "$OUTPUT" 'Upgrade complete' 'no success message after failure'
     assert_eq "$old_manifest" "$(install_hash_stream < "$PROJ/.prdkit/.manifest")" 'prior manifest remains the recovery baseline'
     case "$fault" in
+        comparison)
+            rm "$SHIMS/cmp"
+            assert_contains "$OUTPUT" "Cannot compare"
+            assert_contains "$OUTPUT" "phase=manifest"
+            if [ -e "$PROJ/.prdkit/.manifest.tmp" ]; then _no "partial manifest left behind"
+            else _ok "failed rendering leaves no partial manifest"; fi ;;
         copy|interrupt|kill|storage) assert_eq "$old_template" "$(install_hash_stream < "$PROJ/.prdkit/templates/change-template.md")" 'failed conffile replacement cannot become a fake user edit' ;;
         agents) assert_eq "$old_agents" "$(install_hash_stream < "$PROJ/AGENTS.md")" 'failed managed-block replacement preserves the entire old document' ;;
     esac
