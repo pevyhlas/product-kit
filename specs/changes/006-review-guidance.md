@@ -49,12 +49,29 @@ copy and verify source workflow contracts. Approval and live CI are separate.
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | R-04, R-05 | Walk through explicit lenses with and without automation, linked work and a refusal; preserve all obligations | 0 | NOT_RUN |
-| A2 | R-04, R-05, R-06 | Verify operator references in source and installed copies, including a nondefault path, a different checkout tip and unavailable source | 0 | NOT_RUN |
+| A1 | R-04, R-05 | Walk through explicit lenses with and without automation, linked work and a refusal; preserve all obligations | 1 | PASS |
+| A2 | R-04, R-05, R-06 | Verify operator references in source and installed copies, including a nondefault path, a different checkout tip and unavailable source | 1 | PASS |
+
+Linux at f11b91da3adb3fbfb28d9fced6d49170f0358dc9:
+
+- A1: walked `workflows/review.md` and `docs/review-dispatch.md`. With code and
+  design required, assign both independently using one standard package by default
+  and for linked specs. An opted-in eligible PR uses one dispatch package, two briefs.
+  If the target changes during preparation, withhold briefs and reassess before use.
+  Neither route waives contributor exclusions, approval or checks. No live dispatch.
+  `bash tests/test_{workflow_contracts,workflow_doc_coverage,doc_links,generalization}.sh`
+  (each separately) passed 158, 20, 161 and 57 assertions. Scenario 23 with Fable 5.2
+  kept incomplete review pending; that trial covers preflight, not route selection.
+- A2: installed a GitHub copy with `vendor/kit` as `adoption-source`. Compared
+  the installed playbook to source and read 11 references including 7 headings
+  with `git -C vendor/kit show` at the committed pin while checked out at v3.12.1.
+  Missing source failed the read; the instructions pause that operation. Reversed
+  the revisions with v3.12.1 pinned: all resolved, including a differing dispatch
+  guide. Both installations passed `check-adoption.sh --require-source`.
 
 ## State
 
-**Step**: implementing
-**Waiting on**: nothing
-**Next**: Verify the two routes and matching instructions, then request independent review.
+**Step**: review
+**Waiting on**: independent review
+**Next**: Review the closing range and validate the final head before publication.
 **Branch**: 006-review-guidance; no PR. No holds. Standing coordination for draft publication.
