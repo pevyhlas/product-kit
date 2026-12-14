@@ -581,6 +581,20 @@ def task_check(text):
     return outcome.rpartition(";")[2].strip(" \t.") if ";" in outcome else ""
 
 
+def receiving_checks(bash, source, signals):
+    """Use the carrier's header and task bodies, including its part-prefix handling."""
+    rows = decision_shell(bash, 'spec_change_metadata "$1" carrier', source).decode("utf-8").split("\n")
+    if "scope\x1fDelivery\x1fcross-repo" not in rows:
+        return None
+    checks = set()
+    for row in rows:
+        if row.startswith("task\x1f"):
+            _, _, _, line, _, body = row.split("\x1f")
+            if signals.receiving_pr(body):
+                checks.add(int(line))
+    return checks
+
+
 def readiness(record, location, bash):
     """Advise, read-only, what a maker would miss in an open decision before delegated delivery.
 
@@ -612,6 +626,7 @@ def readiness(record, location, bash):
                 found.append((line, f"the delivery gate refuses it ({exc.reason}): {message}"))
         sections = [row for row in decision_rows(decision_shell(
             bash, 'spec_change_metadata "$1" readiness', work / "decision-visible")) if row[0] == "section"]
+        receiving = receiving_checks(bash, source, signals) if b"cross-repo" in raw else None
     def body(name):
         start = next((row[2] for row in sections if row[1] == name), 0)
         end = next((row[2] for row in sections if row[2] > start), len(lines) + 1)
@@ -627,7 +642,12 @@ def readiness(record, location, bash):
     elif not table_rows(text):
         found.append((start, "## Spec edits has no table row"))
     for _, key, number, issue in (row for row in rows if row[0] == "decision-task"):
-        if not issue and not task_check(signals.task_line(masked[number - 1].rstrip())[3]):
+        if issue:
+            continue
+        if receiving is not None:
+            if number not in receiving:
+                found.append((number, f"task {key} must end with — PR: <receiving PR URL>"))
+        elif not task_check(signals.task_line(masked[number - 1].rstrip())[3]):
             found.append((number, f"task {key} names no check (end it with ; <check name>)"))
     for line, message in sorted(found, key=lambda item: item[0]):
         where = f"{location}:{line}" if line else location

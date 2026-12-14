@@ -15,6 +15,12 @@ change by change.
 
 - Editing a PR title reruns regression replay without restarting Linux validation. Editing only the description preserves both runs. Retargeting still runs both ([#406](https://github.com/pevyhlas/product-kit/issues/406)).
 
+### Fixed
+
+- When a hosted review blocks closing a change, `close-change.sh` shows the review problems on stderr ([#358](https://github.com/pevyhlas/product-kit/issues/358)).
+- Decision readiness no longer suggests appending a check name after a cross-repo task's receiving PR URL ([#355](https://github.com/pevyhlas/product-kit/issues/355)).
+- In GitHub mode, `close-change.sh --before-review` checks the PR URL before closing the record. The final head still needs to pass CI and the applicable review policy ([#386](https://github.com/pevyhlas/product-kit/pull/386)).
+
 ## [3.11.0] — 2026-12-14 — review briefs and verified base merges
 
 ### Adoption

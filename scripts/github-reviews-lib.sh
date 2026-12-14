@@ -96,12 +96,16 @@ github_review_latest() {
         END { for (account in latest) print latest[account] }'
 }
 
-github_review_bind_pr() { # URL private-work expected-head expected-base
-    local url="$1" work="$2" expected="$3" base="$4"
+github_review_parse_pr() { # syntax only; no host lookup
     local re='^https://github\.com/([a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+)/pull/([1-9][0-9]*)$'
     RC_ERROR='--pr must be a github.com pull request URL'
-    [[ "$url" =~ $re ]] || return 1
+    [[ "$1" =~ $re ]] || return 1
     review_repo="${BASH_REMATCH[1]}"; review_number="${BASH_REMATCH[2]}"
+}
+
+github_review_bind_pr() { # URL private-work expected-head expected-base
+    local work="$2" expected="$3" base="$4"
+    github_review_parse_pr "$1" || return 1
     RC_ERROR='online review checks require gh and jq'
     command -v gh >/dev/null && command -v jq >/dev/null || return 1
     RC_ERROR='Incomplete, malformed or non-advancing GitHub review pages'

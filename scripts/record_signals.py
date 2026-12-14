@@ -18,6 +18,10 @@ HEADING = re.compile(r"^ {0,3}(#{1,6})(?=[ \t]|$)(.*)$")
 BULLET = re.compile(r"^[ \t]*[-+*][ \t]+")
 CHECKBOX = re.compile(r"^\[([ xX])\][ \t]+(\S.*)$")
 PART = re.compile(r"^\(P[0-9]+(?:\.[0-9]+){0,2}\)[ \t]+")
+SLUG = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9._-]{1,100}")
+# Carrier metadata already strips the part prefix. The PR ends the task; a
+# decision's usual trailing check name would make this locator unreadable.
+CARRIER_TASK = re.compile(r"(T[0-9]{3})[ \t]+\S.* — PR: https://github\.com/([^/\s]+/[^/\s]+)/pull/([1-9][0-9]*)")
 # Any line that starts with a fence delimiter, at any indentation and with any annotation,
 # opens an example, so nested and annotated examples stay protected.
 FENCE = re.compile(r"[ \t]*(`{3,}|~{3,})(.*)")
@@ -181,6 +185,15 @@ def record_lines(lines, markup_findings=None):
         if level in (1, 2):
             section = title if level == 2 else ""
         yield number, raw, section, level, title
+
+
+def repository_slug(value):
+    return bool(SLUG.fullmatch(value)) and value.split("/")[1] not in {".", ".."} and not value.lower().endswith(".git")
+
+
+def receiving_pr(body):
+    match = CARRIER_TASK.fullmatch(body)
+    return match if match and repository_slug(match[2]) else None
 
 
 def task_line(line):
