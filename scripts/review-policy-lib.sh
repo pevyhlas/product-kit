@@ -43,15 +43,19 @@ binding_snapshot() { # root revision-or-empty path output
 }
 
 binding_documents() ( # root revision-or-empty constitution [--legacy-link] -> verified path SHA-256 rows
-    local tmp rows path pin digest resolved="$3"
+    local tmp rows path pin digest mode resolved="$3"
     tmp="$(mktemp -d)" || return 1
     trap 'rm -rf "$tmp"' EXIT
     if ! binding_snapshot "$1" "$2" "$3" "$tmp/root" 2>"$tmp/error"; then
         # Adoption and doctor historically allow an inline constitution linked
         # inside the project. Resolve in the selected snapshot, never via HEAD's
         # working copy. A linked file cannot stand in for the reviewed pin list.
+        # Legacy targets need not use the declaration path alphabet. Use the
+        # installer's literal, NUL-delimited lookup even when Git quotes names.
         if [ "${4:-}" != --legacy-link ] || ! resolved="$(install_resolve_path "$1" "$2" "$3" "$tmp")" ||
-            [ "$resolved" = "$3" ] || ! binding_snapshot "$1" "$2" "$resolved" "$tmp/root"; then
+            [ "$resolved" = "$3" ] || ! mode="$(install_candidate_mode "$1" "$2" "$resolved")" ||
+            ! [[ "$mode" =~ ^100(644|755)$ ]] ||
+            ! install_candidate_read "$1" "$2" "$resolved" "$tmp/root"; then
             echo "Cannot read binding policy root: $3" >&2; return 1
         fi
     fi

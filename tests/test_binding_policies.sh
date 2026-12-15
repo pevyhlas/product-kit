@@ -194,9 +194,10 @@ run bash "$bin/check-review.sh" --json "$id"
 assert_eq 3 "$STATUS" "$OUTPUT"
 assert_eq T3 "$(jq -r .tier <<< "$OUTPUT")"
 
-it 'legacy inline-only constitution links resolve in the selected snapshot'
-mv "$policy" docs/inline.md
-ln -s ../../docs/inline.md "$policy"
+it 'legacy inline-only constitution links resolve in the selected snapshot despite Git path quoting'
+inline='docs/規則.md'
+mv "$policy" "$inline"
+ln -s "../../$inline" "$policy"
 commit 'inline policy via project link'
 for cmd in check-adoption.sh doctor.sh; do
     run bash "$bin/$cmd" --json
@@ -204,13 +205,13 @@ for cmd in check-adoption.sh doctor.sh; do
 done
 run bash "$bin/check-adoption.sh" --require-source --json
 assert_eq 0 "$STATUS" "$OUTPUT"
-printf '\n## Binding policies\n- docs/existing.md\n' >> docs/inline.md
+printf '\n## Binding policies\n- docs/existing.md\n' >> "$inline"
 run bash "$bin/check-adoption.sh" --head HEAD --json
 assert_eq 0 "$STATUS" "use committed link and target: $OUTPUT"
 run bash "$bin/check-adoption.sh" --json
 assert_eq 1 "$STATUS" 'an unpinned addition through a link is not ignored'
 commit 'invalid declarations behind a link'
-git restore --source=HEAD~1 -- docs/inline.md
+git restore --source=HEAD~1 -- "$inline"
 run bash "$bin/check-adoption.sh" --head HEAD --json
 assert_eq 1 "$STATUS" 'committed links do not consult a repaired worktree'
 
