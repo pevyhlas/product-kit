@@ -20,6 +20,7 @@ the smallest useful review and CI setup without reading the operator manual.
 | Level | ID | Edit | Note |
 |-------|----|------|------|
 | L0 | J-04, R-13 | Include the decision before setup | Owner, 2026-12-15: “this should be also part of spec to understand the project and when to and when not to adopt and what it provides” |
+| L0 | Q-01 | Lead with the decision and link details | Owner, 2026-12-15: “we don't want to have bloat text anywhere but for those it is especially important.” |
 | L1 | P4 | Connect the decision to adoption and the capability map | Keep settings and procedures in their own references |
 | L2 | P4.B-05 | Explain fit, costs and alternatives | No new install mode |
 
@@ -37,10 +38,7 @@ choice to the current reference and show an illustrative consumer workflow.
 
 ## Tasks
 
-- [ ] T001 Explain outcomes, commitment, alternatives and a reversible trial; owner walkthrough.
-- [ ] T002 Compare review and CI options with costs, setup and limits; depends on T001; scenario and link checks.
-- [ ] T003 Demonstrate separate application and project checks; depends on T002; local example exercise.
-- [ ] T004 Shorten the introduction and consolidate the command list; depends on T001; navigation and catalog checks.
+No implementation tasks remaining.
 
 ## Checks
 
@@ -59,7 +57,7 @@ consumer. Compare timing arithmetic without predicting uptake or speed.
 
 ## State
 
-**Step**: delivery
+**Step**: verification
 **Waiting on**: none
-**Next**: Write the decision paths and exercise them.
+**Next**: Exercise the example and verify all owner routes.
 **Authority**: Owner request 2026-12-15 and standing delivery policy. Documentation only.

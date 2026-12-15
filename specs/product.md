@@ -16,9 +16,10 @@ pass every test and break the very promise that made the product useful.
 
 ## Who it is for
 
-Product owners and teams developing software with coding agents. The owner needs to
-recognize the intended product and correct its direction. Contributors and reviewers
-need to see which customer outcome a proposed change serves or puts at risk.
+Product owners and teams working with coding agents. Owners set direction.
+Contributors and reviewers see which customer outcomes a change puts at risk.
+
+[Should we adopt it?](product/journeys/j-04-adoption.md) Weigh the benefit against upkeep (R-13).
 
 ## What the spec tells you
 

@@ -10,6 +10,13 @@ write it. See [parts and journeys](../architecture.md#parts).
 
 ## Components
 
+### Before installation
+
+- **P4.B-05 Explain the adoption choice**: lead with [fit and cost](../product/journeys/j-04-adoption.md)
+  and [review tradeoffs](../../docs/choose-review-and-ci.md). Link setup details
+  instead of repeating them. Test: owner walkthrough of a one-off task, a
+  recurring decision and a team that needs verified approvals.
+
 ### Installation and upgrade
 
 - **P4.B-03 Start with the project as it is**: [guided adoption](../../docs/adoption.md)

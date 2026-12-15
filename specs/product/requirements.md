@@ -24,6 +24,12 @@ Which direction is consumer project supposed to go with.”
 
 ## Maintaining the spec as the product changes
 
+- **R-13 Decide whether to adopt** (hypothesis): short, linked summaries let
+  owners weigh benefits, upkeep and reasons to decline before setup. Choosing
+  the product workflow does not require adopting review automation.
+  Journeys: J-04, J-06.
+  Source: owner, 2026-12-15 ([#436](https://github.com/pevyhlas/product-kit/issues/436)):
+  “when to and when not to adopt and what it provides”; “succint and to the point, no bloat text”.
 - **R-02 Respect authority** (hypothesis): ask when the choice affects the outcome or exceeds delegated
   scope. A recommendation, plan or green check cannot grant new permissions.
   Journeys: J-01, J-02, J-04, J-06.

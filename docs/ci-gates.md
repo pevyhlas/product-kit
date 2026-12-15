@@ -1,5 +1,7 @@
 # CI gates for consumer repositories
 
+[Compare setups and costs](choose-review-and-ci.md) · [Consumer CI example](#consumer-ci-example)
+
 Three installed helpers provide read-only CI checks: adoption validates the installed kit,
 review validates eligible GitHub reviews for the current PR head, and strict doctor checks the spec and
 agent context. Online review gating needs `gh`, `jq` and host access in every tier. Adoption,
@@ -29,6 +31,47 @@ The GitHub launcher is not installed locally. When registered, the launcher sele
 adapter from the manifest at its trusted policy commit and refuses `host: none`. Its exact
 PR binding requires `authority: host`; a direct `check-review.sh` reads the local installation's
 manifest. After switching modes, review the workflow registration separately.
+
+## Consumer CI example
+
+For a GitHub **copy** installation with a tracked `.product-kit` submodule,
+save this as `.github/workflows/feedback.yml`. Replace the sample Python test
+with your application command, or add only `project` alongside existing tests.
+
+```yaml
+name: PR feedback
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  application:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - run: python3 -m unittest tests.test_booking
+  project:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: git remote set-head origin "$DEFAULT_BRANCH"
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      - run: bash .prdkit/scripts/bash/check-adoption.sh
+      - run: bash .prdkit/scripts/bash/doctor.sh --checkout-only
+```
+
+Both jobs run PR code. This gives feedback on the proposed head, not
+[trusted enforcement](#direct-required-workflow-recipe) or a merge-group result.
+The [manifest check](#adoption-gate--check-adoptionsh) skips source proof;
+[doctor](#checkout-qualification) reports advisories without blocking on them.
+Add `--strict` when the team is ready to resolve those advisories.
 
 ## Product-Kit self-development probe
 

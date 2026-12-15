@@ -1,10 +1,28 @@
 # J-04 Adopt and maintain (hypothesis)
 
-**Who**: project maintainer · **Area**: tooling · **Surfaces**: checkout and agent harness
+**Who**: product owner and maintainer · **Area**: adoption · **Surfaces**: spec and agent
 
-## Intent
+## Should we adopt Product-Kit?
 
-Use the workflow in a real project without surrendering local policy or product knowledge.
+- **Try it** if new contributors or agents keep reopening settled decisions.
+- **Skip it** for one-off work or when a brief and tests already suffice.
+- **Wait** if nobody can resolve conflicting goals.
+
+| Problem | What you get | What it costs |
+|---|---|---|
+| Repeated explanations | [Customer promises and reasons](j-01-direction.md) | Owner corrects assumptions |
+| Parts disagree | [A design showing who owns each outcome](j-05-design.md) | Teams resolve gaps |
+| Handoffs lose context | [Next action and evidence](j-02-delivery.md) | Contributors update and review the spec |
+| Unclear payoff | [A decision to revisit](j-03-learning.md) | Someone observes real use |
+
+## Try one decision
+
+Ask two new readers, one with today’s notes and one with the proposed spec:
+“[Can we cancel the old booking before finding a replacement?](j-01-direction.md#example)”
+Who spots the risk without help? Keep the kit if the time saved on explanations
+and rework justifies the cost of upkeep, review and agent use.
+
+[Start small](../../../docs/adoption.md) · [Choose review and CI separately](../../../docs/choose-review-and-ci.md)
 
 ## Scenario
 
@@ -29,5 +47,6 @@ calls for a diagnosis, not a success claim.
 
 ## Success
 
-Another checkout can recover the chosen implementation and read the same project intent.
+The owner can explain the choice to adopt, defer or decline and what would change it.
+After adoption, another checkout can recover the implementation and the same intent.
 The project can keep its Markdown and history even if it stops using the toolkit.

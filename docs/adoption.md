@@ -1,5 +1,7 @@
 # Adopting an existing product
 
+[Check fit](../specs/product/journeys/j-04-adoption.md) · [Choose review and CI](choose-review-and-ci.md)
+
 Install the kit and run `/prdkit-init`. Existing code is a baseline, not a request to rewrite
 the product. The agent infers commands, structure and present behavior; it asks for purpose,
 authority and uncertain product choices, and preserves the project's own policy and documents.

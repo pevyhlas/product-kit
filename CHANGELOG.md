@@ -11,6 +11,12 @@ change by change.
 
 ## [Unreleased]
 
+### Added
+
+- Owners can [weigh adoption](specs/product/journeys/j-04-adoption.md) before
+  installing, then [compare review and CI options](docs/choose-review-and-ci.md)
+  by setup effort, evidence and delivery time ([#436](https://github.com/pevyhlas/product-kit/issues/436)).
+
 ## [3.13.0] — 2026-12-15 — binding policy documents and faster focused status
 
 ### Changed (breaking)

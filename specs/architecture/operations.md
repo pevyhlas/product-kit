@@ -1,5 +1,7 @@
 # Product-Kit capability map
 
+[Should we adopt?](../product/journeys/j-04-adoption.md) · [Compare review and CI](../../docs/choose-review-and-ci.md)
+
 Choose by the question the team is asking. Each row links to the operation that
 owns the details. The [command reference](../../docs/commands.md) gives invocation
 options. The same [protocol](../../workflows/protocol.md) applies when the coding
