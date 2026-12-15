@@ -36,7 +36,7 @@ workflows use them, from local planning to protected delivery.
 | P1.1 Design | Design specs | J-01, J-05: connect experience to parts (R-01, R-07, R-09) | architecture, UI, decisions | hypothesis | [Design](parts/p1.1-design.md) |
 | P2 Change lifecycle | Local helpers | J-02, J-03: keep promises and work in sync (R-03, R-07, Q-03) | readers, worktrees, doctor, history | hypothesis | [Changes](parts/p2-changes.md) |
 | P3 Review and evidence | Review tools | J-02, J-03, J-06: check fit (R-04, R-07, R-11) | packages, reports, policy | hypothesis | [Review](parts/p3-review.md) |
-| P4 Adoption | Installer and verification | J-04: separate kit files and project decisions (R-05, R-06, Q-02) | mapping, manifest, upgrades, probes | hypothesis | [Adoption](parts/p4-adoption.md) |
+| P4 Adoption | Guide and installer | J-04: assess fit, keep local decisions (R-05, R-06, R-13, Q-01, Q-02) | mapping, manifest, upgrades, probes | hypothesis | [Adoption](parts/p4-adoption.md) |
 | P5 GitHub adapter | Optional host integration | J-04, J-06: verify live evidence (R-10, R-12) | onboarding, reviews, landing | hypothesis | [GitHub](parts/p5-github.md) |
 | P6 CI and compliance | Checks and workflows | J-02, J-04, J-06: explain gate results (R-04, R-11, R-12) | diagnostics, gates, CI | hypothesis | [Checks](parts/p6-compliance.md) |
 | P7 Settings | Project policy and capabilities | J-04, J-06: adapt to the team (R-02, R-05, R-10) | memory, projections | hypothesis | [Settings](parts/p7-settings.md) |

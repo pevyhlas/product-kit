@@ -1,0 +1,1 @@
+- 2026-12-15 009-owner-decisions: Explain adoption and review tradeoffs for owners — R-13 — documented — #436 — commit db110fdfa15714a51dd22ebe9a7493767dcc171a
