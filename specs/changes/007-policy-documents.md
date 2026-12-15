@@ -8,7 +8,7 @@
 
 **Tags**:
 
-**Tier**: T2
+**Tier**: T3
 
 **Parent**: none
 
@@ -41,22 +41,26 @@ Require edits and re-pins together under existing constitution review rules.
 
 ## Tasks
 
-- [ ] (P7) T001 Define and verify declarations and guide agents.
-- [ ] (P3) T002 Bind package and gate inputs to the right revisions.
-- [ ] (P4) T003 Check both adoption lanes and diagnostics.
 
 ## Checks
+
+T001–T003 delivered at 83e5877. The source layer floor requires T3 for part
+edits; raised from the initial cross-part T2 estimate.
+The installed fixture checks list ordering, role digest, both adoption lanes,
+doctor, trusted/candidate separation, path tiers and package provenance.
+Initial fixture omitted GitHub issuer settings. With those supplied, gawk and
+mawk passed 77 assertions each. No live hosted approvals exercised.
 
 ## Acceptance
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P4.B-01, P6.B-01 | Two documents, drift and malformed input | 0 | NOT_RUN |
-| A2 | P3.B-02, P3.I-02 | Trusted snapshots and re-pin tier | 0 | NOT_RUN |
+| A1 | P4.B-01, P6.B-01 | tests/test_binding_policies.sh | 1 | PASS |
+| A2 | P3.B-02, P3.I-02 | tests/test_binding_policies.sh | 2 | PASS |
 | A3 | P7.I-01 | Installed agent load order and refusal | 0 | NOT_RUN |
 
 ## State
 
-**Step**: implementing
+**Step**: verification
 **Waiting on**: nothing
-**Next**: Verify installed and committed fixtures.
+**Next**: Verify installed agent behavior.
