@@ -37,7 +37,9 @@ floor; raise the carrier's declaration as needed. Cover every applicable concern
 each `review_path_policy.required_lenses` entry with its reasons. Choose a fresh reviewer
 who did not implement the change. Exclude all contributors; resolve every `UNATTRIBUTED` commit.
 
-**Judge against BASE and trusted integration policy.** HEAD cannot drop a binding citation,
+**Judge against BASE and trusted integration policy.** Read the trusted constitution
+and all its binding policies. Review proposed documents and pin changes as
+constitution edits under the old rules. HEAD cannot drop a binding citation,
 parent hold or acceptance criterion by omitting it. A relaxation or removal is a finding
 unless the change record justifies it and the owner approved it through the existing process
 ([Spec edits and Bounds](change.md#the-record)). Check deleted tasks against actual delivery;

@@ -2,7 +2,7 @@
 ## Product-Kit workflow
 
 For product or development requests read `.prdkit/workflows/protocol.md` and
-`.prdkit/memory/constitution.md`. Go directly to the requested operation, with
+`.prdkit/memory/constitution.md` with its binding policies. Go directly to the requested operation, with
 or without slash commands. A plan never grants action authority.
 
 - Open or build via `.prdkit/workflows/change.md`. To continue, use the native

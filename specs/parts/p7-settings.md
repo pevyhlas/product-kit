@@ -19,6 +19,10 @@ See [adoption](../product/journeys/j-04-adoption.md).
   additional checks. The owner chooses `light` or `full`. Full rigor requires
   independent review for substantive changes and makes medium findings blocking.
   Assigning a capability never grants authority to use it. Enforced by: owner review.
+  The constitution can [pin detailed rules](../../docs/customization.md#binding-policies)
+  by path and hash. They have equal authority, unlike ordinary links. Conflicts
+  go to the owner. Every change to a rule needs constitution review. Enforced by:
+  `tests/test_binding_policies.sh` for pins and tier routing; owner review for intent.
 - **P7.B-01 Explain a configuration change**: identify affected open work,
   the source of the effective rule and when it changes. Check for drift after
   authorized edits. Test: `tests/test_diagnostics_inventory.sh` for reported

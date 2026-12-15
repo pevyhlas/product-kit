@@ -16,6 +16,7 @@ promises and policies. Product-Kit does not certify external standards.
 
 - **P6.B-01 Explain drift**: [doctor](../../workflows/doctor.md) checks installation,
   IDs, links, traceability, reading budgets, change history and project settings.
+  Missing, unpinned or drifted binding policies fail even without strict mode.
   A project can inspect a single checkout, compare inventory and configuration,
   or use a [reading budget baseline](../../docs/ci-gates.md#reading-budget-baseline)
   to block new excess without first fixing every old overage. Strict mode makes

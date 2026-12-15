@@ -176,6 +176,9 @@ elif rows="$(verify_lines install_findings "$root")"; then
 else
     findings+=("Installation inventory did not complete")
 fi
+if ! problem="$(binding_documents "$root" '' "$constitution" 2>&1)"; then
+    findings+=("${problem:-Cannot verify binding policies}")
+fi
 for file in "$root"/specs/changes/*.md; do
     [ -f "$file" ] || continue
     if ! review_record_format "$file"; then

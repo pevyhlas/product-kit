@@ -13,6 +13,43 @@ Use `/prdkit-configure` for policy and capability changes. Product direction is 
 the spec, not duplicated in the constitution. Keep IDs, markers and record formats when
 customizing templates; prose sections can adapt to the project.
 
+## Binding policies
+
+Keep the constitution short without losing a rule. For example, put the rules for
+review and delivery in two project-owned Markdown files. Keep the intent owner,
+action authority and `Rigor` in `.prdkit/memory/constitution.md`. Add this section
+there, replacing both example hashes with the SHA-256 of the corresponding file:
+
+```markdown
+## Binding policies
+
+- docs/review.md sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+- docs/delivery.md sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+```
+
+Use `sha256sum < docs/review.md` or `shasum -a 256 < docs/review.md`. Hash exact
+file bytes; keep LF endings including the final newline in Git and the checkout.
+Use one section, with 1–16 distinct rows in reading order, ending at the next
+level-one or level-two heading or end of file. Fenced examples and comments do
+not declare policy. A path is relative to the project root. Each component starts
+with an ASCII letter, digit or underscore and may also contain dots or hyphens.
+The prefix `.prdkit/memory/policies/` is allowed too. Use `.md` files, no symlinks,
+case aliases, self-reference or traversal. Commit the files with the declaration.
+
+Run `bash .prdkit/scripts/bash/check-adoption.sh --binding-policies` for the
+verified working-tree list (path and hash). Agents read every document as part
+of the constitution. Order does not settle conflicts: take those to the owner.
+Only the constitution declares the list. Ordinary links and nested lists do not
+add obligations. Omit the section if all binding rules are inline.
+
+The installer preserves local policy. It never refreshes these pins. Review
+each edit with its new pin, and review removing a declaration as removing a
+rule. This puts the constitution itself in the diff, so its usual review tier
+and path rules apply even for a document under `docs/`. The project can require
+more for the document's own path. Review against the old trusted rules: a
+matching hash checks bytes, not approval. See [CI checks](ci-gates.md#adoption-gate--check-adoptionsh)
+and [review packages](review-packages.md).
+
 ## Parts and interfaces across repositories
 
 Parts live within one canonical spec. When an interface crosses repositories, the owning

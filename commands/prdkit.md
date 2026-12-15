@@ -6,7 +6,8 @@ description: Turn a request into a change, continue an open change, or answer fr
 $ARGUMENTS
 ```
 
-Read `.prdkit/workflows/protocol.md`. Answer questions from the spec and code.
+Read `.prdkit/workflows/protocol.md`, the constitution and its binding policies.
+Answer questions from the spec and code.
 Go directly to the requested operation:
 
 - `--explore`: no edits.

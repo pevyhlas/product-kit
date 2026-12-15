@@ -295,6 +295,7 @@ fi
 # Rigor: exactly one Rigor line, an empty one included, whose value is light or full followed by
 # nothing or a space; anything else (none, two, light/full, light1) is unknown, which fails.
 rigor=unknown
+trusted_bindings=""
 if [ -n "$policy_at" ]; then
     policy_label='The trusted base'
     if [ "$host" = none ]; then
@@ -308,6 +309,15 @@ if [ -n "$policy_at" ]; then
     else rigor="$(read_rigor "$policy_at")"; fi
     [ "$rigor" != unknown ] ||
         problems+=("$policy_label's constitution must name exactly one Rigor, light or full (- **Rigor**: light); fix $constitution on the integration branch")
+    if ! trusted_bindings="$(binding_documents "$root" "$policy_at" "$constitution" 2>&1)"; then
+        problems+=("$policy_label: ${trusted_bindings:-cannot verify binding policies}")
+        trusted_bindings=""
+    fi
+fi
+# HEAD must be internally consistent, but cannot supply the rules for this review.
+if ! candidate_bindings="$(binding_documents "$root" "$head" "$constitution" 2>&1)"; then
+    problems+=("Candidate: ${candidate_bindings:-cannot verify binding policies}")
+    candidate_bindings=""
 fi
 if [ "$host" = none ]; then authority=structural
 elif $topology_invalid; then
@@ -740,6 +750,27 @@ changed_since() { # sha [pathspec...] -> paths changed from sha to head, includi
     git -C "$root" diff --name-only --no-renames --ignore-submodules=none "$sha" "$head" -- "$@" | tr '\n' ' ' | sed 's/ $//'
 }
 
+check_binding_edits() {
+    # A branch may predate a declaration on the trusted tip. Even then a
+    # policy edit must include the constitution, so its path rules apply.
+    local file changed
+    [ -n "$trusted_bindings$candidate_bindings" ] || return 0
+    if ! changed="$(changed_since "$start" "$constitution")"; then
+        problems+=("Cannot check changes to $constitution"); return
+    fi
+    [ -z "$changed" ] || return 0
+    set --
+    while read -r file _; do
+        [ -z "$file" ] || set -- "$@" ":(top,literal)$file"
+    done <<< "$trusted_bindings
+$candidate_bindings"
+    if ! changed="$(changed_since "$start" "$@")"; then
+        problems+=("Cannot check changes to binding policies")
+    elif [ -n "$changed" ]; then
+        problems+=("Binding policy changes ($changed) require a reviewed pin update in $constitution")
+    fi
+}
+
 if [ "$host" = none ]; then
     # Validate the object reads before distinguishing absent metadata from malformed metadata.
     if ! git -C "$root" ls-tree "$head" -- .prdkit/history/log.md "$close_entry_path" > "$work/head-log-tree"; then
@@ -867,6 +898,9 @@ if $external || $record_read; then
         elif [[ "$bases" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
             start="$bases"
         fi
+    fi
+    if $base_trusted && [ -n "$start" ] && [ "$start" != "$head" ]; then
+        check_binding_edits
     fi
     if ! $external && $base_trusted && [ -n "$start" ] && [ "$start" != "$head" ]; then
         check_coded_identity "$path"

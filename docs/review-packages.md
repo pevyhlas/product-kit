@@ -84,7 +84,9 @@ The four-column `manifest.tsv` inventories artifacts. `context-manifest.tsv` add
    bodies, but may omit all BASE bodies when the input tree fails preflight. The package
    compares bound bodies by ID across both revisions, including IDs that dropped out of
    candidate scope;
-- trusted constitution and any registry/config at `policy_at`, the config only through its
+- trusted constitution, its [binding policies](customization.md#binding-policies)
+  and any registry/config at `policy_at`. New or re-pinned documents are also
+  captured at HEAD as `policy-proposed`, never as authority. The config runs only through its
   `## Configuration` section when the adoption gate and doctor also read no rows after it
   (otherwise, or when that section is absent or invalid, the whole file); BASE and HEAD
   product/architecture canon and `specs/design.md` where present, and conservative
@@ -126,7 +128,8 @@ bash .prdkit/scripts/bash/role-digest.sh [--extra FILE]... [--config FILE] <role
 ```
 
 The digest reads the consumer's working tree, not HEAD or the trusted integration branch. It
-reads `.prdkit/memory/constitution.md` first and optional `.prdkit/memory/agents.md` second
+reads `.prdkit/memory/constitution.md`, its verified binding policies in order,
+then optional `.prdkit/memory/agents.md`
 (not the root `AGENTS.md`). Then it reads the files listed in optional
 `.prdkit/memory/role-digest.conf`, or in `--config FILE` if supplied, followed by `--extra` files
 in flag order. The config is plain text: one literal path per line, with empty lines and lines

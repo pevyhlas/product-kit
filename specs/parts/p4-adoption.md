@@ -27,7 +27,8 @@ write it. See [parts and journeys](../architecture.md#parts).
   for templates and constitution; owner review against
   [project policy](../../memory/constitution.md#principle-iv--project-owned-customization).
 - **P4.B-01 Check the installation**: distinguish surface checks from comparison
-  against a specific source revision. Test: `tests/test_adoption_gate.sh` and
+  against a specific source revision. Both check documents against the pins
+  in the project's constitution. Test: `tests/test_binding_policies.sh`, `tests/test_adoption_gate.sh` and
   `tests/test_pinned_source.sh`.
 
 ### Source development

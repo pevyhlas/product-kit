@@ -17,10 +17,12 @@ See [parts and journeys](../architecture.md#parts).
   range with its base even when a smaller follow-up diff is available.
   Test: `tests/test_review_package.sh`.
 - **P3.B-02 Deliver relevant context**: [review packages](../../docs/review-packages.md)
-  expose scope, the original and proposed bounds, evidence and gaps. Role digests
+  expose scope, the original and proposed bounds, evidence and gaps. Include
+  all binding policies at the trusted revision and distinguish proposed rules
+  even when the new declaration names an unchanged file. Role digests
   narrow policy reading. A verified facts pack binds the summary and evidence
   index to the change and range; it cannot judge compliance.
-  Test: `tests/test_role_digest.sh` and `tests/test_facts.sh`.
+  Test: `tests/test_role_digest.sh`, `tests/test_binding_policies.sh` and `tests/test_facts.sh`.
 
 ### Independent judgment
 
