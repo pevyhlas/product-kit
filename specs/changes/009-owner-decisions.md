@@ -40,6 +40,7 @@ choice to the current reference and show an illustrative consumer workflow.
 - [ ] T001 Explain outcomes, commitment, alternatives and a reversible trial; owner walkthrough.
 - [ ] T002 Compare review and CI options with costs, setup and limits; depends on T001; scenario and link checks.
 - [ ] T003 Demonstrate separate application and project checks; depends on T002; local example exercise.
+- [ ] T004 Shorten the introduction and consolidate the command list; depends on T001; navigation and catalog checks.
 
 ## Checks
 
@@ -54,6 +55,7 @@ consumer. Compare timing arithmetic without predicting uptake or speed.
 | A1 | R-13, P4.B-05 | Owner scenarios and links | 0 | NOT_RUN |
 | A2 | R-10, R-11 | Profiles, effort and evidence boundaries | 0 | NOT_RUN |
 | A3 | R-04, R-12 | Example success and refusal cases | 0 | NOT_RUN |
+| A4 | Q-01, R-13 | README length, routes and command catalog | 0 | NOT_RUN |
 
 ## State
 
