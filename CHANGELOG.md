@@ -11,33 +11,56 @@ change by change.
 
 ## [Unreleased]
 
+## [3.13.0] — 2026-12-15 — binding policy documents and faster focused status
+
+### Changed (breaking)
+
+- **Before upgrading**, check `.prdkit/memory/constitution.md` for a level-two
+  `Binding policies` heading, including case and spacing variants. Rename any
+  such heading to `## Project rules` and keep the rules intact.
+  Review and merge that edit on the trusted branch using the old kit first.
+  Changing only the upgrade branch leaves review blocked by the old heading.
+- The heading is now reserved for a nonempty list of pinned documents. Use the
+  exact spelling `## Binding policies` only for that list. Constitutions that
+  mention “binding policies” must use LF line endings and end with a newline.
+
+### Adoption
+
+- From 3.12.1, pin `v3.13.0`, commit the pin, inspect `bash .product-kit/scripts/init.sh --check`
+  and run `bash .product-kit/scripts/init.sh --upgrade` from a clean checkout.
+  Refresh any project-owned [resume skill](https://github.com/pevyhlas/product-kit/blob/v3.13.0/docs/harnesses.md#resume-skill)
+  to match the installed playbook.
+- Keep rules inline or [declare binding documents](https://github.com/pevyhlas/product-kit/blob/v3.13.0/docs/customization.md#binding-policies)
+  in the constitution. Commit each document with its SHA-256 pin and verify
+  the list with `bash .prdkit/scripts/bash/check-adoption.sh --binding-policies`.
+  The installer preserves local policy and never updates pins for you.
+
 ### Added
 
-- A project can move detailed rules into [binding policy documents](docs/customization.md#binding-policies).
-  Declare paths and SHA-256 pins in the constitution. Agents and reviewers read
-  the rules, and adoption, doctor and review check the pins. No setup is required
-  for inline-only policy ([#432](https://github.com/pevyhlas/product-kit/issues/432)).
-- The advisory [source gate](docs/self-hosting.md#shadow-source-gate) reports review
+- Agents and reviewers treat pinned documents as part of the constitution.
+  Adoption, doctor and review detect drift. Ordinary links do not make a rule
+  binding ([#432](https://github.com/pevyhlas/product-kit/issues/432)).
+- Product-Kit’s advisory [source gate](https://github.com/pevyhlas/product-kit/blob/v3.13.0/docs/self-hosting.md#shadow-source-gate) reports review
   obligations for the final PR head separately from consumer compatibility
   ([#356](https://github.com/pevyhlas/product-kit/issues/356)).
 
 ### Changed
 
-- [Product-Kit's own spec](specs/product.md) now shows how to connect a customer
+- [Product-Kit's own spec](https://github.com/pevyhlas/product-kit/blob/v3.13.0/specs/product.md) now shows how to connect a customer
   problem to a product’s design and decide what to build next. The
-  [capability map](specs/architecture/operations.md) covers workflows, project
+  [capability map](https://github.com/pevyhlas/product-kit/blob/v3.13.0/specs/architecture/operations.md) covers workflows, project
   settings, compliance checks, CI and GitHub integration
   ([#428](https://github.com/pevyhlas/product-kit/issues/428)).
-- Agents go directly to known operations. A freshly loaded [local resume skill](docs/harnesses.md#resume-skill)
+- Agents go directly to known operations. A freshly loaded local resume skill
   can replace a second playbook read only after matching the installed file in that
-  checkout. Review project-owned copies on upgrade ([#423](https://github.com/pevyhlas/product-kit/issues/423)).
+  checkout ([#423](https://github.com/pevyhlas/product-kit/issues/423)).
 - `status.sh --focus HANDLE` now resolves the change before collecting task
   details and rendering the result. It still checks the full record inventory,
   owner restrictions and related outcome checkpoints.
 
 ### Fixed
 
-- The review playbook keeps [automated dispatch](docs/review-dispatch.md) optional
+- The review playbook keeps [automated dispatch](https://github.com/pevyhlas/product-kit/blob/v3.13.0/docs/review-dispatch.md) optional
   even with required lenses and directs operators to procedures at the adopted
   kit revision ([#429](https://github.com/pevyhlas/product-kit/issues/429)).
 
