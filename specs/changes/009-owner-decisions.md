@@ -42,22 +42,34 @@ No implementation tasks remaining.
 
 ## Checks
 
-Trace a one-off, a recurring cross-part choice and a hosted team to their
-decisions. Verify links, anchors, budgets and example commands in a disposable
-consumer. Compare timing arithmetic without predicting uptake or speed.
+Linux, 7e809fc: the one-off goes to a brief, the recurring choice to the
+booking trial, and verified approvals to live review or protection. The owner
+summaries use 165 and 200 words before procedure detail, excluding link targets.
+The timing example assumes simultaneous starts; no throughput claim.
+
+All 175 local links including 65 fragments in ten entry/reference files
+resolved. Spec audit passed 183 links and 50 fragments. Strict doctor passed
+after tightening the product summary. README 437 → 178 lines; doc links 193,
+catalog 41 and workflow contracts 158 assertions passed.
+
+Parsed the YAML and ran its commands locally on 3.13.0 copy consumer 6fd7736
+without a submodule checkout. Both booking tests, adoption and doctor passed
+with scaffold advisories. Separate controls caught a lost booking, edited
+workflow, missing pin and duplicate requirement ID. Duplicate tier declarations
+belong to review, not this feedback check. No hosted example or uptake claim.
 
 ## Acceptance
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | R-13, P4.B-05 | Owner scenarios and links | 0 | NOT_RUN |
-| A2 | R-10, R-11 | Profiles, effort and evidence boundaries | 0 | NOT_RUN |
-| A3 | R-04, R-12 | Example success and refusal cases | 0 | NOT_RUN |
-| A4 | Q-01, R-13 | README length, routes and command catalog | 0 | NOT_RUN |
+| A1 | R-13, P4.B-05 | Owner scenarios and links above | 0 | PASS |
+| A2 | R-10, R-11 | Choices, effort and evidence boundaries above | 0 | PASS |
+| A3 | R-04, R-12 | Example success and refusal cases above | 0 | PASS |
+| A4 | Q-01, R-13 | README, summary budgets and catalog above | 1 | PASS |
 
 ## State
 
-**Step**: verification
-**Waiting on**: none
-**Next**: Exercise the example and verify all owner routes.
+**Step**: review
+**Waiting on**: independent review
+**Next**: Check the closing tree and validate before the draft PR.
 **Authority**: Owner request 2026-12-15 and standing delivery policy. Documentation only.
