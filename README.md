@@ -61,7 +61,8 @@ pin it to v3.13.0 and run bash .product-kit/scripts/init.sh --host none.
 Follow .prdkit/workflows/init.md to draft the spec from this project.
 ```
 
-For GitHub, replace `--host none` with `--host github`.
+For GitHub, use `--host github` instead. For a fresh OpenCode-only install,
+add `--harness opencode` to the installer command.
 
 <details>
 <summary>Install manually</summary>
@@ -83,7 +84,7 @@ Run `/prdkit-init`. See [offline setup](docs/getting-started.md#local-setup),
    without edits. Use `/prdkit` with the outcome you choose.
 3. Check `/prdkit-status` for blockers. Resume with `/prdkit continue`.
 
-Claude Code and OpenCode support slash commands. With Codex or another
+Use slash commands in Claude Code or OpenCode. With Codex or another
 `AGENTS.md` reader, ask the agent to follow `.prdkit/workflows/protocol.md`.
 
 <details>
