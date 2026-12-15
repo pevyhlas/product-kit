@@ -42,12 +42,18 @@ binding_snapshot() { # root revision-or-empty path output
     fi
 }
 
-binding_documents() ( # root revision-or-empty constitution -> verified path SHA-256 rows
-    local tmp rows path pin digest
+binding_documents() ( # root revision-or-empty constitution [--legacy-link] -> verified path SHA-256 rows
+    local tmp rows path pin digest resolved="$3"
     tmp="$(mktemp -d)" || return 1
     trap 'rm -rf "$tmp"' EXIT
-    if ! binding_snapshot "$1" "$2" "$3" "$tmp/root"; then
-        echo "Cannot read binding policy root: $3" >&2; return 1
+    if ! binding_snapshot "$1" "$2" "$3" "$tmp/root" 2>"$tmp/error"; then
+        # Adoption and doctor historically allow an inline constitution linked
+        # inside the project. Resolve in the selected snapshot, never via HEAD's
+        # working copy. A linked file cannot stand in for the reviewed pin list.
+        if [ "${4:-}" != --legacy-link ] || ! resolved="$(install_resolve_path "$1" "$2" "$3" "$tmp")" ||
+            [ "$resolved" = "$3" ] || ! binding_snapshot "$1" "$2" "$resolved" "$tmp/root"; then
+            echo "Cannot read binding policy root: $3" >&2; return 1
+        fi
     fi
     # Legacy constitutions need no new text format, pin or hash utility.
     LC_ALL=C grep -ai 'binding[[:blank:]][[:blank:]]*policies' "$tmp/root" >/dev/null ||
@@ -57,6 +63,9 @@ binding_documents() ( # root revision-or-empty constitution -> verified path SHA
         return 1
     fi
     [ -n "$rows" ] || return 0
+    if [ "$resolved" != "$3" ]; then
+        echo "Declare binding policies in a regular constitution: $3" >&2; return 1
+    fi
     while read -r path pin; do
         if ! binding_snapshot "$1" "$2" "$path" "$tmp/document" || ! verify_lf_file "$tmp/document"; then
             echo "Missing or invalid binding policy: $path (expected regular LF-terminated text)" >&2; return 1

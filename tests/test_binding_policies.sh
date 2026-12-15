@@ -161,4 +161,78 @@ commit 'edit newly protected path'
 run bash "$bin/check-review.sh" --json "$id"
 assert_eq 1 "$STATUS" "$OUTPUT"
 assert_contains "$OUTPUT" 'require a reviewed pin update'
+printf '\n## More\nUnrelated clarification.\n' >> "$policy"
+commit 'unrelated constitution edit'
+run bash "$bin/check-review.sh" --json "$id"
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'Reconcile binding policy docs/existing.md'
+
+it 'a new pin at HEAD must not pick up a target-side edit, even on a secondary target'
+git checkout -q --detach "$base"
+printf 'changed on target\n' >> docs/existing.md
+commit 'target document edit'
+git update-ref refs/remotes/origin/secondary HEAD
+git checkout -q --detach "$base"
+printf '%s\n' '- review-integration-branches: origin/secondary' >> .prdkit/memory/config.md
+commit 'trust the secondary integration branch'
+git update-ref refs/remotes/origin/main HEAD
+git checkout -q --detach "$good"
+pin docs/existing.md >> "$policy"
+commit 'new pin'
+run bash "$bin/check-review.sh" --base origin/secondary --json "$id"
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'Reconcile binding policy docs/existing.md'
+run bash "$bin/check-review.sh" --json "$id"
+assert_eq 3 "$STATUS" "unrelated main advancement is fine: $OUTPUT"
+
+it 'an explicit removal of an existing declaration remains reviewable'
+git checkout -q --detach "$good"
+fill_seeded_policy .
+rm "$one"
+commit 'retire policy under constitution review'
+run bash "$bin/check-review.sh" --json "$id"
+assert_eq 3 "$STATUS" "$OUTPUT"
+assert_eq T3 "$(jq -r .tier <<< "$OUTPUT")"
+
+it 'legacy inline-only constitution links resolve in the selected snapshot'
+mv "$policy" docs/inline.md
+ln -s ../../docs/inline.md "$policy"
+commit 'inline policy via project link'
+for cmd in check-adoption.sh doctor.sh; do
+    run bash "$bin/$cmd" --json
+    assert_eq 0 "$STATUS" "legacy link: $OUTPUT"
+done
+run bash "$bin/check-adoption.sh" --require-source --json
+assert_eq 0 "$STATUS" "$OUTPUT"
+printf '\n## Binding policies\n- docs/existing.md\n' >> docs/inline.md
+run bash "$bin/check-adoption.sh" --head HEAD --json
+assert_eq 0 "$STATUS" "use committed link and target: $OUTPUT"
+run bash "$bin/check-adoption.sh" --json
+assert_eq 1 "$STATUS" 'an unpinned addition through a link is not ignored'
+commit 'invalid declarations behind a link'
+git restore --source=HEAD~1 -- docs/inline.md
+run bash "$bin/check-adoption.sh" --head HEAD --json
+assert_eq 1 "$STATUS" 'committed links do not consult a repaired worktree'
+
+it 'source development reads its own ordered list and refuses drift without installation'
+src="$_SCRATCH_CWD/source"
+mkdir -p "$src"/{memory,tests,docs}
+cp -R "$PK_ROOT"/{commands,scripts,workflows,templates} "$src/"
+cd "$src" || exit 1
+git init -q
+printf 'First\n' > docs/z.md
+printf 'Second\n' > docs/a.md
+{
+    printf '# Policy\n## Binding policies\n'
+    pin docs/z.md
+    pin docs/a.md
+} > memory/constitution.md
+run bash scripts/maintainer/dev.sh binding-policies
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq $'docs/z.md\ndocs/a.md' "$(cut -d' ' -f1 <<< "$OUTPUT")"
+printf 'Changed\n' > docs/a.md
+run bash scripts/maintainer/dev.sh binding-policies
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'Binding policy hash drift: docs/a.md'
+assert_not_contains "$OUTPUT" 'docs/z.md' 'no partial verified list'
 finish

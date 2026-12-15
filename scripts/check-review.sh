@@ -750,11 +750,40 @@ changed_since() { # sha [pathspec...] -> paths changed from sha to head, includi
     git -C "$root" diff --name-only --no-renames --ignore-submodules=none "$sha" "$head" -- "$@" | tr '\n' ' ' | sed 's/ $//'
 }
 
+check_crossed_pins() { # declarations at one tip, that tip, opposite tip
+    # A new or updated declaration on one side must not pick up a different
+    # document edit from the other. Unchanged pins permit intentional removal
+    # or a coherent re-pin on the opposite side.
+    local file pin
+    while read -r file pin; do
+        [ -n "$file" ] || continue
+        case $'\n'"$start_bindings"$'\n' in *$'\n'"$file $pin"$'\n'*) continue ;; esac
+        if _spec_history_git "$root" diff --quiet --no-ext-diff --no-textconv --ignore-submodules=none \
+            "$start" "$3" -- ":(top,literal)$file"; then continue
+        elif [ "$?" -ne 1 ]; then problems+=("Cannot check binding policy changes: $file"); continue; fi
+        if ! _spec_history_git "$root" diff --quiet --no-ext-diff --no-textconv --ignore-submodules=none \
+            "$2" "$3" -- ":(top,literal)$file"; then
+            problems+=("Reconcile binding policy $file: its pin and document changed on different branches")
+        fi
+    done <<< "$1"
+}
+
 check_binding_edits() {
-    # A branch may predate a declaration on the trusted tip. Even then a
-    # policy edit must include the constitution, so its path rules apply.
-    local file changed
-    [ -n "$trusted_bindings$candidate_bindings" ] || return 0
+    local file changed target_bindings="$trusted_bindings" start_bindings
+    if [ "$import_base" != "$policy_at" ] &&
+        ! target_bindings="$(binding_documents "$root" "$import_base" "$constitution" 2>&1)"; then
+        problems+=("Integration target: ${target_bindings:-cannot verify binding policies}"); return
+    fi
+    [ -n "$trusted_bindings$target_bindings$candidate_bindings" ] || return 0
+    if [ "$start" != "$import_base" ]; then
+        if ! start_bindings="$(binding_documents "$root" "$start" "$constitution" 2>&1)"; then
+            problems+=("Merge base: ${start_bindings:-cannot verify binding policies}"); return
+        fi
+        check_crossed_pins "$target_bindings" "$import_base" "$head"
+        check_crossed_pins "$candidate_bindings" "$head" "$import_base"
+    fi
+    # Even a mode-only edit or a document protected only on the trusted
+    # default must go through the constitution's path rules.
     if ! changed="$(changed_since "$start" "$constitution")"; then
         problems+=("Cannot check changes to $constitution"); return
     fi
@@ -763,6 +792,7 @@ check_binding_edits() {
     while read -r file _; do
         [ -z "$file" ] || set -- "$@" ":(top,literal)$file"
     done <<< "$trusted_bindings
+$target_bindings
 $candidate_bindings"
     if ! changed="$(changed_since "$start" "$@")"; then
         problems+=("Cannot check changes to binding policies")

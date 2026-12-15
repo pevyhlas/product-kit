@@ -11,6 +11,7 @@ set -euo pipefail
 SCRIPT_DIR="$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/common.sh"
 source "$SCRIPT_DIR/install-lib.sh"
+source "$SCRIPT_DIR/install-source-lib.sh"
 source "$SCRIPT_DIR/context-budget-lib.sh"
 source "$SCRIPT_DIR/agent-tiers-lib.sh"
 source "$SCRIPT_DIR/spec-lib.sh"
@@ -176,7 +177,7 @@ elif rows="$(verify_lines install_findings "$root")"; then
 else
     findings+=("Installation inventory did not complete")
 fi
-if ! problem="$(binding_documents "$root" '' "$constitution" 2>&1)"; then
+if ! problem="$(binding_documents "$root" '' "$constitution" --legacy-link 2>&1)"; then
     findings+=("${problem:-Cannot verify binding policies}")
 fi
 for file in "$root"/specs/changes/*.md; do

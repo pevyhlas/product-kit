@@ -35,6 +35,8 @@ not declare policy. A path is relative to the project root. Each component start
 with an ASCII letter, digit or underscore and may also contain dots or hyphens.
 The prefix `.prdkit/memory/policies/` is allowed too. Use `.md` files, no symlinks,
 case aliases, self-reference or traversal. Commit the files with the declaration.
+Use a regular constitution for declarations. Adoption and doctor still accept
+an inline-only constitution linked to another file inside the project.
 
 Run `bash .prdkit/scripts/bash/check-adoption.sh --binding-policies` for the
 verified working-tree list (path and hash). Agents read every document as part

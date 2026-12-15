@@ -317,8 +317,9 @@ Both adoption lanes and doctor verify [binding policies](customization.md#bindin
 against the project's own constitution. `--head` checks the committed files together,
 ignoring local substitutes. An unpinned declaration, missing document or hash mismatch
 fails. The review gate checks both the trusted policy revision and the proposed head.
-Only the trusted rules govern this review. A branch predating a new declaration must
-reconcile it before editing that document without a corresponding constitution change.
+Only the trusted rules govern this review. If one branch pins a file while the other
+edits it, reconcile the pin and contents before landing, even when Git can merge the
+two cleanly. Unrelated target changes do not require a branch update.
 
 The default lane checks copy integrity against the install manifest and the configured
 adoption restrictions on every PR. It is **not pinned-source proof**:

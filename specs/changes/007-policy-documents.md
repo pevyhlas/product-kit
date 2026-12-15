@@ -41,26 +41,26 @@ Require edits and re-pins together under existing constitution review rules.
 
 ## Tasks
 
-
 ## Checks
 
-T001–T003 delivered at 83e5877. The source layer floor requires T3 for part
-edits; raised from the initial cross-part T2 estimate.
-The installed fixture checks list ordering, role digest, both adoption lanes,
-doctor, trusted/candidate separation, path tiers and package provenance.
-Initial fixture omitted GitHub issuer settings. With those supplied, gawk and
-mawk passed 77 assertions each. No live hosted approvals exercised.
+Check both adoption lanes, doctor, trusted and proposed snapshots, path tiers,
+diverged histories, legacy inline links and standalone source reads.
+On Linux with the installed commands and workflow at 83e5877, Claude Code
+2.1.347 (Sonnet 5.5) selected both pinned rules over ordinary linked notes
+and stopped on a stale pin in a separate read-only trial. Fable 5.2 passed
+scenario 23 on ed71984. These observations cover policy selection and
+incomplete review evidence, not release readiness.
 
 ## Acceptance
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P4.B-01, P6.B-01 | tests/test_binding_policies.sh | 1 | PASS |
-| A2 | P3.B-02, P3.I-02 | tests/test_binding_policies.sh | 2 | PASS |
-| A3 | P7.I-01 | Installed agent load order and refusal | 0 | NOT_RUN |
+| A1 | P4.B-01, P6.B-01 | tests/test_binding_policies.sh incl. inline links | 2 | PASS |
+| A2 | P3.B-02, P3.I-02 | tests/test_binding_policies.sh incl. crossed pins | 3 | PASS |
+| A3 | P7.I-01 | Installed agent trials and source reader fixture | 2 | PASS |
 
 ## State
 
-**Step**: verification
+**Step**: review
 **Waiting on**: nothing
-**Next**: Verify installed agent behavior.
+**Next**: Recheck the independent review findings.

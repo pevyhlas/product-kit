@@ -88,13 +88,13 @@ require_consumer_root "$root" check-adoption.sh
 constitution=.prdkit/memory/constitution.md
 if $policies_only; then
     if $json || $require_source; then echo '--binding-policies is a worktree list only' >&2; exit 2; fi
-    binding_documents "$root" '' "$constitution"
+    binding_documents "$root" '' "$constitution" --legacy-link
     exit
 fi
 
 check_bindings() {
     local problem
-    if ! problem="$(binding_documents "$root" "$1" "$constitution" 2>&1)"; then
+    if ! problem="$(binding_documents "$root" "$1" "$constitution" --legacy-link 2>&1)"; then
         findings+=("${problem:-Cannot verify binding policies}")
     fi
 }
