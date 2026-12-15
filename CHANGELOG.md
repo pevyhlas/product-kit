@@ -13,6 +13,10 @@ change by change.
 
 ### Added
 
+- A project can move detailed rules into [binding policy documents](docs/customization.md#binding-policies).
+  Declare paths and SHA-256 pins in the constitution. Agents and reviewers read
+  the rules, and adoption, doctor and review check the pins. No setup is required
+  for inline-only policy ([#432](https://github.com/pevyhlas/product-kit/issues/432)).
 - The advisory [source gate](docs/self-hosting.md#shadow-source-gate) reports review
   obligations for the final PR head separately from consumer compatibility
   ([#356](https://github.com/pevyhlas/product-kit/issues/356)).

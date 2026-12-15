@@ -62,7 +62,7 @@ context_slice() ( # Preserve the source's bytes, including any missing final LF.
 
 context_source() { # rev, exact path, scratch name for other files -> context_file, context_blob
     local side material
-    case "$2" in
+    case "${4:-}$2" in
         [sS][pP][eE][cC][sS]|[sS][pP][eE][cC][sS]/*)
             if [ "$1" = "$BASE_SHA" ] && { [ "$1" != "$HEAD_SHA" ] || [ "${reference_side:-}" = BASE ]; }; then
                 side=base; material=base
@@ -84,7 +84,10 @@ context_source() { # rev, exact path, scratch name for other files -> context_fi
 context_span() { # rev path first last|all|config obligation reason
     local rev="$1" path="$2" first="$3" last="$4" obligation="$5" reason="$6" context_file context_blob name=""
     local artifact source_rev source_path source_blob source_first source_last rest fresh=false end="$4"
-    if ! context_source "$rev" "$path" blob; then
+    # Policy can live under specs/ at a trusted tip distinct from BASE and HEAD.
+    local direct=""
+    case "$obligation" in policy|policy-proposed) direct=object: ;; esac
+    if ! context_source "$rev" "$path" blob "$direct"; then
         context_gap "$obligation" "missing/unsafe/unreadable context $rev:$path"; return
     fi
     if [ "$last" = config ]; then
@@ -554,6 +557,30 @@ context_emit_references() {
     done < "$CTX_TMP/references-historical"
 }
 
+context_binding_policies() {
+    local trusted="" proposed path pin
+    if [ -n "$POLICY_AT" ]; then
+        if trusted="$(binding_documents "$REPO_ROOT" "$POLICY_AT" "$1" 2>&1)"; then
+            while read -r path pin; do
+                [ -z "$path" ] || context_span "$POLICY_AT" "$path" 1 all policy "trusted binding policy"
+            done <<< "$trusted"
+        else
+            context_gap policy "cannot verify trusted binding policies at $POLICY_AT: $trusted"
+            trusted=""
+        fi
+    fi
+    # A new declaration can bind a file that has no diff at all.
+    if proposed="$(binding_documents "$REPO_ROOT" "$HEAD_SHA" "$1" 2>&1)"; then
+        while read -r path pin; do
+            [ -n "$path" ] || continue
+            case $'\n'"$trusted"$'\n' in *$'\n'"$path $pin"$'\n'*) continue ;; esac
+            context_span "$HEAD_SHA" "$path" 1 all policy-proposed "proposed policy, not authority for this review"
+        done <<< "$proposed"
+    else
+        context_gap policy "cannot verify proposed binding policies at $HEAD_SHA: $proposed"
+    fi
+}
+
 review_context_build() {
     local path blob base_blob record record_rev count a entry base_material base_items hist_material reference_side
     local shared_inputs=false explicit_kind explicit_rev bounds_spec_presence
@@ -649,6 +676,7 @@ review_context_build() {
             context_span "$POLICY_AT" "$path" 1 "$policy_end" policy "trusted default-branch policy"
         fi
     done
+    context_binding_policies "$memory/constitution.md"
     : > "$CTX_TMP/references-BASE"; : > "$CTX_TMP/references-HEAD"; : > "$CTX_TMP/references-historical"
     : > "$CTX_TMP/unresolved-references-HEAD"
     reference_side=BASE

@@ -1,0 +1,1 @@
+- 2026-12-15 007-policy-documents: Bind policy documents to the constitution — P7.I-01 — implemented — #432 — commit 00de1f1e9ae172b79464543ed3aa2c2eb69f9784

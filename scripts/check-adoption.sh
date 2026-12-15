@@ -45,16 +45,19 @@ source "$SCRIPT_DIR/common.sh"
 source "$SCRIPT_DIR/install-lib.sh"
 source "$SCRIPT_DIR/agent-tiers-lib.sh"
 source "$SCRIPT_DIR/spec-lib.sh"
+source "$SCRIPT_DIR/review-policy-lib.sh"
 source "$SCRIPT_DIR/install-source-lib.sh"
 
 json=false
 require_source=false
+policies_only=false
 head=''
 repo=''
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --json) json=true ;;
         --require-source) require_source=true ;;
+        --binding-policies) policies_only=true ;;
         --head)
             shift
             [ -n "${1:-}" ] || { echo '--head requires a committed revision' >&2; exit 2; }
@@ -64,7 +67,7 @@ while [ "$#" -gt 0 ]; do
             [ -n "${1:-}" ] || { echo '--repo requires a consumer repository' >&2; exit 2; }
             [ -z "$repo" ] || { echo '--repo may be assigned once' >&2; exit 2; }
             repo="$1" ;;
-        --help|-h) echo 'Usage: check-adoption.sh [--json] [--require-source] [--head <commit>] [--repo <consumer-root>]'; exit 0 ;;
+        --help|-h) echo 'Usage: check-adoption.sh [--repo <consumer-root>] [--binding-policies | [--json] [--require-source] [--head <commit>]]'; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 2 ;;
     esac
     shift
@@ -82,6 +85,20 @@ else
 fi
 require_consumer_root "$root" check-adoption.sh
 
+constitution=.prdkit/memory/constitution.md
+if $policies_only; then
+    if $json || $require_source; then echo '--binding-policies is a worktree list only' >&2; exit 2; fi
+    binding_documents "$root" '' "$constitution" --legacy-link
+    exit
+fi
+
+check_bindings() {
+    local problem
+    if ! problem="$(binding_documents "$root" "$1" "$constitution" --legacy-link 2>&1)"; then
+        findings+=("${problem:-Cannot verify binding policies}")
+    fi
+}
+
 # Strict installation proof is a separate evidence lane from manifest-copy integrity.
 # --head reads only committed consumer objects (not index/worktree installation bytes);
 # source objects are read from the initialized local source repository, without execution.
@@ -94,6 +111,8 @@ if $require_source; then
         findings+=("Pinned-source installation proof did not complete")
     fi
     while IFS= read -r finding; do [ -z "$finding" ] || findings+=("$finding"); done < "$work/findings"
+    if [ -z "$head" ]; then check_bindings ''
+    elif [ -n "$INSTALL_CONSUMER_REVISION" ]; then check_bindings "$INSTALL_CONSUMER_REVISION"; fi
     result=fail; proof=failed
     if [ "${#findings[@]}" -eq 0 ]; then result=pass; proof=verified; fi
     if $json; then
@@ -132,6 +151,7 @@ checked=0
 note() { checked=$((checked + 1)); }
 fail() { findings+=("$1"); }
 
+check_bindings ''
 if [ -e "$CONFIG" ] || [ -L "$CONFIG" ]; then
     if [ ! -f "$CONFIG" ] || ! verify_lf_file "$CONFIG"; then
         fail "Invalid adoption configuration: expected non-empty LF-terminated text"

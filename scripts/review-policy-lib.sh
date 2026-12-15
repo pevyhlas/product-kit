@@ -1,5 +1,91 @@
 #!/usr/bin/env bash
-# Reviewer eligibility from committed policy. Source spec-lib.sh first. No network/dependencies.
+# Project policy and reviewer eligibility. Source spec-lib.sh first. No network/dependencies.
+# Only the constitution can declare documents. Parse visible Markdown, never
+# resolve links, expand globs or treat policy prose as additional configuration.
+binding_rows() { # constitution snapshot -> path SHA-256, in declaration order
+    LC_ALL=C awk -v root_file="$2" "$SPEC_SKIP_AWK"'
+        function invalid() { bad=1; exit 1 }
+        { raw=$0; if (spec_skip($0)) next }
+        /^ ? ? ?##?[ \t]+/ {
+            active=0
+            if (tolower($0) ~ /^ ? ? ?##[ \t]+binding[ \t]+policies[ \t#]*$/) {
+                if (seen++ || raw != "## Binding policies") invalid()
+                active=1
+            }
+            next
+        }
+        active && /[^ \t]/ {
+            if (raw != $0 || !/^- [^ ]+ sha256:[0-9a-f]+$/ || length($3)!=71) invalid()
+            path=$2; name=tolower(path)
+            if (used[name]++ || ++count>16 || path !~ /[.]md$/ || name==tolower(root_file)) invalid()
+            sub(/^[.]prdkit\/memory\/policies\//, "", path)
+            n=split(path, parts, "/")
+            for (i=1;i<=n;i++) if (parts[i] !~ /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/) invalid()
+            print $2, substr($3,8)
+        }
+        END { if (bad || (seen && !count)) exit 1 }
+    ' "$1"
+}
+
+binding_snapshot() { # root revision-or-empty path output
+    local dir="$1" rest="$3" blob
+    if [ -n "$2" ]; then
+        blob="$(_spec_regular_blob_at "$1" "$2" "$3")" && [ -n "$blob" ] &&
+            _spec_history_git "$1" cat-file blob "$blob" > "$4" || return 1
+    else
+        while [[ "$rest" == */* ]]; do
+            dir="$dir/${rest%%/*}"; rest="${rest#*/}"
+            [ ! -L "$dir" ] && [ -d "$dir" ] || return 1
+        done
+        [ ! -L "$dir/$rest" ] && [ -f "$dir/$rest" ] &&
+            cat "$dir/$rest" > "$4" && cmp -s "$dir/$rest" "$4" || return 1
+    fi
+}
+
+binding_documents() ( # root revision-or-empty constitution [--legacy-link] -> verified path SHA-256 rows
+    local tmp rows path pin digest mode resolved="$3"
+    tmp="$(mktemp -d)" || return 1
+    trap 'rm -rf "$tmp"' EXIT
+    if ! binding_snapshot "$1" "$2" "$3" "$tmp/root" 2>"$tmp/error"; then
+        # Adoption and doctor historically allow an inline constitution linked
+        # inside the project. Resolve in the selected snapshot, never via HEAD's
+        # working copy. A linked file cannot stand in for the reviewed pin list.
+        # Legacy targets need not use the declaration path alphabet. Use the
+        # installer's literal, NUL-delimited lookup even when Git quotes names.
+        if [ "${4:-}" != --legacy-link ] || ! resolved="$(install_resolve_path "$1" "$2" "$3" "$tmp")" ||
+            [ "$resolved" = "$3" ] || ! mode="$(install_candidate_mode "$1" "$2" "$resolved")" ||
+            ! [[ "$mode" =~ ^100(644|755)$ ]] ||
+            ! install_candidate_read "$1" "$2" "$resolved" "$tmp/root"; then
+            echo "Cannot read binding policy root: $3" >&2; return 1
+        fi
+    fi
+    # Legacy constitutions need no new text format, pin or hash utility.
+    LC_ALL=C grep -ai 'binding[[:blank:]][[:blank:]]*policies' "$tmp/root" >/dev/null ||
+        { [ "$?" -eq 1 ] && return 0; return 1; }
+    if ! verify_lf_file "$tmp/root" || ! rows="$(verify_lines binding_rows "$tmp/root" "$3")"; then
+        echo "Invalid ## Binding policies in $3: expected unique - path.md sha256:<64 lowercase hex> rows" >&2
+        return 1
+    fi
+    [ -n "$rows" ] || return 0
+    if [ "$resolved" != "$3" ]; then
+        echo "Declare binding policies in a regular constitution: $3" >&2; return 1
+    fi
+    while read -r path pin; do
+        if ! binding_snapshot "$1" "$2" "$path" "$tmp/document" || ! verify_lf_file "$tmp/document"; then
+            echo "Missing or invalid binding policy: $path (expected regular LF-terminated text)" >&2; return 1
+        fi
+        if command -v sha256sum >/dev/null 2>&1; then
+            digest="$(sha256sum < "$tmp/document")" || return 1
+        else
+            digest="$(shasum -a 256 < "$tmp/document")" || return 1
+        fi
+        if [ "${digest%% *}" != "$pin" ]; then
+            echo "Binding policy hash drift: $path (review the change and its pin in $3)" >&2; return 1
+        fi
+    done <<< "$rows"
+    printf '%s\n' "$rows"
+)
+
 # shellcheck disable=SC2154 # root is supplied by the gate.
 read_rigor() { # rev -> light|full|unknown; caller supplies root
     { git -C "$root" show "$1:.prdkit/memory/constitution.md" 2>/dev/null || true; } | read_rigor_text

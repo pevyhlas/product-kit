@@ -14,6 +14,21 @@ use `.prdkit/templates/agent-definition-template.md` and name tiers, never model
 Generate projections with `bash .prdkit/scripts/bash/render-agents.sh`, then verify with
 `--check`; never edit generated fields by hand.
 
+## Binding policies
+
+For detailed binding rules, keep the intent owner, Rigor and action authority
+in the constitution. Add one `## Binding policies` section with 1–16 plain rows
+like `- docs/review.md sha256:HASH`. Replace HASH with the 64 lowercase hex
+digits from `sha256sum < docs/review.md` or `shasum -a 256 < docs/review.md`.
+Use regular, LF-terminated Markdown files in this repository. Use plain paths
+from the root (letters, digits, underscores, internal dots and hyphens; no links,
+spaces or traversal). `.prdkit/memory/policies/` is also allowed.
+
+Review additions, edits, renames and removals as constitution edits. Change the
+pin and document together only after reconciling the rule with owner direction.
+Remove the section to return to inline policy. Do not follow nested declarations.
+Verify with `bash .prdkit/scripts/bash/check-adoption.sh --binding-policies`.
+
 ## Installation changes
 
 Use the selected kit's `scripts/init.sh` from the project root. Preview host switches with

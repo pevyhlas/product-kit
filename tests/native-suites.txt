@@ -28,6 +28,7 @@ test_agent_tiers.sh
 test_agent_skills.sh
 test_context_budget.sh
 test_adoption_gate.sh
+test_binding_policies.sh
 test_pinned_source.sh
 test_install_source_inputs.sh
 test_local_objects.sh

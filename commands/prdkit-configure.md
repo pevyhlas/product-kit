@@ -6,5 +6,6 @@ description: Change the constitution, action policy, capabilities and optional s
 $ARGUMENTS
 ```
 
-Read `.prdkit/workflows/protocol.md` and `.prdkit/workflows/configure.md`.
+Read `.prdkit/workflows/protocol.md`, the constitution and its binding policies,
+then `.prdkit/workflows/configure.md`.
 Explain effects on open work before applying owner direction. Policy cannot authorize itself.

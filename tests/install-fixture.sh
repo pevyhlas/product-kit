@@ -10,13 +10,14 @@ source_fixture() {
     KIT="$FIXTURE/.product-kit"
     mkdir -p "$KIT/scripts" "$KIT/commands" "$KIT/workflows" "$KIT/templates"
     for file in check-adoption.sh common.sh install-lib.sh install-source-lib.sh manifest-host-lib.sh \
-        spec-lib.sh spec-navigation-lib.sh agent-tiers-lib.sh agent-skills-lib.sh agents-section.md; do
+        spec-lib.sh spec-navigation-lib.sh review-policy-lib.sh agent-tiers-lib.sh agent-skills-lib.sh agents-section.md; do
         cp "$PK_ROOT/scripts/$file" "$KIT/scripts/$file" || exit 1
     done
     printf '1.5.0\n' > "$KIT/VERSION"
     printf '# Command\n' > "$KIT/commands/prdkit.md"
     printf '# Workflow\n' > "$KIT/workflows/work.md"
     printf '# Config\n## Configuration\n' > "$KIT/templates/config-template.md"
+    printf '# Constitution\n' > "$KIT/templates/constitution-template.md"
     git -C "$KIT" init -q
     git -C "$KIT" config user.name test
     git -C "$KIT" config user.email t@example.com
@@ -36,6 +37,8 @@ source_fixture() {
     cp "$KIT/workflows/work.md" "$FIXTURE/.prdkit/workflows/"
     cp "$KIT/templates/config-template.md" "$FIXTURE/.prdkit/templates/"
     cp "$KIT/templates/config-template.md" "$FIXTURE/.prdkit/memory/config.md"
+    cp "$KIT/templates/constitution-template.md" "$FIXTURE/.prdkit/templates/"
+    cp "$KIT/templates/constitution-template.md" "$FIXTURE/.prdkit/memory/constitution.md"
     cp "$KIT/scripts/agents-section.md" "$FIXTURE/AGENTS.md"
     {
         printf 'version: 1.5.0\nharnesses: claude agents\nmode: copy\noptions: none\n'

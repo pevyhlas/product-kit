@@ -12,7 +12,9 @@ independent review of every substantive change while keeping medium findings adv
 from the trusted integration branch, so a change to it applies after it merges.
 
 Keep authority, review tiers, concerns and rigor here. Update a rule in place rather than
-adding an amendment history. Link detailed procedures from project docs. The advisory
+adding an amendment history. For binding detail, declare paths with SHA-256 pins
+under `## Binding policies` as described in `.prdkit/workflows/configure.md`.
+Ordinary links to procedures do not make them binding. The advisory
 budget is 150 reading lines; each 100 characters of a long line count as another line.
 
 ## Action policy

@@ -26,6 +26,9 @@ Enter the reported worktree. Follow [change](../workflows/change.md) and
 [review](../workflows/review.md). Where an installed playbook names `.prdkit/workflows/`,
 `.prdkit/templates/` or `.prdkit/memory/`, use `workflows/`, `templates/` or `memory/`
 here. Use `dev` for the supported helpers instead of `.prdkit/scripts/bash/`.
+If `memory/constitution.md` declares [binding policies](customization.md#binding-policies),
+use `dev binding-policies` in place of `check-adoption.sh --binding-policies`.
+Read every verified file before acting. Paths start at this source checkout's root.
 Open records live in `specs/changes/`. Replace template prompts with actual decisions,
 checks and state. Commit the record and implementation before checking them.
 

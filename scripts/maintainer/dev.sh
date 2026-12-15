@@ -38,9 +38,16 @@ for node in scripts/maintainer/dev.sh scripts/init.sh memory/constitution.md \
 done
 [[ ! -L specs && ! -L specs/changes && ! -L .worktrees ]] || refuse_dev "symlinked spec or worktree directory"
 
+export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""
 case "${1:-}" in
+    binding-policies)
+        [[ $# == 1 ]] || refuse_dev "binding-policies takes no arguments"
+        source "$dev_root/scripts/spec-lib.sh"
+        source "$dev_root/scripts/review-policy-lib.sh"
+        binding_documents "$dev_root" '' memory/constitution.md
+        exit ;;
     read-spec|status|doctor|bounds|new-change|build-review-package|check-review|close-change) dev_command=$1 ;;
-    *) refuse_dev "usage: bash scripts/maintainer/dev.sh {read-spec|status|doctor|bounds|new-change|build-review-package|check-review|close-change} [arguments]" ;;
+    *) refuse_dev "usage: bash scripts/maintainer/dev.sh {read-spec|status|doctor|bounds|binding-policies|new-change|build-review-package|check-review|close-change} [arguments]" ;;
 esac
 shift
 if [[ "$dev_command" == check-review || "$dev_command" == close-change ]]; then
@@ -48,7 +55,6 @@ if [[ "$dev_command" == check-review || "$dev_command" == close-change ]]; then
         case "$arg" in --repo|--pr|--base) refuse_dev "source review checks local structure against the local default only" ;; esac
     done
 fi
-export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""
 # Called by allocation, review and packaging at their own pinned integration
 # revision. Refuse settings the source workflow cannot enforce. Never read a
 # proposed configuration as the policy for its own change.
