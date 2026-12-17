@@ -198,9 +198,10 @@ revisions. A proposed change to the install map cannot update P's verifier.
 
 ### Freshness and recovery
 
-Each observation requires a final live PR and `main` read. Review also rechecks
-the declaration. The reads are anonymous; `pr-github-*` and `main-github-*`
-identify the unavailable read. Even after a successful install or evaluation,
+Review and verification each reread the live PR and `main` with their own
+read-only job token. Review also rechecks the declaration. The installer
+receives no GitHub token. `missing-read-token`, `pr-github-*` and `main-github-*`
+identify missing access or an unavailable read. Even after a successful evaluation,
 a failed read or moved subject leaves **no final evidence** for that observation.
 Rebind with a new dispatch from `main` after correcting the input or restoring
 access. GitHub refs and descriptions can move again after the last read.

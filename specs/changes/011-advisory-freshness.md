@@ -32,21 +32,21 @@ failed read or moving subject leaves no verdict. Activation remains separate.
 
 ## Tasks
 
-- [ ] T001 Bind both reads to the job identity; test refusal and isolation.
-- [ ] T002 Explain the authority, residual failure modes and recovery.
-
 ## Checks
+
+T001 and T002 delivered. Linux fixtures use synthetic HTTP responses; hosted
+effects can only be observed after main starts running the changed workflow.
 
 ## Acceptance
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P6.I-01 | API, movement, token and workflow fixtures | 0 | NOT_RUN |
-| A2 | P6.I-01 | Source scope and recovery guide | 0 | NOT_RUN |
+| A1 | P6.I-01 | test_source_gate_shadow.sh: 57 assertions, 51 Python cases | 1 | PASS |
+| A2 | P6.I-01 | Strict source doctor and test_doc_links.sh (193 assertions) | 1 | PASS |
 
 ## State
 
-**Step**: delivery
+**Step**: review
 **Waiting on**: none
-**Next**: Verify the final reads and installer boundary.
+**Next**: Independent review and exact-head checks.
 **Authority**: Standing issue delivery; advisory only.

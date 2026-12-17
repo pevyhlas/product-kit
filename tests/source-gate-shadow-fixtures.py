@@ -25,6 +25,7 @@ FORK = {"id": 12345, "full_name": "example/fork"}
 RUN_ROUTE = "actions/runs/909/attempts/2"
 PR_ROUTE = "pulls/7"
 MAIN_ROUTE = "git/ref/heads/main"
+READ_ENV = {"SHADOW_READ_TOKEN": "fixture-read"}
 
 
 class BindTests(unittest.TestCase):
@@ -145,16 +146,35 @@ class BindTests(unittest.TestCase):
         del self.host[PR_ROUTE]["body"]
         self.assertEqual(self.bind()["claim"], "unavailable")
 
+    def test_final_reads_authenticate_both_routes_without_anonymous_fallback(self):
+        requests = []
+
+        def respond(request, *, timeout):
+            requests.append((request.full_url, request.get_header("Authorization")))
+            path = (PR_ROUTE, MAIN_ROUTE)[len(requests) - 1]
+            return io.BytesIO(json.dumps(self.host[path]).encode())
+
+        with patch("urllib.request.build_opener") as opener:
+            opener.return_value.open.side_effect = respond
+            for env in ({}, {"SHADOW_READ_TOKEN": ""}):
+                with self.assertRaisesRegex(NoEvidence, "^missing-read-token$"):
+                    gate["recheck"](self.expected, env)
+            self.assertEqual(requests, [])
+            gate["recheck"](self.expected, READ_ENV, receiving=True)
+        self.assertEqual(requests, [(f"https://api.github.com/repos/{gate['REPOSITORY']}/{path}",
+                                     "Bearer fixture-read") for path in (PR_ROUTE, MAIN_ROUTE)])
+
     def test_final_read_failures_are_distinct(self):
         recheck = gate["recheck"]
         for route, reason in ((PR_ROUTE, "pr-github-read"), (MAIN_ROUTE, "main-github-read")):
-            def unavailable(path):
+            def unavailable(path, token):
+                self.assertEqual(token, READ_ENV["SHADOW_READ_TOKEN"])
                 if path == route:
                     raise NoEvidence("github-read")
                 return self.host[path]
             with patch.dict(recheck.__globals__, {"github": unavailable}):
                 with self.assertRaisesRegex(NoEvidence, f"^{reason}$"):
-                    recheck(self.expected, receiving=True)
+                    recheck(self.expected, READ_ENV, receiving=True)
 
     def test_incomplete_live_inputs_identify_the_read(self):
         for route, reason in ((PR_ROUTE, "pr-github-incomplete"), (MAIN_ROUTE, "main-github-incomplete")):
@@ -163,12 +183,12 @@ class BindTests(unittest.TestCase):
 
     def test_invalid_final_revisions_identify_the_read(self):
         recheck = gate["recheck"]
-        with patch.dict(recheck.__globals__, {"github": self.api}):
+        with patch.dict(recheck.__globals__, {"github": lambda path, token: self.api(path)}):
             for target, revision in (("pr", self.host[PR_ROUTE]["head"]),
                                      ("main", self.host[MAIN_ROUTE]["object"])):
                 with self.subTest(target=target), patch.dict(revision, sha=None):
                     with self.assertRaisesRegex(NoEvidence, f"^{target}-github-invalid-revision$"):
-                        recheck(self.expected, receiving=True)
+                        recheck(self.expected, READ_ENV, receiving=True)
 
 
 # Product-Kit covers: R-04
@@ -229,7 +249,7 @@ class ReceivingTests(unittest.TestCase):
         final = Mock(return_value={**live, **(live_updates or {})})
         with patch.object(source_review, "ROOT", self.policy), \
                 patch.dict(review.__globals__, dict(ROOT=self.policy, fetch_bound=fetch, live_subject=final)):
-            review(self.work, env)
+            review(self.work, {**env, **READ_ENV})
         self.assertTrue(fetch.call_args.kwargs["history"])
         final.assert_called_once()
         return self.summary.read_text()
@@ -458,7 +478,14 @@ class HandoffTests(unittest.TestCase):
         with patch("urllib.request.build_opener", return_value=self.opener), \
                 patch.dict(verify.__globals__, {"fetch_bound": Mock(),
                                                 "live_subject": Mock(return_value=self.live)}):
-            verify(self.work, {**self.env, **changes})
+            verify(self.work, {**self.env, **READ_ENV, **changes})
+
+    def test_no_read_token_means_no_compatibility_verdict(self):
+        with self.assertRaisesRegex(NoEvidence, "^missing-read-token$"):
+            self.verify(SHADOW_READ_TOKEN="")
+        text = Path(self.env["GITHUB_STEP_SUMMARY"]).read_text()
+        self.assertIn("REFUSED", text)
+        self.assertNotIn("PASS", text)
 
     def test_valid_download_reaches_verifier(self):
         self.verify()
