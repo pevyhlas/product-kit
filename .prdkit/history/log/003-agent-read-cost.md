@@ -1,1 +1,0 @@
-- 2026-12-14 003-agent-read-cost: Avoid duplicate agent reads and narrow focused status work — R-02 R-03 R-04 R-05 Q-03 — implemented (#423) — commit 02a83f9aaa58db55b8581577436fa222aaba5f1e
