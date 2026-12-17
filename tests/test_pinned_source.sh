@@ -97,6 +97,22 @@ assert_contains "$OUTPUT" 'sparse checkout'
 assert_eq '' "$(git status --porcelain)" 'no reset or worker installation'
 git sparse-checkout disable || exit 1
 assert_contains "$(cat .prdkit/memory/config.md)" 'merge-mode: direct'
+
+it 'an unavailable sparse tree is not evidence that the project has no settings'
+borrow="$(mktemp -d)"; track_tmp "$borrow"
+git clone -q --bare "$PROJ" "$borrow/cache" || exit 1
+git -C "$borrow/cache" config uploadpack.allowFilter true
+git clone -q --filter=blob:none --reference "$borrow/cache" "file://$borrow/cache" "$borrow/clone" || exit 1
+git -C "$borrow/clone" sparse-checkout set --cone --sparse-index keep || exit 1
+assert_contains "$(git -C "$borrow/clone" ls-files --sparse -t)" 'S .prdkit/'
+mv "$borrow/cache" "$borrow/offline" || exit 1
+run bash .product-kit/scripts/init.sh --target "$borrow/clone" --copy
+assert_eq 1 "$STATUS" 'missing objects must stop installation'
+assert_eq absent "$([ -e "$borrow/clone/.prdkit" ] && echo present || echo absent)" 'nothing seeded'
+mv "$borrow/offline" "$borrow/cache" || exit 1
+assert_eq '' "$(git -C "$borrow/clone" status --porcelain)" 'restored profile is unchanged'
+
+it 'committed proof ignores dirty settings and queue support can be restored'
 printf '%s\n' '- merge-mode: queue' >> .prdkit/memory/config.md
 reject_source
 assert_contains "$OUTPUT" 'Invalid merge-mode'
