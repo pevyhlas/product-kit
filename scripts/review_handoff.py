@@ -12,7 +12,7 @@ if __name__ == "__main__":
         sys.exit("Review handoff requires Python 3.11 or newer.")
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from merge_queue import CHANGE_ID, oid
+from review_merge_equivalence import CHANGE_ID, oid
 from review_check_map import positive_id, require, valid_name
 from review_dispatch import (SCRIPTS, Once, canonical, confirm, decode, fresh, obligations, package_digest,
                              parse_inputs, read_inputs, seal, sha256, snapshot, visible, worker)

@@ -88,6 +88,8 @@ git("init", "--quiet")
 )
 helper = "scripts/merge_queue.py"
 shutil.copyfile(kit / helper, source / helper)
+delta = "scripts/review_merge_equivalence.py"
+shutil.copyfile(kit / delta, source / delta)
 producer = "scripts/review_producers.py"
 shutil.copyfile(kit / producer, source / producer)
 w_sha = commit("reviewed workflow and launcher")
@@ -95,7 +97,15 @@ l_blob = git("rev-parse", f"{w_sha}:{launcher}")
 
 # The same launcher blob without its group helper.
 (source / helper).unlink()
+(source / delta).unlink()
 nohelper_sha = commit("helper removed")
+if mode == "pr":
+    direct = subprocess.check_output(
+        [sys.executable, "-ISB", kit / "scripts/review_workflow.py", "--render", "--merge-mode", "direct"])
+    assert b"merge_group" not in direct and b"queue" not in direct and delta.encode() not in direct
+    assert b"--render --merge-mode direct" in direct.splitlines()[0]
+    (source / workflow).write_bytes(direct)
+    direct_sha = commit("PR-only recipe")
 (source / producer).unlink()
 noproducer_sha = commit("producer helper removed")
 
@@ -198,6 +208,18 @@ for key in ("HOME", "GH_CONFIG_DIR", "XDG_CONFIG_HOME", "TMPDIR"):
     expected[key] = str(private / key.lower())
 assert {key: value for key, value in child.items() if key not in {"PWD", "SHLVL", "_"}} == expected, child
 assert child["PWD"] == str(private) and not private.exists(), child
+
+if mode == "pr":
+    original = recipe.read_text()
+    direct_body = direct.decode().split("        run: |\n", 1)[1]
+    recipe.write_text(textwrap.dedent(direct_body)
+                      .replace("protocol.https.allow=always", "protocol.file.allow=always", 1)
+                      .replace('f"https://github.com/{source}.git"', repr(source.as_uri()), 1))
+    pins = dict(GITHUB_WORKFLOW_SHA=direct_sha, GITHUB_WORKFLOW_REF=f"owner/workflows/{workflow}@{direct_sha}")
+    result = invoke(**pins)
+    assert result.returncode == 0 and json.loads(result.stdout.splitlines()[1])["native"] == native, result
+    refuses("event-binding", GITHUB_EVENT_NAME="merge_group", **pins)
+    recipe.write_text(original)
 
 refuses("workflow-source-pin", GITHUB_WORKFLOW_REF=f"owner/workflows/{workflow}@refs/heads/main")
 refuses("workflow-source-pin", GITHUB_WORKFLOW_REF=f"fork/workflows/{workflow}@{w_sha}")

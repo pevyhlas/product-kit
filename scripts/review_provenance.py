@@ -4,10 +4,9 @@ from collections import defaultdict
 from dataclasses import dataclass
 from tempfile import TemporaryDirectory
 
-from merge_queue import EMPTY_TREE, oid
 from review_check_map import require, valid_name
-from review_merge import local_reader, merge_policy
-from review_merge_equivalence import _Objects, prove
+from review_merge import governance, local_reader
+from review_merge_equivalence import EMPTY_TREE, _Objects, oid, prove
 
 
 @dataclass(frozen=True)
@@ -90,12 +89,12 @@ def _inspect_pr_commit(git, sha, rows, problems):
 
 
 def _base_merges(root, git, candidates, target, policy, makers, problems):
-    protected, _ = merge_policy(git, policy)
+    protected, governed, _ = governance(git, policy)
     proven = {}
     imported = set()
     for merge, first in candidates:
         try:
-            proof = prove(root, first, merge, target, protected)
+            proof = prove(root, first, merge, target, protected, governed)
         except ValueError:
             continue  # No confirmation evidence; require full review.
         proven[merge] = proof

@@ -36,6 +36,7 @@ sed 's|^PATH=|PATH="$TEST_TOOLS":|' "$PK_ROOT/scripts/check-pr-review.sh" > "$la
 # shellcheck disable=SC2016
 grep -q '^PATH="\$TEST_TOOLS":/usr/bin:' "$launcher" || exit 1
 cp "$PK_ROOT/scripts/merge_queue.py" "$GH_STUB_DIR/merge_queue.py" || exit 1
+cp "$PK_ROOT/scripts/review_merge_equivalence.py" "$GH_STUB_DIR/" || exit 1
 
 seed_pr() { # branch head [body]
     local GH_STUB_DIR="$linked" head="$2" payload

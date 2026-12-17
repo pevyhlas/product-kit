@@ -69,6 +69,64 @@ check_source --head "$HEAD_SHA"
 assert_eq 0 "$STATUS" "committed proof: $OUTPUT"
 assert_eq false "$(test -s "$GH_STUB_DIR/requests" && echo true || echo false)" 'installer and source proof made no host calls'
 
+it 'direct installs retire only the queue worker; strict proof follows the selected revision'
+printf '%s\n' '- merge-mode: direct' >> .prdkit/memory/config.md
+git commit -qm 'choose direct integration' -- .prdkit/memory/config.md
+run bash .product-kit/scripts/init.sh --check
+assert_contains "$OUTPUT" 'merge_queue.py' 'preview names the retiring helper'
+run bash .product-kit/scripts/init.sh --upgrade
+assert_eq 0 "$STATUS" "$OUTPUT" || finish
+assert_not_contains "$(cat .prdkit/.manifest)" 'merge_queue.py'
+assert_eq absent "$(test -e .prdkit/scripts/bash/merge_queue.py && echo present || echo absent)"
+run python3 -IB - "$PROJ/.prdkit/scripts/bash" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import review_handoff, review_dispatch, review_merge, review_producers
+assert 'merge_queue' not in sys.modules
+PY
+assert_eq 0 "$STATUS" "direct dependencies: $OUTPUT"
+git add -A && git commit -qm 'install direct' || exit 1
+direct="$(git rev-parse HEAD)"
+run bash .product-kit/scripts/init.sh --force
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'reset merge-mode: direct'
+git sparse-checkout set --no-cone '/*' '!/.prdkit/memory/config.md' || exit 1
+run bash .product-kit/scripts/init.sh --upgrade
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'sparse checkout'
+assert_eq '' "$(git status --porcelain)" 'no reset or worker installation'
+git sparse-checkout disable || exit 1
+assert_contains "$(cat .prdkit/memory/config.md)" 'merge-mode: direct'
+
+it 'an unavailable sparse tree is not evidence that the project has no settings'
+borrow="$(mktemp -d)"; track_tmp "$borrow"
+git clone -q --bare "$PROJ" "$borrow/cache" || exit 1
+git -C "$borrow/cache" config uploadpack.allowFilter true
+git clone -q --filter=blob:none --reference "$borrow/cache" "file://$borrow/cache" "$borrow/clone" || exit 1
+git -C "$borrow/clone" sparse-checkout set --cone --sparse-index keep || exit 1
+assert_contains "$(git -C "$borrow/clone" ls-files --sparse -t)" 'S .prdkit/'
+mv "$borrow/cache" "$borrow/offline" || exit 1
+run bash .product-kit/scripts/init.sh --target "$borrow/clone" --copy
+assert_eq 1 "$STATUS" 'missing objects must stop installation'
+assert_eq absent "$([ -e "$borrow/clone/.prdkit" ] && echo present || echo absent)" 'nothing seeded'
+mv "$borrow/offline" "$borrow/cache" || exit 1
+assert_eq '' "$(git -C "$borrow/clone" status --porcelain)" 'restored profile is unchanged'
+
+it 'committed proof ignores dirty settings and queue support can be restored'
+printf '%s\n' '- merge-mode: queue' >> .prdkit/memory/config.md
+reject_source
+assert_contains "$OUTPUT" 'Invalid merge-mode'
+check_source --head "$direct"
+assert_eq 0 "$STATUS" "committed direct proof ignores checkout changes: $OUTPUT"
+printf '# Local configuration\n## Configuration\n- merge-mode: queue\n' > .prdkit/memory/config.md
+git commit -qm 'restore queue support' -- .prdkit/memory/config.md
+run bash .product-kit/scripts/init.sh --upgrade
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_file .prdkit/scripts/bash/merge_queue.py
+check_source
+assert_eq 0 "$STATUS" "restored queue proof: $OUTPUT"
+git reset -q --hard "$HEAD_SHA" || exit 1
+
 it 'a recomputed malicious manifest never substitutes for source bytes'
 save_manifest
 cp .prdkit/scripts/bash/status.sh .git/status.saved

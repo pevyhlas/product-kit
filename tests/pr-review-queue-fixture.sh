@@ -5,6 +5,7 @@
 it 'prepare the queue graph and transport fixture'
 instrument
 cp "$PK_ROOT/scripts/merge_queue.py" "$FIX/merge_queue.py" || exit 1
+cp "$PK_ROOT/scripts/review_merge_equivalence.py" "$FIX/" || exit 1
 queue_fixture="$GH_STUB_DIR/repos/owner/repo"
 queue_remote="$queue_fixture/repo.git"
 mkdir -p "$queue_fixture"/{routes,pulls,reviews} || exit 1

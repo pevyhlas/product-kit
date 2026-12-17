@@ -17,7 +17,7 @@ if __name__ == "__main__":
         sys.exit("Review dispatch requires Python 3.11 or newer.")
     sys.path.insert(0, str(SCRIPTS))
 
-from merge_queue import CHANGE_ID, oid
+from review_merge_equivalence import CHANGE_ID, oid
 from review_check_map import positive_id, require, unique_object, valid_name
 from review_dispatch_host import confirm, path_checks, snapshot
 from review_merge import local_reader

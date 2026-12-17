@@ -278,12 +278,12 @@ class OperatorCases(GitGraph):
 
     def test_policy_and_history_refusals(self):
         git = operator.local_reader(self.root)
-        self.assertEqual(operator.merge_policy(git, self.target), ((*operator.PROTECTED, "rules"), self.config["agent"]))
+        self.assertEqual(operator.governance(git, self.target), ((*operator.PROTECTED, "rules"), (), self.config["agent"]))
         for bad in (b'{"version":true}', b'{"version":1,"version":1}', b'{"version":1,"agent":null}',
                     b'{"version":1,"protected_paths":["../file"]}', b'{"version":1,"protected_paths":["*"]}'):
             policy = self.commit(self.base, (operator.POLICY, bad))
             with self.assertRaises(ValueError):
-                operator.merge_policy(git, policy)
+                operator.governance(git, policy)
         target = self.commit(self.target, ("rules/item", b"new"))
         merge = self.merge(target)
         for candidate, reason in [(merge, "policy drift"), (self.commit(merge), "direct base merge")]:
@@ -292,6 +292,54 @@ class OperatorCases(GitGraph):
         self.git("push", "-q", "origin", target + ":refs/heads/main")
         self.assertIn("policy drift", self.invoke(*self.lead, status=1))
         self.assertEqual(self.tip(), self.head)
+
+    def test_trusted_governance_distinguishes_staleness_from_carry(self):
+        config = dict(version=2, trust_paths=["gate"], policy_paths=["team rules"])
+        policy = self.commit(self.base, (operator.POLICY, json.dumps(config).encode()))
+        command = ("governance", ".", policy)
+        roots = json.loads(self.invoke(*command))
+        self.assertIn("gate", roots["trust_paths"])
+        self.assertIn("team rules", roots["policy_paths"])
+        head = self.commit(policy, ("topic", b"work"))
+        for path in ("team rules/a", ".claude/skills/a", ".github/workflows/test.yml",
+                     ".prdkit/memory/agents.md", "gate-notes"):
+            target = self.commit(policy, (path, b"text"))
+            evidence = json.loads(self.invoke(*command, target, head))
+            self.assertEqual(evidence, dict(roots, head=head, target=target, merge_base=policy, result="disjoint"))
+            overlapping = self.commit(policy, (path, b"other"))
+            self.assertIn("path overlap", self.invoke(*command, target, overlapping, status=1))
+        for path in ("gate/code", POLICY, operator.POLICY, ".prdkit/.manifest", ".github/workflows/prdkit-review.yml"):
+            target = self.commit(policy, (path, b"changed"))
+            self.assertIn("trust drift", self.invoke(*command, target, head, status=1))
+        reverted = self.node(policy + "^{tree}", target)
+        self.assertIn("trust drift", self.invoke(*command, reverted, head, status=1))
+        target = self.commit(policy, ("team rules/a", b"policy only"))
+        operator.check_carry(self.root, policy, target, head, self.merge(target, head))
+        edited = self.commit(head, ("team rules/b", b"PR policy"))
+        with self.assertRaisesRegex(ValueError, "Merged protected paths"):
+            operator.check_carry(self.root, policy, target, edited, self.merge(target, edited))
+        for invalid in (dict(trust_paths=["../x"]), dict(policy_paths=["rules/*"]),
+                        dict(policy_paths=["gate"]), dict(protected_paths=["legacy"]), dict(trust_paths="gate")):
+            bad = self.commit(policy, (operator.POLICY, json.dumps(dict(config, **invalid)).encode()))
+            self.assertIn(operator.POLICY, self.invoke("governance", ".", bad, status=1))
+
+    def test_trust_follows_the_committed_kit_pin(self):
+        config = b"## Configuration\n- adoption-source: vendor/kit\n"
+        base = self.commit(self.base, (POLICY, config), (operator.POLICY, b'{"version":2}'))
+
+        def pin(parent, revision):
+            self.git("read-tree", parent)
+            self.git("update-index", "--add", "--cacheinfo", "160000", revision, "vendor/kit")
+            return self.node(self.git("write-tree").strip(), parent)
+
+        start = pin(base, self.base)
+        target = pin(start, self.target)
+        for edit in (NOTE, (POLICY, config.replace(b"vendor/kit", b"elsewhere"))):
+            head = self.commit(start, edit)
+            self.assertIn("trust drift", self.invoke("governance", ".", target, target, head, status=1))
+        head = self.commit(start, NOTE)
+        with self.assertRaisesRegex(ValueError, "policy drift"):
+            operator.check_carry(self.root, target, target, head, self.merge(target, head))
 
     def race(self, outcome, expected):
         candidate = self.merge(self.target)

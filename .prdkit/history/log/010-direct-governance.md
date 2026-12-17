@@ -1,0 +1,1 @@
+- 2026-12-17 010-direct-governance: Share governance paths and offer direct-only review — #438, #439 — commit 0d3203152bd4918183bcaf2d82433afd3ad7255d

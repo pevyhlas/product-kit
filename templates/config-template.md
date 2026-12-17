@@ -17,6 +17,10 @@ reports a larger file, and 0 disables the check. Optional adoption-gate keys for
 `adoption-manifest-sha256` and `adoption-source` (when the kit is not at `.product-kit`); update
 them together on every kit bump.
 
+For GitHub PRs only, set `- merge-mode: direct` under `## Configuration`.
+Omit it or use `queue` to include merge groups. Upgrade the installation,
+render the matching review workflow and re-pin it. Host rules are separate.
+
 Omit `change-code-length` to keep numbered changes. To opt into IDs such as
 `export-csv-k4m`, add `- change-code-length: 3` once under `## Configuration`
 and commit it to the default branch (`origin/HEAD` in GitHub mode, local `main`

@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 
 import review_merge
-from merge_queue import oid
+from review_merge_equivalence import oid
 from multi_repo_github import Unavailable, bounded
 from review_check_map import CONFIG, changed_paths, parse_map, positive_id, require, unique_object, valid_name
 from review_checks import evaluate, github_api

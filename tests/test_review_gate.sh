@@ -407,6 +407,25 @@ git add .github/workflows; git commit -qm 'add review workflow'
 carry_reviews "$approved"
 assert_policy_carry_refused "$h" '.github/workflows/check changes.yml'
 
+it 'trusted governance extensions block owner carry on PR edits'
+before_governance="$(git rev-parse refs/remotes/origin/main)"
+printf '%s\n' '{"version":2,"policy_paths":["team rules"],"trust_paths":["gate"]}' |
+    trusted_edit refs/remotes/origin/main .prdkit/memory/review-merge.json
+for surface in 'team rules' gate; do
+    git checkout -q --detach "$approved"
+    mkdir -p "$surface"
+    printf 'edit\n' > "$surface/example"
+    git add "$surface" && git commit -qm 'edit declared surface' || exit 1
+    carry_reviews "$approved"
+    assert_policy_carry_refused "$h" "$surface/example"
+done
+printf '{"version":3}\n' | trusted_edit refs/remotes/origin/main .prdkit/memory/review-merge.json
+online
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'Cannot determine trusted governance paths'
+assert_not_contains "$OUTPUT" 'fetch the complete local history'
+git update-ref refs/remotes/origin/main "$before_governance"
+
 it 'a carried approval treats a quoted raw path as policy'
 git checkout -q --detach "$approved"
 odd_path="$(printf 'odd-\303\251.txt')"
@@ -569,8 +588,9 @@ assert_not_contains "$OUTPUT" '"owner_approval_policy_change"'
 it 'an unreadable carry diff fails closed, even when Git produced output'
 real_git="$(command -v git)"
 mkdir "$_SCRATCH_CWD/git-fault"
-cat > "$_SCRATCH_CWD/git-fault/git" <<'SH'
-#!/usr/bin/env bash
+# The isolated governance reader keeps PATH but drops the fixture environment.
+printf '#!/usr/bin/env bash\nREAL_GIT=%q\n' "$real_git" > "$_SCRATCH_CWD/git-fault/git"
+cat >> "$_SCRATCH_CWD/git-fault/git" <<'SH'
 case "$REVIEW_DIFF_FAULT:$*" in
     'diff:'*' diff --raw '*|'diff-tree:'*' diff-tree --raw '*)
         "$REAL_GIT" "$@"

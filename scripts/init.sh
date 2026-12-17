@@ -395,11 +395,31 @@ list_kit_files() {
         "$PK_ROOT"/scripts/{agents-section,outcome-checkpoint}.md "$PK_ROOT"/scripts/template-residue.tsv \
         "$PK_ROOT"/templates/*.md; do
         [ -e "$src" ] || continue
-        install_file_targets "${src#"$PK_ROOT"/}" "$HARNESSES" "$OPTIONS" "$HOST" "$src"$'\t' || return 1
+        install_file_targets "${src#"$PK_ROOT"/}" "$HARNESSES" "$OPTIONS" "$HOST" "$src"$'\t' "$MERGE_MODE" || return 1
     done
 }
 # A process-substitution reader sees only EOF if its producer fails mid-list.
 # Finish the mapping once, before any target writes, and use that same list for every pass.
+MERGE_MODE=queue
+if [ ! -e "$MEM_DIR/config.md" ] && git -C "$TARGET" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    # A full index needs no objects. Expanding a sparse index can report a
+    # missing tree on stderr with exit 0. Only silent absence permits seeding.
+    if ! profile_entry="$(GIT_ALLOW_PROTOCOL='' GIT_NO_LAZY_FETCH=1 git -C "$TARGET" \
+        ls-files -- .prdkit/memory/config.md 2>&1)" || [ -n "$profile_entry" ]; then
+        echo 'Restore .prdkit/memory/config.md and its Git objects (include it in any sparse checkout); nothing was written.' >&2
+        exit 1
+    fi
+fi
+if [ "$HOST" = github ]; then
+    MERGE_MODE="$(install_merge_mode "$MEM_DIR/config.md")" || {
+        echo 'Invalid merge-mode: use one "- merge-mode: direct" or "- merge-mode: queue" under Configuration.' >&2
+        exit 1
+    }
+    if $FORCE && [ "$MERGE_MODE" = direct ] && [ ! -L "$MEM_DIR/config.md" ]; then
+        echo 'Refusing --force: it would reset merge-mode: direct. Use --upgrade without --force.' >&2
+        exit 1
+    fi
+fi
 KIT_FILES="$(list_kit_files)" && [ -n "$KIT_FILES" ] || {
     echo 'Cannot enumerate kit files; nothing was written.' >&2
     exit 1

@@ -283,7 +283,7 @@ shows where a moved review was actually given. Agent reviews remain exact-head.
 - Inspect `owner_approval` for the decision, subsequent commits and any marker.
   Owner carry (`docs/ci-gates.md` → **Per-PR owner approval**)
   needs the latest deciding review to approve an ancestor on this PR. Net changes since
-  approval to `.prdkit`, `.product-kit`, their descendants or `.github/workflows/` files
+  approval to trusted governance paths (`docs/base-merges.md` → **Governance paths**)
   must match the unique trusted target merge base (mode and object ID or both absent),
   except this change's log. Unreadable proof or Git-quoted paths stop carry.
 

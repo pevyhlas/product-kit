@@ -539,16 +539,29 @@ owner_policy_tree_entry() { # revision and literal path -> raw entry, or empty f
 }
 owner_policy_change_since() { # approved head merge-base (empty: no base) -> set owner_policy_change or owner_policy_base
     local approved="$1" tip="$2" merge_base="$3" raw commits commit meta file head_entry base_entry
-    local close_entry_path="$4"
+    local close_entry_path="$4" roots prefix governed
     local policy_diff=false failing=$'\n'
     local GIT_NO_LAZY_FETCH=1
     export GIT_NO_LAZY_FETCH
+    roots="$(python3 -IB -X utf8 "$SCRIPT_DIR/review_merge.py" governance "$root" "$policy_at" 2>/dev/null |
+        jq -er --arg at "$policy_at" 'select(.policy_at==$at and (.trust_paths|length)>0) |
+            (.trust_paths + .policy_paths)[]')" || {
+        owner_policy_problem="Cannot determine trusted governance paths: check Python 3.11+, review_merge.py, .prdkit/memory/review-merge.json and config.md or obtain a fresh owner approval on the exact head $tip"
+        return 1
+    }
     raw="$(review_raw_diff diff "$approved" "$tip" --)" || return 1
     while IFS=$'\t' read -r meta file; do
         [ -n "$meta" ] || continue
         # The change's own log entry is bookkeeping the gate validates at the head, not policy.
         [ "$file" != "$close_entry_path" ] || continue
-        if kit_policy_path "$file" || [[ "$file" == .github/workflows/* ]]; then
+        governed=false
+        if [[ "$file" == \"* ]]; then governed=true; fi
+        while IFS= read -r prefix; do
+            if [[ "$file" == "$prefix" || "$file" == "$prefix/"* || "$prefix" == "$file/"* ]]; then
+                governed=true; break
+            fi
+        done <<< "$roots"
+        if $governed; then
             policy_diff=true
             # Git-quoted paths are never exempt. For everything else, a failed read is
             # not absence; successful reads include the mode and object ID.
@@ -614,7 +627,9 @@ host_review_finish() {
                             owner_policy_problem="Cannot establish a single trusted merge base for the carried T3 owner approval on $approved, and $changed_at touches the policy surface: obtain a fresh owner approval on the exact head $head"
                         fi
                     elif ! owner_policy_change_since "$approved" "$head" "$start" "$close_entry_path"; then
-                        owner_policy_problem="Cannot read the policy diff for the carried T3 owner approval on $approved: fetch the complete local history and trees or obtain a fresh owner approval on the exact head $head"
+                        if [ -z "$owner_policy_problem" ]; then
+                            owner_policy_problem="Cannot read the policy diff for the carried T3 owner approval on $approved: fetch the complete local history and trees or obtain a fresh owner approval on the exact head $head"
+                        fi
                     elif [ -n "$owner_policy_change" ]; then
                         changed_at="$(jq -r '"\(.commit) (\(.path))"' <<< "$owner_policy_change")"
                         owner_policy_problem="T3 owner approval on $approved does not carry over: $changed_at touches the policy surface; obtain a fresh owner approval on the exact head $head"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pre-shell constructor embedded by the required-workflow recipe (pull requests and merge groups)."""
+"""Pre-shell constructor embedded by the required-workflow recipe."""
 
 import os
 from pathlib import Path
@@ -13,7 +13,6 @@ import textwrap
 
 WORKFLOW = ".github/workflows/prdkit-review.yml"
 LAUNCHER = "scripts/check-pr-review.sh"
-QUEUE_HELPER = "scripts/merge_queue.py"
 PRODUCER_HELPER = "scripts/review_producers.py"
 
 
@@ -25,7 +24,7 @@ def object_id(value):
     return re.fullmatch(r"[0-9a-f]{40}", value) and value != "0" * 40
 
 
-def trusted_launcher(root, env, source, commit, blob, queue):
+def trusted_launcher(root, env, source, commit, blob, helpers):
     store = root / "source.git"
 
     def git(*args):
@@ -53,9 +52,6 @@ def trusted_launcher(root, env, source, commit, blob, queue):
         hold("launcher-blob-mismatch")
     path = root / "check-pr-review.sh"
     path.write_bytes(git("cat-file", "blob", blob))
-    helpers = [(PRODUCER_HELPER, "producer-helper-mismatch")]
-    if queue:
-        helpers.append((QUEUE_HELPER, "queue-helper-mismatch"))
     for source_path, error in helpers:
         # Helpers come from the same immutable commit and sit beside the launcher.
         helper = re.fullmatch(
@@ -87,14 +83,23 @@ def run(host):
     event = Path(host.get("GITHUB_EVENT_PATH", ""))
     token = host.get("READ_TOKEN", "")
     event_name = host.get("GITHUB_EVENT_NAME")
-    queue = event_name == "merge_group"
+    helpers = [(PRODUCER_HELPER, "producer-helper-mismatch")]
+    events = {"pull_request"}
+    event_env = {}
+    # queue-only
+    events.add("merge_group")
+    if event_name == "merge_group":
+        if not (object_id(host.get("GITHUB_SHA", "")) and host.get("GITHUB_REF", "").startswith("refs/heads/")):
+            hold("event-binding")
+        helpers.append(("scripts/merge_queue.py", "queue-helper-mismatch"))
+        helpers.append(("scripts/review_merge_equivalence.py", "delta-helper-mismatch"))
+        event_env.update(GITHUB_SHA=host["GITHUB_SHA"], GITHUB_REF=host["GITHUB_REF"])
+    # end-queue
     if (
-        event_name not in ("pull_request", "merge_group") or not repository
+        event_name not in events or not repository
         or host.get("GITHUB_REPOSITORY") != repository or not re.fullmatch(r"[1-9][0-9]*", repo_id)
         or not event.is_absolute() or event.is_symlink() or not event.is_file()
     ):
-        hold("event-binding")
-    if queue and not (object_id(host.get("GITHUB_SHA", "")) and host.get("GITHUB_REF", "").startswith("refs/heads/")):
         hold("event-binding")
     if not token or not policy:
         hold("missing-read-token-or-policy-branch")
@@ -111,7 +116,7 @@ def run(host):
         # Source is fetched anonymously. The PR read token never reaches source acquisition.
         git_env = dict(env, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null", GIT_TERMINAL_PROMPT="0")
         try:
-            launcher = trusted_launcher(root, git_env, source, commit, blob, queue)
+            launcher = trusted_launcher(root, git_env, source, commit, blob, helpers)
         except (OSError, UnicodeError, subprocess.SubprocessError):
             hold("workflow-source-unavailable")
         private_event = root / "event.json"
@@ -120,8 +125,7 @@ def run(host):
             GH_TOKEN=token, GITHUB_EVENT_NAME=event_name,
             GITHUB_REPOSITORY=repository, GITHUB_REPOSITORY_ID=repo_id,
         )
-        if queue:
-            env.update(GITHUB_SHA=host["GITHUB_SHA"], GITHUB_REF=host["GITHUB_REF"])
+        env.update(event_env)
         print(f"Workflow source: {source}/{WORKFLOW}@{commit}; launcher blob: {blob}", flush=True)
         status = subprocess.run(
             ["/bin/bash", "--noprofile", "--norc", str(launcher), "--repository", repository,
@@ -132,16 +136,35 @@ def run(host):
             hold("launcher-refused")
 
 
+def render():
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--render", action="store_true", required=True)
+    parser.add_argument("--merge-mode", choices=("direct", "queue"), default="queue")
+    args = parser.parse_args()
+    template = Path(__file__).resolve().parents[1] / "examples/prdkit-review.yml"
+    header, marker, _ = template.read_text(encoding="utf-8").partition("        run: |\n")
+    source = Path(__file__).read_text(encoding="utf-8")
+    body, sep, tail = source.partition("\n\ndef render():")
+    _, main, entry = tail.partition('\nif __name__ == "__main__":')
+    if not marker or not sep or not main:
+        hold("invalid-recipe-template")
+    body += main + entry
+    if args.merge_mode == "direct":
+        header = header.replace("  merge_group:\n    types: [checks_requested]\n", "").replace(" or merge group", "")
+        header = header.replace("--render;", "--render --merge-mode direct;")
+        body, count = re.subn(r"^ +# queue-only\n.*?^ +# end-queue\n", "", body, flags=re.M | re.S)
+        if count != 1 or "merge_group" in header + body or "queue" in body:
+            hold("invalid-direct-template")
+    sys.stdout.write(header + marker + textwrap.indent(body, " " * 10))
+
+
+if __name__ == "__main__" and sys.argv[1:]:
+    render()
+    sys.exit(0)
+
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--render"]:
-        # Keep a single source for the code executed by the workflow and the fixture.
-        template = Path(__file__).resolve().parents[1] / "examples/prdkit-review.yml"
-        header, marker, _ = template.read_text(encoding="utf-8").partition("        run: |\n")
-        if not marker:
-            hold("invalid-recipe-template")
-        sys.stdout.write(header + marker + textwrap.indent(Path(__file__).read_text(encoding="utf-8"), " " * 10))
-    else:
-        try:
-            run(os.environ)
-        except OSError:
-            hold("constructor-io")
+    try:
+        run(os.environ)
+    except OSError:
+        hold("constructor-io")

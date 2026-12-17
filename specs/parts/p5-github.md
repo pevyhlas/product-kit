@@ -49,13 +49,15 @@ push cannot clear it.
 
 - **P5.B-04 Preserve applicable work**: [base comparison](../../docs/base-merges.md)
   can prove a clean integration against the reviewed tip or prepare a necessary
-  base merge. Keep the existing head when it still qualifies. If updating is
+  base merge. Under split governance, target trust changes require an update;
+  policy text alone requires one only on overlap. Keep a qualifying head. If updating is
   necessary and equivalence is unproved, review the new head in full. See
   [settings](p7-settings.md#settings-by-decision) for protected paths and lead identity.
   Test: `tests/test_review_gate.sh`.
 - **P5.B-05 Land under the chosen rules**: [direct delivery](../../workflows/review.md#github-required-workflow-refresh-and-land)
   supports an authorized squash against the expected head on a verified registration
-  without bypass or queue. [Queue delivery](../../docs/ci-gates.md#github-merge-queue)
+  without bypass or queue. A direct-only recipe accepts PR events alone.
+  [Queue delivery](../../docs/ci-gates.md#github-merge-queue)
   instead verifies the ordered group and each member against the live target.
   A group result belongs to the group commit. Test: `tests/test_review_delivery.sh`
   and `tests/test_pr_review_queue.sh`.

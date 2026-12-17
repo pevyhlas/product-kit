@@ -26,7 +26,8 @@ write it. See [parts and journeys](../architecture.md#parts).
 - **P4.B-04 Fit the working environment**: select local or GitHub mode and
   [supported harnesses](../../docs/harnesses.md). Claude Code and OpenCode can
   use installed commands; other readers can use managed instructions and the
-  same playbooks. Copied and linked commands must resolve to the intended assets.
+  same playbooks. Direct-only GitHub installs omit the queue worker. Copied and
+  linked commands must resolve to the intended assets.
   Test: `tests/test_host_modes.sh` and `tests/test_init.sh`.
 
 - **P4.I-01 Keep customization local**: upgrades must preserve project edits to
