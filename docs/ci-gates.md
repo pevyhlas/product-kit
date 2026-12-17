@@ -887,12 +887,12 @@ protected policy branch does not require rendering and registering a new workflo
 Linked specs that require a separate read credential remain subject to
 [the linked-spec contract](#linked-spec-gates).
 
-The integration contract for this recipe and other trusted launchers is:
+The integration contract for trusted launchers follows. Omit `merge_group` in direct mode.
 
 ```text
 host-registered immutable required workflow W
   pull_request: opened, synchronize, reopened
-  merge_group: checks_requested (queue mode only)
+  merge_group: checks_requested
   every applicable PR, forks and drafts included; no path/numbered-branch skips
   fresh GitHub-hosted ubuntu-24.04 job; finite job timeout (at least 11 minutes)
   permissions: {} by default; the recipe's review job has the read scopes above

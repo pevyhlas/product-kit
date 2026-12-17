@@ -402,8 +402,10 @@ list_kit_files() {
 # Finish the mapping once, before any target writes, and use that same list for every pass.
 MERGE_MODE=queue
 if [ ! -e "$MEM_DIR/config.md" ] && git -C "$TARGET" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    spec_objects_local "$TARGET" || { echo 'Cannot inspect the installation profile offline.' >&2; exit 1; }
-    profile_entry="$(GIT_NO_LAZY_FETCH=1 git -C "$TARGET" ls-files -t -- .prdkit/memory/config.md)" || exit 1
+    # A full index needs no object reads, even in an older partial clone.
+    # Block transports if Git needs missing trees to expand a sparse index.
+    profile_entry="$(GIT_ALLOW_PROTOCOL='' GIT_NO_LAZY_FETCH=1 git -C "$TARGET" ls-files -t -- .prdkit/memory/config.md)" ||
+        { echo 'Cannot inspect the installation profile offline; nothing was written.' >&2; exit 1; }
     if [[ "$profile_entry" = 'S '* ]]; then
         echo 'Include .prdkit/memory/config.md in the sparse checkout before installing; nothing was written.' >&2
         exit 1
