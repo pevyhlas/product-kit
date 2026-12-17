@@ -104,6 +104,10 @@ from that SHA can invite a confirmation round. For proven imports only,
 attributions for base-side commits compare author email alone. A squash,
 rewrite or unproven merge requires full review even with a focused delta.
 
+Add `--focus` for [lens views](review-packages.md#lens-views). With `--since`,
+add `--prior PATH` per prior stamped report (relative to the checkout). The
+brief's scope takes precedence. Log timing and requests outside the sealed package.
+
 The command reports a `round-N/dispatch/` directory, the exact head and a
 SHA-256 digest per lens. Retain the digests **outside reviewer write access**.
 Each read-only `LENS.txt` has a `.sha256` sidecar. A sidecar is for detecting

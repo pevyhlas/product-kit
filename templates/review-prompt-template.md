@@ -9,7 +9,15 @@ and HEAD untouched.
 
 ## Evidence
 
-At {REVIEW_PACKAGE_PATH}, open in order:
+At {REVIEW_PACKAGE_PATH}, use the assigned route:
+
+**Focused**: read `focus/core.md`, `focus/lens-NAME.md` and their required inputs.
+Request extra context as `revision:path#section`; record the request. Read the full patch
+unless confirming verified prior work under project policy. For confirmation inspect
+`delta.patch`, resolutions, earlier findings and affected interfaces. On doubt or fallback
+use the standard route. Both routes require the same judgment and evidence.
+
+**Standard**:
 
 1. `diff.patch` in full.
 2. `evidence/facts/summary.md`, if supplied and only if the coordinator verified the copied pair
