@@ -34,19 +34,21 @@ Keep every row live. Reserve allocated numbers through 012. Changes 010 and
 
 ## Tasks
 
-- [ ] T001 Fold integrated rows and verify recovery, allocation and strict doctor.
-
 ## Checks
+
+T001 delivered. Each reviewed commit resolved to the same record blob locally
+and on GitHub. The advisory reader expects one change’s history only; this
+maintenance range also moves nine earlier entries. Review the fold directly.
 
 ## Acceptance
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P2.I-02 | Compare all rows with main and recover original records | 0 | NOT_RUN |
-| A2 | P2.B-02 | Check compaction count, allocation and strict doctor | 0 | NOT_RUN |
+| A1 | P2.I-02 | Nine byte-identical rows, original closes and review locators verified | 1 | PASS |
+| A2 | P2.B-02 | Strict doctor clean; zero pending; disposable clone refused 009 and allocated 013 | 1 | PASS |
 
 ## State
 
-**Step**: delivery
+**Step**: review
 **Waiting on**: nothing
-**Next**: Verify the fold.
+**Next**: Check the closing revision and independent review.
