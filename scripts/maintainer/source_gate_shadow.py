@@ -75,11 +75,10 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def github(path, token=None):
+def github(path, token):
+    require(bool(token), "missing-read-token")
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "product-kit-source-shadow",
-               "X-GitHub-Api-Version": "2022-11-28"}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
+               "X-GitHub-Api-Version": "2022-11-28", "Authorization": f"Bearer {token}"}
     request = urllib.request.Request(f"https://api.github.com/repos/{REPOSITORY}/{path}", headers=headers)
     try:
         with urllib.request.build_opener(NoRedirect()).open(request, timeout=15) as response:
@@ -131,8 +130,10 @@ def live_subject(api, pr):
     return {**identity, "p": policy, "claim": state, "change": change}
 
 
-def recheck(subject, *, receiving=False):
-    live = live_subject(github, subject["pr"])
+def recheck(subject, env, *, receiving=False):
+    token = env.get("SHADOW_READ_TOKEN")
+    require(bool(token), "missing-read-token")
+    live = live_subject(lambda path: github(path, token), subject["pr"])
     for key, value in live.items():
         if key in ("claim", "change"):
             if receiving:
@@ -411,7 +412,7 @@ def verify(work, env):
                           "--source-repo", source, "--head", subject["h"], "--bundle", bundle,
                           error="adoption-evidence")
         c = oid(json.loads(result)["consumer_revision"])
-        recheck(subject)
+        recheck(subject, env)
     except ERRORS as exc:
         summary(env, "REFUSED", category(exc), subject, artifact_digest=artifact_digest)
         raise
@@ -432,7 +433,7 @@ def review(work, env):
         require(subject["claim"] == "declared", f"change-{subject['claim']}")
         source = fetch_bound(work, subject, history=True)
         result = evaluate(work, source, subject["p"], subject["s"], subject["h"], subject["change"])
-        recheck(subject, receiving=True)
+        recheck(subject, env, receiving=True)
         minimum = {
             "T0": "no independent review minimum for eligible documentation",
             "T1": "one independent reviewer",

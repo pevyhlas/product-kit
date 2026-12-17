@@ -30,7 +30,7 @@ assert_eq '    permissions:
 assert_eq '' "$(grep -nE '^[[:space:]]*pull_request(_target)?:|secrets\.|environment:|GITHUB_ENV|:[[:space:]]*write([-[:space:]]|$)|actions/cache' "$WF" || true)" 'no PR trigger, secrets, environments, exported commands, cache or writes'
 assert_eq '' "$(grep -nE 'uses:' "$WF" | grep -vE '@[0-9a-f]{40} # v[0-9]+(\.[0-9]+)*$' || true)" 'all actions pinned with version comments'
 assert_eq 1 "$(grep -c 'persist-credentials: false$' "$WF")" 'Bind does not persist checkout credentials'
-assert_eq 1 "$(grep -c 'github\.token' "$WF")" 'only Bind receives a GitHub token'
+assert_eq 3 "$(grep -c 'github\.token' "$WF")" 'only the three trusted API readers receive the job token'
 assert_contains "$(job bind)" 'SHADOW_READ_TOKEN:' 'token is scoped to the binding script'
 assert_contains "$(cat "$WF")" 'github.event.workflow_run.pull_requests[0].number' 'wake-up concurrency uses the PR number'
 assert_contains "$(cat "$WF")" "format('pr-{0}', inputs.pr)" 'dispatch uses the same PR group'
@@ -41,8 +41,16 @@ for phase in bind review install verify; do
 done
 
 it 'only the sandbox runs H and only its current attempt artifact reaches Verify'
+assert_eq '    permissions: {}' "$(job install | grep '^    permissions:')" 'Install has no token scopes'
+assert_not_contains "$(job install)" 'SHADOW_READ_TOKEN' 'no API credential in the installer job'
+for phase in review verify; do
+    assert_eq '    permissions:
+      contents: read
+      pull-requests: read' "$(job "$phase" | sed -n '/^    permissions:/,/^    steps:/p' | sed '$d')" "$phase can only read the PR and contents"
+    # shellcheck disable=SC2016
+    assert_contains "$(job "$phase")" 'SHADOW_READ_TOKEN: ${{ github.token }}' "$phase has its own read token"
+done
 for phase in review install verify; do
-    assert_eq '    permissions: {}' "$(job "$phase" | grep '^    permissions:')" "$phase has no token scopes"
     # shellcheck disable=SC2016 # Match the workflow's literal shell variable.
     assert_contains "$(job "$phase")" 'checkout -q --detach "$BOUND_P"' "$phase checks out P anonymously"
     assert_not_contains "$(job "$phase")" 'actions/checkout@' "$phase does not use a checkout token"
@@ -62,7 +70,7 @@ for line in 'ARTIFACT_ID: ${{ needs.install.outputs.artifact-id }}' \
     "await exec.exec('python3', ['-IB', gate, 'verify'])"; do
     assert_contains "$(job verify)" "$line" 'the trusted adapter handles the exact Install receipt'
 done
-assert_contains "$(job verify)" 'github-token: unused' 'the launcher is given no GitHub token'
+assert_contains "$(job verify)" 'github-token: unused' 'the action API client is unused'
 assert_eq '' "$(grep -nE 'GITHUB_ENV|GITHUB_PATH|actions/runs/.*/artifacts' "$GATE" || true)" \
     'no workflow environment-file writes or upstream artifact lookup'
 for arg in --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges \

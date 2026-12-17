@@ -58,7 +58,9 @@ jobs:
     needs: bind
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - name: Check out bound policy anonymously
         id: policy
@@ -73,6 +75,7 @@ jobs:
       - name: Report receiving obligations for the final head
         env:
           SUBJECT: ${{ needs.bind.outputs.subject }}
+          SHADOW_READ_TOKEN: ${{ github.token }}
         run: python3 -IB "$RUNNER_TEMP/shadow-policy/scripts/maintainer/source_gate_shadow.py" review
       - name: Report unavailable policy
         if: failure() && steps.policy.outcome == 'failure'
@@ -116,7 +119,9 @@ jobs:
     if: always() && !cancelled() && needs.bind.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 8
-    permissions: {}
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - name: Check out bound policy anonymously
         id: policy
@@ -134,6 +139,7 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           SUBJECT: ${{ needs.bind.outputs.subject }}
+          SHADOW_READ_TOKEN: ${{ github.token }}
           INSTALL_RESULT: ${{ needs.install.result }}
           ARTIFACT_ID: ${{ needs.install.outputs.artifact-id }}
           ARTIFACT_DIGEST: ${{ needs.install.outputs.artifact-digest }}

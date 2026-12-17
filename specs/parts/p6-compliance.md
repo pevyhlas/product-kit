@@ -62,7 +62,7 @@ These are source-repository responsibilities, not installed consumer jobs.
 | [Linux CI](../../.github/workflows/ci.yml) | Do the full suites, lint and compatibility checks pass? |
 | [macOS CI](../../.github/workflows/ci-macos.yml) | Do portable helpers work natively? A qualifying Markdown-only PR can pass by classification without native execution. |
 | [Regression replay](../../.github/workflows/replay.yml) | How do changed suites behave on the base and head? No changed suites means no regression experiment. |
-| [Shadow source gate](../../.github/workflows/source-gate-shadow.yml) | What review obligations apply to the final range, and does the candidate install? Separate advisory observations, not approval. |
+| [Shadow source gate](../../.github/workflows/source-gate-shadow.yml) | What review applies, and does the candidate install? Each advisory result needs its own [live recheck](../../docs/self-hosting.md#freshness-and-recovery). |
 | [Release](../../.github/workflows/release.yml) | Is this exact main revision eligible for publication after CI and release planning? |
 
 ## Interfaces
