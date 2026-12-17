@@ -19,17 +19,15 @@ import tempfile
 import time
 from urllib.parse import quote
 
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from review_merge_equivalence import CHANGE_ID, EMPTY_TREE, PROTECTED, collisions, oid, parse_delta as read_delta
+
 
 LIMIT = 4 * 1024 * 1024
 PAGE = 50
 MEMBERS = 8
-SHA = re.compile(r"[0-9a-f]{40}")
-# The workflow extracts this worker on its own. Check byte/string parity
-# against the installed readers with tests/fixtures/change-ids.tsv.
-CHANGE_ID = re.compile(
-    rb"[0-9]{3,}-[a-z0-9]+(?:-[a-z0-9]+)*|"
-    rb"[a-z0-9]+(?:-[a-z0-9]+)*-(?=[a-z0-9]*[0-9])(?=[a-z0-9]*[a-z])[0-9a-hjkmnp-tv-z]{2,6}"
-)
 ACTIVE = {"AWAITING_CHECKS", "MERGEABLE"}
 INCOMPLETE = "queue-incomplete"
 UNPROVEN = "queue-group-unproven"
@@ -37,7 +35,6 @@ HEAD_MOVED = "queue-member-head-moved"
 LEFT = "queue-member-left"
 CONTEXT = "queue-member-context"
 DELTA = "queue-delta-unproven"
-EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 QUEUE_QUERY = """
 query ProductKitMergeQueue($owner: String!, $name: String!, $branch: String!,
@@ -76,10 +73,6 @@ class OperationLimit(Exception):
 def require(condition, code, stage="binding"):
     if not condition:
         raise Refusal(stage, code)
-
-
-def oid(value):
-    return isinstance(value, str) and SHA.fullmatch(value) is not None
 
 
 def positive(value):
@@ -866,31 +859,11 @@ def read_limited(path):
     return raw
 
 
-def parents(path):
-    while b"/" in path:
-        path = path.rsplit(b"/", 1)[0]
-        yield path
-
-
 def parse_delta(raw):
-    chunks = raw.split(b"\0")
-    require(chunks.pop() == b"" and len(chunks) % 2 == 0, DELTA)
-    records = {}
-    for meta, path in zip(chunks[::2], chunks[1::2]):
-        match = re.fullmatch(rb":([0-7]{6}) ([0-7]{6}) ([0-9a-f]{40}) ([0-9a-f]{40}) ([ADMT])", meta)
-        require(match is not None and path not in records and
-                not set(path.split(b"/")) & {b"", b".", b".."}, DELTA)
-        old_mode, new_mode, old_oid, new_oid, status = match.groups()
-        missing = b"0" * 40
-        require((old_mode == b"000000") == (old_oid == missing) == (status == b"A")
-                and (new_mode == b"000000") == (new_oid == missing) == (status == b"D"), DELTA)
-        records[path] = old_mode, new_mode, old_oid, new_oid
-    return records
-
-
-def collisions(own, context):
-    return (any(path in context or any(p in context for p in parents(path)) for path in own)
-            or any(any(p in own for p in parents(path)) for path in context))
+    try:
+        return read_delta(raw)
+    except ValueError:
+        raise Refusal("binding", DELTA) from None
 
 
 def protected_path(path, modes, change):
@@ -900,7 +873,7 @@ def protected_path(path, modes, change):
         if close != change.encode("ascii") and CHANGE_ID.fullmatch(close):
             return False
     return any(path == prefix or path.startswith(prefix + b"/")
-               for prefix in (b".prdkit", b".product-kit", b".github/workflows"))
+               for prefix in map(os.fsencode, PROTECTED))
 
 
 def main(args):

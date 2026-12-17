@@ -1,4 +1,4 @@
-"""Local evidence for one reviewed-head → target merge. No review or build verdict."""
+"""Shared Git deltas and local merge evidence. No review or build verdict."""
 
 import os
 from pathlib import Path
@@ -7,12 +7,14 @@ import subprocess
 from tempfile import TemporaryDirectory
 import time
 
-from merge_queue import EMPTY_TREE, Refusal, collisions, oid, parse_delta
-from multi_repo_github import safe_path
-from record_signals import GIT_SECONDS, read_git
-from review_check_map import require
-
-
+# Queue workers load these readers beside the pinned launcher. Only the local
+# proof needs the installed Git adapter, imported at its points of use.
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+PROTECTED = (".prdkit", ".product-kit", ".github/workflows")
+CHANGE_ID = re.compile(
+    rb"[0-9]{3,}-[a-z0-9]+(?:-[a-z0-9]+)*|"
+    rb"[a-z0-9]+(?:-[a-z0-9]+)*-(?=[a-z0-9]*[0-9])(?=[a-z0-9]*[a-z])[0-9a-hjkmnp-tv-z]{2,6}"
+)
 HISTORY_LIMIT = 256
 READ_LIMIT = 8 * 1024 * 1024
 PACK_LIMIT = 128 * 1024 * 1024
@@ -20,8 +22,47 @@ DIFF = ("--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=n
 RAW = ("--raw", "-r", "-t", "-z", "--no-abbrev", *DIFF)
 
 
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def oid(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}", value) is not None
+
+
+def parents(path):
+    while b"/" in path:
+        path = path.rsplit(b"/", 1)[0]
+        yield path
+
+
+def parse_delta(raw):
+    chunks = raw.split(b"\0")
+    require(chunks.pop() == b"" and len(chunks) % 2 == 0, "Incomplete delta")
+    records = {}
+    for meta, path in zip(chunks[::2], chunks[1::2]):
+        match = re.fullmatch(rb":([0-7]{6}) ([0-7]{6}) ([0-9a-f]{40}) ([0-9a-f]{40}) ([ADMT])", meta)
+        require(match and path not in records and not set(path.split(b"/")) & {b"", b".", b".."},
+                "Invalid delta entry")
+        old_mode, new_mode, old_oid, new_oid, status = match.groups()
+        missing = b"0" * 40
+        require((old_mode == b"000000") == (old_oid == missing) == (status == b"A")
+                and (new_mode == b"000000") == (new_oid == missing) == (status == b"D"),
+                "Inconsistent delta entry")
+        records[path] = old_mode, new_mode, old_oid, new_oid
+    return records
+
+
+def collisions(own, context):
+    return (any(path in context or any(p in context for p in parents(path)) for path in own)
+            or any(any(p in own for p in parents(path)) for path in context))
+
+
 class _Objects:
     def __init__(self, root, scratch):
+        from record_signals import GIT_SECONDS
+
         self.deadline = time.monotonic() + GIT_SECONDS
         self.env = dict(PATH=os.environ.get("PATH", os.defpath), HOME=scratch, LC_ALL="C",
                         GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_ATTR_NOSYSTEM="1",
@@ -39,6 +80,8 @@ class _Objects:
         self.env["GIT_ATTR_SOURCE"] = EMPTY_TREE
 
     def git(self, check, *args, data=None):
+        from record_signals import read_git
+
         try:
             if data is None:
                 return read_git(self.repo, args, env=self.env, cap=READ_LIMIT, deadline=self.deadline)
@@ -84,7 +127,7 @@ class _Objects:
 def _delta(check, raw):
     try:
         return parse_delta(raw)
-    except Refusal:
+    except ValueError:
         raise ValueError(f"{check}: invalid path inventory or unsupported file/directory transition; "
                          "request fresh review.") from None
 
@@ -100,15 +143,15 @@ def _policy_changed(delta, protected):
     return not protected.isdisjoint(delta) or collisions(_files(delta), protected)
 
 
-def _refuse(reason, paths):
+def _refuse(reason, paths, action="request fresh review"):
     # Emit one bounded, escaped witness. A file/directory prefix collision need
     # not have an exact common entry in the two leaf inventories.
     path = min(paths, default=None)
     detail = f": {ascii(os.fsdecode(path))[:160]}" if path else " (path prefix)"
-    raise ValueError(f"{reason}{detail}; request fresh review.")
+    raise ValueError(f"{reason}{detail}; {action}.")
 
 
-def _imported(store, head, second, own, protected):
+def _imported(store, head, second, own, protected, *, stale=False):
     rows = store.git("imported history", "rev-list", "--parents", f"--max-count={HISTORY_LIMIT + 1}",
                      second, "^" + head).decode("ascii").splitlines()
     require(len(rows) <= HISTORY_LIMIT, f"Imported history exceeds {HISTORY_LIMIT} commits; request fresh review.")
@@ -130,20 +173,38 @@ def _imported(store, head, second, own, protected):
         seen.add(tip)
         paths = _delta("imported paths", delta.removeprefix(b"\n"))
         files = _files(paths)
+        action = "update the branch" if stale else "request fresh review"
         if collisions(files, own):
-            _refuse(f"Imported path overlap at {tip}", files & own)
+            _refuse(f"Imported path overlap at {tip}", files & own, action)
         if _policy_changed(paths, protected):
-            _refuse(f"Imported policy drift at {tip}", protected.intersection(paths))
+            label = "trust" if stale else "policy"
+            _refuse(f"Imported {label} drift at {tip}", protected.intersection(paths), action)
     require(not prefix and seen == set(tips), "Incomplete imported history; verify local objects.")
     return len(tips), {commit for row in commits for commit in row}
 
 
-def prove(root, reviewed, merge, target, protected_paths):
+def compare_target(root, target, head, trust):
+    """Only stale-head evidence. No approval, mergeability or producer verdict."""
+    require(oid(target) and oid(head), "Supply full target and PR commit IDs.")
+    with TemporaryDirectory(prefix="review-target-") as scratch:
+        store = _Objects(root, scratch)
+        bases = store.git("unique merge base", "merge-base", "--all", head, target).decode("ascii").splitlines()
+        require(len(bases) == 1 and oid(bases[0]), "Ambiguous merge base; inspect the target.")
+        base = bases[0]
+        if base != target:
+            own = _files(store.delta("PR paths", base, head))
+            _imported(store, head, target, own, {os.fsencode(p) for p in trust}, stale=True)
+        return dict(head=head, target=target, merge_base=base, result="disjoint")
+
+
+def prove(root, reviewed, merge, target, protected_paths, policy_paths=()):
     """Prove a single ordered merge or raise ValueError. Caller verifies target and policy.
 
     protected_paths are literal repository-relative file or directory names. The
     returned merge_base is a graph fact, never evidence of a review-time target.
     """
+    from multi_repo_github import safe_path
+
     require(all(map(oid, (reviewed, merge, target))), "Supply full reviewed, merge and verified target commit IDs.")
     require(isinstance(protected_paths, (list, tuple, set, frozenset)) and protected_paths
             and all(map(safe_path, protected_paths)), "Supply trusted literal protected paths.")
@@ -151,12 +212,12 @@ def prove(root, reviewed, merge, target, protected_paths):
     try:
         with TemporaryDirectory(prefix="review-merge-") as scratch:
             store = _Objects(root, scratch)
-            return _prove(store, reviewed, merge, target, protected)
+            return _prove(store, reviewed, merge, target, protected, {os.fsencode(p) for p in policy_paths})
     except OSError as exc:
         raise ValueError("Cannot read local objects or prepare the private Git store.") from exc
 
 
-def _prove(store, head, merge, target, protected):
+def _prove(store, head, merge, target, protected, policy):
     git = store.git
     ids = git("merge parents", "log", "-1", "--format=%H %T %P", merge, "--").decode("ascii").split()
     require(len(ids) == 4 and all(map(oid, ids)) and ids[0] == merge and ids[2] == head,
@@ -178,8 +239,8 @@ def _prove(store, head, merge, target, protected):
     if collisions(own, incoming):
         _refuse("Reviewed and target paths overlap", own & incoming)
     applied = store.delta("merged policy", second, merge)
-    if _policy_changed(applied, protected):
-        _refuse("Merged protected paths differ from the second parent", protected.intersection(applied))
+    if _policy_changed(applied, protected | policy):
+        _refuse("Merged protected paths differ from the second parent", (protected | policy).intersection(applied))
     count, history = _imported(store, head, second, own, protected)
     store.isolate(head, second, history | {head, merge, base, target})
     require(not git("remerge diff", "show", "--format=", "--remerge-diff", *DIFF, merge, "--"),

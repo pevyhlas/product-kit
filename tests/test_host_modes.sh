@@ -43,6 +43,27 @@ offline() { PATH="$TOOLS/core" bash "$@"; }
 guarded() { PATH="$TOOLS/guard:$TOOLS/core" bash "$@"; }
 : > "$HOST_CALLS"
 
+it 'a fresh direct installation needs no queue worker and diagnoses invalid governance'
+direct="$(make_project)"; track_tmp "$direct"
+cd "$direct" || exit 1
+mkdir -p .prdkit/memory
+printf '## Configuration\n- merge-mode: automatic\n' > .prdkit/memory/config.md
+run offline .product-kit/scripts/init.sh --copy
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'Invalid merge-mode'
+printf '## Configuration\n- merge-mode: direct\n' > .prdkit/memory/config.md
+run offline .product-kit/scripts/init.sh --copy
+assert_eq 0 "$STATUS" "$OUTPUT" || finish
+assert_file .prdkit/scripts/bash/review_merge_equivalence.py
+assert_eq absent "$([ -e .prdkit/scripts/bash/merge_queue.py ] && echo present || echo absent)"
+printf '{"version":2,"policy_paths":["**"]}\n' > .prdkit/memory/review-merge.json
+run guarded .prdkit/scripts/bash/doctor.sh --checkout-only --strict
+assert_contains "$OUTPUT" 'Invalid review-merge.json'
+printf '{"version":2,"policy_paths":["review policy"]}\n' > .prdkit/memory/review-merge.json
+run guarded .prdkit/scripts/bash/doctor.sh --checkout-only --strict
+assert_not_contains "$OUTPUT" 'Invalid review-merge.json'
+cd "$PK_ROOT" || exit 1
+
 it 'a local install and T0 close use no host, jq, or Python'
 repo="$(make_project)"; track_tmp "$repo"
 repo="$(cd "$repo" && pwd -P)" || exit 1

@@ -180,6 +180,12 @@ fi
 if ! problem="$(binding_documents "$root" '' "$constitution" --legacy-link 2>&1)"; then
     findings+=("${problem:-Cannot verify binding policies}")
 fi
+if [ "$host" = github ] && ! kit_source_mode "$root" &&
+    { [ -e "$root/.prdkit/memory/review-merge.json" ] || [ -L "$root/.prdkit/memory/review-merge.json" ]; }; then
+    if ! problem="$(python3 -IB -X utf8 "$SCRIPT_DIR/review_merge.py" validate "$root" 2>&1)"; then
+        findings+=("Invalid review-merge.json: ${problem:-cannot check governance paths}")
+    fi
+fi
 for file in "$root"/specs/changes/*.md; do
     [ -f "$file" ] || continue
     if ! review_record_format "$file"; then

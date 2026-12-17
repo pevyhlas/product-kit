@@ -501,7 +501,7 @@ Their net PR diffs must be byte-identical, including binary patches, file modes 
   reviewed commit first and a commit on the trusted target's first-parent chain second. The
   gate checks the exact merge tree, an empty remerge diff and matching stable patch IDs for
   the incoming and applied changes. It checks every imported commit against each parent,
-  including side histories and both sides of renames. Touching a reviewed or protected path
+  including side histories and both sides of renames. Touching a reviewed or [trust path](base-merges.md#governance-paths)
   prevents carry even if the change was reverted. Protected paths at the merge must match
   the second parent. An intermediate merge, even one followed only by an empty commit,
   cannot qualify through the linear rule.
@@ -796,8 +796,8 @@ Publisher and lens approvals follow their own carry rules above. Agent reviews s
 
 The gate needs a single readable merge base between the trusted `--base` and the PR head
 (the change start, not the target branch's current tip). For each net change since approval
-to `.prdkit`, `.product-kit` (including the gitlink), anything under either, or a path under
-`.github/workflows/`, the head's tree entry must match that merge base: same mode and Git
+to a [trust or policy path](base-merges.md#governance-paths), the head's tree entry
+must match that merge base: same mode and Git
 object ID, or absent in both. For owner carry, the change's own `.prdkit/history/log/<id>.md`
 is exempt from this policy-surface comparison: the gate checks the entry as closing
 bookkeeping. Paths Git quotes in the raw diff, an unreadable diff, and an
@@ -834,10 +834,12 @@ for GitHub.com PRs and, with the same registration, merge groups. It lives outsi
 the owner's protected workflow source, alongside a reviewed copy of the launcher. Keep
 builds and baseline CI in their own workflows.
 
-1. From a reviewed Product-Kit checkout, render the workflow with
-   `python3 scripts/review_workflow.py --render`. Save the output in the workflow source
-   repository at `.github/workflows/prdkit-review.yml`; copy `scripts/check-pr-review.sh`,
-   `scripts/review_producers.py`, and `scripts/merge_queue.py` into that repository's `scripts/`.
+1. From a reviewed Product-Kit checkout run
+   `python3 scripts/review_workflow.py --render --merge-mode direct` for PRs alone.
+   Use `queue` (default) for PRs and groups. Save the output at
+   `.github/workflows/prdkit-review.yml` in the workflow source repository.
+   Copy `scripts/check-pr-review.sh` and `scripts/review_producers.py` into its
+   `scripts/`. **Queue only:** also copy `merge_queue.py` and `review_merge_equivalence.py`.
 2. In the generated YAML, set `WORKFLOW_SOURCE` to the public GitHub workflow repository,
    `REVIEW_REPOSITORY` to the repository whose PRs it gates, and `POLICY_BRANCH` to that
    repository's protected default branch. Set `LAUNCHER_BLOB` to the reviewed launcher's
@@ -847,12 +849,20 @@ builds and baseline CI in their own workflows.
    actual protected PR lanes, including forks and drafts, before relying on it. For v2
    checks on direct PRs, verify that GitHub reports the producer attempt's PR association.
 
-The workflow triggers on `pull_request` and `merge_group: checks_requested`. The constructor
-routes each event to the launcher's PR or group mode with the same source pin, environment
-allowlist, token handling and policy-branch binding, and any other event is a `HOLD`. It
-installs the validated producer helper from the same commit beside the launcher, and does
-the same for `scripts/merge_queue.py` on a group event. Turning a merge queue on or off needs
-no change to the registered workflow.
+The direct recipe accepts only `pull_request`. Queue mode also accepts
+`merge_group: checks_requested` and loads both group helpers on that event.
+Any other event is a `HOLD`.
+
+**Switching to direct:** [pause landing and drain the queue](github-setup.md).
+Commit `- merge-mode: direct` under `## Configuration` in `.prdkit/memory/config.md`.
+Preview with `bash .product-kit/scripts/init.sh --check`, then run
+`bash .product-kit/scripts/init.sh --upgrade` from a clean checkout. It retires
+the managed `merge_queue.py`; inspect any retained local edits. Refresh adoption
+pins. Remove group-only copies from the workflow source, render as above and
+**re-pin the reviewed workflow commit** before relying on the upgraded gate.
+Verify direct protection and the current PR head before resuming. To restore
+queue support, repeat with `queue` and both group helpers before enabling groups.
+Installation never changes GitHub rules.
 
 The job starts the embedded Python constructor directly with the hosted runner's system
 Python (3.11+). It fetches the workflow commit into a private, checkout-free object store
@@ -1142,7 +1152,7 @@ on GitHub: a direct-merge repository never receives `merge_group` events, so it 
 extra.
 
 For group events, the trusted pre-shell constructor also preserves the host's `GITHUB_REF`
-and `GITHUB_SHA` and installs the validated regular blob `merge_queue.py` beside the launcher
+and `GITHUB_SHA` and installs validated `merge_queue.py` and `review_merge_equivalence.py` beside the launcher
 from the same immutable source. The queue path needs trusted Python 3.11+ and the current
 native policy helper closure. Keep the fixed repository and protected policy ref, isolated
 runner and read-only job. Verify that its credential can read the complete queue and the

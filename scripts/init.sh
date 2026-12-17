@@ -395,11 +395,18 @@ list_kit_files() {
         "$PK_ROOT"/scripts/{agents-section,outcome-checkpoint}.md "$PK_ROOT"/scripts/template-residue.tsv \
         "$PK_ROOT"/templates/*.md; do
         [ -e "$src" ] || continue
-        install_file_targets "${src#"$PK_ROOT"/}" "$HARNESSES" "$OPTIONS" "$HOST" "$src"$'\t' || return 1
+        install_file_targets "${src#"$PK_ROOT"/}" "$HARNESSES" "$OPTIONS" "$HOST" "$src"$'\t' "$MERGE_MODE" || return 1
     done
 }
 # A process-substitution reader sees only EOF if its producer fails mid-list.
 # Finish the mapping once, before any target writes, and use that same list for every pass.
+MERGE_MODE=queue
+if [ "$HOST" = github ]; then
+    MERGE_MODE="$(install_merge_mode "$PRDKIT_DIR/memory/config.md")" || {
+        echo 'Invalid merge-mode: use one "- merge-mode: direct" or "- merge-mode: queue" under Configuration.' >&2
+        exit 1
+    }
+fi
 KIT_FILES="$(list_kit_files)" && [ -n "$KIT_FILES" ] || {
     echo 'Cannot enumerate kit files; nothing was written.' >&2
     exit 1

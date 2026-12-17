@@ -132,7 +132,7 @@ install_resolve_path() { # root revision-or-empty path scratch
     printf '%s\n' "$dir"
 }
 
-install_source_mapping() { # committed ls-tree listing, harnesses, options, host, mapping file
+install_source_mapping() { # committed ls-tree listing, harnesses, options, host, mapping file, merge-mode
     local entry src count checked=0
     verify_lf_file "$1" || { echo 'Incomplete pinned source tree: expected non-empty LF-terminated records'; return 1; }
     count="$(wc -l < "$1")" || { echo 'Cannot count pinned source tree records'; return 1; }
@@ -142,7 +142,7 @@ install_source_mapping() { # committed ls-tree listing, harnesses, options, host
         if [ -z "$entry" ] || [ -z "$src" ]; then echo 'Malformed pinned source tree entry'; return 1; fi
         # Only flat kit directories are installable. Quoted/unusual Git paths are never operands.
         [[ "$src" =~ ^(commands|scripts|templates|workflows)/[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || continue
-        install_file_targets "$src" "$2" "$3" "$4" "$entry"$'\t'"$src"$'\t' >> "$5" ||
+        install_file_targets "$src" "$2" "$3" "$4" "$entry"$'\t'"$src"$'\t' "${6:-queue}" >> "$5" ||
             { echo "Unable to build installation mapping: $src"; return 1; }
     done < "$1"
     [ "$count" -eq "$checked" ] ||
@@ -288,7 +288,17 @@ install_source_verify() { # consumer-root consumer-revision-or-empty scratch
     case "$mode" in copy|symlink) ;; *) echo "Unknown manifest command mode: $mode"; return ;; esac
     # shellcheck disable=SC2034
     INSTALL_SOURCE_HOST="$host" INSTALL_SOURCE_HARNESSES="$harnesses" INSTALL_SOURCE_MODE="$mode"
-    install_source_mapping "$work/source-tree" "$harnesses" "$options" "$host" "$work/mapping" || return 1
+    local merge_mode=queue
+    if [ "$host" = github ]; then
+        merge_mode="$(install_merge_mode "$work/config")" || { echo 'Invalid merge-mode: expected direct or queue'; return; }
+        if [ "$merge_mode" = direct ]; then
+            if ! install_object_git -C "$repo" cat-file blob "$pin:scripts/install-lib.sh" > "$work/installer" 2>/dev/null ||
+                ! grep '^install_merge_mode()' "$work/installer" >/dev/null; then
+                echo 'Pinned source does not support direct-only installation'; return
+            fi
+        fi
+    fi
+    install_source_mapping "$work/source-tree" "$harnesses" "$options" "$host" "$work/mapping" "$merge_mode" || return 1
     verify_lf_file "$work/mapping" || { echo 'Pinned source provides no complete installation mapping'; return; }
     count="$(wc -l < "$work/mapping")" || return 1
     checked=0

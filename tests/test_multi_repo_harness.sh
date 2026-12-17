@@ -1191,6 +1191,7 @@ assert_eq '' "$(git --git-dir="$root_git" ls-tree -r --name-only HEAD -- specs/c
 
 it 'a queue member keeps the linked spec verdict and the local head-bound approval'
 cp "$PK_ROOT/scripts/merge_queue.py" "$GH_STUB_DIR/merge_queue.py" || exit 1
+cp "$PK_ROOT/scripts/review_merge_equivalence.py" "$GH_STUB_DIR/" || exit 1
 queue_launcher="$launcher"
 if [ -n "${TEST_MERGE_QUEUE_BASELINE:-}" ]; then
     queue_launcher="$GH_STUB_DIR/baseline-launcher"
@@ -1662,6 +1663,7 @@ cp "$GH_STUB_DIR/ride-comments.json" "$ride_comments" && fx_origin "$ride_root" 
 it 'the all-PR launcher accepts the ride-along close; a merge-queue member refuses it with a stable code'
 ride_trusted="$GH_STUB_DIR/ride-trusted"
 cp "$PK_ROOT/scripts/merge_queue.py" "$GH_STUB_DIR/merge_queue.py" || exit 1
+cp "$PK_ROOT/scripts/review_merge_equivalence.py" "$GH_STUB_DIR/" || exit 1
 mkdir "$ride_trusted" && cp "$ride_bin/gh" "$ride_trusted/gh" && ln -s "$(command -v python3)" "$ride_trusted/python3" || exit 1
 # shellcheck disable=SC2016 # Write fixture script with literal positional arguments.
 {

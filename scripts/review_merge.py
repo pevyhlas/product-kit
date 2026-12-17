@@ -15,15 +15,18 @@ if __name__ == "__main__":
         sys.exit("Install Python 3.11+ to check merge history.")
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from merge_queue import CHANGE_ID, oid
 from multi_repo_github import safe_path
 from record_signals import GIT_SECONDS, read_git
 from review_check_map import require, unique_object
-from review_merge_equivalence import HISTORY_LIMIT, prove
+from review_merge_equivalence import CHANGE_ID, HISTORY_LIMIT, PROTECTED, compare_target, oid, prove
 
 
 POLICY = ".prdkit/memory/review-merge.json"
-PROTECTED = (".prdkit", ".product-kit", ".github/workflows")
+TRUST = (".product-kit", ".prdkit/.manifest", ".prdkit/scripts", POLICY,
+         ".prdkit/memory/config.md", ".prdkit/memory/review-checks.json",
+         ".prdkit/memory/review-onboarding.json", ".github/workflows/prdkit-review.yml")
+POLICY_ROOTS = (".prdkit", ".github/workflows", ".agents", ".claude", ".opencode", ".codex", ".github/skills",
+                "AGENTS.md", "CLAUDE.md")
 
 
 def local_reader(root):
@@ -38,26 +41,43 @@ def local_reader(root):
     return git
 
 
-def merge_policy(git, commit):
+def governance(git, commit):
     """Only trusted, committed policy can extend the built-in governance roots."""
     require(oid(commit), "Expected a full trusted policy commit ID.")
     entry = git("ls-tree", "--full-tree", "-z", commit, "--", POLICY)
     if not entry:
-        return PROTECTED, None
+        return PROTECTED, (), None
     match = re.fullmatch(rb"100(?:644|755) blob ([a-f0-9]{40})\t" + re.escape(POLICY.encode()) + b"\0", entry)
     require(match, f"Expected a regular file at {POLICY}.")
-    raw = git("cat-file", "blob", match[1].decode("ascii"))
+    return parse_governance(git("cat-file", "blob", match[1].decode("ascii")))
+
+
+def parse_governance(raw):
+    require(len(raw) <= 65536, f"Expected at most 64 KiB at {POLICY}.")
     try:
         config = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
     except (ValueError, RecursionError):
         raise ValueError(f"Expected UTF-8 JSON with unique keys at {POLICY}.") from None
-    require(isinstance(config, dict) and set(config) <= {"version", "protected_paths", "agent"}
-            and type(config.get("version")) is int and config["version"] == 1,
-            f"Expected version 1 with optional protected_paths and agent at {POLICY}.")
-    paths = config.get("protected_paths", [])
-    require(isinstance(paths, list) and len(paths) <= 128 and
-            all(safe_path(p) and p.isprintable() and not set("*?[]").intersection(p) for p in paths)
-            and len(set(paths)) == len(paths), f"Expected up to 128 distinct literal protected_paths at {POLICY}.")
+    require(isinstance(config, dict) and type(config.get("version")) is int and config["version"] in (1, 2),
+            f"Expected version 1 or 2 at {POLICY}.")
+
+    def paths(key):
+        items = config.get(key, [])
+        require(isinstance(items, list) and len(items) <= 128 and
+                all(safe_path(p) and p.isprintable() and not set("*?[]").intersection(p) for p in items)
+                and len(set(items)) == len(items), f"Expected up to 128 distinct literal {key} at {POLICY}.")
+        return tuple(items)
+
+    if config["version"] == 1:
+        require(set(config) <= {"version", "protected_paths", "agent"}, f"Unknown version 1 key at {POLICY}.")
+        trust, policy = PROTECTED + paths("protected_paths"), ()
+    else:
+        require(set(config) <= {"version", "trust_paths", "policy_paths", "agent"},
+                f"Unknown version 2 key at {POLICY}.")
+        trust = tuple(dict.fromkeys(TRUST + paths("trust_paths")))
+        extra = paths("policy_paths")
+        require(set(trust).isdisjoint(extra), f"Duplicate trust and policy path at {POLICY}.")
+        policy = tuple(p for p in dict.fromkeys(POLICY_ROOTS + extra) if p not in trust)
     agent = config.get("agent")
     if "agent" in config:
         require(isinstance(agent, dict) and agent.keys() == {"name", "email"} and
@@ -65,13 +85,25 @@ def merge_policy(git, commit):
                     0 < len(s) <= 254 and not set("<>").intersection(s) for s in agent.values())
                 and re.fullmatch(r"[^\s@]+@[^\s@]+", agent["email"]),
                 f"Expected an explicit agent name and email at {POLICY}.")
-    return (*PROTECTED, *paths), agent
+    return trust, policy, agent
+
+
+def governance_command(args):
+    require(len(args) in (2, 4), "Expected governance ROOT POLICY [TARGET HEAD].")
+    root, commit = args[:2]
+    trust, policy, _ = governance(local_reader(root), commit)
+    result = dict(policy_at=commit, trust_paths=trust, policy_paths=policy)
+    if len(args) == 4:
+        target, head = args[2:]
+        result.update(compare_target(root, target, head, trust))
+    print(json.dumps(result))
 
 
 def check_carry(root, policy, target, reviewed, head):
     """Supplement the gate's endpoint and submission checks for a nonempty range."""
     require(all(map(oid, (reviewed, head, target, policy))), "Expected full commit IDs for publisher carry.")
     git = local_reader(root)
+    trust, governed, _ = governance(git, policy)
     require(git("rev-parse", "--is-shallow-repository") == b"false\n", "Publisher carry needs complete history.")
     # A range that includes a merge never gets the ordinary linear exception,
     # even if a subsequent empty commit leaves both endpoint patches identical.
@@ -85,8 +117,7 @@ def check_carry(root, policy, target, reviewed, head):
         if len(parents) > 1:
             require(child == head and parents[0] == reviewed,
                     "Only one direct base merge can carry publisher review; request fresh review.")
-            protected, _ = merge_policy(git, policy)
-            return prove(root, reviewed, head, target, protected)
+            return prove(root, reviewed, head, target, trust, governed)
         expected = parents[0]
     require(expected == reviewed, "Reviewed commit is not the first-parent ancestor; request fresh review.")
 
@@ -220,21 +251,29 @@ def operator(argv):
     _, policy, base, tip, remote = initial
     require(remote == (args.reviewed if write else args.merge),
             f"PR head changed to {remote}; read current review and check evidence before proceeding.")
-    paths, agent = merge_policy(local_reader(root), policy)
+    paths, governed, agent = governance(local_reader(root), policy)
     commit = build(args.change, args.pr_branch, remote, base, tip, agent) if write else args.merge
-    evidence = prove(root, args.reviewed, commit, tip, paths)
+    evidence = prove(root, args.reviewed, commit, tip, paths, governed)
     require(tips(args.pr_branch, args.base) == initial, "Origin changed during proof; recheck current evidence.")
     if write:
         publish(args.pr_branch, remote, commit)
     print(f"PASS scope=merge-history target={tip} policy={policy} "
           f"reviewed={args.reviewed} merge={commit} second_parent={evidence['second_parent']} "
-          f"imported_commits={evidence['imported_commits']} protected_roots={len(paths)}"
+          f"imported_commits={evidence['imported_commits']} protected_roots={len(paths) + len(governed)}"
           + (f" reason={args.reason} pushed=true" if write else ""))
 
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1:2] == ["carry"]:
+        if sys.argv[1:2] == ["governance"]:
+            governance_command(sys.argv[2:])
+        elif sys.argv[1:2] == ["validate"]:
+            require(len(sys.argv) == 3, "Expected validate ROOT.")
+            path = Path(sys.argv[2]) / POLICY
+            require(path.is_file() and not path.is_symlink(), f"Expected a regular file at {POLICY}.")
+            with path.open("rb") as stream:
+                parse_governance(stream.read(65537))
+        elif sys.argv[1:2] == ["carry"]:
             require(len(sys.argv) == 7, "Expected carry ROOT POLICY TARGET REVIEWED HEAD.")
             check_carry(*sys.argv[2:])
             print("history-ok", sys.argv[5], sys.argv[6])

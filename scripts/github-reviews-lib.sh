@@ -539,16 +539,26 @@ owner_policy_tree_entry() { # revision and literal path -> raw entry, or empty f
 }
 owner_policy_change_since() { # approved head merge-base (empty: no base) -> set owner_policy_change or owner_policy_base
     local approved="$1" tip="$2" merge_base="$3" raw commits commit meta file head_entry base_entry
-    local close_entry_path="$4"
+    local close_entry_path="$4" roots prefix governed
     local policy_diff=false failing=$'\n'
     local GIT_NO_LAZY_FETCH=1
     export GIT_NO_LAZY_FETCH
+    roots="$(python3 -IB -X utf8 "$SCRIPT_DIR/review_merge.py" governance "$root" "$policy_at" 2>/dev/null |
+        jq -er --arg at "$policy_at" 'select(.policy_at==$at and (.trust_paths|length)>0) |
+            (.trust_paths + .policy_paths)[]')" || return 1
     raw="$(review_raw_diff diff "$approved" "$tip" --)" || return 1
     while IFS=$'\t' read -r meta file; do
         [ -n "$meta" ] || continue
         # The change's own log entry is bookkeeping the gate validates at the head, not policy.
         [ "$file" != "$close_entry_path" ] || continue
-        if kit_policy_path "$file" || [[ "$file" == .github/workflows/* ]]; then
+        governed=false
+        if [[ "$file" == \"* ]]; then governed=true; fi
+        while IFS= read -r prefix; do
+            if [[ "$file" == "$prefix" || "$file" == "$prefix/"* || "$prefix" == "$file/"* ]]; then
+                governed=true; break
+            fi
+        done <<< "$roots"
+        if $governed; then
             policy_diff=true
             # Git-quoted paths are never exempt. For everything else, a failed read is
             # not absence; successful reads include the mode and object ID.

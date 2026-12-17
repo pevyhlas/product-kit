@@ -13,6 +13,10 @@ change by change.
 
 ### Added
 
+- [Shared governance paths](docs/base-merges.md#governance-paths) let gates distinguish
+  trust changes from unrelated policy edits (#438). [Direct-only installs](docs/ci-gates.md#direct-required-workflow-recipe)
+  omit the queue worker (#439). Re-render and re-pin the review workflow on upgrade;
+  queue workflows now also need `scripts/review_merge_equivalence.py`.
 - Owners can [weigh adoption](specs/product/journeys/j-04-adoption.md) before
   installing, then [compare review and CI options](docs/choose-review-and-ci.md)
   by setup effort, evidence and delivery time ([#436](https://github.com/pevyhlas/product-kit/issues/436)).

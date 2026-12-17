@@ -7,14 +7,35 @@ MEMORY_SEEDS="constitution-template.md:constitution.md agents-template.md:agents
 # shellcheck disable=SC2034 # consumed by init.sh and doctor.sh
 PRDKIT_UNCONFIRMED_DEFAULT='[prdkit:unconfirmed]'
 
+# An absent setting keeps existing GitHub installations queue-capable.
+install_merge_mode() { # config file
+    local section
+    if [ ! -e "$1" ] && [ ! -L "$1" ]; then printf 'queue\n'; return; fi
+    [ -f "$1" ] || return 1
+    LC_ALL=C grep -ai '^[-+*_`[:space:]]*merge-mode' "$1" >/dev/null || {
+        # A failed read is not an absent key.
+        [ "$?" -eq 1 ] || return 1
+        printf 'queue\n'; return
+    }
+    verify_lf_file "$1" && section="$(spec_review_config_section < "$1")" || return 1
+    LC_ALL=C awk '
+        tolower($0) ~ /^[-+*_`[:space:]]*merge-mode([^a-z0-9-]|$)/ {
+            if (++n > 1 || $0 !~ /^- merge-mode: +(direct|queue)$/) exit 1
+            mode=$3
+        }
+        END { print n ? mode : "queue" }
+    ' <<< "$section"
+}
+
 # Shared installation mapping, for filesystem installation and committed-object proof.
 # Input is a kit-relative file, never a path taken from a consumer manifest.
-install_file_selected() { # source-path options host
+install_file_selected() { # source-path options host merge-mode
     case "$1" in
+        scripts/merge_queue.py) [ "$3" = github ] && [ "$4" = queue ]; return ;;
         scripts/github-reviews-lib.sh|scripts/review_checks.py|scripts/pr-facts.py|scripts/pr-state.sh|scripts/ci-wait.sh|scripts/check-pr-review.sh|\
         scripts/review_merge.py|scripts/review_merge_equivalence.py|scripts/review_dispatch.py|scripts/review_dispatch_host.py|scripts/review_provenance.py|scripts/review_handoff.py)
             [ "$3" = github ]; return ;;
-        scripts/review_onboarding_github.py|scripts/review_onboarding_owner.py|scripts/multi_repo_github.py|scripts/merge_queue.py|scripts/review_producers.py|scripts/review-delivery.sh|scripts/review_delivery.py)
+        scripts/review_onboarding_github.py|scripts/review_onboarding_owner.py|scripts/multi_repo_github.py|scripts/review_producers.py|scripts/review-delivery.sh|scripts/review_delivery.py)
             [ "$3" = github ]; return ;;
         scripts/render-agents.sh|templates/agent-definition-template.md)
             case " $2 " in *' agent-tiers '*) return 0 ;; *) return 1 ;; esac ;;
@@ -22,9 +43,9 @@ install_file_selected() { # source-path options host
     return 0
 }
 
-install_file_targets() { # source-path harnesses options host [literal output prefix]
+install_file_targets() { # source-path harnesses options host [literal output prefix] [merge-mode]
     local src="$1" harnesses=" $2 " base="${1##*/}" prefix="${5:-}" pair
-    install_file_selected "$src" "$3" "$4" || return 0
+    install_file_selected "$src" "$3" "$4" "${6:-queue}" || return 0
     case "$src" in
         commands/prdkit*.md)
             case "$harnesses" in *' claude '*) printf '%s.claude/commands/%s\n' "$prefix" "$base" || return 1 ;; esac
@@ -144,7 +165,7 @@ install_source_pin() {
 # Print findings, rather than mutating any installation. Project-owned hashes may differ.
 install_findings() {
     local root="$1" manifest="$1/.prdkit/.manifest" harnesses mode line hash path actual section expected dir artifacts host
-    local owned=0 checked=0
+    local owned=0 checked=0 merge_mode queue_entries=0
     if git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
         artifacts="$(verify_lines git -C "$root" ls-files -- .prdkit/.install-lock .prdkit/.install-state)" || return 1
         while IFS= read -r path; do
@@ -170,6 +191,7 @@ install_findings() {
         checked=$((checked + 1))
         case "$line" in version:*|harnesses:*|mode:*|options:*|host:*|spec-root:*|agents-section:*|'') continue ;; esac
         hash="${line%%  *}"; path="${line#*  }"
+        if [ "$path" = .prdkit/scripts/bash/merge_queue.py ]; then queue_entries=$((queue_entries+1)); fi
         if ! [[ "$hash" =~ ^[0-9a-f]{64}$ ]]; then printf 'Invalid manifest hash entry: %s\n' "$line"; continue; fi
         case "$path" in
             /*|../*|*/../*|*/..|*'//'*) printf 'Invalid manifest path: %s\n' "$path"; continue ;;
@@ -182,6 +204,13 @@ install_findings() {
                 [ "$actual" = "$hash" ] || printf 'Kit-owned content drift: %s\n' "$path" ;;
         esac
     done < "$manifest"
+    if [ "$host" = github ]; then
+        if ! merge_mode="$(install_merge_mode "$root/.prdkit/memory/config.md")"; then
+            printf 'Invalid merge-mode: use one "- merge-mode: direct" or "- merge-mode: queue" under Configuration\n'
+        elif [ "$merge_mode:$queue_entries" != direct:0 ] && [ "$merge_mode:$queue_entries" != queue:1 ]; then
+            printf 'Manifest does not match merge-mode: %s; run init.sh --upgrade\n' "$merge_mode"
+        fi
+    fi
     [ "$checked" -eq "$expected" ] || printf 'Incomplete install manifest: expected %s lines, checked %s\n' "$expected" "$checked"
     [ "$owned" -gt 0 ] || printf 'Manifest records no installed kit-owned files\n'
     # Kit-named commands on disk that the manifest does not record: a harness the manifest

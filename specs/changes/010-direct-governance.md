@@ -35,12 +35,10 @@ for trusted classifications and expose a read-only comparison for adopter gates.
 
 ## Tasks
 
-- [ ] T001 Support direct installs, upgrades and committed proof; test both modes.
-- [ ] T002 Render direct-only review; exercise the pinned recipe without queue code.
-- [ ] T003 Share trust and policy paths for base comparison, carry and doctor; test real Git graphs.
-- [ ] T004 Explain setup, migration, re-pinning and batching; verify docs and spec.
-
 ## Checks
+
+T001–T004 delivered. Keep the existing module inventory so the previous trusted
+source can check the default profile. Verify the new direct profile separately.
 
 ## Acceptance
 
@@ -55,5 +53,5 @@ for trusted classifications and expose a read-only comparison for adopter gates.
 
 **Step**: delivery
 **Waiting on**: none
-**Next**: Split the queue dependency and exercise direct installs.
+**Next**: Confirm acceptance, independent review and consumer compatibility.
 **Authority**: Owner request 2026-12-17 and standing delivery policy. No host activation.

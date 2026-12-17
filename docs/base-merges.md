@@ -11,6 +11,49 @@ A conflict resolution or a pending code fix is authored work. Combine it with
 the update and review the result. The commands below are for a **clean base
 merge only**. Never use them to refresh a stale check.
 
+## Governance paths
+
+Use the kit’s list in your stale-head gate. Without configuration, a target
+change anywhere in `.prdkit`, `.product-kit` or `.github/workflows` requires
+an update. Version 1 adds `protected_paths` to that list.
+
+To narrow the rule, put this in `.prdkit/memory/review-merge.json` on the
+trusted default branch. Replace the examples with your own paths:
+
+```json
+{
+  "version": 2,
+  "trust_paths": ["ci/gate", "ci/ruleset.json", ".github/workflows/landing.yml"],
+  "policy_paths": ["governance", "OWNERS"]
+}
+```
+
+- **Trust:** any target change requires a base update. Include gate code,
+  policy inputs, pinned workflows and expected host rules. The kit includes
+  its pin, scripts, manifest, gate settings and `prdkit-review.yml`.
+- **Policy:** update only on file overlap, like ordinary code. Includes other
+  kit memory, agent and skill settings and other workflows. Trust takes precedence.
+  Declared build inputs and host rules can still require an update.
+
+Each list adds up to 128 distinct literal repository-relative files or directories,
+no globs. Classify every old `protected_paths` entry when migrating. Preserve
+`agent` if configured. Doctor checks the proposed file; only committed trusted
+policy governs review.
+
+From a complete trusted checkout, pass verified full commit IDs. Omit the
+last two arguments to print the effective lists alone.
+
+```bash
+python3 -IB -X utf8 .prdkit/scripts/bash/review_merge.py governance \
+  . "$trusted_default" "$target" "$pr_head"
+```
+
+Accept only exit 0 with `result: disjoint` for the same three revisions.
+Recheck live tips before acting. A refusal names overlap, trust drift or
+missing proof. The command never merges, approves or transfers a build.
+For long reviews, land governance PRs back to back, then update affected
+branches once for the batch.
+
 ## Check an existing merge
 
 Use Python 3.11+, Git with `merge-tree --write-tree` and `show --remerge-diff`,
@@ -55,9 +98,7 @@ default branch. For example:
 ```
 
 The file is optional for verification. The lead command requires `agent`;
-there is no fallback to the user's Git identity. Optional `protected_paths`
-adds up to 128 distinct literal file or directory paths to `.prdkit`,
-`.product-kit` and `.github/workflows`. These roots include history records.
+there is no fallback to the user's Git identity. Both versions accept `agent`.
 Use a regular UTF-8 JSON file no larger than 64 KiB with unique keys.
 
 ```bash
@@ -85,7 +126,7 @@ The merge must have exactly two ordered parents: the reviewed head and a commit
 on the target's first-parent chain. The parents must diverge from a unique common
 ancestor. Their paths must be disjoint, including deletions and both sides of
 renames. Each imported parent edge, including side history, is checked for
-temporarily changed topic paths and protected policy. Protected entries at the
+temporarily changed topic paths and trust paths. Both trust and policy entries at the
 merge must equal the second parent's entries. The remerge diff must be empty,
 the clean merge tree must match exactly, and the incoming stable patch ID
 (common ancestor to second parent) must equal the applied one (reviewed head to

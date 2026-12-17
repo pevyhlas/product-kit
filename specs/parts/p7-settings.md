@@ -43,6 +43,7 @@ supports only ID length, layer floors and T0 paths in `memory/config.md`.
 | What needs shortening? | `context-budget-bytes`, `inbox-budget-lines` and `inbox-item-budget-lines` govern context, queue and individual question budgets. |
 | When should we revisit an open record? | `record-max-age-days` and `record-max-merged-prs` enable threshold advisories, not automatic closure. |
 | Which kit should be installed? | `adoption-pin`, `adoption-manifest-sha256` and `adoption-source` describe the expected revision, manifest and source location. |
+| Do we need merge groups? | `merge-mode: direct` omits the queue worker; `queue` is the default. [Render and re-pin](../../docs/ci-gates.md#direct-required-workflow-recipe) the matching workflow. |
 | Where is review policy applied? | `review-host` selects gate policy, not the installed adapter. `review-integration-branches` allows additional trusted integration targets. |
 | Who counts as a reviewer? | `review-owner`, `review-publishers` and `review-lenses` identify eligible accounts and map named perspectives. One account may cover several lenses. The PR author cannot count; an owner cannot double as the independent publisher. |
 | How much review is required? | `review-t0-paths` limits documentation eligibility. `review-layer-floors` and `review-path-policy` can raise minimum tiers or require particular lenses. |
@@ -56,9 +57,9 @@ Three optional files in `.prdkit/memory/` govern hosted checks and integration:
 - [`review-onboarding.json`](../../docs/ci-gates.md#review-onboarding) describes
   unconditional required checks. Version 2 can also declare rulesets, target,
   bypass expectations, registered workflow and producers for host comparison.
-- [`review-merge.json`](../../docs/base-merges.md#create-one-required-merge) on
-  the trusted default branch can extend the base-merge proof to protect additional
-  paths such as a governance directory. Verification works without the file.
+- [`review-merge.json`](../../docs/base-merges.md#governance-paths) on the trusted
+  default branch defines governance paths for base comparison and approval carry.
+  Version 2 separates trust from policy. Doctor checks proposed settings.
   Creating a required merge with the kit needs an explicit lead identity in it;
   the helper never falls back to the operator’s Git identity.
 
