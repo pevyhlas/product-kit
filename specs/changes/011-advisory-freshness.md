@@ -36,12 +36,14 @@ failed read or moving subject leaves no verdict. Activation remains separate.
 
 T001 and T002 delivered. Linux fixtures use synthetic HTTP responses; hosted
 effects can only be observed after main starts running the changed workflow.
+Optional Docker smoke first refused missing fixture access. Supplied a synthetic
+verifier identity and confirmed the candidate cannot see it.
 
 ## Acceptance
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P6.I-01 | test_source_gate_shadow.sh: 57 assertions, 51 Python cases | 1 | PASS |
+| A1 | P6.I-01 | test_source_gate_shadow.sh: 58 assertions including Docker, 51 Python cases | 2 | PASS |
 | A2 | P6.I-01 | Strict source doctor and test_doc_links.sh (193 assertions) | 1 | PASS |
 
 ## State

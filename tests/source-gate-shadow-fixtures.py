@@ -571,7 +571,7 @@ def docker_smoke():
 [ "$(id -u)" = 65532 ] && [ "$(ls /sys/class/net)" = lo ] &&
     [ ! -S /var/run/docker.sock ] && [ ! -w /source ] &&
     [ ! -w /gate/scripts/maintainer/source_probe.py ] &&
-    [ -z "${GITHUB_TOKEN-}${ACTIONS_RUNTIME_TOKEN-}${GITHUB_ENV-}${GITHUB_OUTPUT-}${GITHUB_PATH-}${GITHUB_STEP_SUMMARY-}" ] ||
+    [ -z "${SHADOW_READ_TOKEN-}${GITHUB_TOKEN-}${ACTIONS_RUNTIME_TOKEN-}${GITHUB_ENV-}${GITHUB_OUTPUT-}${GITHUB_PATH-}${GITHUB_STEP_SUMMARY-}" ] ||
     exit 97
 printf 'candidate-output-marker\n' >&2
 ''' + rest)
@@ -586,12 +586,12 @@ printf 'candidate-output-marker\n' >&2
             return repo
 
         source = acquire("install.git")
-        with patch.dict(os.environ, {"GITHUB_ENV": "/fake/commands", "ACTIONS_RUNTIME_TOKEN": "fixture"}):
+        with patch.dict(os.environ, {**READ_ENV, "GITHUB_ENV": "/fake/commands", "ACTIONS_RUNTIME_TOKEN": "fixture"}):
             data = gate["isolated_install"](work, source, h)
 
         summary = work.work / "summary"
         live = {"pr": 7, "p": p, "h": h}
-        env = {"RUNNER_TEMP": scratch, "GITHUB_STEP_SUMMARY": str(summary),
+        env = {**READ_ENV, "RUNNER_TEMP": scratch, "GITHUB_STEP_SUMMARY": str(summary),
                "GITHUB_RUN_ID": "456", "GITHUB_RUN_ATTEMPT": "1", "INSTALL_RESULT": "success",
                "ARTIFACT_DIGEST": hashlib.sha256(data).hexdigest(),
                "SUBJECT": json.dumps({**live, "run": 456, "attempt": 1, "s": p})}
