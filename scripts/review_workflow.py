@@ -152,6 +152,7 @@ def render():
     body += main + entry
     if args.merge_mode == "direct":
         header = header.replace("  merge_group:\n    types: [checks_requested]\n", "").replace(" or merge group", "")
+        header = header.replace("--render;", "--render --merge-mode direct;")
         body, count = re.subn(r"^ +# queue-only\n.*?^ +# end-queue\n", "", body, flags=re.M | re.S)
         if count != 1 or "merge_group" in header + body or "queue" in body:
             hold("invalid-direct-template")

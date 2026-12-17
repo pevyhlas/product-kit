@@ -419,6 +419,11 @@ for surface in 'team rules' gate; do
     carry_reviews "$approved"
     assert_policy_carry_refused "$h" "$surface/example"
 done
+printf '{"version":3}\n' | trusted_edit refs/remotes/origin/main .prdkit/memory/review-merge.json
+online
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'Cannot determine trusted governance paths'
+assert_not_contains "$OUTPUT" 'fetch the complete local history'
 git update-ref refs/remotes/origin/main "$before_governance"
 
 it 'a carried approval treats a quoted raw path as policy'

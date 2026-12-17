@@ -103,6 +103,7 @@ if mode == "pr":
     direct = subprocess.check_output(
         [sys.executable, "-ISB", kit / "scripts/review_workflow.py", "--render", "--merge-mode", "direct"])
     assert b"merge_group" not in direct and b"queue" not in direct and delta.encode() not in direct
+    assert b"--render --merge-mode direct" in direct.splitlines()[0]
     (source / workflow).write_bytes(direct)
     direct_sha = commit("PR-only recipe")
 (source / producer).unlink()

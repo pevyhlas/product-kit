@@ -87,6 +87,16 @@ PY
 assert_eq 0 "$STATUS" "direct dependencies: $OUTPUT"
 git add -A && git commit -qm 'install direct' || exit 1
 direct="$(git rev-parse HEAD)"
+run bash .product-kit/scripts/init.sh --force
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'reset merge-mode: direct'
+git sparse-checkout set --no-cone '/*' '!/.prdkit/memory/config.md' || exit 1
+run bash .product-kit/scripts/init.sh --upgrade
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'sparse checkout'
+assert_eq '' "$(git status --porcelain)" 'no reset or worker installation'
+git sparse-checkout disable || exit 1
+assert_contains "$(cat .prdkit/memory/config.md)" 'merge-mode: direct'
 printf '%s\n' '- merge-mode: queue' >> .prdkit/memory/config.md
 reject_source
 assert_contains "$OUTPUT" 'Invalid merge-mode'

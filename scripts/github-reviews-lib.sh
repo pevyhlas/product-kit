@@ -545,7 +545,10 @@ owner_policy_change_since() { # approved head merge-base (empty: no base) -> set
     export GIT_NO_LAZY_FETCH
     roots="$(python3 -IB -X utf8 "$SCRIPT_DIR/review_merge.py" governance "$root" "$policy_at" 2>/dev/null |
         jq -er --arg at "$policy_at" 'select(.policy_at==$at and (.trust_paths|length)>0) |
-            (.trust_paths + .policy_paths)[]')" || return 1
+            (.trust_paths + .policy_paths)[]')" || {
+        owner_policy_problem="Cannot determine trusted governance paths: check Python 3.11+, review_merge.py, .prdkit/memory/review-merge.json and config.md or obtain a fresh owner approval on the exact head $tip"
+        return 1
+    }
     raw="$(review_raw_diff diff "$approved" "$tip" --)" || return 1
     while IFS=$'\t' read -r meta file; do
         [ -n "$meta" ] || continue
@@ -624,7 +627,9 @@ host_review_finish() {
                             owner_policy_problem="Cannot establish a single trusted merge base for the carried T3 owner approval on $approved, and $changed_at touches the policy surface: obtain a fresh owner approval on the exact head $head"
                         fi
                     elif ! owner_policy_change_since "$approved" "$head" "$start" "$close_entry_path"; then
-                        owner_policy_problem="Cannot read the policy diff for the carried T3 owner approval on $approved: fetch the complete local history and trees or obtain a fresh owner approval on the exact head $head"
+                        if [ -z "$owner_policy_problem" ]; then
+                            owner_policy_problem="Cannot read the policy diff for the carried T3 owner approval on $approved: fetch the complete local history and trees or obtain a fresh owner approval on the exact head $head"
+                        fi
                     elif [ -n "$owner_policy_change" ]; then
                         changed_at="$(jq -r '"\(.commit) (\(.path))"' <<< "$owner_policy_change")"
                         owner_policy_problem="T3 owner approval on $approved does not carry over: $changed_at touches the policy surface; obtain a fresh owner approval on the exact head $head"

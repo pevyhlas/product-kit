@@ -401,11 +401,23 @@ list_kit_files() {
 # A process-substitution reader sees only EOF if its producer fails mid-list.
 # Finish the mapping once, before any target writes, and use that same list for every pass.
 MERGE_MODE=queue
+if [ ! -e "$MEM_DIR/config.md" ] && git -C "$TARGET" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    spec_objects_local "$TARGET" || { echo 'Cannot inspect the installation profile offline.' >&2; exit 1; }
+    profile_entry="$(GIT_NO_LAZY_FETCH=1 git -C "$TARGET" ls-files -t -- .prdkit/memory/config.md)" || exit 1
+    if [[ "$profile_entry" = 'S '* ]]; then
+        echo 'Include .prdkit/memory/config.md in the sparse checkout before installing; nothing was written.' >&2
+        exit 1
+    fi
+fi
 if [ "$HOST" = github ]; then
-    MERGE_MODE="$(install_merge_mode "$PRDKIT_DIR/memory/config.md")" || {
+    MERGE_MODE="$(install_merge_mode "$MEM_DIR/config.md")" || {
         echo 'Invalid merge-mode: use one "- merge-mode: direct" or "- merge-mode: queue" under Configuration.' >&2
         exit 1
     }
+    if $FORCE && [ "$MERGE_MODE" = direct ] && [ ! -L "$MEM_DIR/config.md" ]; then
+        echo 'Refusing --force: it would reset merge-mode: direct. Use --upgrade without --force.' >&2
+        exit 1
+    fi
 fi
 KIT_FILES="$(list_kit_files)" && [ -n "$KIT_FILES" ] || {
     echo 'Cannot enumerate kit files; nothing was written.' >&2

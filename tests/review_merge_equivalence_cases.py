@@ -323,6 +323,24 @@ class OperatorCases(GitGraph):
             bad = self.commit(policy, (operator.POLICY, json.dumps(dict(config, **invalid)).encode()))
             self.assertIn(operator.POLICY, self.invoke("governance", ".", bad, status=1))
 
+    def test_trust_follows_the_committed_kit_pin(self):
+        config = b"## Configuration\n- adoption-source: vendor/kit\n"
+        base = self.commit(self.base, (POLICY, config), (operator.POLICY, b'{"version":2}'))
+
+        def pin(parent, revision):
+            self.git("read-tree", parent)
+            self.git("update-index", "--add", "--cacheinfo", "160000", revision, "vendor/kit")
+            return self.node(self.git("write-tree").strip(), parent)
+
+        start = pin(base, self.base)
+        target = pin(start, self.target)
+        for edit in (NOTE, (POLICY, config.replace(b"vendor/kit", b"elsewhere"))):
+            head = self.commit(start, edit)
+            self.assertIn("trust drift", self.invoke("governance", ".", target, target, head, status=1))
+        head = self.commit(start, NOTE)
+        with self.assertRaisesRegex(ValueError, "policy drift"):
+            operator.check_carry(self.root, target, target, head, self.merge(target, head))
+
     def race(self, outcome, expected):
         candidate = self.merge(self.target)
         real = operator.run_git

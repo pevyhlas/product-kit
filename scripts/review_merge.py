@@ -22,8 +22,9 @@ from review_merge_equivalence import CHANGE_ID, HISTORY_LIMIT, PROTECTED, compar
 
 
 POLICY = ".prdkit/memory/review-merge.json"
+CONFIG = ".prdkit/memory/config.md"
 TRUST = (".product-kit", ".prdkit/.manifest", ".prdkit/scripts", POLICY,
-         ".prdkit/memory/config.md", ".prdkit/memory/review-checks.json",
+         CONFIG, ".prdkit/memory/review-checks.json",
          ".prdkit/memory/review-onboarding.json", ".github/workflows/prdkit-review.yml")
 POLICY_ROOTS = (".prdkit", ".github/workflows", ".agents", ".claude", ".opencode", ".codex", ".github/skills",
                 "AGENTS.md", "CLAUDE.md")
@@ -44,15 +45,42 @@ def local_reader(root):
 def governance(git, commit):
     """Only trusted, committed policy can extend the built-in governance roots."""
     require(oid(commit), "Expected a full trusted policy commit ID.")
-    entry = git("ls-tree", "--full-tree", "-z", commit, "--", POLICY)
-    if not entry:
+
+    def read(path):
+        entry = git("ls-tree", "--full-tree", "-z", commit, "--", path)
+        if not entry:
+            return None
+        match = re.fullmatch(rb"100(?:644|755) blob ([a-f0-9]{40})\t" + re.escape(path.encode()) + b"\0", entry)
+        require(match, f"Expected a regular file at {path}.")
+        return git("cat-file", "blob", match[1].decode("ascii"))
+
+    return parse_governance(read)
+
+
+def kit_source(raw):
+    """Match install_config_value's adoption-source sections and normalized paths."""
+    if raw is None:
+        return ".product-kit"
+    require(len(raw) <= 65536 and raw.endswith(b"\n") and b"\0" not in raw and b"\r" not in raw,
+            f"Expected LF-terminated text up to 64 KiB at {CONFIG}.")
+    active, paths = False, []
+    for line in raw.split(b"\n"):
+        if re.match(rb"^##\s*Configuration", line):
+            active = True
+        elif re.match(rb"^##\s", line):
+            active = False
+        elif active and (match := re.match(rb"^-?\s*adoption-source:\s*(.*)$", line)):
+            paths.append(match[1].decode("ascii"))
+    source = (paths[0] if paths else "") or ".product-kit"
+    require(len(paths) <= 1 and re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", source)
+            and safe_path(source), f"Invalid or duplicate adoption-source at {CONFIG}.")
+    return source
+
+
+def parse_governance(read):
+    raw = read(POLICY)
+    if raw is None:
         return PROTECTED, (), None
-    match = re.fullmatch(rb"100(?:644|755) blob ([a-f0-9]{40})\t" + re.escape(POLICY.encode()) + b"\0", entry)
-    require(match, f"Expected a regular file at {POLICY}.")
-    return parse_governance(git("cat-file", "blob", match[1].decode("ascii")))
-
-
-def parse_governance(raw):
     require(len(raw) <= 65536, f"Expected at most 64 KiB at {POLICY}.")
     try:
         config = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
@@ -74,7 +102,7 @@ def parse_governance(raw):
     else:
         require(set(config) <= {"version", "trust_paths", "policy_paths", "agent"},
                 f"Unknown version 2 key at {POLICY}.")
-        trust = tuple(dict.fromkeys(TRUST + paths("trust_paths")))
+        trust = tuple(dict.fromkeys((*TRUST, kit_source(read(CONFIG)), *paths("trust_paths"))))
         extra = paths("policy_paths")
         require(set(trust).isdisjoint(extra), f"Duplicate trust and policy path at {POLICY}.")
         policy = tuple(p for p in dict.fromkeys(POLICY_ROOTS + extra) if p not in trust)
@@ -269,10 +297,14 @@ if __name__ == "__main__":
             governance_command(sys.argv[2:])
         elif sys.argv[1:2] == ["validate"]:
             require(len(sys.argv) == 3, "Expected validate ROOT.")
-            path = Path(sys.argv[2]) / POLICY
-            require(path.is_file() and not path.is_symlink(), f"Expected a regular file at {POLICY}.")
-            with path.open("rb") as stream:
-                parse_governance(stream.read(65537))
+
+            def proposed(name):
+                path = Path(sys.argv[2]) / name
+                require(path.is_file() and not path.is_symlink(), f"Expected a regular file at {name}.")
+                with path.open("rb") as stream:
+                    return stream.read(65537)
+
+            parse_governance(proposed)
         elif sys.argv[1:2] == ["carry"]:
             require(len(sys.argv) == 7, "Expected carry ROOT POLICY TARGET REVIEWED HEAD.")
             check_carry(*sys.argv[2:])

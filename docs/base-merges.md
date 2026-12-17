@@ -15,7 +15,8 @@ merge only**. Never use them to refresh a stale check.
 
 Use the kit’s list in your stale-head gate. Without configuration, a target
 change anywhere in `.prdkit`, `.product-kit` or `.github/workflows` requires
-an update. Version 1 adds `protected_paths` to that list.
+an update. Version 1 adds `protected_paths` to that list. On upgrade those
+additions also restrict owner carry; review outstanding approvals.
 
 To narrow the rule, put this in `.prdkit/memory/review-merge.json` on the
 trusted default branch. Replace the examples with your own paths:
@@ -30,7 +31,8 @@ trusted default branch. Replace the examples with your own paths:
 
 - **Trust:** any target change requires a base update. Include gate code,
   policy inputs, pinned workflows and expected host rules. The kit includes
-  its pin, scripts, manifest, gate settings and `prdkit-review.yml`.
+  its pin (including `adoption-source`), scripts, manifest, gate settings and
+  `prdkit-review.yml`. Version 2 reads a regular, LF-terminated `config.md` up to 64 KiB.
 - **Policy:** update only on file overlap, like ordinary code. Includes other
   kit memory, agent and skill settings and other workflows. Trust takes precedence.
   Declared build inputs and host rules can still require an update.

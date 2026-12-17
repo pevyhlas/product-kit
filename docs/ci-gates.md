@@ -853,7 +853,9 @@ The direct recipe accepts only `pull_request`. Queue mode also accepts
 `merge_group: checks_requested` and loads both group helpers on that event.
 Any other event is a `HOLD`.
 
-**Switching to direct:** [pause landing and drain the queue](github-setup.md).
+**Switching to direct:** if your gate verifies committed installations,
+first land the queue-capable upgrade and establish its trusted checker.
+Older checkers require the queue worker. Then [pause landing and drain the queue](github-setup.md).
 Commit `- merge-mode: direct` under `## Configuration` in `.prdkit/memory/config.md`.
 Preview with `bash .product-kit/scripts/init.sh --check`, then run
 `bash .product-kit/scripts/init.sh --upgrade` from a clean checkout. It retires
@@ -890,7 +892,7 @@ The integration contract for this recipe and other trusted launchers is:
 ```text
 host-registered immutable required workflow W
   pull_request: opened, synchronize, reopened
-  merge_group: checks_requested
+  merge_group: checks_requested (queue mode only)
   every applicable PR, forks and drafts included; no path/numbered-branch skips
   fresh GitHub-hosted ubuntu-24.04 job; finite job timeout (at least 11 minutes)
   permissions: {} by default; the recipe's review job has the read scopes above
@@ -1141,7 +1143,7 @@ Missing/partial host data never falls back to offline success. Final CI certifie
 
 Opt in on a protected pilot before relying on [GitHub merge queues][queue]. Upgrade the
 protected policy installation and W together, updating any adoption pins through the usual
-reviewed upgrade. The [recipe](#direct-required-workflow-recipe) already carries both
+reviewed upgrade. The `queue` [recipe](#direct-required-workflow-recipe) carries both
 triggers, so the one registered W serves direct and queue landing; a custom workflow needs
 `pull_request` and `merge_group: {types: [checks_requested]}`.
 
