@@ -9,6 +9,9 @@ doctor and offline review previews need no host credential; no helper needs a mo
 Doctor evaluates [opt-in change-record thresholds](#change-record-thresholds) only when
 the merged PR count is known.
 
+[Compare evidence scope](evidence-scope.md) offline when several obligations
+share a check. A reference is not approval.
+
 ## Local structural gate
 
 Install with `init.sh --host none` to open, review and close changes without a code host.

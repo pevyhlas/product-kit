@@ -3,6 +3,7 @@ test_catalog_sync.sh | Static public catalog and operation discovery checks.
 test_ci_shards.sh | Planner and workflow contract tests use synthetic suites and mocked lane outcomes.
 test_decision_readiness.sh | Decision accounting, generated records and verifier refusal fixtures; native doctor and decision-delivery suites cover the platform entry points.
 test_doc_links.sh | Checks links in the repository's shipped Markdown corpus.
+test_evidence_scope.sh | Pure Python JSON and date comparisons; installer coverage runs natively.
 test_evals_runner.sh | Local mock-driver plumbing, scenario assertions and fixture-storage refusals.
 test_generalization.sh | Static naming, reference and product-neutrality checks.
 test_gh_stub.sh | Validates the synthetic transport itself; native suites exercise it through real helpers.

@@ -1,7 +1,7 @@
 # P6 CI and compliance
 
 **What it is**: Local checks, optional CI gates and workflow recipes · **Maturity**: hypothesis
-**Code**: `scripts/doctor.sh`, `scripts/check-review.sh`, `scripts/review_workflow.py`, `examples/`
+**Code**: `scripts/doctor.sh`, `scripts/check-review.sh`, `scripts/evidence-scope.sh`, `scripts/review_workflow.py`, `examples/`
 
 ## Why it exists
 
@@ -27,6 +27,10 @@ promises and policies. Product-Kit does not certify external standards.
   [adoption gate](../../docs/ci-gates.md#adoption-gate--check-adoptionsh) checks
   the installation. Neither substitutes for the project’s own tests.
   Test: `tests/test_record_signals.sh` and `tests/test_adoption_gate.sh`.
+- **P6.B-04 Find shared proof**: the optional [scope comparison](../../docs/evidence-scope.md)
+  groups obligations by control. Unknown scope, a different revision or policy,
+  and missing or stale references stay visible. A match invites inspection;
+  it cannot prove the obligation. Test: `tests/test_evidence_scope.sh`.
 - **P6.I-01 Report the actual authority**: a local structural result checks the
   record and applicable policy. A GitHub preview lacks live approval. Only a
   successful live evaluation can report host-verified review. Enforced by:
