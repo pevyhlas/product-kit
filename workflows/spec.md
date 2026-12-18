@@ -86,7 +86,8 @@ entries and reconcile the summary in the same change. Leave accurate text alone:
 no date bumps. Reviewers check meaning; tools cannot determine owner agreement.
 
 For diagnostics use the template's `- **Label**: value` lines under `## Direction`
-or another unique plain level-two heading. Put space-separated inline links on
+or another unique plain level-two heading. Only **Next proof** and **Basis** together
+opt a section into diagnostics. Put space-separated inline links on
 **Basis**, e.g. `[Journey](product/journeys/j-01-start.md#success) [Decision](#choice)`.
 Use simple relative Markdown paths under `specs/` and unique plain ASCII heading
 anchors. Link the proof itself; where known, its source section can declare

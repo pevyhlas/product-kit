@@ -20,12 +20,12 @@ direction_fields() { # summary on stdin; signature mode emits only the five valu
             if (s ~ /^\[[^][]+\]\([^)]+\)/) {
                 sub(/^\[/,"",s); sub(/\]\([^)]+\)/,"",s)
             }
-            sub(/[;(].*/,"",s)
-            return stage_trim(s)
+            s=stage_name(s)
+            sub(/\.$/,"",s)
+            return s
         }
         function flush(   i,k) {
-            if (!section || !("Next proof" in fields || "Basis" in fields)) return
-            if (title!="Direction" && !("Next proof" in fields && "Basis" in fields)) return
+            if (!section || !("Next proof" in fields && "Basis" in fields)) return
             if (++blocks > 1) { issue("multiple direction sections"); return }
             target=anchor
             if (mode != "signature") {
@@ -49,9 +49,9 @@ direction_fields() { # summary on stdin; signature mode emits only the five valu
                 flush()
                 for (key in fields) delete fields[key]
                 for (key in counts) delete counts[key]
-                section=(depth==2); title=heading_title
+                section=(depth==2)
                 lines=last=NR
-                anchor=direction_slug(title)
+                anchor=direction_slug(heading_title)
                 seen[anchor]++
                 if (depth>=2) body=1
                 next
@@ -88,6 +88,7 @@ direction_fields() { # summary on stdin; signature mode emits only the five valu
 # Compare complete sections, including nested examples. Literal headings and proof
 # markers inside examples/comments cannot supply anchors or claim completion.
 direction_section() { # heading anchor, today; Markdown on stdin
+    spec_navigation - prose |
     LC_ALL=C awk -v anchor="$1" -v today="$2" "$SPEC_SKIP_AWK $DIRECTION_HEADING_AWK"'
         {
             raw=$0; hidden=spec_skip($0)

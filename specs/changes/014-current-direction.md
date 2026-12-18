@@ -43,8 +43,8 @@ reviews or treating unrelated edits as priority changes. No migration for existi
 ## Tasks
 
 - [ ] T001 Expose the owner's choice and reconciliation triggers; A1.
-- [ ] T002 Surface source changes and milestone signals without changing intent; T001; A2.
-- [ ] T003 Reserve up to 20 additional reading lines for split Direction only; T001; A3.
+- [ ] T002 Surface source changes and milestone signals without changing intent; T001; A2, A4–A6.
+- [ ] T003 Reserve up to 20 additional reading lines for split Direction only; T001; A3, A4.
 
 ## Checks
 
@@ -55,16 +55,18 @@ No new invariant or quality. Check both layouts, limits and local installation.
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | R-08, Q-01 | Two-proposal walkthrough, strict doctor and focused status | 1 | PASS |
+| A1 | R-08, Q-01 | Two-proposal walkthrough against governing sources, strict doctor and focused status | 1 | FAIL |
 | A2 | P2.B-06, Q-02 | Direction suite: changes, milestones, anchors, linked stages and legacy | 3 | PASS |
 | A3 | Q-01 | Direction suite: split limits, wrapping and snapshot ratchet | 3 | PASS |
+| A4 | Q-01, P2.B-06 | Legacy Basis prose: no projection, advisory or bonus | 0 | NOT_RUN |
+| A5 | P2.B-06 | Annotated stages: both layouts accept matches and report conflicts | 0 | NOT_RUN |
+| A6 | P2.B-06 | Last linked section: ignore only validated navigation | 0 | NOT_RUN |
 
 Local evidence at 8eb3b13428d86cb69cd345dcc975b359ff26f141, Linux x86_64,
 Bash 5.2.21, Git 2.43.0, GNU awk 5.2.1 (all exit 0):
 
-- A1: [Request service](../../examples/request-service/specs/product.md#direction):
-  walk through checking progress before adding routing. Requesters lack updates;
-  revisit routing when multiple teams handle requests. Maker walkthrough only.
+- A1: The initial maker walkthrough missed the conflict between the example's
+  deferral and N-01. Its conclusion is superseded.
   `dev status --checkout-only` led with Direction, inputs unchanged since this commit;
   `--focus 014-current-direction` linked the block. `dev doctor --checkout-only --strict`
   passed with zero excess.
@@ -79,6 +81,11 @@ SC2016. The first correction exposed an unknown baseline when restoring a split 
 At f4b48ccfa7ce905f5d93325fe5eeb717cdcdaae6 the direction suite passed 87 assertions,
 including custom linked labels, mismatches and 80 + 20 reading lines. Lifecycle (166),
 script safety (99) and ShellCheck 0.11.0 on changed shell files also passed (exit 0).
+
+Independent review 1 at 906b7c8da925979c100c3592c401876586b9008d: FAIL.
+Baseline: A1 used the architecture trigger for routing. New cases A4–A6 exposed
+false positives on legacy prose, stage notes and unrelated tracking changes.
+See `independent-1-findings.md` in the follow-up package for the relayed findings.
 
 ## State
 

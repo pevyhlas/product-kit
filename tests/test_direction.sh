@@ -28,7 +28,7 @@ base="$(git rev-parse HEAD)"
 snapshot
 assert_eq "$base" "$(jq -r .basis_commit <<< "$direction")"
 assert_eq unchanged "$(jq -r .freshness <<< "$direction")"
-assert_contains "$direction" 'Routing rules'
+assert_eq 'Routing rules. Revisit when operators ask for them.' "$(jq -r .later <<< "$direction")"
 assert_contains "$direction" 'checking progress'
 run status
 case "$OUTPUT" in
@@ -51,6 +51,15 @@ run source_view
 assert_eq 0 "$STATUS" "source snapshot: $OUTPUT"
 assert_eq "$(jq -cS 'del(.basis_commit)' <<< "$direction")" \
     "$(jq -cS '.direction | del(.basis_commit)' <<< "$OUTPUT")" 'only the commit differs'
+
+it 'the routing deferral follows the operator trigger in N-01 independently of D-01'
+non_goals=specs/product/non-goals.md
+assert_contains "$(cat "$non_goals")" 'Revisit when: operators ask for them.'
+assert_contains "$(cat specs/architecture/decisions.md)" 'Revisit when**: more than one team handles requests.'
+edit 's/operators ask for them/the owner requests a trial/' "$non_goals"
+snapshot
+assert_eq '["changed: specs/product/non-goals.md#routing-and-analytics"]' "$(jq -c .signals <<< "$direction")"
+git restore "$non_goals" || exit 1
 
 it 'focus links to the choice and keeps restrictions visible'
 mkdir -p specs/changes
@@ -107,11 +116,30 @@ snapshot
 assert_eq unknown "$(jq -r .freshness <<< "$direction")"
 git restore specs/product.md "$choice" || exit 1
 
+check_stage_notes() {
+    run doctor --strict
+    assert_eq 0 "$STATUS" "$1 accepts a since note and sentence punctuation: $OUTPUT"
+    snapshot
+    assert_eq unchanged "$(jq -r .freshness <<< "$direction")" 'stage notes leave the choice intact'
+    edit 's/Idea since/Demo since/; s/next: MVP\./next: GA./' "$1"
+    run doctor --strict
+    assert_eq 1 "$STATUS" "$1 still detects conflicting stages"
+    assert_contains "$OUTPUT" 'Stage Demo conflicts with Lifecycle Now: Idea'
+    assert_contains "$OUTPUT" 'next GA conflicts with Lifecycle Next: MVP'
+    git restore "$1" || exit 1
+}
+it 'the split summary accepts annotated stages'
+edit 's/^\*\*Stage\*\*:.*/**Stage**: Idea since 2026-12-01 · next: MVP./' specs/product.md
+check_stage_notes specs/product.md
+
 it 'a combined spec can reuse a heading and show completion or expiry without inventing a successor'
 rm -r specs
 mkdir specs
 cat > specs/SPEC.md <<'MD'
 # Booking
+**Stage**: Idea since 2026-12-01 · next: MVP.
+## Lifecycle
+**Now**: Idea · **Next**: MVP
 ## Current priority
 - **Now**: Compare times while booked.
 - **Why**: Calling is the only safe way.
@@ -128,6 +156,7 @@ Two customers choose one slot.
 **Proof status**: complete
 MD
 save 'single file decision'
+check_stage_notes specs/SPEC.md
 PRDKIT_TODAY=2026-12-17 snapshot
 assert_eq '[]' "$(jq -c .signals <<< "$direction")"
 assert_eq specs/SPEC.md#current-priority "$(jq -r .source <<< "$direction")"
@@ -150,9 +179,13 @@ snapshot
 assert_eq unknown "$(jq -r .freshness <<< "$direction")"
 rm .git/shallow
 
-it 'a legacy spec with only a literal example keeps its existing status and diagnostics'
+it 'legacy Direction prose and literal examples leave status and diagnostics alone'
 cat > specs/SPEC.md <<'MD'
 # Product
+## Direction
+- **Aim**: Save time.
+- **Basis**: Customer interviews.
+- **Horizon**: One year.
 ```
 ## Direction
 - **Next proof**: example
@@ -160,6 +193,8 @@ cat > specs/SPEC.md <<'MD'
 MD
 snapshot
 assert_eq null "$direction"
+run status
+assert_not_contains "$OUTPUT" 'Direction ('
 run doctor --strict
 assert_eq 0 "$STATUS" "legacy spec: $OUTPUT"
 
@@ -178,6 +213,13 @@ excess() {
     assert_eq 0 "$STATUS" "budget check completes: $OUTPUT"
     assert_eq "$1" "$(jq .budget_excess_reading_lines <<< "$OUTPUT")" "$2"
 }
+{ cat .git/legacy; other 71; } > "$summary"
+run doctor --strict
+assert_eq 0 "$STATUS" "80 lines with legacy prose: $OUTPUT"
+snapshot
+assert_eq null "$direction"
+printf 'Excess\n' >> "$summary"
+excess 1 'a legacy Basis bullet earns no reading allowance'
 { block 2; other 80; } > "$summary"
 excess 0 'seven direction reading lines over 80 are allowed'
 doctor --budget-snapshot > .git/baseline || exit 1
@@ -226,6 +268,30 @@ assert_contains "$OUTPUT" 'Stage Idea conflicts with Lifecycle Now: Demo'
 assert_contains "$OUTPUT" 'next MVP conflicts with Lifecycle Next: Pilot 0'
 assert_contains "$OUTPUT" 'Reading lines over budget (total): 0' 'stage mismatch does not consume Direction space'
 rm specs/product/lifecycle.md specs/inbox.md
+
+it 'only a validated navigation footer is excluded from the last linked section'
+block 1 | sed 's/#choice/#trial/' > "$summary"
+cat >> "$summary" <<'MD'
+## Unrelated
+Tracking: [R-01][nav-r-01]
+## Trial
+Compare waits.
+
+<!-- prdkit:navigation:v1 begin -->
+[nav-r-01]: https://example.org/items/1
+<!-- prdkit:navigation:v1 end -->
+MD
+save 'link the final trial, with navigation for unrelated tracking'
+edit 's@items/1@items/2@' "$summary"
+snapshot
+assert_eq unchanged "$(jq -r .freshness <<< "$direction")" 'unrelated URL changed'
+assert_eq '[]' "$(jq -c .signals <<< "$direction")"
+edit 's/Compare waits/Compare longer waits/' "$summary"
+snapshot
+assert_contains "$direction" 'changed: specs/product.md#trial'
+edit 's/Compare longer waits/Compare waits/; s@https://example.org/items/2@relative-target@' "$summary"
+snapshot
+assert_contains "$direction" 'changed: specs/product.md#trial' 'malformed footer retained'
 
 it 'literal, duplicate, empty and misplaced headings grant no allowance'
 { printf '<!--\n'; block 1; printf '%s\n' '-->'; other 80; } > "$summary"
