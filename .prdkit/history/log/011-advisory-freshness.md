@@ -1,1 +1,0 @@
-- 2026-12-17 011-advisory-freshness: Authenticate final advisory reads — #356 — installer stays isolated — commit 65c0dd56f994ba816906efd8014331cb58bae764

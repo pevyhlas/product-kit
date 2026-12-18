@@ -1,1 +1,0 @@
-- 2026-12-18 020-upgrade-impact: Preview skipped releases before choosing a pin — R-05, R-13 — implemented — #446 — commit 958a51c768f9891e94364bdd3f55a51688820f56
