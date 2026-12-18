@@ -1,0 +1,1 @@
+- 2026-12-18 016-delivery-facts: Show live PR facts and export evidence locators — P2, P3, P5 — implemented — #446 — commit 5a97151e3d3082a08497ae7c18b13002bab2037a
