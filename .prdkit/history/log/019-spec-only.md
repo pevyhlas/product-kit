@@ -1,0 +1,1 @@
+- 2026-12-18 019-spec-only: Start with one project-owned spec and add delivery later — R-05, R-13 — implemented — #446 — commit 2ca9fa81f7e4a60219e977960a65a079a1254ddd
