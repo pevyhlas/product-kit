@@ -54,6 +54,32 @@ unresolved_policy() {
 }
 review() { fx_review 7 'Review.' "{\"state\":\"$1\",\"author\":{\"databaseId\":$2}}"; }
 separate='- review-lenses: code=bot:1001, design=user:1004|user:1006'
+it 'skipped decision checks cannot rule out design and owner approval on an L2 edit'
+policy "$separate" '- review-layer-floors: on'
+for executable in none "$record" .prdkit/history/log.md .prdkit/history/log/001-reviewed.md; do
+    tier T1
+    mkdir -p specs/parts .prdkit/history/log
+    printf 'Changed part\n' > specs/parts/p1-sample.md
+    if [ "$executable" != none ]; then
+        if [ "$executable" != "$record" ]; then
+            printf '%s\n' '- 2026-01-02 001-reviewed: Sample' > "$executable"
+        fi
+        chmod +x "$executable" && git add -f "$executable" || exit 1
+    fi
+    git add specs/parts && git commit -qm "L2 edit; executable: $executable" || exit 1
+    head="$(git rev-parse HEAD)"; fx_pr 7 "$head"
+    gate
+    assert_eq 1 "$STATUS" "$OUTPUT"
+    if [ "$executable" = none ]; then
+        assert_eq true "$(jq '.decision_delivery.reason=="link-required" and
+            .review_tier=={tier:"T3",required_lenses:["design"],owner_approval_required:true}' <<< "$OUTPUT")" "$OUTPUT"
+    else
+        assert_contains "$OUTPUT" "$executable must stay a regular, non-executable file"
+        assert_eq '["T1",false]' "$(jq -c '[.tier,has("decision_delivery")]' <<< "$OUTPUT")" "$OUTPUT"
+        unresolved_policy
+    fi
+done
+
 it 'T0 needs no area approval; T1 needs any mapped non-author publisher'
 policy "$separate"
 tier T0; gate; assert_eq 0 "$STATUS" "$OUTPUT"

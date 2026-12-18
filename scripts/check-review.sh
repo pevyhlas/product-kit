@@ -259,6 +259,7 @@ evaluate_topology() {
 
 layer_floors=off; layer_policy_known=true; layer_floor_path=""; decision_status=""; decision_reason=""
 decision_text=""; decision_parent=""; decision_task=""; decision_blob=""; exempt_parent=""
+decision_evaluated=false
 
 if [ -s "$work/layer-lines" ]; then
     layer_line="$(cat "$work/layer-lines")"
@@ -487,7 +488,11 @@ check_decision_delivery() {
     local layer_link_path="" layer_read=true link_read=true
     local syntax='expected **Implements**: specs/changes/<change-id>.md#Tasks T### in the carrier header; claim **Tier**: T3 for a deviation'
     local runtime="Cannot verify decision delivery for $path: install or upgrade Product-Kit (review_path_policy.py, review_check_map.py and record_signals.py) and use Python 3.11 or newer"
-    case "$tier" in T0|T1|T2) ;; *) return 0 ;; esac
+    case "$tier" in
+        T0|T1|T2) ;;
+        T3) decision_evaluated=true; return 0 ;;
+        *) return 0 ;;
+    esac
     if LC_ALL=C grep -q 'Implements' "$work/selected-record"; then
         link="$(spec_change_metadata "$work/selected-record" link)" || link_read=false
     elif [ "$?" -ne 1 ]; then
@@ -496,7 +501,10 @@ check_decision_delivery() {
     if [ "$layer_floors" = on ] && [ -n "$start" ] && [ "$start" != "$head" ]; then
         layer_changes || layer_read=false
     fi
-    if [ -z "$link" ] && [ -z "$layer_link_path" ] && $layer_read && $link_read; then return 0; fi
+    if [ -z "$link" ] && [ -z "$layer_link_path" ] && $layer_read && $link_read; then
+        decision_evaluated=true
+        return 0
+    fi
 
     # Even a misplaced link can name the task for diagnostics. Never infer one
     # from ambiguous or nonlocal text.
@@ -567,6 +575,7 @@ check_decision_delivery() {
             *) decision_refuse proof-unavailable "$runtime" ;;
         esac
     fi
+    decision_evaluated=true
 }
 # The receiver's layer floors bind an external carrier as they bind a local record without an
 # **Implements** link (a carrier cannot link a local decision): an L1 edit raises T3, and an L2 edit
@@ -960,6 +969,7 @@ if $external || $record_read; then
         check_decision_delivery
     elif $external && [ "$topology_status" = verified ]; then
         external_layer_floors
+        decision_evaluated=true
     fi
     # A branch may raise its tier, never lower it. Check touched records at the trusted default,
     # import base, change start and branch revisions. An L0 edit (specs/product.md, specs/product/) is T3.
@@ -1179,9 +1189,9 @@ if $path_evaluated && [ -n "$path_policy" ]; then
 elif [ "$path_route" != absent ]; then
     required_lenses=null
 fi
-# Unverified linked specs can skip layer floors. Missing reviews alone do not
-# make an otherwise resolved requirement unknown.
-if ! $layer_policy_known || { [ "$host" = github ] && ! $host_policy_known; } ||
+# A skipped decision check can hide a T3 floor even when history is complete.
+# Missing reviews alone do not make a resolved requirement unknown.
+if ! $decision_evaluated || ! $layer_policy_known || { [ "$host" = github ] && ! $host_policy_known; } ||
     ! $legacy_known || ! $record_history_clean || [ -z "$declared_tier" ] || [ -z "$start" ] ||
     [ "$start" = "$head" ] || [ "$required_lenses" = null ] || $topology_invalid ||
     { [ -n "$topology" ] && [ "$topology_status" != verified ]; } ||

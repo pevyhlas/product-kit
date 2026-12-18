@@ -74,8 +74,8 @@ use the brief alone. Neither alternative proves prior coverage.
 
 ## State
 
-**Step**: Correct skipped decision checks and parity (T002).
+**Step**: Verify the skipped-check and parity correction (T002).
 **Waiting on**: none
 **Next**: Verify skipped and completed decision paths, then request independent review.
-Review fixes 3/5; A1 3/3, A2 4/6, A3 1/3. Linked-spec fix 1; metadata fix 0.
+Review fixes 4/5; A1 3/3, A2 4/6, A3 1/3. Linked-spec fix 1; metadata baseline: three false T1 summaries.
 017-owner-scope, LOCAL_ONLY, no PR or holds.
