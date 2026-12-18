@@ -39,8 +39,6 @@ then verify the original owner review and each independent fit on request (D-03,
 
 ## Tasks
 
-- [ ] T001 Report unknown obligations when a linked spec cannot be verified; A2.
-
 ## Checks
 
 R-02, R-11, R-12: inspect the owner tradeoff, same-path deviation and unchanged gate.
@@ -50,12 +48,12 @@ R-02, R-11, R-12: inspect the owner tradeoff, same-path deviation and unchanged 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
 | A1 | P3.B-03, P5.I-01 | Two deliveries, same-path deviation and launcher refusal diagnostics | 3 | PASS |
-| A2 | P6.I-01 | Structural JSON, policy resolution and delegated gate regressions | 3 | FAIL |
+| A2 | P6.I-01 | Structural JSON, policy resolution and delegated gate regressions | 4 | PASS |
 | A3 | R-05 | Trusted 4f78073 installation probe | 1 | PASS |
 
-Offline Linux: installation verified at 857f8b8 (round 3). At f519172,
-2,656 assertions and structural T3 passed, including refusal and invalid
-policy controls. See round 4 evidence `correction-2.md`.
+Offline Linux: 2,656 assertions at `f519172`. At `49e941c`, 1,938 assertions
+including linked-spec controls, structural T3 and both trusted installs passed.
+See `correction-2.md` and `correction-3.md` in the review evidence.
 
 ## Alternatives
 
@@ -71,8 +69,8 @@ Owner, conversation reply to IN-02d8586ebb50 r1, 2026-12-18:
 
 ## State
 
-**Step**: Check the linked-spec correction (T001).
-**Waiting on**: none
-**Next**: Verify known and unresolved obligations, then request independent review.
-Review fixes 3/3; A1 3/3, A2 3/6, A3 1/3. Linked-spec baseline: two false T1 summaries.
+**Step**: review
+**Waiting on**: independent T3 re-review
+**Next**: Recheck the linked-spec fix and full change before closing.
+Review fixes 3/3; A1 3/3, A2 4/6, A3 1/3. Linked-spec fix 1: PASS after two false T1 summaries.
 017-owner-scope, LOCAL_ONLY, no PR or holds.
