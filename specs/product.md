@@ -4,6 +4,14 @@ Product-Kit is a toolkit for defining a software product and keeping its specifi
 current. It helps teams explain whose problems the product solves, how its parts work
 together, why it works that way and where it should go next.
 
+## Direction
+
+- **Now**: Help a new contributor choose between proposals from the product spec (R-08).
+- **Why**: Old tickets can point to decisions the owner has since reversed.
+- **Next proof**: Can a fresh reader reject a tempting alternative and spot a reversed decision?
+- **Later**: More detail on the first page. Revisit if readers still need the old conversation.
+- **Basis**: [Journey](product/journeys/j-01-direction.md#success) [Owner choice](product/requirements.md#understanding-the-product) [Trial](#the-bet)
+
 ## Problem
 
 A team can know exactly how its software works and still disagree about what it’s

@@ -34,7 +34,8 @@ reversible default. Use the native question tool when available, otherwise ask i
 and wait. Accept free text and qualifications. Silence, dismissal or skipping leaves the item
 open; an explicit deferral needs a reason and revisit trigger.
 
-Apply the same resolver to each reply before moving on. Verify the governing diff, provenance
+Apply the same resolver to each reply and reconcile [Direction](spec.md#direction)
+before moving on. Verify the governing diff, provenance
 and remaining obligations before removing the item in the same edit. If incorporation cannot
 finish now, save the answer immediately with its destination, blocker and next actor.
 Acknowledge the selected meaning, qualifications, canonical path/ID and inbox disposition.

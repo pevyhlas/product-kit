@@ -8,6 +8,14 @@
 roles, never people. Past the budget, keep the main pains and personas here and move all of
 them to specs/product/users.md, linked. -->
 
+## Direction
+
+- **Now**: <whose outcome comes first>
+- **Why**: <what goes wrong today>
+- **Next proof**: <observable success or failure>
+- **Later**: <what waits and when to reconsider>
+- **Basis**: <link the journey, decision and acceptance example by heading>
+
 ## Problem
 
 \<One sentence: who struggles with what today.>

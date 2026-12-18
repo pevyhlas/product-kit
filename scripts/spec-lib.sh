@@ -475,6 +475,12 @@ function stage_rank(s,   i, n, a) {
     if (!stage_custom && s == "general availability") s = "ga"
     return (s in stage_ranks) ? stage_ranks[s] : 0
 }
+function stage_name(t) {
+    if (stage_rank(t)) return t
+    # Notes have an explicit delimiter; never accept a known prefix of an unknown name.
+    if (match(tolower(t), /[[:space:]]+since[[:space:]]|[[:space:]]*\(|[[:space:]]*;/)) t = substr(t, 1, RSTART - 1)
+    return stage_trim(t)
+}
 # The stage named by a `from: <stage>` marker in text (the parenthetical of an item heading or
 # bullet, or a parts-table Maturity cell), lowercased; blank when there is none.
 function stage_from(text,   t) {
@@ -1981,12 +1987,6 @@ spec_lifecycle() { # root
             t = substr($0, index($0, mark) + length(mark))
             if (index(t, mark)) problem("declares " name " more than once")
             sub(/\*\*.*/, "", t); sub(/·.*/, "", t)
-            return stage_trim(t)
-        }
-        function stage_name(t) {
-            if (stage_rank(t)) return t
-            # Notes have an explicit delimiter; never accept a known prefix of an unknown name.
-            if (match(tolower(t), /[[:space:]]+since[[:space:]]|[[:space:]]*\(|[[:space:]]*;/)) t = substr(t, 1, RSTART - 1)
             return stage_trim(t)
         }
         BEGIN { active = !single; present = !single; stage_order = default_order }

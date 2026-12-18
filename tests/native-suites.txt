@@ -10,6 +10,7 @@ test_cleanup_change.sh
 test_close_change.sh
 test_host_modes.sh
 test_status.sh
+test_direction.sh
 test_outcome_progress.sh
 test_doctor.sh
 test_record_signals.sh
