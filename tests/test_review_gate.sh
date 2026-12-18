@@ -239,6 +239,12 @@ owner_policy() {
         trusted_edit refs/remotes/origin/main .prdkit/memory/config.md
 }
 
+assert_no_owner_carry() {
+    # Carry evidence is top-level; review_tier.owner_approval_required describes policy.
+    assert_eq true "$(jq -s 'length == 1 and (.[0] | type == "object" and
+        all(keys[]; startswith("owner_approval") | not))' <<< "$OUTPUT")" "$OUTPUT"
+}
+
 it 'only trusted per-PR policy lets a T3 owner approval carry to a descendant'
 git checkout -q --detach "$BASE"
 mkdir -p specs/changes
@@ -255,7 +261,7 @@ publisher_review APPROVED "$h"; fx_owner_review 7 APPROVED "$approved"
 rid="$(jq -r 'last.fullDatabaseId' "$f")"
 online; assert_eq 1 "$STATUS" 'missing key defaults to exact-head despite the candidate edit'
 assert_contains "$OUTPUT" "requires a review-owner APPROVED review on the exact PR head $h"
-assert_not_contains "$OUTPUT" '"owner_approval'
+assert_no_owner_carry
 implicit="$(jq -c 'del(.policy_at)' <<< "$OUTPUT")"
 owner_policy '- owner-approval: exact-head'
 online; assert_eq 1 "$STATUS" 'explicit exact-head also refuses'
@@ -384,7 +390,7 @@ it 'an exact-head owner approval still counts with policy edits'
 fx_owner_review 7 APPROVED "$h" '{"author":{"databaseId":1005}}'
 online; assert_eq 0 "$STATUS" "$OUTPUT"
 assert_eq 'publisher owner' "$(jq -r '[.reviews[].role] | join(" ")' <<< "$OUTPUT")"
-assert_not_contains "$OUTPUT" '"owner_approval'
+assert_no_owner_carry
 
 it 'a carried approval does not cover a kit gitlink update'
 git checkout -q --detach "$approved"
@@ -616,7 +622,7 @@ for fault in diff diff-tree; do
         "$(jq -r '[.result,.authority,.reviews[].role] | join(" ")' <<< "$OUTPUT")"
     assert_contains "$OUTPUT" 'Cannot read the policy diff for the carried T3 owner approval'
     assert_contains "$OUTPUT" "fresh owner approval on the exact head $h"
-    assert_not_contains "$OUTPUT" '"owner_approval'
+    assert_no_owner_carry
 done
 
 it 'an unreadable tree entry is not evidence of a matching policy deletion'
