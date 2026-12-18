@@ -48,6 +48,10 @@ tier() {
     printf '[]\n' > "$GH_STUB_DIR/reviews/7.json"
 }
 gate() { run bash .prdkit/scripts/bash/check-review.sh --json --pr https://github.com/owner/repo/pull/7 001-reviewed; }
+unresolved_policy() {
+    assert_eq true "$(jq '.review_tier=={tier:null,required_lenses:null,owner_approval_required:null} and
+        .owner_decision=={advisory:true,status:"unproven",reason:"unresolved-review-tier"}' <<< "$OUTPUT")" "$OUTPUT"
+}
 review() { fx_review 7 'Review.' "{\"state\":\"$1\",\"author\":{\"databaseId\":$2}}"; }
 separate='- review-lenses: code=bot:1001, design=user:1004|user:1006'
 it 'T0 needs no area approval; T1 needs any mapped non-author publisher'
@@ -72,6 +76,19 @@ review APPROVED 1006; gate
 assert_eq 0 "$STATUS" "$OUTPUT"
 assert_eq '1001,1006' "$(jq -r '[.areas[].reviewer|tostring]|join(",")' <<< "$OUTPUT")"
 
+it 'invalid legacy issuers and mappings do not imply an exemption at T2'
+for invalid in '- review-publishers: bot:0' '- review-lenses: code=bot:0' '- review-lenses: unknown=bot:1001'; do
+    policy "$invalid"; gate
+    assert_eq 1 "$STATUS" "$invalid"
+    assert_eq '["T2","unavailable","preview"]' "$(jq -c '[.tier,.authority,.result]' <<< "$OUTPUT")"
+    unresolved_policy
+done
+policy "$separate" '- review-owner: user:1004'
+run bash .prdkit/scripts/bash/check-review.sh --json 001-reviewed
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'numeric review-owner'
+unresolved_policy
+
 it 'design and a distinct owner must approve T3, and an unrelated area can block'
 tier T3
 policy "$separate"
@@ -81,10 +98,13 @@ policy '- review-lenses: design=user:1003'
 gate; assert_eq 1 "$STATUS" 'owner-only mapping does not satisfy design'
 policy '- review-lenses: code=bot:1001'
 gate; assert_eq 1 "$STATUS"; assert_contains "$OUTPUT" 'requires a review-lenses mapping for design'
+unresolved_policy
 policy "$separate"
 printf '[]\n' > "$GH_STUB_DIR/reviews/7.json"
 review APPROVED 1004; gate
 assert_eq 1 "$STATUS"; assert_contains "$OUTPUT" 'also requires a review-owner'
+assert_eq '["T3",["design"],true,"reserved"]' "$(jq -c '[.review_tier.tier,.review_tier.required_lenses,
+    .review_tier.owner_approval_required,.owner_decision.status]' <<< "$OUTPUT")"
 review APPROVED 1003; gate; assert_eq 0 "$STATUS" "$OUTPUT"
 review CHANGES_REQUESTED 1001; gate
 assert_eq 1 "$STATUS"; assert_eq '1001' "$(jq -r '.blocking[].reviewer' <<< "$OUTPUT")"
@@ -280,6 +300,7 @@ for invalid in '' 'code=bot:0' 'code=bot:1|' 'code=bot:1,' 'code=1' 'code=bot:1,
     'code=bot:1,design=user:1' 'unknown=user:1004' 'implementation=user:1004'; do
     policy "- review-lenses: $invalid"; gate
     assert_eq 1 "$STATUS" "refuse '$invalid'"; assert_contains "$OUTPUT" 'review-lenses'
+    unresolved_policy
 done
 for extra in "$separate" '- review-publishers: user:1004' '- review-publishers: bot:1001,user:1004,user:1006,bot:1007' \
     '- review-publishers: user:1001,user:1004,user:1006'; do
@@ -370,6 +391,7 @@ for issuer in '- review-publishers: bot:<numeric account id>' '- review-owner: u
     assert_eq '["evaluated","T3","not-checked","not-checked"]' "$(jq -c \
         '[.review_path_policy|.status,.effective_tier,.required_lenses[].state]' <<< "$OUTPUT")"
     assert_contains "$OUTPUT" 'issuer policy:'
+    unresolved_policy
     assert_not_contains "$OUTPUT" 'Missing required lens'
     assert_eq '' "$(cat "$GH_STUB_DIR/requests")"
 done

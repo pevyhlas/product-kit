@@ -164,7 +164,7 @@ fi
 
 problems=(); warnings=(); tier=""; record_at=""; record_only=false; start=""
 authority=none; pr_head=""; approvals='[]'; blocking='[]'; head_is_pr_head=false
-lenses=""; areas='[]'; reviews_fetched=false
+lenses=""; areas='[]'; reviews_fetched=false; host_policy_known=false
 owner_evidence=""; rejected_owner_commits='[]'; repointed='[]'
 publisher_approval=""; reviews_carried='[]'; close_parent=""; closes=false
 owner_policy_change=""; path_checks=""; path_policy=""
@@ -257,7 +257,7 @@ evaluate_topology() {
     fi
 }
 
-layer_floors=off; layer_floor_path=""; decision_status=""; decision_reason=""
+layer_floors=off; layer_policy_known=true; layer_floor_path=""; decision_status=""; decision_reason=""
 decision_text=""; decision_parent=""; decision_task=""; decision_blob=""; exempt_parent=""
 
 if [ -s "$work/layer-lines" ]; then
@@ -268,6 +268,7 @@ if [ -s "$work/layer-lines" ]; then
         [[ "$layer_assignment" =~ ^-\ review-layer-floors:[[:blank:]]*(off|on)[[:blank:]]*$ ]]; then
         layer_floors="${BASH_REMATCH[1]}"
     else
+        layer_policy_known=false
         problems+=("Trusted $policy_config must assign review-layer-floors once in ## Configuration: off or on")
     fi
 fi
@@ -1178,7 +1179,10 @@ if $path_evaluated && [ -n "$path_policy" ]; then
 elif [ "$path_route" != absent ]; then
     required_lenses=null
 fi
-if ! $legacy_known || ! $record_history_clean || [ -z "$declared_tier" ] || [ -z "$start" ] ||
+# Policy parsing precedes the record and floor checks. A failed parse is
+# distinct from a resolved requirement with missing or blocking reviews.
+if ! $layer_policy_known || { [ "$host" = github ] && ! $host_policy_known; } ||
+    ! $legacy_known || ! $record_history_clean || [ -z "$declared_tier" ] || [ -z "$start" ] ||
     [ "$start" = "$head" ] || [ "$required_lenses" = null ] || $topology_invalid ||
     { ! $external && ! "${selected_checks_ok:-false}"; }; then
     reported_tier=""; required_lenses=null; requires_owner=null

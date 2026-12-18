@@ -179,6 +179,12 @@ finish() {
                 fi ;;
         esac
     fi
+    # Cleanup itself can turn a complete result into a refusal. Buffer both
+    # variants while jq's private diagnostics and TMPDIR are still available.
+    local refused_native=null
+    if $owner_scope && [ "$native" != null ]; then
+        refused_native="$(jq -c '.owner_decision={advisory:true,status:"unproven",reason:"launcher-refused"}' <<< "$native")" || refused_native=null
+    fi
     if ! $groups_verified || ! remove_scratch; then
         phase=cleanup; error_code=cleanup-failed; transport=refused; status=1
     fi
@@ -215,9 +221,7 @@ finish() {
         printf '{"launcher":"complete","error":null,"native_exit":%s,"native":%s%s}\n' \
             "$native_exit" "$native" "$producer_field"
     else
-        if $owner_scope && [ "$native" != null ]; then
-            native="$(jq -c '.owner_decision={advisory:true,status:"unproven",reason:"launcher-refused"}' <<< "$native")" || native=null
-        fi
+        if $owner_scope; then native="$refused_native"; fi
         printf '{"launcher":"refused","error":{"stage":"%s","code":"%s"},"native_exit":%s,"native":%s%s}\n' \
             "$phase" "$error_code" "$native_exit" "$native" "$producer_field"
     fi

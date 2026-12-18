@@ -524,6 +524,7 @@ host_review_prepare() {
         lenses="$REVIEW_LENSES"
         owner_approval="$REVIEW_OWNER_APPROVAL"
         publisher_approval="$REVIEW_PUBLISHER_APPROVAL"
+        host_policy_known=true
         if $online; then
             if { if [ -n "${topology:-}" ] && [ "$path_route" = active ] && [ "${pr_head:-}" = "$head" ]; then
                     github_review_bind_pushes "$work" "$head"
@@ -619,6 +620,7 @@ host_review_finish() {
     [ -z "$3" ] || base_trusted=true
     # Apply the minimum to the effective tier, after trusted floor and path validation.
     if [ "${path_route:-absent}" != active ] && [ -n "$lenses" ] && [ "$tier" = T3 ] && [[ ",$lenses," != *,design=* ]]; then
+        host_policy_known=false
         problems+=("T3 requires a review-lenses mapping for design")
     fi
     if $reviews_fetched; then

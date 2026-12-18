@@ -149,6 +149,20 @@ assert_eq true "$(jq --arg h "$proposal" --arg m "$admitted" '.native |
     and .owner_decision.status=="covered" and .owner_decision.owner.head==$h and
     .owner_decision.owner.merge==$m and .owner_decision.remaining==["T001","T002"]' "$FIX/stdout")" "$OUTPUT"
 
+it 'cancellation at the end of cleanup downgrades only the covered advice'
+cp "$FIX/stdout" "$FIX/covered" || exit 1
+awk '/^    trap .* INT TERM HUP USR1$/ { print "    kill -TERM \"$$\"" }
+     { print }' "$FIX/launcher" > "$FIX/cancel" || exit 1
+mv "$FIX/cancel" "$FIX/launcher" || exit 1
+SCOPE_PILOT=on launch
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_eq true "$(jq --slurpfile prior "$FIX/covered" '
+    .launcher=="refused" and .error=={stage:"cleanup",code:"interrupted"} and .native_exit==0 and
+    .native.owner_decision=={advisory:true,status:"unproven",reason:"launcher-refused"} and
+    (.native|del(.owner_decision))==($prior[0].native|del(.owner_decision))' "$FIX/stdout")" "$OUTPUT"
+assert_not_contains "$(cat "$FIX/stderr")" 'json.err'
+instrument || exit 1
+
 it 'the next delivery replays the prior removal and its fit; final task remains until integration'
 first="$(git rev-parse HEAD)"
 prior="$(git commit-tree 'HEAD^{tree}' -p "$admitted" -m 'first delivery squash')" || exit 1
@@ -294,7 +308,7 @@ git commit -qam 'legacy trusted gate' || exit 1
 git branch -f main HEAD
 make_delivery 006-conflict T002 complete 'preserve on collision'
 observe covered
-launch
+SCOPE_PILOT=off launch
 assert_eq 0 "$STATUS" "$OUTPUT"
 jq '.native' "$FIX/stdout" > "$FIX/legacy-native"
 SCOPE_PILOT=on launch

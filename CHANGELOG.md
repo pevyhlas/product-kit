@@ -13,9 +13,6 @@ change by change.
 
 ### Added
 
-- [Owner scope](docs/ci-gates.md#owner-scope) separates the review tier from outstanding
-  choices. An optional GitHub trace checks the original decision and independent fit of
-  each delivery. Advice never replaces a required approval (#446).
 - [Lens views](docs/review-packages.md#lens-views) focus reviews on affected parts,
   earlier findings and follow-up changes. Record extra reads and timing locally (#444).
 - [Shared governance paths](docs/base-merges.md#governance-paths) let gates distinguish
@@ -25,6 +22,10 @@ change by change.
 - Owners can [weigh adoption](specs/product/journeys/j-04-adoption.md) before
   installing, then [compare review and CI options](docs/choose-review-and-ci.md)
   by setup effort, evidence and delivery time ([#436](https://github.com/pevyhlas/product-kit/issues/436)).
+
+- [Owner scope](docs/ci-gates.md#owner-scope) separates the review tier from outstanding
+  choices. An optional GitHub trace checks the original decision and independent fit of
+  each delivery. Advice never replaces a required approval (#446).
 
 ### Changed
 

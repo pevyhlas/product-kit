@@ -108,7 +108,7 @@ bindings "$HEAD_SHA"
 SCRATCH_BEFORE="$(scratch_entries)"
 env -i PATH="$ORIGINAL_PATH" GH_TOKEN=synthetic GITHUB_EVENT_NAME=pull_request \
     GITHUB_REPOSITORY=owner/repo GITHUB_REPOSITORY_ID=42 \
-    "$REAL_BASH" "$FIX/launcher" --repository owner/repo --event "$FIX/event" --policy-ref main \
+    "$REAL_BASH" "$FIX/launcher" --repository owner/repo --event "$FIX/event" --policy-ref main --owner-scope \
     > "$FIX/stdout" 2>"$FIX/stderr" &
 LAUNCHER_PID=$!
 await_fixture "$LAUNCHER_PID" "$FIX/native-ready" "$FIX/native-descendant" || :
@@ -119,6 +119,9 @@ assert_eq 1 "$STATUS"
 assert_eq refused "$(jq -r .launcher "$FIX/stdout")"
 assert_eq interrupted "$(jq -r .error.code "$FIX/stdout")"
 assert_eq pass "$(jq -r .native.result "$FIX/stdout")" 'native diagnostic object survives cancellation'
+assert_eq true "$(jq --argjson before "$NATIVE" '.native==($before |
+    .owner_decision={advisory:true,status:"unproven",reason:"launcher-refused"})' "$FIX/stdout")" \
+    'cancellation preserves all other fields, including unknown extensions'
 case "$(jq -r .native_exit "$FIX/stdout")" in
     143|137) _ok 'actual native cancellation exit preserved' ;;
     *) _no 'actual native cancellation exit lost' "$(cat "$FIX/stdout")" ;;

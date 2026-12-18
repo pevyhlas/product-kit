@@ -618,7 +618,11 @@ is a new choice even in the same file.
 Null means unresolved, never an exemption. Check the record and trusted policy diagnostics.
 Still cover all applicable concerns. `owner_decision` is advisory; the actual `result`,
 approvals, objections, required checks and exit code govern. Local and preview checks
-cannot establish coverage. To trace a T1/T2 delivery from a trusted GitHub installation:
+cannot establish coverage.
+
+The pilot can see only classic branch protection. A v2 installation using rulesets
+alone is incompatible: scope stays `unproven`. To trace a T1/T2 delivery from a
+trusted GitHub installation:
 
 ```bash
 bash .prdkit/scripts/bash/check-review.sh --owner-scope --json --pr "$url" --head "$sha" "$id"
