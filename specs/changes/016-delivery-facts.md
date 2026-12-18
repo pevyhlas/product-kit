@@ -8,7 +8,7 @@
 
 **Tags**:
 
-**Tier**: T2
+**Tier**: T3
 
 **Parent**: none
 
@@ -50,14 +50,20 @@ its subject, and policy still decides which gates apply.
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P2.B-03, P5.B-02 | tests/test_pr_state.sh: explicit PR, stale, unavailable and offline | 0 | NOT_RUN |
-| A2 | P3.B-02 | tests/test_facts.sh: offline bound export and bad pair refusal | 0 | NOT_RUN |
+| A1 | P2.B-03, P5.B-02 | tests/test_pr_state.sh: explicit PR, stale, unavailable and offline | 0 | PASS |
+| A2 | P3.B-02 | tests/test_facts.sh: offline bound export and bad pair refusal | 0 | PASS |
+
+41aee9eff451b95e3bde45bf7df89e67304e0759, Linux, Git 2.43.0, Python 3.12.3,
+fixture host only: `bash tests/test_pr_state.sh` (110 assertions) and
+`bash tests/test_facts.sh` (695) exited 0. The latter supersedes a run
+interrupted during test edits. No live GitHub or native macOS observation.
 
 ## State
 
-**Step**: building
-**Waiting on**: nothing
-**Next**: Exercise both projections with installed fixtures.
+**Step**: review
+**Waiting on**: independent design and owner review
+**Next**: Review the full range against main, including offline behavior and evidence binding.
 
 016-delivery-facts, LOCAL_ONLY. Authorized for local implementation, targeted
-fixtures and commit only. Leave open for independent review.
+fixtures and commit only. No PR. Structural check at 41aee9e required T3
+for part edits without delegated delivery; raised from T2 (one correction).
