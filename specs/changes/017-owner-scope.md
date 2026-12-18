@@ -39,6 +39,8 @@ then verify the original owner review and each independent fit on request (D-03,
 
 ## Tasks
 
+- [ ] T003 Withhold stale review requirements when the evaluated range moves (A2).
+
 ## Checks
 
 R-02, R-11, R-12: inspect the owner tradeoff, same-path deviation and unchanged gate.
@@ -48,7 +50,7 @@ R-02, R-11, R-12: inspect the owner tradeoff, same-path deviation and unchanged 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
 | A1 | P3.B-03, P5.I-01 | Two deliveries, same-path deviation and launcher refusal diagnostics | 3 | PASS |
-| A2 | P6.I-01 | Structural JSON, policy resolution and delegated gate regressions | 5 | PASS |
+| A2 | P6.I-01 | Structural JSON, policy resolution and delegated gate regressions | 5 | FAIL |
 | A3 | R-05 | Trusted 4f78073 installation probe | 1 | PASS |
 
 At `c674795`, 2,591 offline Linux assertions, structural T3 and both trusted
@@ -69,8 +71,9 @@ use only the brief. Neither alternative proves prior coverage.
 
 ## State
 
-**Step**: review
-**Waiting on**: independent T3 re-review
-**Next**: Recheck the skipped decision paths, parity and full change before closing.
+**Step**: T003 · review found stale T2 lenses after a late T3 refusal at `363785c`.
+**Waiting on**: none
+**Next**: Check stable and moved targets before independent re-review.
 Review fixes 4/5; A1 3/3, A2 5/6, A3 1/3. Linked-spec fix 1; metadata fix 1.
+Late rebind fix 0.
 017-owner-scope, LOCAL_ONLY, no PR or holds.
