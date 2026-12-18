@@ -186,6 +186,9 @@ releases by hand.
 1. The release PR bumps `VERSION` and adds the matching section directly below
    `## [Unreleased]`, headed `## [X.Y.Z] — YYYY-MM-DD — subtitle`. That section becomes the
    release body, so consumer adoption notes belong in it (for example under `### Adoption`).
+   Add one [upgrade summary](docs/upgrade.md#what-you-take-on) row for the release:
+   affected users, benefit, urgent fixes, migrations and prerequisites. Record tested
+   jumps and make the preview refuse any jump requiring an intermediate pin.
    `tests/test_version.sh` and `tests/test_release.sh` fail the PR when VERSION, section and
    heading disagree. Merge it as its own push to main: only the commit CI ran for is evaluated.
 2. `CI` runs for the push to main (`ci.yml`; `CI (macOS)` neither triggers nor

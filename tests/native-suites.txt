@@ -2,6 +2,7 @@
 test_init.sh
 test_optional_subsystems.sh
 test_upgrade_recovery.sh
+test_upgrade_impact.sh
 test_new_change.sh
 test_record_only_change.sh
 test_new_change_linked.sh

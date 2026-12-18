@@ -287,6 +287,9 @@ Critical and high findings block under both. No universal persona or end-to-end 
 
 ## Ownership on upgrade
 
+[Compare skipped releases](upgrade.md) before moving a pin. Use the selected
+source’s `init.sh --check` for the file-by-file preview.
+
 `--host github` (the default) and `--host none` select the installed tools. An existing
 installation keeps its recorded mode; a missing header means GitHub. Preview a switch with
 `--check --host <mode>` and apply it with `--upgrade --host <mode>`. Switching to local
