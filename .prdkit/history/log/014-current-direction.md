@@ -1,0 +1,1 @@
+- 2026-12-18 014-current-direction: Show direction and flag changes to its basis — R-08, P2.B-06 — implemented — #446 — commit 2d60c50691ea5467e93500a71725b456606a5485
