@@ -61,6 +61,9 @@ See `correction-2.md` and `correction-3.md` in the review evidence.
 
 Owner, conversation reply to IN-02d8586ebb50 r1, 2026-12-18:
 “yeah authorizing additional corrective attempts - 3”. A2 limit raised from 3 to 6.
+Owner, conversation selection for IN-b35407eb30ad r1, 2026-12-18:
+“Align limits (Recommended)”. Allow up to two further A2 review fixes
+(review limit 5, A2 limit 6) for skipped evaluations and parity.
 
 At `6dafb58` independent review confirmed the linked-spec fix. An executable
 record or log can still skip decision checks and suggest T1 instead of T3.
@@ -71,8 +74,8 @@ use the brief alone. Neither alternative proves prior coverage.
 
 ## State
 
-**Step**: NEEDS_DECISION: review fix limit reached.
-**Waiting on**: owner: T002
-**Next**: Resolve IN-b35407eb30ad before further review fixes.
-Review fixes 3/3; A1 3/3, A2 4/6, A3 1/3. Linked-spec fix 1; metadata fix 0.
+**Step**: Correct skipped decision checks and parity (T002).
+**Waiting on**: none
+**Next**: Verify skipped and completed decision paths, then request independent review.
+Review fixes 3/5; A1 3/3, A2 4/6, A3 1/3. Linked-spec fix 1; metadata fix 0.
 017-owner-scope, LOCAL_ONLY, no PR or holds.
