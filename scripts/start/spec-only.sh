@@ -22,7 +22,8 @@ refusal="Spec only needs an uninstalled project with no other specs. Keep existi
 [[ ! -e .prdkit && ! -L .prdkit && ! -L specs ]] || fail "$refusal"
 
 # Also catch deleted or sparse paths. A missing working copy is not a fresh start.
-tracked="$(verify_lines git ls-files --with-tree=HEAD -- .prdkit specs)"
+tracked="$(verify_lines git ls-files --with-tree=HEAD -- .prdkit specs)" ||
+    fail 'Cannot check existing work. Use a Git checkout with at least one commit.'
 if [ "$1" = init ]; then
     [[ -z "$tracked" && ! -e specs ]] || fail "$refusal"
     template="$scripts/../templates/spec-template.md"
@@ -56,7 +57,7 @@ printf '%s\n%s\n' "$items" "$citations" | awk -F "$SPEC_SEP" '
     NF == 7 {
         if ($1 in defined) { print "Duplicate ID " $1 " at " $7; bad=1 }
         defined[$1]=$7
-        if ($1 ~ /^J-/ && $5 == "no") journey=1
+        if ($1 ~ /^J-[0-9][0-9]+$/ && $5 == "no") journey=1
     }
     NF == 2 && !($1 in defined) { print "Undefined ID " $1 " at " $2; bad=1 }
     END {

@@ -6,7 +6,7 @@
 
 **Journeys**: J-04
 
-**Tier**: T2
+**Tier**: T3
 
 **Parent**: none
 
@@ -57,5 +57,7 @@ alongside the first successful tracked change and committed pin verification.
 
 **Step**: building
 **Waiting on**: nothing
-**Next**: Exercise the single-file entry before adding tracking.
+**Next**: Complete the progression and refusal checks.
 LOCAL_ONLY on 019-spec-only; local implementation and commits requested. No PR or holds.
+Baseline 7db4c51: disposable exit clone lacked Git author configuration; set fixture
+identity locally. Structural review requires T3 for the part spec; raised from T2.

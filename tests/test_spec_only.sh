@@ -57,6 +57,11 @@ run bash "$start" check
 assert_eq 1 "$STATUS"
 assert_contains "$OUTPUT" '300 reading lines'
 git restore specs/SPEC.md
+printf '# Appointments\n' > specs/SPEC.md
+run bash "$start" check
+assert_eq 1 "$STATUS"
+assert_contains "$OUTPUT" 'Define a current journey'
+git restore specs/SPEC.md
 
 it 'without the kit a checkout retains the decision and its history'
 git clone -q . ../without-kit
@@ -89,6 +94,8 @@ assert_eq '' "$(cat "$GH_STUB_DIR/requests")"
 
 it 'existing work and links cannot become fresh scaffolds'
 cd ../without-kit
+git config user.name test
+git config user.email t@example.com
 mkdir specs/changes
 echo 'Open obligation' > specs/changes/001-existing.md
 run bash "$start" check
@@ -100,6 +107,13 @@ run bash "$start" init
 assert_eq 1 "$STATUS" 'removed work remains visible in HEAD'
 assert_eq 'Open obligation' "$(git show HEAD:specs/changes/001-existing.md)"
 git commit -qm 'fixture without spec'
+mkdir .prdkit
+printf 'host: github\n' > .prdkit/.manifest
+run bash "$start" init
+assert_eq 1 "$STATUS" 'an existing installation cannot switch to spec only'
+assert_eq 'host: github' "$(cat .prdkit/.manifest)"
+rm .prdkit/.manifest
+rmdir .prdkit
 mkdir ../empty
 ln -s ../empty specs
 run bash "$start" init

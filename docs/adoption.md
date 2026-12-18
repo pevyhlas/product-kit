@@ -31,20 +31,18 @@ stop using the external checkout; your Markdown and its history stay put.
 
 ## Add tracked delivery
 
-When you need bounded changes and handoffs, keep `specs/SPEC.md` and follow
-[local setup](getting-started.md#local-setup) (`--host none`) or
-[GitHub setup](getting-started.md#github-setup) (`--host github`). This is a
-first install. Review the diff for preserved decisions and IDs. Use installed
-doctor from then on. With a committed submodule pin and installation, verify
-[against that source](ci-gates.md#strict-pinned-source-installation-proof).
-Host integration and required gates are separate choices. Spec-only checks
-never replace a gate or switch an installed project back.
+For bounded changes and handoffs, make a **first install**. Run
+`bash "$kit/scripts/init.sh" --host none` for [local tracking](getting-started.md#local-setup)
+or follow [GitHub setup](getting-started.md#github-setup) for host integration.
+Enable gates separately. Spec-only checks never replace a gate or switch an
+installed project back.
 
-Install the kit and run `/prdkit-init`. Existing code is a baseline, not a request to rewrite
+Run `/prdkit-init` and review the diff. Keep `specs/SPEC.md` and its decisions
+and IDs in place. Existing code is a baseline, not a request to rewrite
 the product. The agent infers commands, structure and present behavior; it asks for purpose,
 authority and uncertain product choices, and preserves the project's own policy and documents.
 
-Start thin. The first `specs/product.md` states what is true now; inferred intent is
+For the split layout, `specs/product.md` states what is true now; inferred intent is
 `hypothesis`, and code establishes observed behavior, not product purpose. `specs/architecture.md`
 lists every part, but a part file is written only where real obligations exist; other parts
 link their existing document as `legacy` until a change first touches them. A part has one
@@ -54,9 +52,9 @@ other or the code, the agent does not pick: it adds an inbox question citing bot
 Then work in changes against what already works. Spec lines are added in the PR whose code
 and tests realize them, so the spec grows only where it narrows real choices.
 
-Long-lived consumers can check the adoption contract mechanically with the installed
-[CI gates](ci-gates.md): the pinned kit revision, manifest and command surface
-(`check-adoption.sh`), and optionally `doctor.sh --strict`.
+Use installed `doctor.sh` from then on. The [adoption gate](ci-gates.md)
+(`check-adoption.sh`) checks the manifest and command surface. With a committed
+submodule pin and installation, [verify against that source](ci-gates.md#strict-pinned-source-installation-proof).
 
 Land the initial review policy under your existing protections before requiring the
 [review gate](ci-gates.md#review-check--check-reviewsh), which fails if the default branch
