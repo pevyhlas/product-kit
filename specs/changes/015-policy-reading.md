@@ -44,23 +44,23 @@ independent verdicts and gate behavior. Check focused packages, adoption and dis
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P3.B-02 | Compare reasons, bytes, full sources and a planted blocker across changed triggers | 1 | NOT_RUN |
-| A2 | P4.B-01 | Reject drift; use full policy for proposals and uncertain coverage | 2 | NOT_RUN |
+| A1 | P3.B-02 | Compare reasons, bytes, full sources and a planted blocker across changed triggers | 1 | PASS |
+| A2 | P4.B-01 | Reject drift; use full policy for proposals and uncertain coverage | 2 | PASS |
 
-Linux x86_64, Bash 5.2, Git 2.43, Python 3.12. Local `bash tests/` suites,
-exit 0: at c3b3aa8 `test_review_package.sh` (183 assertions) and
-`test_review_lenses.sh` (350, simulated host); at eff1371
-`test_binding_policies.sh` (150, disposable local install). The first duplicate-key
-fixture had a substitution error; corrected and checked the diagnostic.
+At 674d383 on Linux x86_64, Bash 5.2, Git 2.43, Python 3.12, local `bash tests/`
+suites exited 0: `test_review_package.sh` (183 assertions), `test_review_lenses.sh`
+(350, simulated host), `test_binding_policies.sh` (172, disposable installs).
+ShellCheck 0.11.0 passed on changed shell files. A2 includes an earlier
+duplicate-key fixture correction.
 The misplaced blocker was deferred in preview but required in full. Source
 package at c3b3aa8, test lens, unknown effects: no trusted map, 6,039/6,039 bytes.
 No independent trial or observed saving yet.
 
 ## State
 
-**Step**: implementation
-**Waiting on**: nothing
-**Next**: Verify host selection, governance and follow-up coverage for re-review.
+**Step**: review
+**Waiting on**: independent design review and owner approval
+**Next**: Recheck all four findings against the follow-up package and attached verification.
 
 LOCAL_ONLY on 015-policy-reading; user authorized implementation and local commits only.
 No holds or PR. Initial strict doctor found the unfilled change scaffold.
