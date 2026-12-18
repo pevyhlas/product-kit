@@ -71,8 +71,8 @@ Owner, conversation reply to IN-02d8586ebb50 r1, 2026-12-18:
 
 ## State
 
-**Step**: Correct the linked-spec advisory (T001).
+**Step**: Check the linked-spec correction (T001).
 **Waiting on**: none
-**Next**: Reproduce A2, correct it and request independent review.
-Review fixes 2/3; A1 3/3, A2 3/6, A3 1/3. Linked-spec finding: no fix tried.
+**Next**: Verify known and unresolved obligations, then request independent review.
+Review fixes 3/3; A1 3/3, A2 3/6, A3 1/3. Linked-spec baseline: two false T1 summaries.
 017-owner-scope, LOCAL_ONLY, no PR or holds.

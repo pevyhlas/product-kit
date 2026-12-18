@@ -615,7 +615,7 @@ or reject individual effects **before** approving the final set. A fee or early 
 is a new choice even in the same file.
 
 `review_tier` shows the effective tier, mandatory mapped lenses and T3 owner requirement.
-Null means unresolved, never an exemption. Check the record and trusted policy diagnostics.
+Null means unresolved, never an exemption. This includes an unverified linked spec.
 Still cover all applicable concerns. `owner_decision` is advisory; the actual `result`,
 approvals, objections, required checks and exit code govern. Local and preview checks
 cannot establish coverage.

@@ -1179,11 +1179,12 @@ if $path_evaluated && [ -n "$path_policy" ]; then
 elif [ "$path_route" != absent ]; then
     required_lenses=null
 fi
-# Policy parsing precedes the record and floor checks. A failed parse is
-# distinct from a resolved requirement with missing or blocking reviews.
+# Unverified linked specs can skip layer floors. Missing reviews alone do not
+# make an otherwise resolved requirement unknown.
 if ! $layer_policy_known || { [ "$host" = github ] && ! $host_policy_known; } ||
     ! $legacy_known || ! $record_history_clean || [ -z "$declared_tier" ] || [ -z "$start" ] ||
     [ "$start" = "$head" ] || [ "$required_lenses" = null ] || $topology_invalid ||
+    { [ -n "$topology" ] && [ "$topology_status" != verified ]; } ||
     { ! $external && ! "${selected_checks_ok:-false}"; }; then
     reported_tier=""; required_lenses=null; requires_owner=null
     owner_reason=unresolved-review-tier

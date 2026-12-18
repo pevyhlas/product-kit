@@ -344,6 +344,10 @@ gate() {
     env PRDKIT_CROSS_REPO_READ_TOKEN="${read_token-fixture-token}" bash "$worker/.prdkit/scripts/bash/check-review.sh" \
         --repo "$worker" --pr "https://github.com/kit/linked/pull/$pr" "$@" "$change"
 }
+assert_unresolved_tier() {
+    assert_eq true "$(jq '.review_tier=={tier:null,required_lenses:null,owner_approval_required:null} and
+        .owner_decision=={advisory:true,status:"unproven",reason:"unresolved-review-tier"}' <<< "$OUTPUT")" "$OUTPUT"
+}
 : > "$GH_STUB_DIR/file-reads"
 run gate --json
 assert_eq 0 "$STATUS" "$OUTPUT $(grep '^api.*repos/kit/canon' "$GH_STUB_DIR/requests")"
@@ -717,7 +721,28 @@ for carrier_kind in external local; do
         <<< "$OUTPUT")" "$carrier_kind L2 edit at T1"
     assert_contains "$(jq -r '.problems[]' <<< "$OUTPUT")" 'Decision delivery refused (link-required): specs/parts/part-2.md' \
         "$carrier_kind L2 edit at T1"
+    assert_eq true "$(jq '.multi_repo.status=="verified" and
+        .review_tier=={tier:"T3",required_lenses:[],owner_approval_required:true}' <<< "$OUTPUT")" "$OUTPUT"
+
+    [ "$carrier_kind" = local ] || continue
+    # Local T1 cannot resolve linked L2 obligations if the root is unavailable or evaluation is skipped.
+    printf '%s\n' 'contents/specs/product.md' > "$GH_STUB_DIR/failing-route"
+    run carrier_gate "$locator"
+    rm "$GH_STUB_DIR/failing-route"
+    assert_eq 1 "$STATUS" "$OUTPUT"
+    assert_eq true "$(jq '.result=="fail" and .tier=="T1" and .multi_repo.status=="unavailable" and
+        .problems==["kit/canon: Required read unavailable."]' <<< "$OUTPUT")" "$OUTPUT"
+    assert_unresolved_tier
+
+    declare_carrier 'Change: kit/canon:3' || exit 1
+    run carrier_gate "$locator"
+    assert_eq 1 "$STATUS" "$OUTPUT"
+    assert_eq true "$(jq '.result=="fail" and .tier=="T1" and (has("multi_repo")|not)' <<< "$OUTPUT")" "$OUTPUT"
+    assert_contains "$OUTPUT" 'competes with the local record 008-local'
+    assert_unresolved_tier
 done
+
+it 'a T3 source record requires owner approval for the linked L2 edit'
 source_state specified "$(carrier_format "${carrier_header/Tier\*\*: T1/Tier**: T3}")" || exit 1
 git -C "$worker" checkout -q floors-external && worker_head="$(git -C "$worker" rev-parse HEAD)" || exit 1
 change=floors-external; declare_carrier 'Change: kit/canon:3' || exit 1
@@ -1337,6 +1362,7 @@ assert_eq 1 "$STATUS" "$OUTPUT"
 assert_contains "$OUTPUT" "default branch or commit moved"
 assert_eq 'unavailable T3 false' "$(jq -r \
     '[.multi_repo.status,.tier,has("decision_delivery")] | join(" ")' <<< "$OUTPUT")"
+assert_unresolved_tier
 rm "$GH_STUB_DIR/move-default" "$GH_STUB_DIR/first-bind"
 
 it 'a code change in two repositories: the record merges with the first root PR and the linked PR passes'
