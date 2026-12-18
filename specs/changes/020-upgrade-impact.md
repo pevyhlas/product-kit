@@ -50,8 +50,8 @@ evidence, both hosts and the existing installer’s ownership and recovery rules
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P4.B-07, R-13 | Source comparison, staying pinned, skipped releases and refusals | 1 | PASS |
-| A2 | P4.B-07, P4.I-01, R-05 | Local and GitHub install jumps, overrides and interrupted recovery | 1 | PASS |
+| A1 | P4.B-07, R-13 | Source comparison, staying pinned, skipped releases and refusals | 2 | PASS |
+| A2 | P4.B-07, P4.I-01, R-05 | Local and GitHub install jumps, overrides and interrupted recovery | 2 | PASS |
 
 48aa739dd56c8a2288a4482353b5a94cba6330ef · Linux x86_64, Bash 5.2.21,
 Git 2.43.0, offline, exit 0:
@@ -64,11 +64,19 @@ Git 2.43.0, offline, exit 0:
 - `bash tests/test_doc_links.sh` — PASS 206; `bash tests/test_script_safety.sh` — PASS 99.
   No live host, native macOS, full suite or owner trial.
 
+A1/A2 baseline: at 5d80c0e the added cases reproduced exit 0
+for empty and CRLF adoption configuration in both profiles (3.10.0 → 3.12.1).
+Correction at 9d4c537501c5ceeb304d94bb0ffb3fbba97e32cf, same environment:
+validate present configuration with `verify_lf_file` before reading settings.
+`bash tests/test_upgrade_impact.sh` — PASS 71, exit 0. All four cases now
+refuse with repair guidance and preserve file bytes.
+
 ## State
 
 **Step**: review
 **Waiting on**: independent design review and owner
-**Next**: Review the jump guidance, refusal cases and evidence at this head.
+**Next**: Recheck the configuration refusal and jump evidence at this head.
 LOCAL_ONLY on 020-upgrade-impact; local commits authorized, no PR or holds.
 Initial structural check at 48aa739 required T3 for the standalone L2 change.
 Raised the tier; no delegation claimed.
+Configuration blocker: one fix attempt; independent recheck pending.
