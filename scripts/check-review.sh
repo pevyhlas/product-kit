@@ -1179,7 +1179,7 @@ elif [ "$path_route" != absent ]; then
 fi
 if [ "$decision_status" = refused ]; then
     owner_reason="$decision_reason"
-    case "$decision_reason" in outside-bounds|protected-path) owner_status=new-decision ;; esac
+    case "$decision_reason" in outside-bounds|protected-path) owner_status="new-decision" ;; esac
 elif $requires_owner; then
     owner_status=reserved; owner_reason=t3-owner-approval
 elif [ "$decision_status" = verified ]; then
