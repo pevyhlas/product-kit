@@ -56,8 +56,8 @@ No new invariant or quality. Check both layouts, limits and local installation.
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
 | A1 | R-08, Q-01 | Two-proposal walkthrough, strict doctor and focused status | 1 | PASS |
-| A2 | P2.B-06, Q-02 | Direction suite: reversal, completion, expiry, moved anchors, unrelated edits and legacy | 1 | PASS |
-| A3 | Q-01 | Direction suite: split limits, wrapping and snapshot ratchet | 1 | PASS |
+| A2 | P2.B-06, Q-02 | Direction suite: changes, milestones, anchors, linked stages and legacy | 3 | PASS |
+| A3 | Q-01 | Direction suite: split limits, wrapping and snapshot ratchet | 3 | PASS |
 
 Local evidence at 8eb3b13428d86cb69cd345dcc975b359ff26f141, Linux x86_64,
 Bash 5.2.21, Git 2.43.0, GNU awk 5.2.1 (all exit 0):
@@ -71,7 +71,14 @@ Bash 5.2.21, Git 2.43.0, GNU awk 5.2.1 (all exit 0):
 - A2/A3: `bash tests/test_direction.sh` passed 76 assertions including source/installed
   parity, missing history, controls for literal and duplicate headings, and ratchet deltas.
   Initial fixture setup deleted a tracked record and combined incompatible doctor options;
-  corrected the fixture before measuring. No product retries or review rounds.
+  corrected the fixture before measuring.
+
+Coordinator follow-up before independent review, same environment: linked stage labels
+were read with brackets, costing the Direction allowance; two literal fences raised
+SC2016. The first correction exposed an unknown baseline when restoring a split summary.
+At f4b48ccfa7ce905f5d93325fe5eeb717cdcdaae6 the direction suite passed 87 assertions,
+including custom linked labels, mismatches and 80 + 20 reading lines. Lifecycle (166),
+script safety (99) and ShellCheck 0.11.0 on changed shell files also passed (exit 0).
 
 ## State
 
