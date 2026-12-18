@@ -106,6 +106,21 @@ def app_id(obj, key):
     return None if app is None else positive_id(app, "databaseId")
 
 
+def validate_workflow_rule(rule):
+    params = field(rule, "parameters", dict)
+    if "do_not_enforce_on_create" in params:
+        field(params, "do_not_enforce_on_create", bool)
+    workflows = field(params, "workflows", list)
+    require(workflows, "workflow rule has no workflow references")
+    for row in workflows:
+        positive_id(row, "repository_id")
+        text(row, "path")
+        if "ref" in row:
+            text(row, "ref")
+        if "sha" in row:
+            sha(row, "sha")
+
+
 def link(obj, key):
     url = text(obj, key, nullable=True)
     if url is not None:
@@ -265,8 +280,10 @@ class GitHub:
         raise Refusal(f"branch rules page budget exhausted ({max_pages} pages of {size}) without a short page; "
                       "inspect the active base branch rules in GitHub before retrying")
 
-    def requirements(self, base, classic):
+    def requirements(self, base, classic, *, delivery=False):
         required = {}
+        workflows = False
+        inventory = set()
 
         def add(name, source):
             prior = required.get(name)
@@ -285,6 +302,12 @@ class GitHub:
 
         for rule in self.branch_rules(base):
             kind = text(rule, "type")
+            if delivery:
+                inventory.add(json.dumps(rule, sort_keys=True))
+                if kind == "workflows":
+                    validate_workflow_rule(rule)
+                    workflows = True
+                    continue  # Still validate every other rule and every page.
             if kind in OTHER_BRANCH_RULES:
                 continue
             require(kind == "required_status_checks",
@@ -299,7 +322,9 @@ class GitHub:
                 require(source is None or source == -1 or source > 0,
                         "invalid integration_id in required status check rule")
                 add(name, source if source != -1 else None)
-        return required
+        # A workflow file is not a named check. Never expose a partial list as complete.
+        binding = (json.dumps(classic, sort_keys=True), inventory) if delivery else None
+        return (None if workflows else required), binding
 
     def checks(self, meta, required):
         def read(cursor):
@@ -355,7 +380,7 @@ class GitHub:
             for name in sorted(required)
         ]
 
-    def reviews(self, meta):
+    def reviews(self, meta, *, delivery=False):
         def read(cursor):
             argv = ["bash", "-c", 'source "$1" && github_review_page "$2" "$3" "$4"', "reviews",
                     str(REVIEWS_LIB), self.repo, str(self.number), cursor]
@@ -370,7 +395,8 @@ class GitHub:
             return field(pr, "reviews", dict)
 
         records, seen = [], set()
-        for review in collect_pages(read):
+        nodes = collect_pages(read)
+        for review in nodes:
             rid = field(review, "fullDatabaseId", str)
             require(re.fullmatch(r"[1-9][0-9]*", rid) and rid not in seen,
                     "invalid or duplicated native review ID")
@@ -390,25 +416,28 @@ class GitHub:
         argv = ["bash", "-c", 'source "$1" && github_review_latest', "reviews", str(REVIEWS_LIB)]
         latest = self.run("native review reduction", argv, data="".join(records).encode("ascii"))
         facts = sorted(map(json.loads, latest.splitlines()), key=lambda r: r["account_id"])
-        return {"latest_by_account": facts, "blocking": [r for r in facts if r["state"] == "CHANGES_REQUESTED"]}
+        result = {"latest_by_account": facts, "blocking": [r for r in facts if r["state"] == "CHANGES_REQUESTED"]}
+        if delivery:
+            result["inventory"] = nodes  # Compare all pages, including superseded submissions; never exported.
+        return result
 
-    def confirm(self, meta, required, checks, reviews=None):
+    def confirm(self, meta, required, checks, reviews=None, binding=None):
         current, classic = self.metadata(meta["head_sha"])
         require(current["base_ref"] == meta["base_ref"] and current["state"] == meta["state"],
                 "PR state or target changed; take a fresh snapshot")
-        require(self.requirements(current["base_ref"], classic) == required,
+        require(self.requirements(current["base_ref"], classic, delivery=reviews is not None) == (required, binding),
                 "base branch check requirements changed during the read; retry")
         # Compare the entire named inventory, including check identities and the
         # link/publisher used for diagnostics. Unrelated optional checks don't matter.
-        unchanged = self.checks(current, required) == checks
+        unchanged = required is None or self.checks(current, required) == checks
         if reviews is not None:
-            require(self.reviews(current) == reviews, "reviews changed during the read; retry the snapshot")
+            require(self.reviews(current, delivery=True) == reviews, "reviews changed during the read; retry the snapshot")
         # Recheck the PR binding after the last check request, even on a mismatch.
         final, final_classic = self.metadata(meta["head_sha"])
         require(final["base_ref"] == current["base_ref"] and final["state"] == current["state"]
                 and final_classic == classic, "PR target, state or classic rules changed; retry")
         if reviews is not None:
-            for key in ("base_sha", "draft", "merge_sha"):
+            for key in ("base_sha", "draft", "merge_sha", "mergeable", "merge_state"):
                 require(meta.get(key) == current.get(key) == final.get(key),
                         f"PR {key} changed during the read; retry the snapshot")
         return final, unchanged
@@ -500,11 +529,15 @@ def delivery_view(meta, checks, reviews):
     else:
         relation = "different"
     source = f"https://github.com/{meta['repo']}/pull/{meta['number']}"
-    missing_merge = meta["state"] == "MERGED" and meta["merge_sha"] is None
+    reasons = []
+    if meta["state"] == "MERGED" and meta["merge_sha"] is None:
+        reasons.append("missing_merge_commit")
+    if checks is None:
+        reasons.append("required_workflows")
     return {
-        "status": "incomplete" if missing_merge else "observed",
+        "status": "incomplete" if reasons else "observed", "incomplete_reasons": reasons,
         "source": source, "authority": "none", "checkout_head": checkout, "checkout_relation": relation,
-        "required_checks": [
+        "required_checks": None if checks is None else [
             {"id": identity, "app_id": app, "name": check["name"],
              "result": check["conclusion"] or check["status"]}
             for check, identity, app in checks
@@ -519,10 +552,10 @@ def delivery_view(meta, checks, reviews):
 
 def state(host, delivery):
     meta, classic = host.metadata()
-    required = host.requirements(meta["base_ref"], classic)
-    checks = host.checks(meta, required)
-    reviews = host.reviews(meta)
-    final, unchanged = host.confirm(meta, required, checks, reviews if delivery else None)
+    required, binding = host.requirements(meta["base_ref"], classic, delivery=delivery)
+    checks = None if required is None else host.checks(meta, required)
+    reviews = host.reviews(meta, delivery=delivery)
+    final, unchanged = host.confirm(meta, required, checks, reviews if delivery else None, binding)
     require(unchanged, "required checks changed during the read; retry the snapshot")
     require(final["base_sha"] == meta["base_sha"] and final["draft"] == meta["draft"],
             "PR base commit or draft status changed; retry")
@@ -538,7 +571,7 @@ def wait(host, head, interval, signatures):
     binding = None
     while True:
         meta, classic = host.metadata(head)
-        required = host.requirements(meta["base_ref"], classic)
+        required, _ = host.requirements(meta["base_ref"], classic)
         require(required, "PR has no required status checks on its base branch; inspect branch rules")
         current = (meta["base_ref"], required)
         require(binding is None or current == binding, "PR target or required checks changed; start a fresh wait")

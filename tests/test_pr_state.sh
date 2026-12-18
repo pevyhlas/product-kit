@@ -141,6 +141,64 @@ assert_not_contains "$(cat "$GH_STUB_DIR/requests")" 'PrdkitMergedChangePRs'
 assert_not_contains "$(cat "$GH_STUB_DIR/requests")" '--method POST'
 assert_eq '' "$(git -C "$PROJ" status --porcelain)"
 
+it 'only delivery keeps stable PR and review evidence when workflow rules prevent a complete check inventory'
+required_rules | jq '[
+    {type:"deletion"}, {type:"non_fast_forward"}, {type:"required_linear_history"},
+    {type:"pull_request",parameters:{required_approving_review_count:1}},
+    {type:"workflows",ruleset_id:41,parameters:{do_not_enforce_on_create:false,
+      workflows:[{path:".github/workflows/test.yml",repository_id:101,ref:"refs/heads/main"}]}},
+    {type:"workflows",ruleset_id:42,parameters:{do_not_enforce_on_create:true,
+      workflows:[{path:".github/workflows/review.yml",repository_id:102,sha:("a"*40)}]}}
+] + .' > "$rule_file"
+: > "$GH_STUB_DIR/requests"
+run bash "$status_sh" --focus example --pr "$pr"
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq true "$(jq --arg tip "$tip" --arg head "$HEAD_SHA" '.delivery |
+    .status == "incomplete" and .incomplete_reasons == ["required_workflows"]
+    and .authority == "none" and has("required_checks") and .required_checks == null
+    and .head_sha == $head and .state == "MERGED" and .merge_sha == $tip and .checkout_relation == "merge_commit"
+    and .latest_by_account[0].state == "DISMISSED" and .latest_by_account[1].revision == "stale"' <<< "$OUTPUT")" "$OUTPUT"
+assert_not_contains "$OUTPUT" private-body
+assert_not_contains "$(cat "$GH_STUB_DIR/requests")" 'PrdkitCheckFacts'
+run bash "$PR_STATE" --repo owner/repo 7
+assert_eq 2 "$STATUS"
+assert_contains "$OUTPUT" "unsupported base branch rule 'workflows'"
+run bash "$CI_WAIT" --repo owner/repo 7 --head "$HEAD_SHA" --timeout 10
+assert_eq 2 "$STATUS"
+assert_contains "$OUTPUT" "unsupported base branch rule 'workflows'"
+
+it 'even partial delivery refuses moving rules, merge commits or reviews and failed or malformed evidence'
+delivery_refuses() {
+    run env "$@" bash "$PR_STATE" --repo owner/repo --delivery 7
+    assert_eq 2 "$STATUS" "$OUTPUT"
+    assert_not_contains "$OUTPUT" '"fetched_at"'
+}
+later_rules="${rule_file%.json}-later.json"
+jq '.[4].parameters.workflows[0].ref="refs/heads/changed"' "$rule_file" > "$later_rules"
+delivery_refuses
+assert_contains "$OUTPUT" 'requirements changed'
+rm "$later_rules" "$GH_STUB_DIR/read-branch-rules"
+jq --arg sha "$OTHER" '.data.repository.pullRequest.mergeCommit.oid=$sha' \
+    "$ROUTES/graphql_PrdkitPRFacts.json" > "$ROUTES/graphql_PrdkitPRFacts-later.json"
+delivery_refuses
+assert_contains "$OUTPUT" 'merge_sha changed'
+rm "$ROUTES/graphql_PrdkitPRFacts-later.json" "$GH_STUB_DIR/read-pr-facts"
+gh api graphql -f 'query=query PrdkitReviews { repository }' -F number=7 > "$GH_STUB_DIR/reviews-response.json" || exit 1
+jq '.data.repository.pullRequest.reviews.nodes[1].state="DISMISSED"' \
+    "$GH_STUB_DIR/reviews-response.json" > "$ROUTES/graphql_PrdkitReviews-later.json"
+delivery_refuses
+assert_contains "$OUTPUT" 'reviews changed'
+rm "$GH_STUB_DIR/read-reviews" "$ROUTES/graphql_PrdkitReviews-later.json"
+delivery_refuses GH_STUB_FAIL=graphql:PrdkitReviews
+cp "$rule_file" "$GH_STUB_DIR/mixed.json"
+for malformed in '. + [{type:"unknown"}]' '.[5].parameters.workflows=[]' \
+    '.[5].parameters.do_not_enforce_on_create=1' 'del(.[5].parameters.workflows[0].path)' \
+    '.[6].parameters.required_status_checks=[]'; do
+    jq "$malformed" "$GH_STUB_DIR/mixed.json" > "$rule_file" || exit 1
+    delivery_refuses
+done
+required_rules > "$rule_file"
+
 it 'missing merge history, force-push and offline reads never reuse an old result'
 pr_metadata "$HEAD_SHA" | jq '.data.repository.pullRequest += {state:"MERGED",isDraft:false,mergeCommit:null}' \
     > "$ROUTES/graphql_PrdkitPRFacts.json"

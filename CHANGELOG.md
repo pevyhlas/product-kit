@@ -13,9 +13,6 @@ change by change.
 
 ### Added
 
-- [Inspect one GitHub PR](docs/ci-gates.md#pr-and-ci-evidence) alongside local status
-  with `--pr URL`, or [export evidence locators](docs/review-packages.md#exact-head-facts-pack)
-  from a checked facts pair without contacting a host (#446).
 - [Lens views](docs/review-packages.md#lens-views) focus reviews on affected parts,
   earlier findings and follow-up changes. Record extra reads and timing locally (#444).
 - [Shared governance paths](docs/base-merges.md#governance-paths) let gates distinguish
@@ -31,6 +28,9 @@ change by change.
 - The [advisory source gate](docs/self-hosting.md#freshness-and-recovery) uses
   read-only job tokens for final PR and `main` reads after repeated anonymous
   read failures (#356). The installer stays isolated.
+- [Status](docs/ci-gates.md#pr-and-ci-evidence) now accepts `--pr URL` for one GitHub
+  observation. Checked facts can [export evidence locators](docs/review-packages.md#exact-head-facts-pack)
+  offline (#446).
 
 ## [3.13.0] — 2026-12-15 — binding policy documents and faster focused status
 

@@ -24,8 +24,8 @@ See [parts and journeys](../architecture.md#parts).
   with bounded excerpts for the affected parts, request a named section and
   measure the round. Missing context stays visible. Role digests narrow policy
   reading. A verified facts pack binds the summary and evidence
-  index to the change and range; it cannot judge compliance. Exporting locators
-  preserves that binding, not the underlying evidence or authority to act.
+  index to the change and range; it cannot judge compliance.
+  Exporting locators preserves that binding, not the evidence or authority to act.
   Test: `tests/test_role_digest.sh`, `tests/test_binding_policies.sh` and `tests/test_facts.sh`.
 
 ### Independent judgment

@@ -422,13 +422,14 @@ if [ -z "$pole" ]; then
     if [ -n "$pending" ]; then pole="inbox reconciliation: $pending"; pole_waits="the agent processing recorded direction"; fi
 fi
 
-# --- Output -----------------------------------------------------------------------------------
 # A named PR is a separate observation, not an inferred link to any local change.
 if [ -n "$pr" ]; then
     if ! delivery="$(bash "$SCRIPT_DIR/pr-state.sh" --delivery --repo "$review_repo" "$review_number")"; then
         delivery="$(printf '{"status":"unavailable","source":%s}' "$(js "$pr")")"
     fi
 fi
+
+# --- Output -----------------------------------------------------------------------------------
 status_json() {
     printf '{"date":%s,"layout":%s,"mixed_spec_forms":%s,"compaction":{"closed_since_last":%s,"last":%s,"due":%s},"stage":{"now":%s,"next":%s,"later":%s},"items":[' "$(js "$today")" "$(js "$layout")" \
         "$([ -n "$mixed" ] && echo true || echo false)" "$(ju "$closed_since")" "$(if [ -n "$last_pass" ]; then js "$last_pass"; else echo null; fi)" \
@@ -515,8 +516,8 @@ status_json() {
     done <<< "$progress"
     printf '],"longest_pole":{"item":%s,"waits_on":%s},"readiness":"requires-evidence-review","adoption":%s' \
         "$(js "$pole")" "$(js "$pole_waits")" "$(diagnostic_adoption "$root")"
-    [ -z "$topology_json" ] || printf ',"multi_repo":%s' "$topology_json"
     [ -z "$delivery" ] || printf ',"delivery":%s' "$delivery"
+    [ -z "$topology_json" ] || printf ',"multi_repo":%s' "$topology_json"
     if [ -n "$focus" ]; then
         # A specified record on main may shadow a different delivery copy.
         # Carry locations from the same inventory, without reading shadowed files.

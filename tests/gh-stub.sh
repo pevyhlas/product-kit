@@ -221,7 +221,11 @@ case "$route" in
     actions/jobs/*/logs)
         [ "$method" = GET ] && $include && $escapes && [ -f "${override%.json}.txt" ] || exit 2
         cat "${override%.json}.txt"; exit ;;
-    rules/branches/*\&page=*) ;;
+    rules/branches/*\&page=*)
+        if [ -f "${override%.json}-later.json" ]; then
+            if [ -f "$fixture/read-branch-rules" ]; then override="${override%.json}-later.json"; fi
+            : > "$fixture/read-branch-rules"
+        fi ;;
     rules/branches/*)
         $paginate && $slurp || exit 2 ;;
 esac

@@ -50,7 +50,7 @@ its subject, and policy still decides which gates apply.
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P2.B-03, P5.B-02 | tests/test_pr_state.sh: draft, stale, unavailable and offline | 1 | PASS |
+| A1 | P2.B-03, P5.B-02 | tests/test_pr_state.sh: draft, stale, workflows, unavailable and offline | 1 | FAIL |
 | A2 | P3.B-02 | tests/test_facts.sh: offline export, contradictory result even with matching digest | 1 | PASS |
 
 Linux, Git 2.43.0, Python 3.12.3, fixture host only. Baseline 41aee9e
@@ -61,13 +61,15 @@ on the changed shell files exited 0. No live GitHub or native macOS observation.
 
 ## State
 
-**Step**: review
-**Waiting on**: independent design and owner review
-**Next**: Recheck both corrections since a221e4b against the full range.
+**Step**: building
+**Waiting on**: nothing
+**Next**: Check the incomplete delivery view against mixed and changing rules.
 
 Independent round 1 at a221e4b found two Medium blockers. Fix round 1 of 3:
 A1 accepts DRAFT; A2 checks and derives the diff result from the exit status.
-One corrective attempt per blocker; both need independent confirmation.
+One corrective attempt per blocker. Independent round 2 passed at cb0e0f7.
+New A1 baseline at that revision: coordinator replay on two merged PRs
+reported unsupported `workflows`, losing otherwise available PR and review facts.
 
 016-delivery-facts, LOCAL_ONLY. Authorized for local implementation, targeted
 fixtures and commit only. No PR. Structural check at 41aee9e required T3
