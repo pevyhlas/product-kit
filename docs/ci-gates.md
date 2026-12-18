@@ -585,7 +585,7 @@ edits cannot use the exception.
 **Trust contract.** Install the updated trusted gate and registered launcher before using
 this flow. On every eligible target, require the gate for integration and prevent direct
 pushes, force pushes and bypasses. The gate treats a qualifying T3 record on that protected
-target as the trusted target decision and makes no host query for its original approval.
+target as the trusted target decision. By default it does not query the original approval.
 Re-approve older or imported decisions at T3 when their approval under an enforcing gate
 cannot be established. In `host: none`, maintain equivalent owner discipline on the committed
 local target; the gate checks structure and does not attest who approved it. To revoke or amend
@@ -605,6 +605,60 @@ combined spec always requires T3 when opted in. `off` (also used when the key is
 preserves existing tiers for ordinary spec edits. L0 stays at T3 in either setting.
 The gate refuses a malformed trusted `review-layer-floors` setting in `## Configuration`,
 including a missing `:`, a blank or unsupported value, or a duplicate setting.
+
+### Owner scope
+
+Use the [owner brief](../templates/pr-summary-template.md#owner-brief) on the decision PR
+and its deliveries. For example, approve comparing appointments, switching only on
+confirmation, keeping the original on conflict and showing the confirmed result. Split
+or reject individual effects **before** approving the final set. A fee or early release
+is a new choice even in the same file.
+
+`review_tier` shows the effective tier, mandatory mapped lenses and T3 owner requirement.
+Still cover all applicable concerns. `owner_decision` is advisory; the actual `result`,
+approvals, objections, required checks and exit code govern. Local and preview checks
+cannot establish coverage. To trace a T1/T2 delivery from a trusted GitHub installation:
+
+```bash
+bash .prdkit/scripts/bash/check-review.sh --owner-scope --json --pr "$url" --head "$sha" "$id"
+```
+
+The same optional flag works on direct `check-pr-review.sh` with an upgraded trusted
+installation (`native.owner_decision`). Use a separate observation, outside required CI.
+Before integration repeat against the current protected default, policy, reviews and
+delivery head. Check holds and revocations from all sources. Never act on stale advice.
+
+For this pilot start the **unedited review body** with one of these exact lines,
+substituting the full decision change ID, task, full commit IDs and exclusive UTC expiry:
+
+```text
+Product-Kit decision: 004-switch DECISION_HEAD expires=2027-03-01
+Product-Kit fit: covered 004-switch T002 TARGET DELIVERY_HEAD
+```
+
+The `review-owner` approves the complete T3 revision. A separate mapped `spec-fit`
+publisher must check the actual effects (including indirect behaviour), task evidence,
+exclusions and escalation triggers against the original and current contracts. Append
+the report. Never infer fit from paths, a general approval or a prior review.
+
+| Advice | Response |
+|---|---|
+| `covered` | Independent fit **APPROVED** on this exact head. Cite the proof; do not reopen the same choice. Obtain every approval required today. |
+| `new-decision` | For a changed promise request changes with `new-decision` instead of `covered`. Show only the delta, consequence, options and recommendation; return to T3. |
+| `reserved` | For a separate owner act request changes with `reserved`. T3 always requires owner approval under existing policy. |
+| `unproven` | Resolve the named gap or use ordinary review, escalating uncertain delegation to T3. |
+
+The trace follows the record's first-parent history. Each admission or removal needs a
+unique merged PR whose final tree equals the landed tree (including a squash). It checks
+the original keys against single removals, live reviews, policy continuity and open PRs
+touching the record. `remaining` is at the target, **including** the proposed task. A
+complete parent still closes separately at T3. A changed decision needs fresh proof.
+
+Conservative pilot limits: same-repo PRs on the current default with observable classic
+protection, at most eight record revisions in 64 target commits, 20 open PRs with up to
+100 files each, 25 commits per reviewed PR, five attributed authors per commit and 50
+reviews. Ambiguous history, competing work, drops, changed policy or unrelated spec edits
+can leave scope unproven. Verify historical protection and off-host direction separately.
 
 ### Trusted path policy
 

@@ -13,6 +13,9 @@ change by change.
 
 ### Added
 
+- [Owner scope](docs/ci-gates.md#owner-scope) separates the review tier from outstanding
+  choices. An optional GitHub trace checks the original decision and independent fit of
+  each delivery. Advice never replaces a required approval (#446).
 - [Lens views](docs/review-packages.md#lens-views) focus reviews on affected parts,
   earlier findings and follow-up changes. Record extra reads and timing locally (#444).
 - [Shared governance paths](docs/base-merges.md#governance-paths) let gates distinguish

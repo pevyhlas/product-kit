@@ -28,12 +28,13 @@ source "$SCRIPT_DIR/manifest-host-lib.sh"
 cross_repo_read_token="${PRDKIT_CROSS_REPO_READ_TOKEN:-}"
 unset PRDKIT_CROSS_REPO_READ_TOKEN
 json=false; diagnostics=false; head_ref=HEAD; base_ref=""; repo=.; id=""
-pr_url=""; online=false
-usage='Usage: check-review.sh [--json [--diagnostics]] [--head <rev>] [--base <rev>] [--repo <dir>] [--pr <url>] [<change-id>]'
+pr_url=""; online=false; owner_scope=false
+usage='Usage: check-review.sh [--json [--diagnostics]] [--head <rev>] [--base <rev>] [--repo <dir>] [--pr <url> [--owner-scope]] [<change-id>]'
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --json) json=true ;;
         --diagnostics) diagnostics=true ;;
+        --owner-scope) owner_scope=true ;;
         --pr) shift; [ "$#" -gt 0 ] || { echo "$usage" >&2; exit 2; }; pr_url="$1"; online=true ;;
         --head) shift; [ "$#" -gt 0 ] || { echo "$usage" >&2; exit 2; }; head_ref="$1" ;;
         --base) shift; [ "$#" -gt 0 ] || { echo "$usage" >&2; exit 2; }; base_ref="$1" ;;
@@ -1164,6 +1165,34 @@ if [ "$result" = pass ] && [ "$record_at" = "$head" ]; then
         case $'\n'"$open_changes"$'\n' in *$'\n'"$id"$'\n'*) record_open=true ;; esac
     fi
 fi
+# Explain the already-final verdict. No advice feeds tier, problems, approvals or exit.
+owner_status=unproven; owner_reason=no-delegated-decision
+owner_proof=""; required_lenses='[]'; requires_owner=false
+if [ "$tier" = T3 ]; then
+    requires_owner=true
+    if [ -n "$lenses" ]; then required_lenses='["design"]'; fi
+fi
+if $path_evaluated && [ -n "$path_policy" ]; then
+    IFS= read -r required_lenses < "$work/path-lens-names" || required_lenses=null
+elif [ "$path_route" != absent ]; then
+    required_lenses=null
+fi
+if [ "$decision_status" = refused ]; then
+    owner_reason="$decision_reason"
+    case "$decision_reason" in outside-bounds|protected-path) owner_status=new-decision ;; esac
+elif $requires_owner; then
+    owner_status=reserved; owner_reason=t3-owner-approval
+elif [ "$decision_status" = verified ]; then
+    if [ "$authority" != host ]; then owner_reason=live-review-required
+    elif ! $owner_scope; then owner_reason=use-owner-scope
+    elif [ -n "$topology" ] || [ "$trusted_default" != "$base_canonical" ] ||
+        [ "$start" != "$import_base" ] || [ "$policy_at" != "$import_base" ]; then
+        owner_reason=need-current-default-target
+    elif github_review_scope && review_refs_bound; then
+        owner_status="$(jq -er .status <<< "$owner_proof")"
+        owner_reason="$(jq -er .reason <<< "$owner_proof")"
+    else owner_reason=scope-proof-unavailable; owner_proof=""; fi
+fi
 if $json; then
     json_result="$result"
     if [ "$host" = github ] && [ "$authority" != host ]; then json_result=preview; fi
@@ -1173,6 +1202,10 @@ if $json; then
         "$json_result" "$id" "$head" "$(json_escape "$base_ref")" "$reported_trust" "$policy_at" "$record_only" "$record_open" "$tier" "$rigor" "$(json_escape "$record_at")" "$approvals"
     printf '"blocking":%s,"authority":"%s","pr":"%s","pr_head":"%s","head_is_pr_head":%s,"problems":%s' \
         "$blocking" "$authority" "$(json_escape "$pr_url")" "$pr_head" "$head_is_pr_head" "$(json_array ${problems[@]+"${problems[@]}"})"
+    printf ',"review_tier":{"tier":"%s","required_lenses":%s,"owner_approval_required":%s}' \
+        "$tier" "$required_lenses" "$requires_owner"
+    if [ -n "$owner_proof" ]; then printf ',"owner_decision":%s' "$owner_proof"
+    else printf ',"owner_decision":{"advisory":true,"status":"%s","reason":"%s"}' "$owner_status" "$owner_reason"; fi
     if [ -n "$lenses" ]; then printf ',"areas":%s' "$areas"; fi
     if [ -n "$path_checks" ]; then printf ',"path_checks":%s' "$path_checks"; fi
     if [ -n "$owner_evidence" ]; then printf ',"owner_approval":%s' "$owner_evidence"; fi
@@ -1223,6 +1256,8 @@ else
     printf '  %s\n' "${problems[@]}"
 fi
 if ! $json; then
+    printf 'Review tier: %s; required lenses: %s. Owner decision (advisory): %s (%s).\n' \
+        "${tier:-unknown}" "$required_lenses" "$owner_status" "$owner_reason"
     if [ "$topology_status" = verified ]; then printf '%s\n' "$topology_summary"; fi
     if [ -n "${carrier_close_summary:-}" ]; then printf '%s\n' "$carrier_close_summary"; fi
     if [ "$decision_status" = verified ]; then printf '%s\n' "$decision_text"; fi

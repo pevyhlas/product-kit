@@ -44,7 +44,10 @@ See [parts and journeys](../architecture.md#parts).
 An approved decision can precede implementation. A
 [delegated delivery](../../docs/ci-gates.md#decision-delivery) has to prove that
 the work stays within the approved task and paths to claim a lower tier. Independent
-obligations still apply. A deviation goes back for T3 review.
+obligations still apply. Show owners the final set of effects, exclusions and failure
+examples together. Separate review risk from the choice still open: even on an allowed
+path, releasing the original booking early changes the promise. A deviation goes back
+for T3 review.
 
 ### Evidence
 

@@ -112,7 +112,7 @@ native=null; native_exit=null; transport=refused; status=1; policy_error=""
 producer_field=""
 capture_error=""
 deadline=$((SECONDS+600))
-queue=false; group=null
+queue=false; group=null; owner_scope=false
 [ "${GITHUB_EVENT_NAME:-}" != merge_group ] || queue=true
 
 # All output is buffered until owned processes are gone and private scratch is deleted.
@@ -215,6 +215,9 @@ finish() {
         printf '{"launcher":"complete","error":null,"native_exit":%s,"native":%s%s}\n' \
             "$native_exit" "$native" "$producer_field"
     else
+        if $owner_scope && [ "$native" != null ]; then
+            native="$(jq -c '.owner_decision={advisory:true,status:"unproven",reason:"launcher-refused"}' <<< "$native")" || native=null
+        fi
         printf '{"launcher":"refused","error":{"stage":"%s","code":"%s"},"native_exit":%s,"native":%s%s}\n' \
             "$phase" "$error_code" "$native_exit" "$native" "$producer_field"
     fi
@@ -229,6 +232,7 @@ trap 'refuse "$phase" command-failed' ERR
 repository=""; event=""; policy_ref=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --owner-scope) $queue && refuse bootstrap usage 2; owner_scope=true ;;
         --repository) [ "$#" -ge 2 ] && [ -z "$repository" ] || refuse bootstrap usage 2; repository="$2"; shift ;;
         --event) [ "$#" -ge 2 ] && [ -z "$event" ] || refuse bootstrap usage 2; event="$2"; shift ;;
         --policy-ref)
@@ -777,7 +781,7 @@ extract() {
         case "$file" in review_checks.py|review_check_map.py|review_path_policy.py|record_signals.py|manifest-host-lib.sh)
             if ! $queue && [ -z "$entry" ]; then continue; fi ;;
             spec_topology.py|multi_repo_github.py|review_onboarding.py|review_onboarding_github.py|\
-            merge_queue.py|review_merge.py|review_merge_equivalence.py)
+            merge_queue.py|review_merge.py|review_merge_equivalence.py|review_owner_scope.py)
                 [ -n "$entry" ] || continue ;;
         esac
         read -r mode kind blob path <<< "$entry"
@@ -966,6 +970,7 @@ if [ -n "$topology" ]; then
     export PRDKIT_CROSS_REPO_READ_TOKEN="$cross_repo_read_token"
 fi
 native_arguments
+if $owner_scope && [ -f "$root/trusted/review_owner_scope.py" ]; then native_args+=(--owner-scope); fi
 if bounded 180 "$root/native.json" "$root/native.err" /bin/bash --noprofile --norc "${native_args[@]}"; then
     : # Keep the observed command exit, distinct from timeout/capture classification.
 fi
@@ -1197,6 +1202,7 @@ fi
 bind_pr
 fetch_pr
 setup_policy
+if $owner_scope; then extract_closure extract review_owner_scope.py || refuse extract closure; fi
 select_pr
 native_pr
 producers_pr

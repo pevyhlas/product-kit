@@ -934,6 +934,8 @@ for name, local in (
     ("maintainer/source_gate_shadow.py", {"source_probe", "source_review"}),
     ("maintainer/source_review.py", {"source_probe", "record_signals"}),
     ("review_workflow.py", set()),
+    ("review_owner_scope.py", {"record_signals", "review_check_map", "review_merge",
+                               "review_merge_equivalence", "review_path_policy"}),
 ):
     source = (root / name).read_text(encoding="utf-8")
     assert source.splitlines()[0] == "#!/usr/bin/env python3", name
@@ -958,7 +960,7 @@ while IFS= read -r -d '' file; do scripts+=("$file"); done < <(
         ! -path scripts/maintainer/source_probe.py ! -path scripts/maintainer/source_gate_shadow.py ! -path scripts/maintainer/source_review.py \
         ! -path scripts/pr-facts.py ! -path scripts/facts.py ! -path scripts/review_checks.py \
         ! -path scripts/review_check_map.py ! -path scripts/review_path_policy.py \
-        ! -path scripts/review_merge.py ! -path scripts/review_merge_equivalence.py \
+        ! -path scripts/review_merge.py ! -path scripts/review_merge_equivalence.py ! -path scripts/review_owner_scope.py \
         ! -path scripts/review_dispatch.py ! -path scripts/review_dispatch_host.py ! -path scripts/review_provenance.py ! -path scripts/review_handoff.py \
         ! -path scripts/review_onboarding.py ! -path scripts/review_onboarding_github.py ! -path scripts/review_onboarding_owner.py ! -path scripts/review_delivery.py \
         ! -path scripts/record_signals.py ! -path scripts/spec_topology.py ! -path scripts/multi_repo_github.py \

@@ -241,6 +241,20 @@ github_review_fetch_pages() { # private work directory and GitHub connection (re
          length==$n and (unique|length)==$n)' "$work/pages" >/dev/null || return 1
 }
 
+# A separate observation after replay. Never turn a carried approval, arbitrary
+# publisher or candidate-authored report into an independent semantic fit verdict.
+# shellcheck disable=SC2154 # Bound subject and result supplied by check-review.sh.
+github_review_scope() {
+    local helper="$SCRIPT_DIR/review_owner_scope.py"
+    [ -f "$helper" ] && [ -n "$REVIEW_ACCOUNT_FIELDS" ] || return 1
+    owner_proof="$(python3 -IB -X utf8 "$helper" "$BASH" "$root" "$work" \
+        "$review_repo" "$review_number" "${base_canonical#refs/remotes/origin/}" \
+        "$import_base" "$head" "$decision_parent" "$decision_task" "$id" \
+        "$REVIEW_ACCOUNT_FIELDS" "$trusted_bindings" "$result" <<< "$approvals")" &&
+        jq -e '.advisory == true and (.status | IN("covered","new-decision","reserved","unproven"))
+            and (.reason | type=="string" and length>0)' <<< "$owner_proof" >/dev/null
+}
+
 github_review_owner_opt_in() { # private work directory; output a map of owner IDs to active markers
     local work="$1" comments="$1/owner-comments"
     mkdir "$comments" && github_review_fetch_pages "$comments" comments || return 1

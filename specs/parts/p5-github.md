@@ -37,7 +37,9 @@ See [checking a change](../product/journeys/j-06-compliance.md).
   [live gate](../../docs/ci-gates.md#review-check--check-reviewsh) checks reviewer
   eligibility, objections and the revision actually reviewed, including reviews
   moved by the host. A qualified closing parent or allowed approval carry never
-  transfers a build result to another revision. Enforced by:
+  transfers a build result to another revision. Optional [owner scope](../../docs/ci-gates.md#owner-scope)
+  traces the original approved revision through delivery to an independent fit review
+  on this head. Gaps leave scope unproven; advice never grants approval. Enforced by:
   `tests/test_review_gate.sh` and `tests/test_review_lenses.sh`.
 
 The [minimums](../../docs/ci-gates.md#review-check--check-reviewsh) explain

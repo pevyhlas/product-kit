@@ -107,6 +107,7 @@ bindings() { # head [branch] [target] [policy branch]
 invoke_launcher() {
     local policy_args=()
     if [ -n "${POLICY_REF-main}" ]; then policy_args=(--policy-ref "${POLICY_REF-main}"); fi
+    if [ "${SCOPE_PILOT:-}" = on ]; then policy_args+=(--owner-scope); fi
     if env -i PATH="$ORIGINAL_PATH" GH_TOKEN=synthetic-read-token GITHUB_EVENT_NAME=pull_request \
         GITHUB_REPOSITORY=owner/repo GITHUB_REPOSITORY_ID=42 \
         "$@" \
