@@ -177,9 +177,40 @@ fi
 trusted_refs="$(printf '%s\n' "$trusted_tips" | cut -f1)"
 base_is_merge_base=false; merge_bases=""; BASE_REF=""; BASE_AT=""
 POLICY_AT="$(printf '%s\n' "$trusted_tips" | sed -n 1p | cut -f2)"
+# A candidate manifest can veto a comparison, never select a different policy
+# by switching between divergent local and hosted defaults. Read local objects only.
+shadow_host_agrees() (
+    local other ref rev blob manifest
+    export GIT_ALLOW_PROTOCOL=""
+    [ -n "$POLICY_AT" ] || return 1
+    if [ "$host" = none ]; then
+        if ref="$(git -C "$REPO_ROOT" symbolic-ref --quiet refs/remotes/origin/HEAD)"; then
+            [[ "$ref" == refs/remotes/origin/* ]] || return 1
+            other="$(git -C "$REPO_ROOT" rev-parse --verify "$ref^{commit}")" || return 1
+        elif [ "$?" -ne 1 ]; then return 1; fi
+    else
+        other="$(spec_local_integration "$REPO_ROOT")" || { [ "$?" -eq 2 ] || return 1; }
+        other="${other#*$'\t'}"
+    fi
+    manifest="$(mktemp)" || return 1
+    trap 'rm -f "$manifest"' EXIT
+    for rev in "$POLICY_AT" "$BASE_SHA" "$HEAD_SHA" "${other:-}"; do
+        [ -n "$rev" ] || continue
+        blob="$(_spec_regular_blob_at "$REPO_ROOT" "$rev" .prdkit/.manifest)" || return 1
+        if [ -z "$blob" ]; then
+            [ "$host" = github ] || return 1 # legacy installation
+        else
+            _spec_history_git "$REPO_ROOT" cat-file blob "$blob" > "$manifest" &&
+                verify_lf_file "$manifest" && [ "$(install_manifest_writer_host "$manifest")" = "$host" ] || return 1
+        fi
+    done
+)
 if kit_source_mode "$REPO_ROOT"; then
     [ -n "$POLICY_AT" ] || { echo 'ERROR: source review needs local main or master' >&2; exit 1; }
     dev_policy_blob "$POLICY_AT" >/dev/null || exit 1
+elif [ -n "$POLICY_SHADOW" ] && ! shadow_host_agrees; then
+    echo 'ERROR: unresolved policy host; reconcile committed defaults, BASE, HEAD and checkout before shadow review' >&2
+    exit 1
 fi
 while IFS=$'\t' read -r trusted tip; do
     [ -n "$trusted" ] || continue

@@ -91,7 +91,9 @@ in `/` add effects; each effect names all affected interfaces. Use lowercase
 lens-style names. A procedure matches **any** listed trigger, including
 `operation:review` on every round, `operation:follow-up` with `--since`,
 `path:src/` for that path key and any assigned lens. Lens-only lists are invalid.
-Check the proposed worktree map before ordinary constitution review:
+In an installed consumer, check the proposed worktree map before ordinary
+constitution review. Source mode has no `--reading-map` check: use
+`dev binding-policies` for pins and inspect the proposed classifications manually.
 
 ```bash
 bash "$bin/check-adoption.sh" --reading-map
@@ -105,6 +107,9 @@ Use trusted tooling. Pass `unknown` for uncertainty or policy impact.
 unknown assignments or effects, uncovered paths, policy changes and context
 gaps mean full reading. Failed pin checks stop comparison. Only a separate
 policy decision could reduce mandatory reads.
+Consumer comparisons refuse unresolved host switches between the checkout,
+range and committed defaults. [Governance paths](base-merges.md#governance-paths)
+count as policy; unavailable classification means full reading.
 
 Compare `preview_bytes` plus expansions with `full_bytes` (trusted policy
 artifacts once; full cost on fallback). Log each simulated extra read with

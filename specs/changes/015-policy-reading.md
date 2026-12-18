@@ -44,8 +44,8 @@ independent verdicts and gate behavior. Check focused packages, adoption and dis
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P3.B-02 | Compare reasons, bytes, full sources and a planted blocker across changed triggers | 0 | PASS |
-| A2 | P4.B-01 | Reject drift; use full policy for proposals and uncertain coverage | 1 | PASS |
+| A1 | P3.B-02 | Compare reasons, bytes, full sources and a planted blocker across changed triggers | 1 | NOT_RUN |
+| A2 | P4.B-01 | Reject drift; use full policy for proposals and uncertain coverage | 2 | NOT_RUN |
 
 Linux x86_64, Bash 5.2, Git 2.43, Python 3.12. Local `bash tests/` suites,
 exit 0: at c3b3aa8 `test_review_package.sh` (183 assertions) and
@@ -58,11 +58,14 @@ No independent trial or observed saving yet.
 
 ## State
 
-**Step**: review
-**Waiting on**: independent design review and owner approval
-**Next**: Check policy coverage, dispatch and fallback on the final head.
+**Step**: implementation
+**Waiting on**: nothing
+**Next**: Verify host selection, governance and follow-up coverage for re-review.
 
 LOCAL_ONLY on 015-policy-reading; user authorized implementation and local commits only.
 No holds or PR. Initial strict doctor found the unfilled change scaffold.
 Structural check at 0a598bd required T3 for the part edit without a delegated
 delivery link. Raised to T3 for review (one classification correction).
+Independent round 1 at 6d13650 found a candidate-selected host, missing
+governance paths and report-dependent coverage of reverted parts. Fix round
+1 of 3 addresses each and clarifies source validation limits.

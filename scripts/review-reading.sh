@@ -73,7 +73,20 @@ def triggers(m, requested, lenses, changed, since):
         active.update("interface:" + v for v in m["effects"][effect])
     return active
 
-def compare(pins, ctx, folder, root, policy, base, head, since, delta, fallback, assessment, *lenses):
+def governance_roots(scripts, root, git, policy):
+    # Local installs omit the hosted classifier. Never assume a declaration
+    # we cannot evaluate adds no paths.
+    try:
+        if not git("ls-tree", "-z", policy, "--", ".prdkit/memory/review-merge.json"):
+            return ()
+        sys.path.insert(0, scripts)
+        from review_merge import governance, local_reader
+        trust, governed, _ = governance(local_reader(root), policy)
+        return trust + governed
+    except (ImportError, ValueError, OSError, subprocess.SubprocessError) as exc:
+        raise ValueError(f"uncertain governance coverage: {exc}") from exc
+
+def compare(pins, ctx, scripts, folder, root, policy, base, head, since, delta, fallback, assessment, *lenses):
     pkg = Path(folder)
     sources, proposed, mandatory = {}, {}, set()
     for line in (pkg / "context-manifest.tsv").read_text().split("\n")[1:]:
@@ -120,12 +133,14 @@ def compare(pins, ctx, folder, root, policy, base, head, since, delta, fallback,
             raw = git("diff", "--no-renames", "--ignore-submodules=none", "--name-only", "-z", since, head)
             changed.update(p.decode() for p in raw.split(b"\0") if p)
         protected = [".prdkit", ".product-kit", ".github", "AGENTS.md", "CLAUDE.md",
-                     "specs/authority.md", "specs/records.md", *pins]
+                     "specs/authority.md", "specs/records.md", *pins, *governance_roots(scripts, root, git, policy)]
         if memory == "memory":
             protected += ["memory", "workflows", "templates"]
-        require(not proposed and not any(p == q or p.startswith(q + "/") for p in changed for q in protected)
-                and not git("diff", "--name-only", "-z", "--ignore-submodules=none", policy, base,
-                            "--", *protected), "policy changed")
+        # Compare literal names, including a file replacing a governed directory.
+        drift = git("diff", "--no-renames", "--name-only", "-z", "--ignore-submodules=none", policy, base)
+        affected = changed | {p.decode() for p in drift.split(b"\0") if p}
+        require(not proposed and not any(p == q or p.startswith(q + "/") or q.startswith(p + "/")
+                                         for p in affected for q in protected), "policy changed")
         require(fallback == "False" and changed, "uncertain context coverage")
         active = triggers(m, report["assessment"], lenses, sorted(changed), since)
         report["triggers"] = sorted(active)

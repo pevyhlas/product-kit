@@ -255,7 +255,8 @@ cat > "$map" <<'MAP'
 {
   "version": 1, "lenses": ["test", "security"],
   "effects": {"edit": ["public"], "record": [], "remove": [], "export": []},
-  "paths": {"specs/changes/": ["record"], "specs/parts/": ["record"], "src/": ["edit"], "src/old": ["remove"]},
+  "paths": {"specs/changes/": ["record"], "specs/parts/": ["record"], "src/": ["edit"], "src/old": ["remove"],
+            "governance/": ["edit"], "ci/": ["edit"], ".agents/": ["edit"]},
   "policies": {
     "docs/core.md": "always",
     "docs/interface.md": ["interface:public"],
@@ -341,6 +342,12 @@ MD
 commit dependency
 compare edit
 full_policy 'uncertain context coverage'
+prior="$(git rev-parse HEAD)"
+git rm -q specs/parts/p1-keys.md
+commit revert
+compare edit --since "$prior"
+full_policy 'uncertain context coverage'
+assert_contains "$(cat "$pkg/focus/delta-sections.tsv")" 'D-42' 'unstamped follow-up checks the reverted part'
 git reset -q --hard "$first"
 
 it 'follow-up includes both rename endpoints and the earlier full range'
@@ -388,4 +395,57 @@ git checkout -q --detach "$first"
 run bash "$bin/build-review-package.sh" "$id" "$first" --lens test --policy-shadow edit
 assert_eq 1 "$STATUS" 'invalid trusted pin stops comparison'
 assert_contains "$OUTPUT" 'Binding policy hash drift'
+
+it 'trusted governance adds built-in, policy and trust paths to full reading'
+git checkout -q --detach "$first^" || exit 1
+git branch -f main HEAD
+bash .product-kit/scripts/init.sh --upgrade --host github --copy >/dev/null || exit 1
+printf '## Configuration\n' > .prdkit/memory/config.md
+rules=.prdkit/memory/review-merge.json
+printf '{"version":2,"policy_paths":["governance"],"trust_paths":["ci"]}\n' > "$rules"
+commit hosted
+start="$(git rev-parse HEAD)"
+git branch -f main HEAD
+git update-ref refs/remotes/origin/main HEAD
+git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+mkdir -p specs/changes
+printf '**Tier**: T1\n' > "specs/changes/$id.md"
+echo updated > src/key
+commit candidate
+candidate="$(git rev-parse HEAD)"
+compare edit
+assert_eq defer "$(jq -r '.sources["docs/export.md"].preview' "$view")" 'ordinary hosted comparison'
+for dir in governance ci .agents; do
+    mkdir -p "$dir"
+    echo changed > "$dir/signoff.md"
+    commit "$dir"
+    compare edit
+    full_policy 'policy changed'
+    git reset -q --hard "$candidate"
+done
+git checkout -q --detach "$start"
+printf '{"version":2,"policy_paths":["**"]}\n' > "$rules"
+commit invalid
+git update-ref refs/remotes/origin/main HEAD
+git checkout -q --detach "$candidate"
+compare edit
+full_policy 'uncertain governance coverage'
+
+it 'a host switch cannot substitute stale local policy even for a full fallback'
+git checkout -q --detach "$start"
+echo 'Check consent.' > docs/consent.md
+sed '/"policies": {/a\
+    "docs/consent.md": "always",
+' "$map" > next && mv next "$map" || exit 1
+bind_map
+commit consent
+git update-ref refs/remotes/origin/main HEAD
+git checkout -q --detach "$candidate"
+compare unknown
+assert_eq include "$(jq -r '.sources["docs/consent.md"].preview' "$view")" 'newer default remains binding'
+bash .product-kit/scripts/init.sh --upgrade --host none --copy >/dev/null || exit 1
+commit switch
+run bash "$bin/build-review-package.sh" "$id" "$start" --lens test --policy-shadow unknown
+assert_eq 1 "$STATUS" 'refuse a candidate-selected policy source'
+assert_contains "$OUTPUT" 'unresolved policy host'
 finish

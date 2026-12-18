@@ -291,7 +291,6 @@ def scope(start):
     summary = f"{len(unmapped)} unmapped paths, {len(ambiguous)} ambiguous, {len(missing)} unresolved sources."
     return name, changed, owners, unique, summary, bool(ambiguous or missing)
 
-uncertain = fallback
 keywords = {"security": r"auth|storage|secur|privac|trust|access|encrypt|secret|permission",
             "test": r"test|verification|acceptance|check|failure",
             "architecture": r"interface|component|dependenc|invariant|decision",
@@ -300,8 +299,7 @@ for lens in lenses:
     reports = prior.get(lens, [])
     title = f"# {lens} · {head}\n\n"
     confirm = len(reports) == 1 and reports[0] is not None and not fallback
-    index, changed, owners, unique, coverage, gaps = scope(delta if confirm else base)
-    uncertain |= gaps
+    index, changed, owners, unique, coverage, _ = scope(delta if confirm else base)
     if len(reports) == 1 and reports[0]:
         file, verdict = reports[0]
         title += f"Prior {old_base}..{since}: {verdict} ({file}); verify provenance and resolve every finding. No approval carry.\n"
@@ -344,9 +342,11 @@ for lens in lenses:
         sys.exit("Focused view over budget")
     write(f"lens-{lens}.md", view)
 if effects:
-    # Even if every lens starts with the delta, check full-range coverage.
-    uncertain |= scope(base)[-1]
-    subprocess.run(["bash", Path(scripts) / "review-reading.sh", "compare", ctx / "trusted-pins",
+    # A prior report affects navigation only. Inspect both ranges regardless of stamps.
+    uncertain = fallback | scope(base)[-1]
+    if delta != "full":
+        uncertain |= scope(delta)[-1]
+    subprocess.run(["bash", Path(scripts) / "review-reading.sh", "compare", ctx / "trusted-pins", scripts,
                     pkg, root, policy, base, head, since, delta, str(uncertain), effects, *lenses], check=True)
 write("round.json", json.dumps(dict(change=change, base=base, head=head, since=since or None,
       round=pkg.name, lenses=lenses, built=datetime.datetime.now(datetime.timezone.utc).isoformat())) + "\n")
