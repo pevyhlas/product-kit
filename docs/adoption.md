@@ -2,11 +2,48 @@
 
 [Check fit](../specs/product/journeys/j-04-adoption.md) · [Choose review and CI](choose-review-and-ci.md)
 
-Install the kit and run `/prdkit-init`. Existing code is a baseline, not a request to rewrite
+## Spec only
+
+Try one decision before tracking changes. From your project’s Git root (at least
+one commit, no `specs/` or `.prdkit/`), use a separate, trusted checkout of this
+revision. You need Bash and Git, no agent, host account or CI.
+Use a full checkout or Git 2.45+ with the needed trees available locally.
+
+```bash
+kit=/path/to/product-kit
+bash "$kit/scripts/start/spec-only.sh" init
+# Edit specs/SPEC.md, then:
+bash "$kit/scripts/start/spec-only.sh" check
+```
+
+Replace the prompts and remove the template instructions. Name a journey,
+what must survive failure, the responsible part and why you rejected an
+alternative. Keep assumptions distinct from owner decisions. For example:
+
+```markdown
+- **J-01 Reschedule** (hypothesis): A customer compares times while still booked.
+- **R-01 Keep the booking** (hypothesis): If the new slot goes, keep the old one (J-01).
+```
+
+`check` looks for leftover prompts, a journey due now, duplicate
+or undefined IDs, lifecycle conflicts and the [reading budget](../workflows/spec.md#budgets).
+Review the meaning yourself. Commit the spec in your project. To stop, simply
+stop using the external checkout; your Markdown and its history stay put.
+
+## Add tracked delivery
+
+For bounded changes and handoffs, make a **first install**. Run
+`bash "$kit/scripts/init.sh" --host none` for [local tracking](getting-started.md#local-setup)
+or follow [GitHub setup](getting-started.md#github-setup) for host integration.
+Enable gates separately. Spec-only checks never replace a gate or switch an
+installed project back.
+
+Run `/prdkit-init` and review the diff. Keep `specs/SPEC.md` and its decisions
+and IDs in place. Existing code is a baseline, not a request to rewrite
 the product. The agent infers commands, structure and present behavior; it asks for purpose,
 authority and uncertain product choices, and preserves the project's own policy and documents.
 
-Start thin. The first `specs/product.md` states what is true now; inferred intent is
+For the split layout, `specs/product.md` states what is true now; inferred intent is
 `hypothesis`, and code establishes observed behavior, not product purpose. `specs/architecture.md`
 lists every part, but a part file is written only where real obligations exist; other parts
 link their existing document as `legacy` until a change first touches them. A part has one
@@ -16,9 +53,9 @@ other or the code, the agent does not pick: it adds an inbox question citing bot
 Then work in changes against what already works. Spec lines are added in the PR whose code
 and tests realize them, so the spec grows only where it narrows real choices.
 
-Long-lived consumers can check the adoption contract mechanically with the installed
-[CI gates](ci-gates.md): the pinned kit revision, manifest and command surface
-(`check-adoption.sh`), and optionally `doctor.sh --strict`.
+Use installed `doctor.sh` from then on. The [adoption gate](ci-gates.md)
+(`check-adoption.sh`) checks the manifest and command surface. With a committed
+submodule pin and installation, [verify against that source](ci-gates.md#strict-pinned-source-installation-proof).
 
 Land the initial review policy under your existing protections before requiring the
 [review gate](ci-gates.md#review-check--check-reviewsh), which fails if the default branch

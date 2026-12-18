@@ -1,7 +1,7 @@
 # P4 Adoption
 
 **What it is**: Installer and compatibility checks · **Maturity**: hypothesis
-**Code**: `scripts/install-lib.sh`, `scripts/check-adoption.sh`, `scripts/maintainer/`
+**Code**: `scripts/start/spec-only.sh`, `scripts/install-lib.sh`, `scripts/check-adoption.sh`, `scripts/maintainer/`
 
 ## Why it exists
 
@@ -16,6 +16,10 @@ write it. See [parts and journeys](../architecture.md#parts).
   and [review tradeoffs](../../docs/choose-review-and-ci.md). Link setup details
   instead of repeating them. Test: owner walkthrough of a one-off task, a
   recurring decision and a team that needs verified approvals.
+- **P4.B-06 Start with the spec alone**: [check a single spec](../../docs/adoption.md#spec-only)
+  offline without installing delivery tools. Keep it when leaving or adding tracking.
+  This route cannot replace an installation, open work or a required check.
+  Test: `tests/test_spec_only.sh`.
 
 ### Installation and upgrade
 

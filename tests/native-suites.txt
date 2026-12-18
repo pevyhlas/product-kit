@@ -24,6 +24,7 @@ test_script_safety.sh
 test_bounds.sh
 test_lifecycle.sh
 test_spec_navigation.sh
+test_spec_only.sh
 test_agent_tiers.sh
 test_agent_skills.sh
 test_context_budget.sh
