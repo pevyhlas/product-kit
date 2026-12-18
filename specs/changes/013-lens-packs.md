@@ -40,26 +40,27 @@ omissions and retain fallback. Keep operator timing outside sealed evidence.
 
 ## Tasks
 
-- [ ] T001 Bound lens reading by changed paths and cited decisions; package fixtures.
-- [ ] T002 Relate corrections to earlier reviews without transferring verdicts; delta fixtures.
-- [ ] T003 Support dispatch, section requests and timing; handoff checks.
-
 ## Checks
 
-Preserve required lenses, independent judgment, severity and exact revision.
-Compare input bytes separately from reviewer latency and finding quality.
+T001–T003 delivered at `dd3fa33`. All 77 suites passed. Design re-review
+confirmed fixes for nested decisions, prior-side deletions, split components
+and mixed assignments. The gate still decides review requirements.
+
+One synthetic follow-up supplied 44,130 bytes normally and 7,809 with focus.
+Four models found the High conflict on both routes. Live latency and broader
+finding parity remain unverified.
 
 ## Acceptance
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P3.B-02 | Scope, cap, removed obligations and gap fixtures | 0 | NOT_RUN |
-| A2 | P3.B-01 | Resolution and stale prior report fixtures | 0 | NOT_RUN |
-| A3 | P3.I-01, P5.B-03 | Dispatch, timing, expansion and installation checks | 0 | NOT_RUN |
+| A1 | P3.B-02 | Scoped views, cap and removed bounds; package inputs 1,135 assertions | 2 | PASS |
+| A2 | P3.B-01 | Resolution, deletion and stale prior reports; package 183 assertions | 2 | PASS |
+| A3 | P3.I-01, P5.B-03 | Dispatch 350 assertions; timing, expansion and trusted consumer probe | 1 | PASS |
 
 ## State
 
-**Step**: implementation
+**Step**: review
 **Waiting on**: nothing
-**Next**: Build and verify the focused path on 013-lens-packs for #444.
+**Next**: Review the closing commit and verify exact-head CI.
 Owner requested issue work. Reviewed green integration only. No release.
