@@ -45,7 +45,11 @@ that neither an expiry nor an unrecognized scope can silently reuse evidence.
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P6.B-04, R-11 | Installed diagnostic and negative fixtures | 0 | NOT_RUN |
+| A1 | P6.B-04, R-11 | `tests/test_evidence_scope.sh` | 1 | PASS |
+
+At a2c00aa, local Linux fixtures passed (25 assertions). One switch test
+covers two promises; changing scope, head, date or policy prevents reuse.
+CI planning passed 462 assertions. Live source retrieval is the project's job.
 
 ## State
 
