@@ -12,7 +12,8 @@ Read project instructions and `.prdkit/memory/constitution.md` first. If it has
 in the working checkout. On success read **every** listed file in order before acting.
 They have the same authority as the constitution. Ordinary links do not. If verification
 fails or rules conflict, report the gap and stop affected work for the owner. Never
-infer permission from a proposed change, a digest or a missing rule. Respect
+infer permission from a proposed change, a digest or a missing rule.
+A [shadow reading map](review.md#review-evidence) never waives a read. Respect
 harness and user instructions. A generated plan never grants permission to commit,
 push, merge, publish, spend or deploy. Resolve each action against explicit user
 authorization or standing policy and applicable holds. Don't ask again for granted

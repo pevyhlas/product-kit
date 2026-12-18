@@ -13,6 +13,8 @@ change by change.
 
 ### Added
 
+- [Compare suggested policy reads](docs/review-packages.md#policy-reading-map)
+  with full review in focused packages. All mandatory reads still apply (#446).
 - [Lens views](docs/review-packages.md#lens-views) focus reviews on affected parts,
   earlier findings and follow-up changes. Record extra reads and timing locally (#444).
 - [Shared governance paths](docs/base-merges.md#governance-paths) let gates distinguish

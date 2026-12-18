@@ -236,4 +236,147 @@ run bash scripts/maintainer/dev.sh binding-policies
 assert_eq 1 "$STATUS" "$OUTPUT"
 assert_contains "$OUTPUT" 'Binding policy hash drift: docs/a.md'
 assert_not_contains "$OUTPUT" 'docs/z.md' 'no partial verified list'
+
+it 'trusted whole-file comparisons keep even a misplaced blocker on the mandatory route'
+shadow="$(make_inited_project --copy --host none)" || exit 1
+track_tmp "$shadow"
+cd "$shadow" || exit 1
+git branch -M main
+map=.prdkit/memory/policies/review-reading.md
+mkdir -p "${map%/*}" docs src specs/changes
+printf 'Do not bypass holds or independent review.\n' > docs/core.md
+printf 'Check rollback before changing a public interface.\n' > docs/interface.md
+printf 'Require a recovery trace before deleting a key.\n' > docs/recovery.md
+printf 'Block any edit that loses the original key.\n' > docs/export.md
+printf 'original key\n' > src/key
+printf 'retain\n' > src/old
+cat > "$map" <<'MAP'
+```json
+{
+  "version": 1, "lenses": ["test", "security"],
+  "effects": {"edit": ["public"], "record": [], "remove": [], "export": []},
+  "paths": {"specs/changes/": ["record"], "specs/parts/": ["record"], "src/": ["edit"], "src/old": ["remove"]},
+  "policies": {
+    "docs/core.md": "always",
+    "docs/interface.md": ["interface:public"],
+    "docs/recovery.md": ["path:src/old", "effect:remove", "operation:follow-up"],
+    "docs/export.md": ["effect:export", "lens:security"]
+  }
+}
+```
+MAP
+bind_map() {
+    fill_seeded_policy .
+    {
+        printf '\n## Binding policies\n'
+        for doc in "$map" docs/*.md; do pin "$doc"; done
+    } >> "$policy"
+}
+bind_map
+run bash "$bin/check-adoption.sh" --reading-map
+assert_eq 0 "$STATUS" "$OUTPUT"
+commit trusted
+start="$(git rev-parse HEAD)"
+git checkout -qb "$id"
+printf '**Tier**: T1\n' > "specs/changes/$id.md"
+printf 'replacement\n' > src/key
+commit edit
+first="$(git rev-parse HEAD)"
+compare() {
+    pkg="$(bash "$bin/build-review-package.sh" "$id" "$start" --lens test --policy-shadow "$@" |
+        jq -er .PACKAGE_DIR)" || exit 1
+    view="$pkg/focus/policy.json"
+    assert_file "$view"
+}
+full_policy() {
+    assert_contains "$(jq -r '.fallback' "$view")" "$1"
+    run jq -e '(.full_bytes == .preview_bytes) and all(.sources[]; .preview == "include")' "$view"
+    assert_eq 0 "$STATUS" 'fallback contains every policy'
+}
+echo 'untrusted local narrowing' > "$map"
+compare edit
+git restore "$map"
+assert_contains "$(cat "$pkg/manifest.tsv")" 'focus/policy.json'
+assert_eq "$start" "$(jq -r .policy_at "$view")"
+assert_eq 'include include defer defer' "$(jq -r '[.sources["docs/core.md","docs/interface.md","docs/recovery.md","docs/export.md"].preview] | join(" ")' "$view")"
+assert_contains "$(jq -r '.sources["docs/interface.md"].reason' "$view")" 'interface:public'
+assert_eq "$(wc -c < docs/export.md | tr -d ' ')" \
+    "$(bash "$bin/review-focus.sh" "$pkg" test expand docs/export.md | jq -r .bytes)" 'expansion cost'
+assert_eq "$(cat docs/export.md docs/recovery.md | wc -c | tr -d ' ')" \
+    "$(jq '.full_bytes - .preview_bytes' "$view")" 'potential difference before expansion'
+for doc in docs/*.md; do
+    file="$(jq -er --arg doc "$doc" '.sources[$doc].artifact' "$view")"
+    assert_contains "$(cat "$pkg/focus/core.md")" "$file" "required: $doc"
+    run cmp "$doc" "$pkg/$file"
+    assert_eq 0 "$STATUS" "original $doc including planted blocker"
+done
+assert_contains "$(cat "$pkg/diff.patch")" '-original key'
+
+it 'recompute for the assessment, assignment, or a gap at the same head'
+compare edit,export
+assert_eq 'effect:export' "$(jq -r '.sources["docs/export.md"].reason[]' "$view")"
+compare edit --lens security
+assert_eq 'lens:security' "$(jq -r '.sources["docs/export.md"].reason[]' "$view")"
+compare edit --lens outsider
+full_policy 'unknown assignment'
+compare edit,unknown
+full_policy 'unclassified effect'
+echo 'new path' > outside
+commit uncovered
+compare edit
+full_policy 'uncovered path'
+git reset -q --hard "$first"
+
+it 'an unresolved dependency cannot be hidden behind a complete path map'
+mkdir -p specs/parts
+printf '# P1 Keys\n\n**Code**: `src/`\n\n## Interfaces\n\nUse D-42.\n' > specs/parts/p1-keys.md
+commit dependency
+compare edit
+full_policy 'uncertain context coverage'
+git reset -q --hard "$first"
+
+it 'follow-up includes both rename endpoints and the earlier full range'
+git mv src/old src/new
+commit rename
+compare edit --since "$first"
+assert_eq 'effect:remove operation:follow-up path:src/old' \
+    "$(jq -r '.sources["docs/recovery.md"].reason | join(" ")' "$view")"
+assert_contains "$(cat "$pkg/diff.patch")" '-original key'
+assert_file "$pkg/delta.patch"
+
+it 'map edits are proposals and a verified hash does not establish coverage'
+for replacement in '["lens:test"]' '["effect:typo"]' '"always", "docs/core.md": "always"'; do
+    sed "s/\"always\"/$replacement/" "$map" > next
+    mv next "$map"
+    bind_map
+    run bash "$bin/check-adoption.sh" --reading-map
+    assert_eq 1 "$STATUS" "invalid trigger or duplicate classification: $replacement"
+    git restore "$map"
+done
+sed '/docs\/core.md/d' "$map" > next
+mv next "$map"
+bind_map
+run bash "$bin/check-adoption.sh" --reading-map
+assert_eq 1 "$STATUS" 'missing binding classification'
+commit proposal
+compare edit
+full_policy 'policy changed'
+run cmp "$map" "$pkg/$(jq -r --arg p "$map" '.proposed[$p]' "$view")"
+assert_eq 0 "$STATUS" 'proposal remains separate'
+git branch -f main HEAD
+start="$(git rev-parse HEAD)"
+echo 'later' >> src/key
+commit later
+compare edit
+full_policy 'classify every other binding policy'
+echo 'hash drift' >> docs/export.md
+commit drift
+run bash "$bin/build-review-package.sh" "$id" "$start" --lens test --policy-shadow edit
+assert_eq 1 "$STATUS" 'even invalid proposed pins stop comparison'
+assert_contains "$OUTPUT" 'Binding policy hash drift'
+git branch -f main HEAD
+git checkout -q --detach "$first"
+run bash "$bin/build-review-package.sh" "$id" "$first" --lens test --policy-shadow edit
+assert_eq 1 "$STATUS" 'invalid trusted pin stops comparison'
+assert_contains "$OUTPUT" 'Binding policy hash drift'
 finish

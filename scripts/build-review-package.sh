@@ -32,6 +32,7 @@
 #                     base as BASE to leave the base out
 #   --context PATH    Snapshot a repo-relative tracked file at HEAD (repeatable)
 #   --lens NAME       Add a bounded starting view per assigned lens (repeatable; Python 3.11+)
+#   --policy-shadow EFFECTS  With --lens, compare policy reads for comma-separated effects or unknown
 #   --evidence PATH   Copy completed repo-relative evidence to evidence/<basename> (repeatable;
 #                     collisions get a numeric suffix; facts/ is reserved)
 #   --facts           Copy the cached facts pair to evidence/facts/{summary.md,index.json}.
@@ -81,7 +82,7 @@ case "${1:-}" in
     --help|-h)
         if kit_source_mode "$(get_repo_root)"; then
             echo 'Usage: bash scripts/maintainer/dev.sh build-review-package CHANGE_ID BASE_SHA [HEAD_SHA] [options]'
-            echo 'Use the merge base with local main as BASE_SHA. Options: --since REV, --lens NAME, --context PATH, --evidence PATH, --facts.'
+            echo 'Use the merge base with local main as BASE_SHA. Options: --since REV, --lens NAME, --policy-shadow EFFECTS, --context PATH, --evidence PATH, --facts.'
         else
             sed -n '/^# Usage:/,/^# Exit status/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
         fi
@@ -99,15 +100,18 @@ BASE_SHA="$2"
 shift 2
 HEAD_SHA=HEAD
 if [ "$#" -gt 0 ] && [[ "$1" != --* ]]; then HEAD_SHA="$1"; shift; fi
-SINCE=""; CONTEXT=(); EVIDENCE=(); LENSES=(); ATTACH_FACTS=false
+SINCE=""; CONTEXT=(); EVIDENCE=(); LENSES=(); ATTACH_FACTS=false; POLICY_SHADOW=""
 PACKAGE_VERSION=package14
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --facts) ATTACH_FACTS=true; shift ;;
-        --since|--context|--evidence|--lens)
+        --since|--context|--evidence|--lens|--policy-shadow)
             [ "$#" -ge 2 ] && [ -n "$2" ] || { echo "ERROR: $1 needs a value" >&2; exit 1; }
             case "$1" in
                 --since) SINCE="$2" ;;
+                --policy-shadow)
+                    [ -z "$POLICY_SHADOW" ] || { echo 'Specify --policy-shadow once' >&2; exit 1; }
+                    POLICY_SHADOW="$2" ;;
                 --lens)
                     [[ "$2" =~ ^[a-z0-9][a-z0-9_.-]*$ && ${#2} -le 64 ]] ||
                         { echo 'ERROR: invalid lens name' >&2; exit 1; }
@@ -119,6 +123,9 @@ while [ "$#" -gt 0 ]; do
         *) echo "ERROR: unknown argument: $1" >&2; exit 1 ;;
     esac
 done
+if [ -n "$POLICY_SHADOW" ] && [ "${#LENSES[@]}" -eq 0 ]; then
+    echo 'Use --policy-shadow with --lens for each assignment' >&2; exit 1
+fi
 
 # CHANGE_ID becomes a path component under the cache — reject anything that is
 # not a plain change id (a slash or '..' would write outside the evidence cache).
@@ -538,6 +545,9 @@ change_size="$(tail -n 1 "$PACKAGE_DIR/diffstat.txt" | sed 's/^ //')"
     printf '# Review package: %s\n\n' "$CHANGE_ID"
     if [ "${#LENSES[@]}" -gt 0 ]; then
         printf 'Assigned a focused view? Start at [focus/core.md](focus/core.md). Standard route below.\n\n'
+    fi
+    if [ -n "$POLICY_SHADOW" ]; then
+        printf 'Shadow comparison: [focus/policy.json](focus/policy.json). Read all policies regardless of the preview.\n\n'
     fi
     cat <<'EOF'
 ## Open first (in order)

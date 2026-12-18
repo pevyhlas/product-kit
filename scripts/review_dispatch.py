@@ -210,7 +210,8 @@ def seal(destination, files, recheck):
     return digests
 
 
-def dispatch(change, repo, number, directory, since=None, focus=False, prior=()):
+def dispatch(change, repo, number, directory, since=None, focus=False, prior=(), policy_shadow=None):
+    require(policy_shadow is None or (focus and policy_shadow), "Use --policy-shadow EFFECTS with --focus.")
     require(CHANGE_ID.fullmatch(change.encode()) and positive_id(number) and (since is None or oid(since)),
             "Expected a change ID, positive PR number and optional full --since SHA.")
     root = Path.cwd()
@@ -234,6 +235,8 @@ def dispatch(change, repo, number, directory, since=None, focus=False, prior=())
     require(not prior or (focus and since), "Use --prior only with --focus and --since.")
     options = ["--since", since] if since else []
     if focus:
+        if policy_shadow:
+            options.extend(["--policy-shadow", policy_shadow])
         for lens in sorted(routes):
             options.extend(["--lens", lens])
         for report in prior:
@@ -245,6 +248,10 @@ def dispatch(change, repo, number, directory, since=None, focus=False, prior=())
     require(package["HEAD_SHA"] == head and package["BASE_SHA"] == base and package["SINCE_SHA"] == (since or "")
             and folder == root / f".prdkit/cache/evidence/{change}/reviews/round-{package['ROUND']}",
             "Unexpected review package binding.")
+    if policy_shadow:
+        shadow = decode((folder / "focus/policy.json").read_bytes())
+        require(shadow["policy_at"] == policy_at and shadow["lenses"] == sorted(routes),
+                "Refresh policy and assignments before dispatch.")
     common = [
         f"Independent review: {change}, round {package['ROUND']}", f"https://github.com/{repo}/pull/{number}",
         f"PR ID: {live['pr_id']}  Branch: {live['branch']}", f"Head: {head}", f"Base: {base}",
@@ -267,6 +274,8 @@ def dispatch(change, repo, number, directory, since=None, focus=False, prior=())
         lens = row["lens"]
         why = "; ".join(map(reason_text, row["reasons"]))
         start = [f"Start: focus/core.md and focus/lens-{lens}.md"] if focus else []
+        if policy_shadow:
+            start.append("Compare focus/policy.json against ALL mandatory reads. Report any missed obligation.")
         briefs[lens] = [f"Lens: {lens} — {visible(why)}", f"Assignment: {canonical(routes[lens])}", *start, *common,
                         "Binding: " + canonical(dict(binding, lens=lens, assignment=routes[lens]))]
 
@@ -289,11 +298,13 @@ if __name__ == "__main__":
     parser.add_argument("--inputs", type=Path, required=True, action=Once)
     parser.add_argument("--since", action=Once)
     parser.add_argument("--focus", action="store_true", help="Build bounded per-lens starting views")
+    parser.add_argument("--policy-shadow", action=Once, help="Compare policy reads with --focus (effects or unknown)")
     parser.add_argument("--prior", action="append", default=[], help="Earlier report for --focus --since, relative to root")
     args = parser.parse_args()
     os.environ.update(GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1", GIT_GRAFT_FILE=os.devnull,
                       GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0")
     try:
-        print(canonical(dispatch(args.change, args.repo, args.number, args.inputs, args.since, args.focus, args.prior)))
+        print(canonical(dispatch(args.change, args.repo, args.number, args.inputs, args.since, args.focus,
+                                 args.prior, args.policy_shadow)))
     except (OSError, ValueError, RecursionError, subprocess.SubprocessError) as exc:
         sys.exit(f"Review dispatch refused: {visible(str(exc))}")

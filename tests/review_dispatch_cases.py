@@ -64,6 +64,17 @@ class DispatchCases(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "package changed"):
             handoff.verify(folder / "code.txt", result["sha256"]["code"], "code-reader", self.directory)
 
+    def test_shadow_never_shortens_legacy_review(self):
+        result = self.prepare(focus=True, policy_shadow="unknown")
+        folder = Path(result["directory"])
+        view = json.loads((folder.parent / "focus/policy.json").read_bytes())
+        self.assertEqual(view["policy_at"], self.live["policy"])
+        self.assertEqual(view["lenses"], sorted(self.plan["lenses"]))
+        self.assertEqual(view["fallback"], "no trusted reading map")
+        self.assertEqual(view["preview_bytes"], view["full_bytes"])
+        for lens in self.plan["lenses"]:
+            self.assertIn("ALL mandatory reads", (folder / f"{lens}.txt").read_text())
+
     def test_one_round_two_lenses_and_unchanged_head_after_target_advance(self):
         self.assertNotEqual(git("merge-base", "origin/main", "HEAD"), self.live["target"])
         result = self.prepare()

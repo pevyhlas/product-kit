@@ -107,6 +107,8 @@ rewrite or unproven merge requires full review even with a focused delta.
 Add `--focus` for [lens views](review-packages.md#lens-views). With `--since`,
 add `--prior PATH` per prior stamped report (relative to the checkout). The
 brief's scope takes precedence. Log timing and requests outside the sealed package.
+With `--focus`, `--policy-shadow EFFECTS` adds a [policy comparison](review-packages.md#policy-reading-map)
+for all assigned lenses. Every policy remains required.
 
 The command reports a `round-N/dispatch/` directory, the exact head and a
 SHA-256 digest per lens. Retain the digests **outside reviewer write access**.
