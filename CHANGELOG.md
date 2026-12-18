@@ -13,6 +13,9 @@ change by change.
 
 ### Added
 
+- [Inspect one GitHub PR](docs/ci-gates.md#pr-and-ci-evidence) alongside local status
+  with `--pr URL`, or [export evidence locators](docs/review-packages.md#exact-head-facts-pack)
+  from a checked facts pair without contacting a host (#446).
 - [Lens views](docs/review-packages.md#lens-views) focus reviews on affected parts,
   earlier findings and follow-up changes. Record extra reads and timing locally (#444).
 - [Shared governance paths](docs/base-merges.md#governance-paths) let gates distinguish

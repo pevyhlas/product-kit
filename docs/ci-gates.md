@@ -319,6 +319,20 @@ remote ambiguity. The helpers report observations, not gate decisions or merge a
   including requests on older commits. This is not trusted-policy eligibility or the review
   gate's objection replay.
 
+For handoff, `status.sh --pr https://github.com/OWNER/REPO/pull/42` adds `delivery`
+to overview or focused JSON. It uses `pr-state.sh --delivery --repo OWNER/REPO 42`
+without enabling a gate. The URL selects the PR, not the change: confirm that link
+yourself. It compares the invoking checkout's HEAD by equality only (`pr_head`,
+`merge_commit`, `different` or `unknown`). A squash can have a distinct `merge_sha`;
+a missing merge SHA leaves a merged observation `incomplete`. Neither proves deployment.
+
+This view gives check IDs, app IDs and results, and rechecks the latest submitted
+review per account. `stale` means a different reported commit; `reported_head`
+doesn't establish the submission-time tip or undo dismissal. Missing history needs
+original evidence. On a failed or moving read, status keeps local results with
+`delivery.status: unavailable` and a diagnostic on stderr. Retry from the exact URL.
+`observed` describes a read, never a pass. Saved observations can immediately age.
+
 `ci-wait.sh` accepts a full lowercase head SHA. It waits for every required check to conclude
 and returns 0 only if all concluded `SUCCESS`. Exit 1 prints each non-success result as
 tab-separated name, conclusion and link (or `-`), with up to 12 lines of log excerpt per

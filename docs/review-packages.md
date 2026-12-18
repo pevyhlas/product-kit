@@ -275,6 +275,13 @@ the change and range and regenerates the entire summary from the canonical index
 It neither collects evidence nor authenticates its source. A consistent old pair can
 still be stale. After failed collection, omit the facts even if an old pair checks out.
 
+For a compact handoff, add `--locators` to the second `--check-pair` invocation.
+It prints JSON instead of the bare digest, without recollecting: change, range, facts
+version, collector role and digest, index SHA-256, results and pointers within
+`index.json`. Policy version and expiry are unknown (`null`). Keep the original
+evidence under your own retention policy. A link or hash cannot restore deleted
+content; an archive cannot authorize a merge.
+
 Regenerate older facts packs and review packages when preparing a package in the new layout;
 no migration is needed. The collector hash also changes whenever a kit upgrade changes the
 collector, so a pair collected before the upgrade fails `--verify` with `inputs changed`:

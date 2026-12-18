@@ -589,8 +589,9 @@ def focused_status(change_id, snapshot):
     result["outcome_progress"] = [
         row for row in snapshot["outcome_progress"] if row["id"] in related
     ]
-    if "multi_repo" in snapshot:
-        result["multi_repo"] = snapshot["multi_repo"]
+    for key in ("multi_repo", "delivery"):
+        if key in snapshot:
+            result[key] = snapshot[key]
     return result
 
 

@@ -79,6 +79,75 @@ assert_eq true "$(jq -s --arg name "$CHECK" --arg url "$JOB_LINK" --arg head "$H
       (.fetched_at | type == "string" and endswith("Z")))' <<< "$OUTPUT")"
 assert_contains "$(cat "$GH_STUB_DIR/requests")" 'after=cursor-4'
 
+# Product-Kit covers: P2.B-03, P5.B-02, R-03, R-12
+it 'only an explicit GitHub PR supplies a delivery observation; offline and invalid requests never call gh'
+status_sh="$PROJ/.prdkit/scripts/bash/status.sh"
+pr=https://github.com/owner/repo/pull/7
+offline="$(make_inited_project --host none)"; track_tmp "$offline"
+: > "$GH_STUB_DIR/requests"
+run bash "$offline/.prdkit/scripts/bash/status.sh" --pr "$pr"
+assert_eq 2 "$STATUS"
+run bash "$status_sh" --pr "$pr" --local-only
+assert_eq 2 "$STATUS"
+run bash "$status_sh" --pr "$pr/files"
+assert_eq 2 "$STATUS"
+run bash "$status_sh" --pr "$pr" --pr "$pr"
+assert_eq 2 "$STATUS"
+assert_eq '' "$(cat "$GH_STUB_DIR/requests")"
+
+it 'a dismissal during the read invalidates an approval even when the head has not moved'
+gh api graphql -f 'query=query PrdkitReviews { repository }' -F number=7 > "$GH_STUB_DIR/reviews-response.json" || exit 1
+jq '.data.repository.pullRequest.reviews.nodes[1].state="DISMISSED"' \
+    "$GH_STUB_DIR/reviews-response.json" > "$ROUTES/graphql_PrdkitReviews-later.json"
+run bash "$PR_STATE" --repo owner/repo --delivery 7
+assert_eq 2 "$STATUS"
+assert_contains "$OUTPUT" 'reviews changed'
+assert_not_contains "$OUTPUT" APPROVED
+rm "$GH_STUB_DIR/read-reviews" "$ROUTES/graphql_PrdkitReviews-later.json"
+
+it 'squash evidence and dismissed or stale reviews do not dispose of a specified task'
+fx_record_state "$PROJ" specified specs/changes/001-example.md \
+    $'# Change: Example\n\n**Opened**: 2026-01-01\n\n## Tasks\n\n- [ ] T001 Deliver; check\n\n## State\n\n**Step**: %s\n**Feature status**: pending\n**Next**: Deliver\n' || exit 1
+snapshot_upgrade_fixture "$PROJ" || exit 1
+tip="$(git -C "$PROJ" rev-parse HEAD)"
+fx_pr 7 "$HEAD_SHA" '{"merged_at":"2026-01-03T00:00:00Z"}'
+pr_metadata "$HEAD_SHA" | jq --arg tip "$tip" \
+    '.data.repository.pullRequest += {state:"MERGED",isDraft:false,mergeCommit:{oid:$tip}}' \
+    > "$ROUTES/graphql_PrdkitPRFacts.json"
+fx_review 7 private-body '{"state":"DISMISSED","submittedAt":"2026-01-02T00:03:00Z"}'
+run bash "$status_sh" --focus example --pr "$pr"
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq true "$(jq --arg pr "$pr" --arg tip "$tip" --arg head "$HEAD_SHA" --arg base "$OTHER" '
+    .change.open_tasks == 1 and .change.feature_status == "pending" and .change.next == "Deliver"
+    and .change.merged_prs == "unknown" and .readiness == "requires-evidence-review"
+    and (.delivery | .status == "observed" and .source == $pr and .authority == "none"
+        and .state == "MERGED" and .head_sha == $head and .base_ref == "main" and .base_sha == $base
+        and .merge_sha == $tip and .checkout_relation == "merge_commit" and (.fetched_at | endswith("Z"))
+        and .required_checks[0].id == "job-71" and .required_checks[0].app_id == 15368
+        and .latest_by_account[0].state == "DISMISSED" and .latest_by_account[1].revision == "stale"
+        and .latest_by_account[1].state == "CHANGES_REQUESTED")' <<< "$OUTPUT")" "$OUTPUT"
+assert_not_contains "$OUTPUT" private-body
+assert_not_contains "$OUTPUT" "$JOB_LINK"
+assert_not_contains "$(cat "$GH_STUB_DIR/requests")" 'PrdkitMergedChangePRs'
+assert_not_contains "$(cat "$GH_STUB_DIR/requests")" '--method POST'
+assert_eq '' "$(git -C "$PROJ" status --porcelain)"
+
+it 'missing merge history, force-push and offline reads never reuse an old result'
+pr_metadata "$HEAD_SHA" | jq '.data.repository.pullRequest += {state:"MERGED",isDraft:false,mergeCommit:null}' \
+    > "$ROUTES/graphql_PrdkitPRFacts.json"
+run bash "$status_sh" --pr "$pr"
+assert_eq true "$(jq '.delivery | .status == "incomplete" and .merge_sha == null' <<< "$OUTPUT")"
+pr_metadata "$OTHER" > "$ROUTES/graphql_PrdkitPRFacts-later.json"
+bash "$status_sh" --pr "$pr" > "$GH_STUB_DIR/out" 2> "$GH_STUB_DIR/err" || exit 1
+assert_contains "$(cat "$GH_STUB_DIR/err")" 'stale head'
+assert_eq true "$(jq '.delivery.status == "unavailable" and (.delivery | has("required_checks") | not)' "$GH_STUB_DIR/out")"
+rm "$GH_STUB_DIR/read-pr-facts" "$ROUTES/graphql_PrdkitPRFacts-later.json"
+GH_STUB_OFFLINE=true bash "$status_sh" --focus example --pr "$pr" > "$GH_STUB_DIR/out" 2> "$GH_STUB_DIR/err" || exit 1
+assert_eq true "$(jq '.change.next == "Deliver" and .delivery.status == "unavailable"' "$GH_STUB_DIR/out")"
+assert_contains "$(cat "$GH_STUB_DIR/err")" 'check gh access'
+fx_pr 7 "$HEAD_SHA"
+pr_metadata "$HEAD_SHA" > "$ROUTES/graphql_PrdkitPRFacts.json"
+
 it 'only completed SUCCESS passes, including when the exact head has multiple pages'
 check_run COMPLETED SUCCESS | check_page 2 true cursor-1 > "$check_file"
 check_run QUEUED '' | jq '.id="optional" | .name="optional" | .isRequired=false' |

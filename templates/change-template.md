@@ -52,6 +52,7 @@ Delete the line in the PR that delivers it; do not check it off. -->
 **Step**: intent
 **Waiting on**: nothing
 **Next**: <next action>
+<!-- Keep remaining obligations here. Link evidence; don't transcribe the PR timeline. -->
 <!-- Set Step to specified for a spec-only PR that leaves delivery tasks open (workflows/change.md). -->
 <!-- For a T3 spec record newly delegating delivery: **Feature status**: pending -->
 <!-- Outcome checkpoint format: .prdkit/scripts/bash/outcome-checkpoint.md -->

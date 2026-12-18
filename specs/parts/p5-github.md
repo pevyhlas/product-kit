@@ -21,8 +21,10 @@ See [checking a change](../product/journeys/j-06-compliance.md).
   recovery evidence. The owner applies host changes. Test: `tests/test_review_onboarding.sh`.
 - **P5.B-02 Explain a blocked PR**: [PR state and CI waiting](../../docs/ci-gates.md#pr-and-ci-evidence)
   distinguish pending, missing and failed required results on the named head
-  from a stale or unreadable snapshot. They report observations, not reviewer
-  eligibility. Test: `tests/test_pr_state.sh`.
+  from a stale or unreadable snapshot. On request, [status](../../workflows/status.md)
+  compares an explicit PR with the checkout, distinguishing the proposed head
+  from the merge commit and dismissed or older reviews from current submissions.
+  These observations cannot establish eligibility. Test: `tests/test_pr_state.sh`.
 
 ### Review
 

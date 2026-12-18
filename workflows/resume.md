@@ -44,7 +44,10 @@ Respect restrictions from either copy.
 Check `specs/changes/<id>.md`, parent checkpoint, Git state, policy and relevant
 spec in the delivery worktree. Run `bash .prdkit/scripts/bash/bounds.sh <id>`
 there. Follow evidence links. Reconcile attempts, allocation and dependency
-changes before relying on **Next**.
+changes before relying on **Next**. With authorized GitHub access and an exact
+PR link, optionally refresh [status](status.md) with `--pr URL` instead of
+`--local-only`. Treat older summaries as historical. After squash, use the
+merge commit and original PR evidence; check remaining tasks even if merged.
 
 For a question, stop with the answer. Verification alone leaves Tasks unchanged,
 including the task just verified. For authorized work, continue under

@@ -20,8 +20,10 @@ See [parts and journeys](../architecture.md#parts).
   project-wide holds or owner questions. Enforced by: `tests/test_status.sh`.
 - **P2.B-03 Resume the right work**: isolate concurrent changes in separate
   worktrees by default. Report competing checkouts, dependencies and the recorded
-  next step. A short handle can locate work; writes need the full ID.
-  Test: `tests/test_new_change.sh` and `tests/test_status.sh`.
+  next step. A short handle can locate work; writes need the full ID. An optional
+  [PR observation](p5-github.md) sits alongside the record: a merged decision can
+  still have delivery tasks. Test: `tests/test_new_change.sh`, `tests/test_status.sh`
+  and `tests/test_pr_state.sh`.
 
 Focused status locates the change without reading the whole project. For a
 large spec, a [section lookup](../../workflows/spec.md#generated-tracking-navigation)

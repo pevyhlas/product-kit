@@ -187,6 +187,19 @@ assert_contains "$(cat "$SUMMARY")" "$stamp"
 pair "$paired" --expect-index "$stamp"
 assert_eq 0 "$STATUS" "$OUTPUT"
 assert_eq "$stamp" "$OUTPUT" "same observations on both sides of attachment"
+# Product-Kit covers: P3.B-02
+it 'compact locators come only from the checked pair, without collection or host reads'
+pair "$paired" --expect-index "$stamp" --locators
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq true "$(jq --arg id "$ID" --arg base "$BASE" --arg head "$HEAD_SHA" --arg stamp "$stamp" '
+    .change_id == $id and .base == $base and .head == $head and .index_sha256 == $stamp
+    and .role == "collector" and .authority == "none" and (.entries | length == 6)
+    and any(.entries[]; .source == "index.json#/facts/diff_check" and .result == "clean")
+    and any(.entries[]; .id == "ci" and .result == "not collected")
+    and all(.entries[]; (keys == ["id","result","source"]))' <<< "$OUTPUT")"
+run bash "$BIN/facts.sh" "$ID" --locators --pr 7
+assert_eq 2 "$STATUS"
+assert_eq '' "$(cat "$GH_STUB_DIR/requests")"
 for args in "002-other $BASE $HEAD_SHA" "$ID $HEAD_SHA $BASE" "$ID $BASE HEAD"; do
     read -r candidate from to <<< "$args"
     run bash "$BIN/facts.sh" "$candidate" --base "$from" --head "$to" --check-pair "$paired"
@@ -197,6 +210,9 @@ assert_eq 2 "$STATUS" "recompute is a separate operation"
 bad_pair="$(mktemp -d)"; track_tmp "$bad_pair"
 cp "$INDEX" "$SUMMARY" "$bad_pair/"
 printf 'Extra claim\n' >> "$bad_pair/summary.md"
+pair "$bad_pair" --locators
+assert_eq 2 "$STATUS"
+assert_not_contains "$OUTPUT" index_sha256
 pair "$bad_pair"
 assert_eq 2 "$STATUS" "a retained digest cannot excuse altered claims"
 cp "$SUMMARY" "$bad_pair/"
@@ -523,6 +539,10 @@ assert_eq true "$(jq --arg name "$check_name" --arg link "$check_link" '
     and (.facts.path_checks.paths["src/top.txt"][] | select(.name=="Build")) ==
       {name:"Build",state:"not reported as required",status:null,conclusion:null}
 ' "$INDEX")"
+check_online "$CACHE" --locators
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq '1/1 required check(s) green' "$(jq -r '.entries[] | select(.id=="ci") | .result' <<< "$OUTPUT")"
+assert_not_contains "$OUTPUT" "$check_link" 'the export keeps the index pointer, not private run details'
 cp "$saved/rules.json" "$rules"
 cp "$saved/pr-checks.json" "$checks"
 run bash "$BIN/facts.sh" "$ID" --pr 7

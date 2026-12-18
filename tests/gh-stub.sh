@@ -189,6 +189,10 @@ fi
 if [ "$operation" = PrdkitReviews ] && [ -f "$fixture/routes/graphql_PrdkitReviews-$number.json" ]; then
     override="$fixture/routes/graphql_PrdkitReviews-$number.json"
 fi
+if [ "$operation" = PrdkitReviews ] && [ -f "$fixture/routes/graphql_PrdkitReviews-later.json" ]; then
+    if [ -f "$fixture/read-reviews" ]; then override="$fixture/routes/graphql_PrdkitReviews-later.json"; fi
+    : > "$fixture/read-reviews"
+fi
 if [ "$operation" = PrdkitCheckFacts ]; then
     if [ -f "$fixture/rerun" ] && [ -f "$fixture/routes/graphql_PrdkitCheckFacts-rerun.json" ]; then
         override="$fixture/routes/graphql_PrdkitCheckFacts-rerun.json"

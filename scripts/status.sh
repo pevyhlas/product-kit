@@ -3,7 +3,7 @@
 # worktree), the owner inbox, records and local git. The configured host supplies the merged PR
 # count when available. Git itself never fetches objects. Readiness always needs evidence review.
 #
-# Usage: status.sh [--json] [--focus HANDLE] [--checkout-only] [--local-only|--resolve-linked]
+# Usage: status.sh [--json] [--focus HANDLE] [--checkout-only] [--local-only|--resolve-linked|--pr URL]
 set -euo pipefail
 SCRIPT_DIR="$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/common.sh"
@@ -13,12 +13,16 @@ source "$SCRIPT_DIR/diagnostics-lib.sh"
 json=false; resolve_linked=false; local_only=false; checkout_scope=overview; focus=""
 cross_repo_read_token="${PRDKIT_CROSS_REPO_READ_TOKEN:-}"
 unset PRDKIT_CROSS_REPO_READ_TOKEN
-usage='Usage: status.sh [--json] [--checkout-only] [--focus HANDLE] [--local-only]'
+pr=""; delivery=""; review_repo=""; review_number=""
+usage='Usage: status.sh [--json] [--checkout-only] [--focus HANDLE] [--local-only | --pr URL (GitHub, implies JSON)]'
 unknown_option() { echo "Unknown option: $1" >&2; exit 2; }
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --json) json=true ;;
         --local-only) local_only=true ;;
+        --pr)
+            if [ -n "$pr" ] || [ -z "${2:-}" ]; then echo "$usage" >&2; exit 2; fi
+            pr="$2"; json=true; shift ;;
         --focus)
             if [ -n "$focus" ] || ! [[ "${2:-}" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
                 echo "$usage" >&2; exit 2
@@ -43,6 +47,13 @@ fi
 root="$(get_repo_root)"
 require_consumer_root "$root" status.sh
 host="$(install_manifest_host "$root/.prdkit/.manifest")" || exit 2
+if [ -n "$pr" ]; then
+    if $local_only || $resolve_linked || [ "$host" != github ]; then
+        echo '--pr requires GitHub mode without --local-only or --resolve-linked' >&2; exit 2
+    fi
+    source "$SCRIPT_DIR/github-reviews-lib.sh"
+    github_review_parse_pr "$pr" || { echo "$RC_ERROR" >&2; exit 2; }
+fi
 topology="$(install_manifest_spec_root "$root/.prdkit/.manifest" "$host")" || exit 2
 topology_json=""; topology_text=""; topology_parts=""; topology_closes=""
 topology_status=""; topology_allocated_ids=""
@@ -122,7 +133,9 @@ if [ -n "$focus" ]; then
         $1 == id || $1 == parent || $15 ~ /progress/' <<< "$changes" | cut -d "$SEP" -f1-14,16)"
 fi
 merged_prs=""
-if ! $local_only; then merged_prs="$(diagnostic_merged_pr_counts "$root" "$host" "$metadata_rows")"; fi
+if ! $local_only && [ -z "$pr" ]; then
+    merged_prs="$(diagnostic_merged_pr_counts "$root" "$host" "$metadata_rows")"
+fi
 planned_rows=""
 if [ -n "$changes" ]; then planned_rows="$(verify_lines spec_planned_at "$root")"; fi
 
@@ -410,6 +423,12 @@ if [ -z "$pole" ]; then
 fi
 
 # --- Output -----------------------------------------------------------------------------------
+# A named PR is a separate observation, not an inferred link to any local change.
+if [ -n "$pr" ]; then
+    if ! delivery="$(bash "$SCRIPT_DIR/pr-state.sh" --delivery --repo "$review_repo" "$review_number")"; then
+        delivery="$(printf '{"status":"unavailable","source":%s}' "$(js "$pr")")"
+    fi
+fi
 status_json() {
     printf '{"date":%s,"layout":%s,"mixed_spec_forms":%s,"compaction":{"closed_since_last":%s,"last":%s,"due":%s},"stage":{"now":%s,"next":%s,"later":%s},"items":[' "$(js "$today")" "$(js "$layout")" \
         "$([ -n "$mixed" ] && echo true || echo false)" "$(ju "$closed_since")" "$(if [ -n "$last_pass" ]; then js "$last_pass"; else echo null; fi)" \
@@ -497,6 +516,7 @@ status_json() {
     printf '],"longest_pole":{"item":%s,"waits_on":%s},"readiness":"requires-evidence-review","adoption":%s' \
         "$(js "$pole")" "$(js "$pole_waits")" "$(diagnostic_adoption "$root")"
     [ -z "$topology_json" ] || printf ',"multi_repo":%s' "$topology_json"
+    [ -z "$delivery" ] || printf ',"delivery":%s' "$delivery"
     if [ -n "$focus" ]; then
         # A specified record on main may shadow a different delivery copy.
         # Carry locations from the same inventory, without reading shadowed files.

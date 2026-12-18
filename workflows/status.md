@@ -11,6 +11,12 @@ the branch named for the change. GitHub mode can query merged PR counts; use
 `--local-only` to skip host reads. Only `--resolve-linked` requests linked PR
 states in a distributed spec. An unavailable or failed check proves nothing.
 
+For one known GitHub PR, `status.sh --pr https://github.com/OWNER/REPO/pull/42`
+returns JSON with `delivery` instead of querying merged counts. Check the URL,
+target, head and observation time against the handoff. Compare `checkout_relation`
+in the invoking checkout, even with `--focus`. Reconcile a different revision,
+dismissal or missing evidence at source. Recheck live gates before integration.
+
 Answer the owner's question first. For a narrow question include only relevant
 context and restrictions. For an overview cover:
 
