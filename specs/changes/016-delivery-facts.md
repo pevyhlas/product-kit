@@ -50,26 +50,33 @@ its subject, and policy still decides which gates apply.
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P2.B-03, P5.B-02 | tests/test_pr_state.sh: draft, stale, workflows, unavailable and offline | 1 | FAIL |
+| A1 | P2.B-03, P5.B-02 | tests/test_pr_state.sh: draft, stale, workflows, unavailable and offline | 2 | PASS |
 | A2 | P3.B-02 | tests/test_facts.sh: offline export, contradictory result even with matching digest | 1 | PASS |
 
 Linux, Git 2.43.0, Python 3.12.3, fixture host only. Baseline 41aee9e
 passed 110 PR and 695 facts assertions but missed both round-one cases.
 At c60f0eb14a5f704d27d259b96507497479ec57c5 `bash tests/test_pr_state.sh`
 (112 assertions), `bash tests/test_facts.sh` (714) and ShellCheck 0.11.0
-on the changed shell files exited 0. No live GitHub or native macOS observation.
+on the changed shell files exited 0.
+
+At 7a2f62c852a7010c4e95e16a2f180d81d0bf0cfc, `bash tests/test_pr_state.sh`
+(141 assertions), `bash tests/test_status.sh` (367), `bash tests/test_gh_stub.sh`
+(17) and ShellCheck 0.11.0 exited 0. Fixture evidence only; hosted replay
+belongs to the coordinator. No native macOS observation.
 
 ## State
 
-**Step**: building
-**Waiting on**: nothing
-**Next**: Check the incomplete delivery view against mixed and changing rules.
+**Step**: review
+**Waiting on**: independent review and coordinator replay
+**Next**: Confirm partial observations against live rules; review the delta since cb0e0f7 and the full range.
 
 Independent round 1 at a221e4b found two Medium blockers. Fix round 1 of 3:
 A1 accepts DRAFT; A2 checks and derives the diff result from the exit status.
 One corrective attempt per blocker. Independent round 2 passed at cb0e0f7.
 New A1 baseline at that revision: coordinator replay on two merged PRs
 reported unsupported `workflows`, losing otherwise available PR and review facts.
+One further A1 correction: only the delivery view can retain stable evidence
+with unknown required checks. Ordinary snapshots and waiting still refuse.
 
 016-delivery-facts, LOCAL_ONLY. Authorized for local implementation, targeted
 fixtures and commit only. No PR. Structural check at 41aee9e required T3
