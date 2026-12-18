@@ -6,7 +6,7 @@
 
 **Journeys**: J-06, J-04
 
-**Tier**: T2
+**Tier**: T3
 
 **Parent**: none
 
@@ -59,8 +59,10 @@ No independent trial or observed saving yet.
 ## State
 
 **Step**: review
-**Waiting on**: independent review
+**Waiting on**: independent design review and owner approval
 **Next**: Check policy coverage, dispatch and fallback on the final head.
 
 LOCAL_ONLY on 015-policy-reading; user authorized implementation and local commits only.
 No holds or PR. Initial strict doctor found the unfilled change scaffold.
+Structural check at 0a598bd required T3 for the part edit without a delegated
+delivery link. Raised to T3 for review (one classification correction).
