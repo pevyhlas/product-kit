@@ -61,15 +61,18 @@ policy controls. See round 4 evidence `correction-2.md`.
 
 Independent review of `0e599d3` found a missing case: if a linked spec is
 unavailable, the gate refuses but the summary can show T1 where T3 would apply.
-The combined regression is unrun. Prefer one A2 fix: show unknown requirements
-until the linked spec is verified. Preserve the refusal and diagnostics.
+Show unknown requirements until the linked spec is verified. Preserve the refusal
+and diagnostics.
 Alternatively keep GitHub required reviews and the existing gate, or defer the
 summary and use the owner brief alone. Neither alternative proves prior coverage.
 
+Owner, conversation reply to IN-02d8586ebb50 r1, 2026-12-18:
+“yeah authorizing additional corrective attempts - 3”. A2 limit raised from 3 to 6.
+
 ## State
 
-**Step**: NEEDS_DECISION: A2 failed independent review.
-**Waiting on**: owner: T001
-**Next**: Resolve IN-02d8586ebb50 before another correction.
-Review fixes 2/3; A1 and A2 each 3/3, A3 1/3. Linked-spec finding: no fix tried.
-017-owner-scope, LOCAL_ONLY, no PR or holds. Only the owner can extend limits.
+**Step**: Correct the linked-spec advisory (T001).
+**Waiting on**: none
+**Next**: Reproduce A2, correct it and request independent review.
+Review fixes 2/3; A1 3/3, A2 3/6, A3 1/3. Linked-spec finding: no fix tried.
+017-owner-scope, LOCAL_ONLY, no PR or holds.
