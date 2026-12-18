@@ -14,13 +14,16 @@ See [parts and journeys](../architecture.md#parts).
 ### Review context
 
 - **P3.B-01 Show the whole change**: a reviewer can compare the full proposed
-  range with its base even when a smaller follow-up diff is available.
+  range with its base even when starting with a correction or merge resolution.
+  Prior findings inform confirmation; only current evidence can justify a verdict.
   Test: `tests/test_review_package.sh`.
 - **P3.B-02 Deliver relevant context**: [review packages](../../docs/review-packages.md)
   expose scope, the original and proposed bounds, evidence and gaps. Include
   all binding policies at the trusted revision and distinguish proposed rules
-  even when the new declaration names an unchanged file. Role digests
-  narrow policy reading. A verified facts pack binds the summary and evidence
+  even when the new declaration names an unchanged file. A reviewer can start
+  with bounded excerpts for the affected parts, request a named section and
+  measure the round. Missing context stays visible. Role digests narrow policy
+  reading. A verified facts pack binds the summary and evidence
   index to the change and range; it cannot judge compliance.
   Test: `tests/test_role_digest.sh`, `tests/test_binding_policies.sh` and `tests/test_facts.sh`.
 

@@ -14,13 +14,59 @@ All input paths are repository-relative. Ordinary `--evidence` cannot use the so
 `facts` or `facts/*`, or a file whose basename is `facts`, including ASCII case variants,
 even in a package without `--facts`.
 
+## Lens views
+
+For several reviewers on a large spec, add `--lens NAME` per assignment
+(lowercase, up to 64 characters; Python 3.11+). For example:
+
+```bash
+bin=.prdkit/scripts/bash
+bash "$bin/build-review-package.sh" "$id" "$base" "$head" --lens security --lens test
+```
+
+Send `focus/core.md` and `focus/lens-NAME.md` first (8 KiB each).
+Read the listed mandatory sources, including `focus/required.md` when present
+(another 8 KiB maximum). Full patches, policy, evidence and source reads are
+separate. Only unchanged general overviews and whole-part discovery move off
+the default path. A citation still requires its target. Follow the standard
+route if the core says so.
+
+Use literal paths or directory prefixes in a part's **Code** field, for example
+`` **Code**: `src/labels/`, `tests/labels/` ``. Both revisions contribute.
+Views prioritize edited sections, owning parts, cited decisions and constraints.
+Security and test emphasize relevant sections; design, architecture and other
+lenses see broader part context. Check `focus/sections.tsv` (`focus/delta-sections.tsv`
+for a follow-up) for overflow, ambiguous ownership, unmapped paths and unresolved citations.
+Expand for dependencies and missing coverage. Ranking cannot waive an obligation.
+
+For a correction add `--since "$previous"` and `--evidence PATH` per prior
+stamped lens report (up to 1 MiB). Verify copies against the originals and prior
+policy. A matching base, head and lens locate a verdict; they cannot authenticate it. Inspect
+`delta.patch` and any resolutions first only with verified prior coverage.
+Follow the [merge rules](../workflows/review.md#merge) and brief. On a rewrite,
+incomplete delta, ambiguous evidence or changed scope, review the full range.
+
+### Measure a round
+
+Use the returned package directory for `pkg`. Append events outside the package:
+
+```bash
+bash "$bin/review-focus.sh" "$pkg" test start >> "$log"
+bash "$bin/review-focus.sh" "$pkg" test request "$base:specs/parts/p1-labels.md#Interfaces" >> "$log"
+```
+
+Supply requested text at that revision with its source. Record `written` when
+the report arrives and `posted` after actual publication. Each JSON line includes
+the build time, round, range and lens. Compare start-to-written time, posting
+delay, requests, actual token use and missed blockers on comparable reviews.
+
 ## Read order
 
 In an opted-in repository, a package or facts pack collected from local objects alone
 reports composite bounds as unavailable. Use the root/ref/commit and owned scope from the
 [linked spec gate](ci-gates.md#linked-spec-gates) to identify the verified snapshot.
 
-The package's `index.md` and the [review prompt](../templates/review-prompt-template.md) direct
+On the standard route, `index.md` and the [review prompt](../templates/review-prompt-template.md) direct
 reviewers to open `diff.patch` first, then `evidence/facts/summary.md` if the coordinator verified
 the attached pair, then the **Review obligations** section of `index.md`. Read `obligations.md`
 next if linked there as required. This keeps the normal path to at most four package reads.

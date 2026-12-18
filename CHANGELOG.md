@@ -13,6 +13,8 @@ change by change.
 
 ### Added
 
+- [Lens views](docs/review-packages.md#lens-views) focus reviews on affected parts,
+  earlier findings and follow-up changes. Record extra reads and timing locally (#444).
 - [Shared governance paths](docs/base-merges.md#governance-paths) let gates distinguish
   trust changes from unrelated policy edits (#438). [Direct-only installs](docs/ci-gates.md#direct-required-workflow-recipe)
   omit the queue worker (#439). Re-render and re-pin the review workflow on upgrade;

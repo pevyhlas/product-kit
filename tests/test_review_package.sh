@@ -459,4 +459,166 @@ assert_contains "$OUTPUT" 'path inventory differs'
 round="$pins/.prdkit/cache/evidence/014-incomplete-focus/reviews/round-1"
 assert_contains "$(cat "$round/diff.patch")" "+Subproject commit $reviewed" "full patch was complete"
 run test ! -e "$round/completed.tsv"; assert_eq 0 "$STATUS" "no completed binding"
+
+it "focused views retain the starting promise without preloading unrelated parts"
+focus="$(setup_fixture_repo)"; track_tmp "$focus"
+cd "$focus" || exit 1
+package_context_fixture 021-focus
+mkdir -p specs/parts/p1-labels specs/architecture specs/decisions src tests
+printf 'before\n' > src/label
+printf 'before\n' > tests/label
+printf '## Acceptance\n\nRetain the original label.\n' >> specs/changes/021-focus.md
+printf '# Constraints\n\n- **C-01 Keep labels**: Never erase the old label.\n' > specs/product/constraints.md
+printf '# Decisions\n\n## D-01 Preserve names\n\nA historical label is immutable.\n' > specs/architecture/decisions.md
+printf '# D-02 Archive\n\n## Decision\n\nRetain the archived key.\n\n## Revisit\n\nOnly with owner consent.\n' > specs/decisions/D-02.md
+printf '# P1 Labels — archive\n\n## Security\n\nProtect the archived key (D-02).\n' > specs/parts/p1-labels/archive.md
+cat > specs/parts/p1-labels.md <<'MD'
+# P1 Labels
+
+**Code**: `src/label`
+
+## Security
+Storage must protect previous labels (D-01, C-01).
+
+## Verification
+Check a duplicate label twice.
+
+## Interfaces
+Label clients require a stable key.
+MD
+cat > specs/parts/p2-other.md <<'MD'
+# P2 Elsewhere
+
+**Code**: src/other
+
+```
+**Code**: `src/label`
+```
+MD
+printf '# P3 Clients\n\n**Code**: tests/label\n\n## Verification\n\nCheck the client fixture.\n' > specs/parts/p3-clients.md
+awk 'BEGIN {for (i=0;i<1200;i++) print "Unrelated canon remains available."}' >> specs/parts/p2-other.md
+git add -A
+git commit -qm 'existing label promises'
+main="$(git symbolic-ref --short HEAD)"
+start="$(git rev-parse HEAD)"
+trust "$focus" "$main"
+git checkout -qb 021-focus
+printf 'after\n' > src/label
+printf 'after\n' > tests/label
+printf '# Prior only\n\n## Old guarantee\n\nKeep the original key.\n' > specs/architecture/temporary.md
+git add specs/architecture/temporary.md
+git commit -qam 'change label'
+first="$(git rev-parse HEAD)"
+out="$(bash "$SCRIPT" 021-focus "$start" --lens security --lens test --lens design)"
+pack="$(pkg_of "$out")"
+assert_contains "$(cat "$pack/index.md")" 'Required full context' 'ordinary route still preserves its fallback'
+assert_not_contains "$(cat "$pack/focus/core.md")" 'Full review required' 'large unrelated canon alone need not trigger fallback'
+assert_contains "$(cat "$pack/focus/core.md")" 'Retain the original label.'
+assert_contains "$(cat "$pack/focus/core.md")" 'policy .prdkit/memory/constitution.md'
+assert_contains "$(cat "$pack/focus/lens-security.md")" 'Storage must protect'
+assert_contains "$(cat "$pack/focus/lens-security.md")" 'A historical label is immutable.'
+assert_contains "$(cat "$pack/focus/lens-security.md")" 'Retain the archived key.'
+assert_contains "$(cat "$pack/focus/lens-security.md")" 'Only with owner consent.'
+assert_not_contains "$(cat "$pack/focus/lens-security.md")" 'Check a duplicate label twice'
+assert_contains "$(cat "$pack/focus/lens-test.md")" 'Test change: tests/label'
+assert_contains "$(cat "$pack/focus/lens-test.md")" 'Check a duplicate label twice'
+assert_contains "$(cat "$pack/focus/lens-design.md")" 'Label clients require'
+assert_not_contains "$(cat "$pack"/focus/*.md)" 'Unrelated canon'
+assert_contains "$(cat "$pack/context-manifest.tsv")" 'p2-other.md' 'full source available'
+assert_contains "$(cat "$pack/manifest.tsv")" 'focus/lens-security.md'
+run bash "$SCRIPT" 021-focus "$start" --lens ../outside
+assert_eq 1 "$STATUS" 'invalid name refused'
+
+it "only the right report and lens can direct the reader to a follow-up delta"
+printf 'follow-up\n' > src/label
+rm specs/architecture/temporary.md
+git commit -qam 'fix label'
+mkdir -p .prdkit/cache
+prior=.prdkit/cache/previous.md
+cat > "$prior" <<EOF
+# Review report
+
+Reviewer: reader
+Base: $start
+Head: $first
+Since: initial
+Scope: label change
+Model: test
+
+Lens: design
+
+## Findings
+
+Verdict: PASS
+Counts: 0 critical, 0 high, 0 medium, 0 low
+EOF
+out="$(bash "$SCRIPT" 021-focus "$start" --lens test --lens design --since "$first" --evidence "$prior")"
+pack="$(pkg_of "$out")"
+assert_contains "$(cat "$pack/focus/lens-design.md")" "Prior $start..$first: PASS"
+assert_contains "$(cat "$pack/focus/lens-design.md")" "Start at delta.patch"
+assert_contains "$(cat "$pack/focus/lens-test.md")" 'Full review: diff.patch'
+assert_contains "$(cat "$pack/focus/lens-test.md")" 'Test change: tests/label'
+assert_contains "$(cat "$pack/focus/lens-test.md")" 'Check the client fixture.'
+assert_contains "$(cat "$pack/focus/lens-design.md")" 'Protect the archived key'
+assert_contains "$(cat "$pack/focus/lens-design.md")" 'Retain the archived key.'
+assert_contains "$(cat "$pack/focus/lens-design.md")" 'Keep the original key.'
+assert_contains "$(cat "$pack/focus/delta-sections.tsv")" "$first"$'\tspecs/architecture/temporary.md\t3\t5\tedited'
+assert_not_contains "$(cat "$pack/focus/delta-sections.tsv")" 'p3-clients'
+assert_not_contains "$(cat "$pack/delta.patch")" 'tests/label'
+assert_contains "$(cat "$pack/diff.patch")" 'tests/label'
+assert_not_contains "$(cat "$pack/focus/lens-design.md")" 'Test change: tests/label'
+event="$PK_ROOT/scripts/review-focus.sh"
+for phase in start written posted; do
+    result="$(bash "$event" "$pack" design "$phase")"
+    assert_eq "$phase $(git rev-parse HEAD)" "$(jq -r 'select(.at>=.built) | .phase+" "+.head' <<< "$result")"
+done
+result="$(bash "$event" "$pack" design request 'specs/parts/p1-labels.md#Interfaces')"
+assert_eq 'specs/parts/p1-labels.md#Interfaces' "$(jq -r .section <<< "$result")"
+run bash "$event" "$pack" absent start
+assert_eq 1 "$STATUS" 'unknown lens refused'
+sed "s/^Head: .*/Head: $start/" "$prior" > .prdkit/cache/stale.md
+out="$(bash "$SCRIPT" 021-focus "$start" --lens design --since "$first" --evidence .prdkit/cache/stale.md)"
+assert_contains "$(cat "$(pkg_of "$out")/focus/lens-design.md")" 'Full review: diff.patch'
+sed 's/^Counts: 0/Counts: 1/' "$prior" > .prdkit/cache/malformed.md
+out="$(bash "$SCRIPT" 021-focus "$start" --lens design --since "$first" --evidence .prdkit/cache/malformed.md)"
+assert_contains "$(cat "$(pkg_of "$out")/focus/lens-design.md")" 'Full review: diff.patch'
+
+it "deleted and oversized sections remain discoverable rather than being clipped"
+rm specs/product/constraints.md
+printf '\n**Code**: src/label\n' >> specs/parts/p3-clients.md
+printf '\n## Extra\n' >> specs/parts/p1-labels.md
+awk 'BEGIN {for(i=0;i<500;i++) print "Oversized example in a single section."}' >> specs/parts/p1-labels.md
+git commit -qam 'propose dropping a constraint'
+out="$(bash "$SCRIPT" 021-focus "$start" --lens design)"
+pack="$(pkg_of "$out")"
+assert_contains "$(cat "$pack"/focus/*.md)" 'bound-removed'
+assert_contains "$(cat "$pack/focus/sections.tsv")" 'edited'
+assert_contains "$(cat "$pack/focus/sections.tsv")" $'src/label\t-\t-\tambiguous'
+assert_not_contains "$(cat "$pack/focus/lens-design.md")" 'Oversized example'
+for page in "$pack"/focus/*.md; do
+    run test "$(wc -c < "$page")" -le 8192
+    assert_eq 0 "$STATUS" 'bounded view'
+done
+it "a focused confirm includes merge resolution hunks and excludes clean imports"
+git checkout -q "$main"
+printf 'base side\n' > src/label
+echo imported > other-file
+git add -A
+git commit -qm 'advance main'
+trust "$focus" "$main"
+git checkout -q 021-focus
+git merge --no-edit "$main" >/dev/null 2>&1 || true
+printf 'resolution\n' > src/label
+git add src/label
+git commit -qm resolve
+out="$(bash "$SCRIPT" 021-focus "$main" --lens design --since "$first" --evidence "$prior")"
+pack="$(pkg_of "$out")"
+assert_contains "$(cat "$pack/delta.patch")" '+resolution'
+assert_not_contains "$(cat "$pack/delta.patch")" 'other-file'
+assert_contains "$(cat "$pack/index.md")" 'conflicts on src/label'
+assert_contains "$(cat "$pack/focus/lens-design.md")" 'Start at delta.patch'
+assert_contains "$(cat "$pack/focus/delta-sections.tsv")" $'specs/architecture/temporary.md\t3\t5\tedited'
+out="$(PATH="$FAKE:$PATH" bash "$SCRIPT" 021-focus "$main" --lens design --since "$first" --evidence "$prior")"
+pack="$(pkg_of "$out")"
+assert_contains "$(cat "$pack/focus/lens-design.md")" 'Full review: diff.patch' 'non-merge fallback cannot support confirm'
 finish

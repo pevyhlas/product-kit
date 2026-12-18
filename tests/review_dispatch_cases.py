@@ -45,11 +45,24 @@ class DispatchCases(unittest.TestCase):
         self.observe = self.enterContext(patch.object(dispatch, "snapshot", return_value=self.live))
         self.confirm = self.enterContext(patch.object(dispatch, "confirm"))
 
-    def prepare(self):
+    def prepare(self, **options):
         (self.directory / "assignments.json").write_text(json.dumps(self.plan))
         self.ledger = self.directory / f"{self.change}.jsonl"
         self.ledger.write_text("".join(json.dumps(row) + "\n" for row in self.records))
-        return dispatch.dispatch(self.change, "owner/repo", 7, self.directory)
+        return dispatch.dispatch(self.change, "owner/repo", 7, self.directory, **options)
+
+    def test_focus_briefs_bind_every_assigned_view(self):
+        result = self.prepare(focus=True)
+        folder = Path(result["directory"])
+        self.assertEqual(set(result["sha256"]), set(self.plan["lenses"]))
+        for lens in result["sha256"]:
+            brief = (folder / f"{lens}.txt").read_text()
+            self.assertIn(f"focus/lens-{lens}.md", brief)
+            self.assertIn("Full review of the entire change.", brief)
+            self.assertIn(self.head, (folder.parent / f"focus/lens-{lens}.md").read_text())
+        (folder.parent / "focus/lens-design.md").write_text("different")
+        with self.assertRaisesRegex(ValueError, "package changed"):
+            handoff.verify(folder / "code.txt", result["sha256"]["code"], "code-reader", self.directory)
 
     def test_one_round_two_lenses_and_unchanged_head_after_target_advance(self):
         self.assertNotEqual(git("merge-base", "origin/main", "HEAD"), self.live["target"])

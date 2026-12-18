@@ -31,6 +31,7 @@
 #                     config); anything else is refused. After a base merge, pass the new merge
 #                     base as BASE to leave the base out
 #   --context PATH    Snapshot a repo-relative tracked file at HEAD (repeatable)
+#   --lens NAME       Add a bounded starting view per assigned lens (repeatable; Python 3.11+)
 #   --evidence PATH   Copy completed repo-relative evidence to evidence/<basename> (repeatable;
 #                     collisions get a numeric suffix; facts/ is reserved)
 #   --facts           Copy the cached facts pair to evidence/facts/{summary.md,index.json}.
@@ -80,7 +81,7 @@ case "${1:-}" in
     --help|-h)
         if kit_source_mode "$(get_repo_root)"; then
             echo 'Usage: bash scripts/maintainer/dev.sh build-review-package CHANGE_ID BASE_SHA [HEAD_SHA] [options]'
-            echo 'Use the merge base with local main as BASE_SHA. Options: --since REV, --context PATH, --evidence PATH, --facts.'
+            echo 'Use the merge base with local main as BASE_SHA. Options: --since REV, --lens NAME, --context PATH, --evidence PATH, --facts.'
         else
             sed -n '/^# Usage:/,/^# Exit status/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
         fi
@@ -98,15 +99,19 @@ BASE_SHA="$2"
 shift 2
 HEAD_SHA=HEAD
 if [ "$#" -gt 0 ] && [[ "$1" != --* ]]; then HEAD_SHA="$1"; shift; fi
-SINCE=""; CONTEXT=(); EVIDENCE=(); ATTACH_FACTS=false
+SINCE=""; CONTEXT=(); EVIDENCE=(); LENSES=(); ATTACH_FACTS=false
 PACKAGE_VERSION=package14
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --facts) ATTACH_FACTS=true; shift ;;
-        --since|--context|--evidence)
+        --since|--context|--evidence|--lens)
             [ "$#" -ge 2 ] && [ -n "$2" ] || { echo "ERROR: $1 needs a value" >&2; exit 1; }
             case "$1" in
                 --since) SINCE="$2" ;;
+                --lens)
+                    [[ "$2" =~ ^[a-z0-9][a-z0-9_.-]*$ && ${#2} -le 64 ]] ||
+                        { echo 'ERROR: invalid lens name' >&2; exit 1; }
+                    LENSES+=("$2") ;;
                 --context) CONTEXT+=("$2") ;;
                 --evidence) EVIDENCE+=("$2") ;;
             esac
@@ -302,7 +307,7 @@ base_specs="$bounds_spec_presence"
     review_bounds_inputs "$BASE_SHA" "$CTX_TMP/base" "$CTX_TMP/base-inputs" "$CTX_TMP/spec-paths-base" review_bounds_note || base_list_ok=false
 } 2>> "$CTX_TMP/base-inventory.stderr"
 reuse_context=full
-if [ -n "$SINCE" ] || [ "${#CONTEXT[@]}" -ne 0 ] || [ "${#EVIDENCE[@]}" -ne 0 ] ||
+if [ -n "$SINCE" ] || [ "${#LENSES[@]}" -ne 0 ] || [ "${#CONTEXT[@]}" -ne 0 ] || [ "${#EVIDENCE[@]}" -ne 0 ] ||
     ! $head_capture || ! $base_list_ok ||
     ! git -C "$REPO_ROOT" diff --quiet --ignore-submodules=none "$HEAD_SHA" --; then
     reuse_context=custom
@@ -522,10 +527,18 @@ review_context_build
 inventory context-gaps.txt "unresolved required context and verification"
 inventory context-manifest.tsv "immutable object/blob/span provenance; gaps are explicit"
 review_context_prepare_obligations
+if [ "${#LENSES[@]}" -gt 0 ]; then
+    source "$SCRIPT_DIR/review-focus.sh"
+    review_focus_build "${LENSES[@]}"
+    for p in "$PACKAGE_DIR"/focus/*; do inventory "focus/${p##*/}" "review navigation $BASE_SHA..$HEAD_SHA"; done
+fi
 change_size="$(tail -n 1 "$PACKAGE_DIR/diffstat.txt" | sed 's/^ //')"
 
 {
     printf '# Review package: %s\n\n' "$CHANGE_ID"
+    if [ "${#LENSES[@]}" -gt 0 ]; then
+        printf 'Assigned a focused view? Start at [focus/core.md](focus/core.md). Standard route below.\n\n'
+    fi
     cat <<'EOF'
 ## Open first (in order)
 
