@@ -316,4 +316,40 @@ assert_eq 0 "$STATUS" "$OUTPUT"
 assert_eq true "$(jq --slurpfile legacy "$FIX/legacy-native" '.launcher=="complete" and .native_exit==0 and
     .native.decision_delivery.status=="verified" and (.native|del(.owner_decision))==$legacy[0] and
     .native.owner_decision=={advisory:true,status:"unproven",reason:"upgrade-trusted-owner-scope"}' "$FIX/stdout")" "$OUTPUT"
+
+it 'a moved target cannot pair an earlier lens list with a later tier or proof'
+git checkout -q --detach "$proposal^" || exit 1
+sed 's/"design","spec-fit"/"spec-fit"/' .prdkit/memory/config.md > "$FIX/config"
+cp "$FIX/config" .prdkit/memory/config.md
+git commit -qam 'require spec-fit at T2; design only at T3' || exit 1
+git checkout "$proposal" -- "$parent" && git commit -qm decision || exit 1
+proposal="$(git rev-parse HEAD)"
+admitted="$(git commit-tree 'HEAD^{tree}' -p HEAD^ -m squash)" || exit 1
+git checkout -q --detach "$admitted" && git branch -f main HEAD || exit 1
+rm "$FIX/m1"
+merged 5 "$proposal" "$admitted" User 1003 "Product-Kit decision: 004-switch $proposal expires=2099-12-31" > "$FIX/m0"
+make_delivery 005-compare T001 in-progress 'compare while booked'
+observe covered
+check 0 covered
+assert_eq '["T2",["spec-fit"],false]' "$(jq -c '.review_tier|[.tier,.required_lenses,.owner_approval_required]' "$FIX/result")"
+advanced="$(git commit-tree 'main^{tree}' -p main -m advance)" || exit 1
+mkdir "$FIX/move"
+cat > "$FIX/move/gh" <<'STUB'
+#!/bin/bash
+case "$*" in *"query $MOVE_QUERY("*) git -C "$MOVE_REPO" update-ref refs/remotes/origin/main "$MOVE_TO" || exit 1 ;; esac
+exec "$GH_STUB_DIR/bin/gh" "$@"
+STUB
+chmod +x "$FIX/move/gh"
+for query in PrdkitReviews PrdkitOwnerScope; do
+    git update-ref refs/remotes/origin/main "$admitted" || exit 1
+    rc=1; [ "$query" != PrdkitOwnerScope ] || rc=0
+    PATH="$FIX/move:$PATH" MOVE_REPO="$PROJ" MOVE_QUERY="$query" MOVE_TO="$advanced" check "$rc" unproven
+    assert_eq "$advanced" "$(git rev-parse origin/main)"
+    if [ "$query" = PrdkitReviews ]; then
+        assert_eq '["T3","unbound-range","T2"]' \
+            "$(jq -c '[.tier,.decision_delivery.reason,.review_path_policy.effective_tier]' "$FIX/result")"
+    fi
+    assert_eq true "$(jq '.review_tier=={tier:null,required_lenses:null,owner_approval_required:null} and
+        .owner_decision=={advisory:true,status:"unproven",reason:"unresolved-review-tier"}' "$FIX/result")" "$(cat "$FIX/result")"
+done
 finish

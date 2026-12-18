@@ -71,9 +71,9 @@ use only the brief. Neither alternative proves prior coverage.
 
 ## State
 
-**Step**: T003 · review found stale T2 lenses after a late T3 refusal at `363785c`.
+**Step**: T003 · verify the final binding of the whole advisory.
 **Waiting on**: none
 **Next**: Check stable and moved targets before independent re-review.
-Review fixes 4/5; A1 3/3, A2 5/6, A3 1/3. Linked-spec fix 1; metadata fix 1.
-Late rebind fix 0.
+Review fixes 5/5; A1 3/3, A2 5/6, A3 1/3. Linked-spec fix 1; metadata fix 1.
+Late rebind baseline: stale T2 lenses during review and scope reads.
 017-owner-scope, LOCAL_ONLY, no PR or holds.

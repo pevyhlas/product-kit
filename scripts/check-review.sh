@@ -1157,6 +1157,7 @@ fi
 if [ -n "$carrier_declared" ] && [ "${#problems[@]}" -eq 0 ]; then check_carrier_selector "$carrier_declared"; fi
 if [ -n "${carrier_close_summary:-}" ] && ! review_refs_bound; then
     problems+=("The bound target, policy or head moved while verifying the carrier close; recheck")
+    decision_evaluated=false
 fi
 if [ "$decision_status" = verified ] && [ -n "$topology" ] && [ "$topology_status" != verified ]; then
     decision_status=""
@@ -1191,13 +1192,13 @@ elif [ "$path_route" != absent ]; then
 fi
 # A skipped decision check can hide a T3 floor even when history is complete.
 # Missing reviews alone do not make a resolved requirement unknown.
-if ! $decision_evaluated || ! $layer_policy_known || { [ "$host" = github ] && ! $host_policy_known; } ||
+if ! $decision_evaluated || [ "$decision_reason" = unbound-range ] ||
+    ! $layer_policy_known || { [ "$host" = github ] && ! $host_policy_known; } ||
     ! $legacy_known || ! $record_history_clean || [ -z "$declared_tier" ] || [ -z "$start" ] ||
     [ "$start" = "$head" ] || [ "$required_lenses" = null ] || $topology_invalid ||
     { [ -n "$topology" ] && [ "$topology_status" != verified ]; } ||
     { ! $external && ! "${selected_checks_ok:-false}"; }; then
-    reported_tier=""; required_lenses=null; requires_owner=null
-    owner_reason=unresolved-review-tier
+    reported_tier=""
 elif [ "$decision_status" = refused ]; then
     owner_reason="$decision_reason"
     case "$decision_reason" in outside-bounds|protected-path) owner_status="new-decision" ;; esac
@@ -1209,10 +1210,16 @@ elif [ "$decision_status" = verified ]; then
     elif [ -n "$topology" ] || [ "$trusted_default" != "$base_canonical" ] ||
         [ "$start" != "$import_base" ] || [ "$policy_at" != "$import_base" ]; then
         owner_reason=need-current-default-target
-    elif github_review_scope && review_refs_bound; then
+    elif github_review_scope; then
         owner_status="$(jq -er .status <<< "$owner_proof")"
         owner_reason="$(jq -er .reason <<< "$owner_proof")"
     else owner_reason=scope-proof-unavailable; owner_proof=""; fi
+fi
+# Bind the entire summary after the last read. A new range can change both
+# path and tier requirements, so adding design to an old lens list is unsafe.
+if [ -z "$reported_tier" ] || ! review_refs_bound; then
+    reported_tier=""; required_lenses=null; requires_owner=null
+    owner_proof=""; owner_status=unproven; owner_reason=unresolved-review-tier
 fi
 if $json; then
     json_result="$result"
