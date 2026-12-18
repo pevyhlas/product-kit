@@ -47,18 +47,18 @@ R-02, R-11, R-12: inspect the owner tradeoff, same-path deviation and unchanged 
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P3.B-03, P5.I-01 | Two deliveries, same-path deviation and launcher refusal diagnostics | 2 | FAIL |
-| A2 | P6.I-01 | Structural JSON, policy resolution and delegated gate regressions | 2 | FAIL |
+| A1 | P3.B-03, P5.I-01 | Two deliveries, same-path deviation and launcher refusal diagnostics | 3 | PASS |
+| A2 | P6.I-01 | Structural JSON, policy resolution and delegated gate regressions | 3 | PASS |
 | A3 | R-05 | Trusted 4f78073 installation probe | 1 | PASS |
 
-Offline Linux: T3 floor corrected at aca8de2. Round 3 evidence at 857f8b8
-includes the verified install and first corrections. Re-review found lost
-native diagnostics on refusal and definitive advice under invalid policy.
+Offline Linux: installation verified at 857f8b8 (round 3). At f519172,
+2,656 assertions and structural T3 passed, including refusal and invalid
+policy controls. See round 4 evidence `correction-2.md`.
 
 ## State
 
 **Step**: review
-**Waiting on**: corrective checks
-**Next**: Run the final A1/A2 attempt together, then request independent review.
-Review fixes 2/3; A1/A2 each 2/3. No live host or owner trial.
+**Waiting on**: independent design review, coordinator verification and owner
+**Next**: Recheck both fixes and the full range; refresh the probe and suite.
+Review fixes 2/3; A1/A2 each 3/3, further attempts need owner direction.
 017-owner-scope, LOCAL_ONLY by request; no holds, PR or publish authority.
