@@ -1,1 +1,0 @@
-- 2026-12-18 021-evidence-scope: Check scope and freshness of shared evidence — R-11 — implemented — #446 — commit 7ca69f3d4435f92f7f8c3ff5e9715577ca161df4 · **Tags**: evidence
