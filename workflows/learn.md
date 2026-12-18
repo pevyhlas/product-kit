@@ -8,5 +8,6 @@ the owner decides.
 
 Compare expected and observed outcomes with source, date, audience and uncertainty.
 Passing tests and simulated users are not user evidence. Missing measurements stay unknown.
+Compare completed proofs and contrary observations with [Direction](spec.md#direction).
 In `specs/inbox.md`, record the conclusion and recommend promotion from hypothesis to validated,
 revision, retirement or the next observation needed.

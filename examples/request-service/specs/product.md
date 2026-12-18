@@ -5,6 +5,14 @@ operator.
 
 **Stage**: Idea · next: MVP ([lifecycle](product/lifecycle.md)) · [waiting on the owner](inbox.md)
 
+## Direction
+
+- **Now**: Agree how requesters will find out what happened without chasing an operator.
+- **Why**: They have to ask for news even when someone is already working on the request.
+- **Next proof**: The owner walks through checking progress and agrees how to count update requests.
+- **Later**: Routing rules. Revisit when several teams handle requests.
+- **Basis**: [Journey](product/journeys/j-01-get-a-request-handled.md#scenario) [Choice](architecture/decisions.md#d-01-one-request-service-not-a-help-desk) [Success](product/journeys/j-01-get-a-request-handled.md#success)
+
 ## Problem
 
 Requesters cannot see what happened to a request, so they chase an operator.

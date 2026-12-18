@@ -11,10 +11,12 @@
   behaviour, an agent default and a hypothesis. Keep the reason for consequential
   decisions, including why a plausible alternative was rejected.
   Journeys: J-01, J-03, J-05.
-- **R-08 Guide the next choice** (hypothesis): use the intended outcome, current
-  commitments and exclusions to explain why a proposed change fits, conflicts or
-  needs a decision. Identify evidence that would call the direction into question.
+- **R-08 Guide the next choice** (hypothesis): show the current priority, why, next
+  proof and deferrals together. Keep them aligned with the decisions they cite.
+  Explain why a proposal fits, conflicts or needs a decision and what would change that.
   Journeys: J-01, J-02, J-03.
+  Source: owner, 2026-12-18, #446 direction conversation (verbatim relay):
+  “New change is to add direction visible directly - this needs to be then kept current.”
 
 Source for R-01, R-07 and R-08: owner, 2026-12-14, product direction conversation
 ([#428](https://github.com/pevyhlas/product-kit/issues/428)):

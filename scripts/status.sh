@@ -10,6 +10,7 @@ source "$SCRIPT_DIR/common.sh"
 source "$SCRIPT_DIR/spec-lib.sh"
 source "$SCRIPT_DIR/install-lib.sh"
 source "$SCRIPT_DIR/diagnostics-lib.sh"
+source "$SCRIPT_DIR/direction-lib.sh"
 json=false; resolve_linked=false; local_only=false; checkout_scope=overview; focus=""
 cross_repo_read_token="${PRDKIT_CROSS_REPO_READ_TOKEN:-}"
 unset PRDKIT_CROSS_REPO_READ_TOKEN
@@ -410,6 +411,11 @@ if [ -z "$pole" ]; then
 fi
 
 # --- Output -----------------------------------------------------------------------------------
+direction_mode=overview; direction_source=""; direction_signals=()
+direction_now=""; direction_why=""; direction_proof=""; direction_later=""
+direction_basis=""; direction_question=""; direction_freshness=unknown; direction_commit=""
+[ -z "$focus" ] || direction_mode=focus
+direction_load "$root" "$direction_mode" "$today"
 status_json() {
     printf '{"date":%s,"layout":%s,"mixed_spec_forms":%s,"compaction":{"closed_since_last":%s,"last":%s,"due":%s},"stage":{"now":%s,"next":%s,"later":%s},"items":[' "$(js "$today")" "$(js "$layout")" \
         "$([ -n "$mixed" ] && echo true || echo false)" "$(ju "$closed_since")" "$(if [ -n "$last_pass" ]; then js "$last_pass"; else echo null; fi)" \
@@ -497,6 +503,17 @@ status_json() {
     printf '],"longest_pole":{"item":%s,"waits_on":%s},"readiness":"requires-evidence-review","adoption":%s' \
         "$(js "$pole")" "$(js "$pole_waits")" "$(diagnostic_adoption "$root")"
     [ -z "$topology_json" ] || printf ',"multi_repo":%s' "$topology_json"
+    if [ -n "$direction_source" ]; then
+        printf ',"direction":{"source":%s' "$(js "$direction_source")"
+        if [ -z "$focus" ]; then
+            printf ',"now":%s,"why":%s,"next_proof":%s,"later":%s,"basis":%s,"question":%s' \
+                "$(js "$direction_now")" "$(js "$direction_why")" "$(js "$direction_proof")" \
+                "$(js "$direction_later")" "$(js "$direction_basis")" "$(diagnostic_string "$direction_question")"
+            printf ',"freshness":%s,"basis_commit":%s,"signals":%s' "$(js "$direction_freshness")" \
+                "$(diagnostic_string "$direction_commit")" "$(json_array ${direction_signals[@]+"${direction_signals[@]}"})"
+        fi
+        printf '}'
+    fi
     if [ -n "$focus" ]; then
         # A specified record on main may shadow a different delivery copy.
         # Carry locations from the same inventory, without reading shadowed files.
@@ -526,6 +543,14 @@ elif $json; then
 fi
 
 printf 'Product-Kit status — %s (read-only)\n' "$today"
+if [ -n "$direction_source" ]; then
+    printf '\nDirection (%s)\n  Now: %s\n  Why: %s\n  Next proof: %s\n  Later: %s\n  Basis: %s\n' \
+        "$direction_source" "$direction_now" "$direction_why" "$direction_proof" "$direction_later" "$direction_basis"
+    [ -z "$direction_question" ] || printf '  Question: %s\n' "$direction_question"
+    printf '  Basis inputs: %s%s\n' "$direction_freshness" "${direction_commit:+ since $direction_commit}"
+    for signal in ${direction_signals[@]+"${direction_signals[@]}"}; do printf '  Reconsider: %s\n' "$signal"; done
+    printf '\n'
+fi
 diagnostic_adoption "$root" --text
 if [ -n "$topology_text" ]; then printf '%s\n' "$topology_text"; fi
 if [ -n "$topology_parts" ]; then printf '%s\n' "$topology_parts"; fi

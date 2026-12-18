@@ -16,6 +16,7 @@ source "$SCRIPT_DIR/context-budget-lib.sh"
 source "$SCRIPT_DIR/agent-tiers-lib.sh"
 source "$SCRIPT_DIR/spec-lib.sh"
 source "$SCRIPT_DIR/diagnostics-lib.sh"
+source "$SCRIPT_DIR/direction-lib.sh"
 source "$SCRIPT_DIR/review-policy-lib.sh"
 source "$SCRIPT_DIR/template-residue-lib.sh"
 json=false; strict=false; inventory=false; resolve_linked=false; checkout_scope=references
@@ -213,9 +214,12 @@ mixed="$(spec_mixed_forms "$root")"
 [ -z "$mixed" ] || advisories+=("Two spec forms: specs/SPEC.md beside $mixed; keep one form — split SPEC.md fully in one change and delete it, or fold the split files back (.prdkit/workflows/spec.md)")
 
 # --- Reading budgets (never targets; never drop an item to fit) -------------------------------
+spec_lifecycle_load "$root"
+direction_lines=""; direction_errors=(); direction_source=""
+direction_load "$root" doctor "$today"
 # A line counts once per 100 characters (spec_reading_lines), so a long row cannot dodge one.
 budget_fix() { # limit remedy path...
-    local limit="$1" fix="$2" path reading lines size problem measured diagnostics relative; shift 2
+    local limit="$1" fix="$2" path reading lines size problem measured diagnostics relative allowance; shift 2
     for path in "$@"; do
         [ -f "$path" ] || continue
         if ! verify_lf_file "$path" allow-empty; then
@@ -237,6 +241,13 @@ budget_fix() { # limit remedy path...
         while IFS= read -r problem; do
             [ -z "$problem" ] || advisories+=("${path#"$root"/}: $problem")
         done <<< "$diagnostics"
+        if [ "$path" = "$root/specs/product.md" ] && [ "$limit" = 80 ] && [ -z "$mixed" ] && [ -n "$direction_lines" ]; then
+            if ! allowance="$(direction_allowance "$path" "$lines" "$reading")" || ! [[ "$allowance" =~ ^[0-9]+$ ]]; then
+                findings+=("Budget reader failed: specs/product.md direction; reading budget is unverified")
+                continue
+            fi
+            limit=$((80 + allowance))
+        fi
         [ "$limit" != 0 ] && [ "$reading" -gt "$limit" ] || continue
         budget_excess_reading_lines=$((budget_excess_reading_lines + reading - limit))
         if $budget_snapshot || [ -n "$budget_baseline" ]; then
@@ -525,7 +536,9 @@ while IFS= read -r problem; do [ -z "$problem" ] || advisories+=("$problem"); do
 
 # --- Lifecycle: the current stage, from: markers, the product page's stage columns ----------
 stages="$(verify_lines spec_stages "$root")"
-spec_lifecycle_load "$root"
+for problem in ${direction_errors[@]+"${direction_errors[@]}"}; do
+    advisories+=("Direction at $direction_source: $problem")
+done
 now="$SPEC_STAGE_NOW"
 while IFS= read -r problem; do [ -z "$problem" ] || findings+=("$problem"); done <<< "$SPEC_STAGE_ERRORS"
 # Without an explicit vocabulary, retain the legacy source-note advisory. An explicit order

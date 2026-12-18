@@ -14,6 +14,13 @@ states in a distributed spec. An unavailable or failed check proves nothing.
 Answer the owner's question first. For a narrow question include only relevant
 context and restrictions. For an overview cover:
 
+- **[Direction](spec.md#direction)** first where recorded; follow `direction.source`
+  from focused work. Compare the linked sections in this checkout with the last
+  first-parent revision that changed the five fields (`basis_commit`, not proof of
+  approval). Uncommitted direction, incomplete history, no baseline within 50
+  summary revisions or unverifiable links mean `unknown`. A changed input,
+  completed proof or expiry calls for reconsideration,
+  never automatic reprioritization. Show the pending question with the last choice.
 - **Outcome progress** before PR/test totals. Compare the parent checkpoint in
   State with current evidence: original goal and architecture, milestone, latest
   advance, critical path, lane allocation and why the next task matters. Flag

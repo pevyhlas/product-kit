@@ -578,6 +578,8 @@ def focused_status(change_id, snapshot):
     change = next(row for row in snapshot["changes"] if row["id"] == change_id)
     related = {change_id, change["parent"]}
     result = {key: snapshot[key] for key in ("date", "stage", "holds", "inbox", "readiness")}
+    if "direction" in snapshot:
+        result["direction"] = {"source": snapshot["direction"]["source"]}
     result["change"] = change
     result["checkout_scope"] = snapshot["checkout_scope"]
     result["matching_checkouts"] = [
