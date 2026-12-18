@@ -2,6 +2,44 @@
 
 [Check fit](../specs/product/journeys/j-04-adoption.md) · [Choose review and CI](choose-review-and-ci.md)
 
+## Spec only
+
+Try one decision before tracking changes. From your project’s Git root (at least
+one commit, no `specs/` or `.prdkit/`), use a separate, trusted checkout of this
+revision. You need Bash and Git, no agent, host account or CI.
+
+```bash
+kit=/path/to/product-kit
+bash "$kit/scripts/start/spec-only.sh" init
+# Edit specs/SPEC.md, then:
+bash "$kit/scripts/start/spec-only.sh" check
+```
+
+Replace the prompts and remove the template instructions. Name a journey,
+what must survive failure, the responsible part and why you rejected an
+alternative. Keep assumptions distinct from owner decisions. For example:
+
+```markdown
+- **J-01 Reschedule** (hypothesis): A customer compares times while still booked.
+- **R-01 Keep the booking** (hypothesis): If the new slot goes, keep the old one (J-01).
+```
+
+`check` reads the single file for leftover prompts, a current journey, duplicate
+or undefined IDs, lifecycle conflicts and the [reading budget](../workflows/spec.md#budgets).
+Review the meaning yourself. Commit the spec in your project. To stop, simply
+stop using the external checkout; your Markdown and its history stay put.
+
+## Add tracked delivery
+
+When you need bounded changes and handoffs, keep `specs/SPEC.md` and follow
+[local setup](getting-started.md#local-setup) (`--host none`) or
+[GitHub setup](getting-started.md#github-setup) (`--host github`). This is a
+first install. Review the diff for preserved decisions and IDs. Use installed
+doctor from then on. With a committed submodule pin and installation, verify
+[against that source](ci-gates.md#strict-pinned-source-installation-proof).
+Host integration and required gates are separate choices. Spec-only checks
+never replace a gate or switch an installed project back.
+
 Install the kit and run `/prdkit-init`. Existing code is a baseline, not a request to rewrite
 the product. The agent infers commands, structure and present behavior; it asks for purpose,
 authority and uncertain product choices, and preserves the project's own policy and documents.

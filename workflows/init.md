@@ -18,6 +18,8 @@ the owner chooses `light` or `full`.
 
 Use [Layout](spec.md#layout) and project templates in `.prdkit/templates/`:
 
+- If the project already has a spec, continue it in place. Keep its IDs, decisions,
+  sources and open questions. Resolve any layout conflict before creating another form.
 - No `spec-root`: `specs/SPEC.md` for small products, otherwise `specs/product.md` and
   `specs/architecture.md`.
 - `spec-root: self`: use the split summaries.

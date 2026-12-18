@@ -42,7 +42,9 @@ Git keeps the history. Your team decides whether the result helped customers.
 
 ## Modes
 
-- **Local** (`--host none`): work in Git without a code host. The kit checks
+- **[Spec only](docs/adoption.md#spec-only)**: draft and check one Markdown file
+  without installation. Add tracked delivery later with either mode below.
+- **Local** (`--host none`): track changes in Git without a code host. The kit checks
   structure and history; the project supplies approval evidence.
 - **GitHub** (`--host github`, default): also verify reviews and checks for a
   specific PR revision. [Enforcement needs separate setup](docs/ci-gates.md#review-onboarding).

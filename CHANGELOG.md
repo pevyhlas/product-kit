@@ -22,6 +22,8 @@ change by change.
 - Owners can [weigh adoption](specs/product/journeys/j-04-adoption.md) before
   installing, then [compare review and CI options](docs/choose-review-and-ci.md)
   by setup effort, evidence and delivery time ([#436](https://github.com/pevyhlas/product-kit/issues/436)).
+- [Spec only](docs/adoption.md#spec-only) starts and checks one project-owned
+  Markdown file offline. Add tracked delivery later using the same spec (#446).
 
 ### Changed
 
