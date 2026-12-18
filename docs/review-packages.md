@@ -60,6 +60,63 @@ the report arrives and `posted` after actual publication. Each JSON line include
 the build time, round, range and lens. Compare start-to-written time, posting
 delay, requests, actual token use and missed blockers on comparable reviews.
 
+## Policy reading map
+
+**Shadow only.** Could a reviewer safely defer a procedure? Compare the suggestion
+with independent full reading. Read every policy in order, even a deferral.
+Keep authority, holds, escalation, severity, review duties and cross-cutting
+constraints in the constitution or `always` files. Split mixed files first.
+
+With maintainer approval, [pin](customization.md#binding-policies) this file as
+`.prdkit/memory/policies/review-reading.md` (`memory/policies/review-reading.md`
+in source). Its entire content is one fenced JSON block, including the fences:
+
+````markdown
+```json
+{
+  "version": 1, "lenses": ["test", "security"],
+  "effects": {"edit": ["public"], "record": [], "export": []},
+  "paths": {"src/": ["edit"], "specs/changes/": ["record"]},
+  "policies": {
+    "docs/review.md": "always",
+    "docs/export.md": ["effect:export", "lens:security"],
+    "docs/clients.md": ["interface:public", "operation:follow-up"]
+  }
+}
+```
+````
+
+Classify every other pin once. Literal files and directory prefixes ending
+in `/` add effects; each effect names all affected interfaces. Use lowercase
+lens-style names. A procedure matches **any** listed trigger, including
+`operation:review` on every round, `operation:follow-up` with `--since`,
+`path:src/` for that path key and any assigned lens. Lens-only lists are invalid.
+In an installed consumer, check the proposed worktree map before ordinary
+constitution review. Source mode has no `--reading-map` check: use
+`dev binding-policies` for pins and inspect the proposed classifications manually.
+
+```bash
+bash "$bin/check-adoption.sh" --reading-map
+# After adoption on the trusted branch, supply assessed effects including indirect ones:
+bash "$bin/build-review-package.sh" "$id" "$base" "$head" --lens test --policy-shadow edit,export
+```
+
+Use trusted tooling. Pass `unknown` for uncertainty or policy impact.
+`focus/policy.json` explains the comparison across the full diff and follow-up
+(both rename paths and deletions), with proposed pins separate. Missing maps,
+unknown assignments or effects, uncovered paths, policy changes and context
+gaps mean full reading. Failed pin checks stop comparison. Only a separate
+policy decision could reduce mandatory reads.
+Consumer comparisons refuse unresolved host switches between the checkout,
+range and committed defaults. [Governance paths](base-merges.md#governance-paths)
+count as policy; unavailable classification means full reading.
+
+Compare `preview_bytes` plus expansions with `full_bytes` (trusted policy
+artifacts once; full cost on fallback). Log each simulated extra read with
+`bash "$bin/review-focus.sh" "$pkg" test expand docs/export.md >> "$log"`.
+Measure actual reads, repeats and tokens separately. Check for blockers hidden
+in deferred files; report misses and stop the pilot before relying on it.
+
 ## Read order
 
 In an opted-in repository, a package or facts pack collected from local objects alone

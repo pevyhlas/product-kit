@@ -14,16 +14,22 @@ from pathlib import Path
 if sys.version_info < (3, 11):
     sys.exit("Review focus requires Python 3.11 or newer.")
 if len(sys.argv) not in (4, 5):
-    sys.exit("Usage: review-focus.sh PACKAGE LENS {start|written|posted|request 'path#section'}")
+    sys.exit("Usage: review-focus.sh PACKAGE LENS {start|written|posted|request 'path#section'|expand POLICY}")
 folder, lens, phase, *section = sys.argv[1:]
-if (phase not in ("start", "written", "posted", "request") or
-        (phase == "request") != bool(section) or
-        (section and not re.fullmatch(r"[^#\r\n]+#[^\r\n]+", section[0]))):
-    sys.exit("Expected start, written, posted or request 'path#section'")
+if (phase not in ("start", "written", "posted", "request", "expand") or
+        (phase in ("request", "expand")) != bool(section) or
+        (phase == "request" and not re.fullmatch(r"[^#\r\n]+#[^\r\n]+", section[0]))):
+    sys.exit("Expected start, written, posted, request 'path#section' or expand POLICY")
 pkg = Path(folder)
 meta = json.loads((pkg / "focus/round.json").read_bytes())
 if lens not in meta.pop("lenses") or not (pkg / "completed.tsv").is_file():
     sys.exit("Expected a packaged lens in a completed round")
+if phase == "expand":
+    shadow = json.loads((pkg / "focus/policy.json").read_bytes())
+    item = shadow["sources"].get(section[0])
+    if not item or item["preview"] != "defer":
+        sys.exit("Expected a deferred policy path")
+    meta.update(bytes=item["bytes"], policy_at=shadow["policy_at"])
 print(json.dumps(dict(meta, lens=lens, phase=phase, section=section[0] if section else None,
                       at=datetime.datetime.now(datetime.timezone.utc).isoformat())))
 PY
@@ -39,13 +45,14 @@ review_focus_build() {
     fi
     SPEC_SKIP_AWK="$SPEC_SKIP_AWK" CONTEXT_SPANS_AWK="$CONTEXT_SPANS_AWK" \
         python3 -IB -X utf8 - "$PACKAGE_DIR" "$PACKAGE_SCRATCH" "$SCRIPT_DIR" \
-        "$REPO_ROOT" "$CHANGE_ID" "$BASE_SHA" "$HEAD_SHA" "$SINCE" "$delta" "$obligation_status" "$@" <<'PY'
+        "$REPO_ROOT" "$CHANGE_ID" "$BASE_SHA" "$HEAD_SHA" "$SINCE" "$delta" "$obligation_status" \
+        "$POLICY_SHADOW" "$POLICY_AT" "$@" <<'PY'
 import datetime, functools, json, os, re, subprocess, sys
 from pathlib import Path
 
 if sys.version_info < (3, 11):
     sys.exit("Review focus requires Python 3.11 or newer.")
-folder, scratch, scripts, root, change, base, head, since, delta, status, *names = sys.argv[1:]
+folder, scratch, scripts, root, change, base, head, since, delta, status, effects, policy, *names = sys.argv[1:]
 pkg, tmp = Path(folder), Path(scratch)
 ctx, out = tmp / "context", pkg / "focus"
 out.mkdir()
@@ -109,6 +116,9 @@ core = (f"# {change} · {base}..{head}\n\n"
         "Use context-manifest.tsv for provenance. BASE binds; proposals and historical "
         "scope cannot override it. Expand for interfaces, missing proof or uncertainty. "
         "Missing required context leaves review pending.\n\n")
+if effects:
+    core += ("Shadow only: focus/policy.json. Read ALL policies including deferred files. "
+             "Report missed obligations and expand on uncertainty.\n\n")
 # Keep the scope inline and consolidate small mandatory spans into one read.
 # A large source (often the constitution) is a direct read, never a clipped rule.
 links, inline, shared = "", "", ""
@@ -279,7 +289,7 @@ def scope(start):
     name = "sections.tsv" if initial else "delta-sections.tsv"
     write(name, "\n".join(index) + "\n")
     summary = f"{len(unmapped)} unmapped paths, {len(ambiguous)} ambiguous, {len(missing)} unresolved sources."
-    return name, changed, owners, unique, summary
+    return name, changed, owners, unique, summary, bool(ambiguous or missing)
 
 keywords = {"security": r"auth|storage|secur|privac|trust|access|encrypt|secret|permission",
             "test": r"test|verification|acceptance|check|failure",
@@ -289,7 +299,7 @@ for lens in lenses:
     reports = prior.get(lens, [])
     title = f"# {lens} · {head}\n\n"
     confirm = len(reports) == 1 and reports[0] is not None and not fallback
-    index, changed, owners, unique, coverage = scope(delta if confirm else base)
+    index, changed, owners, unique, coverage, _ = scope(delta if confirm else base)
     if len(reports) == 1 and reports[0]:
         file, verdict = reports[0]
         title += f"Prior {old_base}..{since}: {verdict} ({file}); verify provenance and resolve every finding. No approval carry.\n"
@@ -331,6 +341,13 @@ for lens in lenses:
     if size(view) > CAP:
         sys.exit("Focused view over budget")
     write(f"lens-{lens}.md", view)
+if effects:
+    # A prior report affects navigation only. Inspect both ranges regardless of stamps.
+    uncertain = fallback | scope(base)[-1]
+    if delta != "full":
+        uncertain |= scope(delta)[-1]
+    subprocess.run(["bash", Path(scripts) / "review-reading.sh", "compare", ctx / "trusted-pins", scripts,
+                    pkg, root, policy, base, head, since, delta, str(uncertain), effects, *lenses], check=True)
 write("round.json", json.dumps(dict(change=change, base=base, head=head, since=since or None,
       round=pkg.name, lenses=lenses, built=datetime.datetime.now(datetime.timezone.utc).isoformat())) + "\n")
 PY

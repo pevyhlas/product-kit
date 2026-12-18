@@ -32,6 +32,7 @@
 #                     base as BASE to leave the base out
 #   --context PATH    Snapshot a repo-relative tracked file at HEAD (repeatable)
 #   --lens NAME       Add a bounded starting view per assigned lens (repeatable; Python 3.11+)
+#   --policy-shadow EFFECTS  With --lens, compare policy reads for comma-separated effects or unknown
 #   --evidence PATH   Copy completed repo-relative evidence to evidence/<basename> (repeatable;
 #                     collisions get a numeric suffix; facts/ is reserved)
 #   --facts           Copy the cached facts pair to evidence/facts/{summary.md,index.json}.
@@ -81,7 +82,7 @@ case "${1:-}" in
     --help|-h)
         if kit_source_mode "$(get_repo_root)"; then
             echo 'Usage: bash scripts/maintainer/dev.sh build-review-package CHANGE_ID BASE_SHA [HEAD_SHA] [options]'
-            echo 'Use the merge base with local main as BASE_SHA. Options: --since REV, --lens NAME, --context PATH, --evidence PATH, --facts.'
+            echo 'Use the merge base with local main as BASE_SHA. Options: --since REV, --lens NAME, --policy-shadow EFFECTS, --context PATH, --evidence PATH, --facts.'
         else
             sed -n '/^# Usage:/,/^# Exit status/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
         fi
@@ -99,15 +100,18 @@ BASE_SHA="$2"
 shift 2
 HEAD_SHA=HEAD
 if [ "$#" -gt 0 ] && [[ "$1" != --* ]]; then HEAD_SHA="$1"; shift; fi
-SINCE=""; CONTEXT=(); EVIDENCE=(); LENSES=(); ATTACH_FACTS=false
+SINCE=""; CONTEXT=(); EVIDENCE=(); LENSES=(); ATTACH_FACTS=false; POLICY_SHADOW=""
 PACKAGE_VERSION=package14
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --facts) ATTACH_FACTS=true; shift ;;
-        --since|--context|--evidence|--lens)
+        --since|--context|--evidence|--lens|--policy-shadow)
             [ "$#" -ge 2 ] && [ -n "$2" ] || { echo "ERROR: $1 needs a value" >&2; exit 1; }
             case "$1" in
                 --since) SINCE="$2" ;;
+                --policy-shadow)
+                    [ -z "$POLICY_SHADOW" ] || { echo 'Specify --policy-shadow once' >&2; exit 1; }
+                    POLICY_SHADOW="$2" ;;
                 --lens)
                     [[ "$2" =~ ^[a-z0-9][a-z0-9_.-]*$ && ${#2} -le 64 ]] ||
                         { echo 'ERROR: invalid lens name' >&2; exit 1; }
@@ -119,6 +123,9 @@ while [ "$#" -gt 0 ]; do
         *) echo "ERROR: unknown argument: $1" >&2; exit 1 ;;
     esac
 done
+if [ -n "$POLICY_SHADOW" ] && [ "${#LENSES[@]}" -eq 0 ]; then
+    echo 'Use --policy-shadow with --lens for each assignment' >&2; exit 1
+fi
 
 # CHANGE_ID becomes a path component under the cache — reject anything that is
 # not a plain change id (a slash or '..' would write outside the evidence cache).
@@ -170,9 +177,40 @@ fi
 trusted_refs="$(printf '%s\n' "$trusted_tips" | cut -f1)"
 base_is_merge_base=false; merge_bases=""; BASE_REF=""; BASE_AT=""
 POLICY_AT="$(printf '%s\n' "$trusted_tips" | sed -n 1p | cut -f2)"
+# A candidate manifest can veto a comparison, never select a different policy
+# by switching between divergent local and hosted defaults. Read local objects only.
+shadow_host_agrees() (
+    local other ref rev blob manifest
+    export GIT_ALLOW_PROTOCOL=""
+    [ -n "$POLICY_AT" ] || return 1
+    if [ "$host" = none ]; then
+        if ref="$(git -C "$REPO_ROOT" symbolic-ref --quiet refs/remotes/origin/HEAD)"; then
+            [[ "$ref" == refs/remotes/origin/* ]] || return 1
+            other="$(git -C "$REPO_ROOT" rev-parse --verify "$ref^{commit}")" || return 1
+        elif [ "$?" -ne 1 ]; then return 1; fi
+    else
+        other="$(spec_local_integration "$REPO_ROOT")" || { [ "$?" -eq 2 ] || return 1; }
+        other="${other#*$'\t'}"
+    fi
+    manifest="$(mktemp)" || return 1
+    trap 'rm -f "$manifest"' EXIT
+    for rev in "$POLICY_AT" "$BASE_SHA" "$HEAD_SHA" "${other:-}"; do
+        [ -n "$rev" ] || continue
+        blob="$(_spec_regular_blob_at "$REPO_ROOT" "$rev" .prdkit/.manifest)" || return 1
+        if [ -z "$blob" ]; then
+            [ "$host" = github ] || return 1 # legacy installation
+        else
+            _spec_history_git "$REPO_ROOT" cat-file blob "$blob" > "$manifest" &&
+                verify_lf_file "$manifest" && [ "$(install_manifest_writer_host "$manifest")" = "$host" ] || return 1
+        fi
+    done
+)
 if kit_source_mode "$REPO_ROOT"; then
     [ -n "$POLICY_AT" ] || { echo 'ERROR: source review needs local main or master' >&2; exit 1; }
     dev_policy_blob "$POLICY_AT" >/dev/null || exit 1
+elif [ -n "$POLICY_SHADOW" ] && ! shadow_host_agrees; then
+    echo 'ERROR: unresolved policy host; reconcile committed defaults, BASE, HEAD and checkout before shadow review' >&2
+    exit 1
 fi
 while IFS=$'\t' read -r trusted tip; do
     [ -n "$trusted" ] || continue
@@ -538,6 +576,9 @@ change_size="$(tail -n 1 "$PACKAGE_DIR/diffstat.txt" | sed 's/^ //')"
     printf '# Review package: %s\n\n' "$CHANGE_ID"
     if [ "${#LENSES[@]}" -gt 0 ]; then
         printf 'Assigned a focused view? Start at [focus/core.md](focus/core.md). Standard route below.\n\n'
+    fi
+    if [ -n "$POLICY_SHADOW" ]; then
+        printf 'Shadow comparison: [focus/policy.json](focus/policy.json). Read all policies regardless of the preview.\n\n'
     fi
     cat <<'EOF'
 ## Open first (in order)

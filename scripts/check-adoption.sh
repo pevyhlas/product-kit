@@ -51,6 +51,7 @@ source "$SCRIPT_DIR/install-source-lib.sh"
 json=false
 require_source=false
 policies_only=false
+reading_map=false
 head=''
 repo=''
 while [ "$#" -gt 0 ]; do
@@ -58,6 +59,7 @@ while [ "$#" -gt 0 ]; do
         --json) json=true ;;
         --require-source) require_source=true ;;
         --binding-policies) policies_only=true ;;
+        --reading-map) reading_map=true ;;
         --head)
             shift
             [ -n "${1:-}" ] || { echo '--head requires a committed revision' >&2; exit 2; }
@@ -67,7 +69,7 @@ while [ "$#" -gt 0 ]; do
             [ -n "${1:-}" ] || { echo '--repo requires a consumer repository' >&2; exit 2; }
             [ -z "$repo" ] || { echo '--repo may be assigned once' >&2; exit 2; }
             repo="$1" ;;
-        --help|-h) echo 'Usage: check-adoption.sh [--repo <consumer-root>] [--binding-policies | [--json] [--require-source] [--head <commit>]]'; exit 0 ;;
+        --help|-h) echo 'Usage: check-adoption.sh [--repo <consumer-root>] [--binding-policies | --reading-map | [--json] [--require-source] [--head <commit>]]'; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 2 ;;
     esac
     shift
@@ -86,6 +88,16 @@ fi
 require_consumer_root "$root" check-adoption.sh
 
 constitution=.prdkit/memory/constitution.md
+if $reading_map; then
+    if $json || $require_source || $policies_only; then echo '--reading-map is a separate worktree check' >&2; exit 2; fi
+    work="$(mktemp -d)" || exit 1
+    trap 'rm -rf "$work"' EXIT
+    map=.prdkit/memory/policies/review-reading.md
+    binding_documents "$root" '' "$constitution" > "$work/pins"
+    binding_snapshot "$root" '' "$map" "$work/map" || { echo "Cannot read $map" >&2; exit 1; }
+    bash "$SCRIPT_DIR/review-reading.sh" check "$work/pins" "$map" "$work/map"
+    exit
+fi
 if $policies_only; then
     if $json || $require_source; then echo '--binding-policies is a worktree list only' >&2; exit 2; fi
     binding_documents "$root" '' "$constitution" --legacy-link

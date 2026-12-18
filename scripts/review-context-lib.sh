@@ -47,6 +47,10 @@ context_select_spans() { # source file; at/selector passed as awk -v arguments
 }
 
 context_gap() {
+    if [ -n "${POLICY_SHADOW:-}" ] && [[ "$1" == policy || "$1" == policy-proposed ]]; then
+        echo "ERROR: cannot compare mandatory policy: $*" >&2
+        exit 1
+    fi
     # Verification is a dispatch reminder even for a complete structural package.
     [ "$1" = verification ] || reuse_context=custom
     if [ "${reference_side:-}" = BASE ]; then
@@ -564,6 +568,7 @@ context_binding_policies() {
     local trusted="" proposed path pin
     if [ -n "$POLICY_AT" ]; then
         if trusted="$(binding_documents "$REPO_ROOT" "$POLICY_AT" "$1" 2>&1)"; then
+            if [ -n "$POLICY_SHADOW" ]; then printf '%s\n' "$trusted" > "$CTX_TMP/trusted-pins"; fi
             while read -r path pin; do
                 [ -z "$path" ] || context_span "$POLICY_AT" "$path" 1 all policy "trusted binding policy"
             done <<< "$trusted"

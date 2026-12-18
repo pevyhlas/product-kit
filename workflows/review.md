@@ -113,6 +113,12 @@ confirmation. A delta alone never proves coverage or a base merge. Keep the full
 available. Record phase times and named section requests outside the package with
 `.prdkit/scripts/bash/review-focus.sh` (see `docs/review-packages.md` → **Lens views**).
 
+**Shadow comparison** (optional): with all assigned lenses, add `--policy-shadow EFFECTS`
+per `docs/review-packages.md` → **Policy reading map**. Assess the whole range,
+including indirect effects; pass `unknown` if unsure. Rebuild on range, policy,
+effect or assignment changes. Read **all** originals, even proposed deferrals.
+Report any missed obligation; stop the pilot on a miss. Keep full evidence and review.
+
 **Check for gaps.** Compare packaged obligations with BASE and HEAD records, canon,
 parents, citations and dependencies, including added or removed specs. Check full bound
 bodies, trusted default-branch policy, acceptance, required verification and prior findings.
