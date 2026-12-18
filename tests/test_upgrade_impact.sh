@@ -92,6 +92,18 @@ for host in none github; do
     run bash "$impact" --target . --to 3.10.0
     assert_eq 0 "$STATUS"
     assert_contains "$OUTPUT" 'Stay pinned'
+    for form in empty crlf; do
+        config=.prdkit/memory/config.md
+        : > "$config"
+        if [ "$form" = crlf ]; then printf '## Configuration\r\n- adoption-pin: %040d\r\n' 1 > "$config"; fi
+        before="$(git hash-object --no-filters "$config")" || exit 1
+        run bash "$impact" --target . --to 3.12.1
+        assert_eq 1 "$STATUS" "$host: refuse $form configuration before upgrading"
+        assert_contains "$OUTPUT" '.prdkit/memory/config.md'
+        assert_contains "$OUTPUT" 'non-empty LF-terminated text'
+        assert_not_contains "$OUTPUT" 'Local restriction:'
+        assert_eq "$before" "$(git hash-object --no-filters "$config")" 'leave the configuration untouched'
+    done
     printf '## Configuration\n- adoption-pin: %040d\n' 1 > .prdkit/memory/config.md
     snapshot_upgrade_fixture "$project" || exit 1
     run bash "$impact" --target . --to 3.13.0

@@ -79,16 +79,19 @@ summary="$(LC_ALL=C awk -F ' *[|] *' -v start="$from" -v end="$to" '
 ' "$notes" "$guide")" || stop 'Unknown, reverse or incomplete range. Start at 3.8.0 or later; review intervening CHANGELOG.md sections manually.'
 printf '%s\n' "$summary"
 if [[ -n $project ]]; then
-    findings="$(verify_lines install_findings "$project")" || stop 'Incomplete installation inventory.'
-    [[ -z $findings ]] || stop "$findings
-Reconcile installed drift against the current pin first."
     config="$project/.prdkit/memory/config.md"
-    if [[ -f $config ]]; then
+    if [[ -e $config || -L $config ]]; then
+        if [[ ! -f $config ]] || ! verify_lf_file "$config"; then
+            stop 'Invalid adoption configuration: restore .prdkit/memory/config.md as non-empty LF-terminated text, then preview again.'
+        fi
         for key in adoption-pin adoption-manifest-sha256; do
             value="$(install_config_value "$config" "$key")" || stop "Cannot read $key."
             if [[ -n $value ]]; then echo "Local restriction: review $key with the upgrade."; fi
         done
     fi
+    findings="$(verify_lines install_findings "$project")" || stop 'Incomplete installation inventory.'
+    [[ -z $findings ]] || stop "$findings
+Reconcile installed drift against the current pin first."
     if [[ $'\n'$summary == *$'\n3.13.0: '* ]]; then
         if ! rows="$(binding_documents "$project" '' .prdkit/memory/constitution.md --legacy-link)" || [[ -n $rows ]]; then
             stop 'Check the old constitution. Rename a reserved heading to ## Project rules, preserving rules, and merge on the trusted branch under the old kit first. Then preview again.'
