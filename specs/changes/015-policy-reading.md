@@ -35,10 +35,6 @@ At 4f78073 use the existing binding list and focused package rather than
 working-tree keywords. Combine trusted path effects with the coordinator's
 assessment of indirect effects and all assigned concerns. Default to full.
 
-## Tasks
-
-- [ ] T001 Compare full and suggested policy reads on initial and follow-up reviews; A1, A2
-
 ## Checks
 
 P7.I-01, P3.I-01, P3.I-02 and P6.B-01 hold: same pins, tier routing,
@@ -48,14 +44,23 @@ independent verdicts and gate behavior. Check focused packages, adoption and dis
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P3.B-02 | Compare reasons, bytes, full sources and a planted blocker across changed triggers | 0 | NOT_RUN |
-| A2 | P4.B-01 | Reject drift; use full policy for proposals and uncertain coverage | 0 | NOT_RUN |
+| A1 | P3.B-02 | Compare reasons, bytes, full sources and a planted blocker across changed triggers | 0 | PASS |
+| A2 | P4.B-01 | Reject drift; use full policy for proposals and uncertain coverage | 1 | PASS |
+
+Linux x86_64, Bash 5.2, Git 2.43, Python 3.12. Local `bash tests/` suites,
+exit 0: at c3b3aa8 `test_review_package.sh` (183 assertions) and
+`test_review_lenses.sh` (350, simulated host); at eff1371
+`test_binding_policies.sh` (150, disposable local install). The first duplicate-key
+fixture had a substitution error; corrected and checked the diagnostic.
+The misplaced blocker was deferred in preview but required in full. Source
+package at c3b3aa8, test lens, unknown effects: no trusted map, 6,039/6,039 bytes.
+No independent trial or observed saving yet.
 
 ## State
 
-**Step**: implementation
-**Waiting on**: nothing
-**Next**: Exercise the comparison before independent review.
+**Step**: review
+**Waiting on**: independent review
+**Next**: Check policy coverage, dispatch and fallback on the final head.
 
 LOCAL_ONLY on 015-policy-reading; user authorized implementation and local commits only.
 No holds or PR. Initial strict doctor found the unfilled change scaffold.
