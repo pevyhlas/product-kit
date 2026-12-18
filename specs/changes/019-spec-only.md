@@ -50,14 +50,21 @@ alongside the first successful tracked change and committed pin verification.
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P4.B-06, R-13 | `tests/test_spec_only.sh`: seed, check and diagnose without installation | 0 | NOT_RUN |
-| A2 | P4.B-06, R-05 | `tests/test_spec_only.sh`: preserve knowledge, verify pin and reject downgrades | 0 | NOT_RUN |
+| A1 | P4.B-06, R-13 | `tests/test_spec_only.sh`: seed, check and diagnose without installation | 1 | PASS |
+| A2 | P4.B-06, R-05 | `tests/test_spec_only.sh`: preserve knowledge, verify pin and reject downgrades | 1 | PASS |
+
+Linux x86_64, Bash 5.2.21, Git 2.43.0. At a27e74d, `bash tests/test_spec_only.sh`
+passed 36 assertions: one file, negative checks, independent clone without kit,
+same spec blob in the first local change, committed pin verified, drift rejected.
+`bash tests/test_ci_shards.sh` passed 462. At 7db4c51, `bash tests/test_init.sh`
+passed 363 and `bash tests/test_generalization.sh` passed 58. All exited 0.
+No live host, native macOS, full suite or owner trial.
 
 ## State
 
-**Step**: building
-**Waiting on**: nothing
-**Next**: Complete the progression and refusal checks.
+**Step**: review
+**Waiting on**: independent design review and owner
+**Next**: Review the entry, preservation and first-install boundary against #446.
 LOCAL_ONLY on 019-spec-only; local implementation and commits requested. No PR or holds.
 Baseline 7db4c51: disposable exit clone lacked Git author configuration; set fixture
 identity locally. Structural review requires T3 for the part spec; raised from T2.
