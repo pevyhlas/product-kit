@@ -346,11 +346,12 @@ assert_file "$pkg/delta.patch"
 
 it 'map edits are proposals and a verified hash does not establish coverage'
 for replacement in '["lens:test"]' '["effect:typo"]' '"always", "docs/core.md": "always"'; do
-    sed "s/\"always\"/$replacement/" "$map" > next
+    sed "s|\"always\"|$replacement|" "$map" > next || exit 1
     mv next "$map"
     bind_map
     run bash "$bin/check-adoption.sh" --reading-map
     assert_eq 1 "$STATUS" "invalid trigger or duplicate classification: $replacement"
+    assert_contains "$OUTPUT" "Invalid reading map:"
     git restore "$map"
 done
 sed '/docs\/core.md/d' "$map" > next
