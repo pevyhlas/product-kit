@@ -21,7 +21,7 @@ CONCLUSIONS = {
     "ACTION_REQUIRED", "TIMED_OUT", "CANCELLED", "FAILURE", "SUCCESS", "NEUTRAL",
     "SKIPPED", "STARTUP_FAILURE", "STALE",
 }
-MERGE_STATES = {"DIRTY", "UNKNOWN", "BLOCKED", "BEHIND", "UNSTABLE", "HAS_HOOKS", "CLEAN"}
+MERGE_STATES = {"DIRTY", "UNKNOWN", "BLOCKED", "BEHIND", "UNSTABLE", "HAS_HOOKS", "CLEAN", "DRAFT"}
 # These active branch rules do not define named required status checks.
 OTHER_BRANCH_RULES = {
     "branch_name_pattern", "code_scanning", "commit_author_email_pattern", "commit_message_pattern",

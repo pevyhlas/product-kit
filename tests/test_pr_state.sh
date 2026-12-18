@@ -95,6 +95,15 @@ run bash "$status_sh" --pr "$pr" --pr "$pr"
 assert_eq 2 "$STATUS"
 assert_eq '' "$(cat "$GH_STUB_DIR/requests")"
 
+it 'GitHub DRAFT is an observable merge state, not an unavailable snapshot'
+pr_metadata "$HEAD_SHA" | jq '.data.repository.pullRequest.mergeStateStatus="DRAFT"' \
+    > "$ROUTES/graphql_PrdkitPRFacts.json"
+run bash "$status_sh" --pr "$pr"
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq true "$(jq '.delivery | .status == "observed" and .draft and .merge_state == "DRAFT"
+    and .state == "OPEN" and .authority == "none"' <<< "$OUTPUT")" "$OUTPUT"
+pr_metadata "$HEAD_SHA" > "$ROUTES/graphql_PrdkitPRFacts.json"
+
 it 'a dismissal during the read invalidates an approval even when the head has not moved'
 gh api graphql -f 'query=query PrdkitReviews { repository }' -F number=7 > "$GH_STUB_DIR/reviews-response.json" || exit 1
 jq '.data.repository.pullRequest.reviews.nodes[1].state="DISMISSED"' \

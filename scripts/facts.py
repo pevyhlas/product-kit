@@ -499,6 +499,15 @@ def bounds_fact(snapshot, change_id, base, head, unsafe_path, tools, stamps, top
     return bounds
 
 
+def diff_result(status):
+    """Derive the public result from the process status, never from diagnostic text."""
+    if status is None:
+        return "diff check failed (could not start)"
+    require(-255 <= status <= 255, "invalid diff check exit status")
+    return {0: "clean", 2: "whitespace or conflict-marker findings"}.get(
+        status, f"diff check failed (exit {status})")
+
+
 def collect(collector, snapshot, change_id, base, head, pr, host="github"):
     inputs = snapshot.inputs(base, head)
     tools = bounds_tools_read(collector)
@@ -531,8 +540,9 @@ def collect(collector, snapshot, change_id, base, head, pr, host="github"):
 
     facts = {"doctor": worktree_fact("doctor.sh", doctor=True), "bounds": bounds}
     diff = snapshot.fact([*DIFF, "--check", span, "--"])
-    diff["result"] = {0: "clean", 2: "whitespace or conflict-marker findings"}.get(
-        diff["exit_status"], f"diff check failed ({diff['result']})")
+    if diff["exit_status"] is None:
+        diff["stderr"] = diff["result"]
+    diff["result"] = diff_result(diff["exit_status"])
     facts["diff_check"] = diff
     facts["adoption"] = worktree_fact("check-adoption.sh", doctor=False)
     if host == "none":
@@ -711,8 +721,12 @@ def check_provenance(pack, base, head):
             facts["diff_check"]["command"] == [*DIFF, "--check", span, "--"] and
             facts["path_checks"]["command"] == [*DIFF, "--name-only", "-z", "--no-renames", span, "--"],
             "facts commands do not match range")
-    require((facts["diff_check"]["result"] == "clean") == (facts["diff_check"]["exit_status"] == 0),
-            "inconsistent diff check")
+    diff = facts["diff_check"]
+    # Earlier v5 collectors included the OS error in the no-process result.
+    require((diff["exit_status"] is None) == (diff["details"] is None), "inconsistent diff check output")
+    legacy_error = (diff["exit_status"] is None and "stderr" not in diff
+                    and re.fullmatch(r"diff check failed \(could not start: [^\r\n]+\)", diff["result"]))
+    require(legacy_error or diff["result"] == diff_result(diff["exit_status"]), "inconsistent diff check")
     ci = facts["ci"]
     require(digest(json_bytes(ci)) == inputs["ci_sha256"], "CI input stamp mismatch")
     details = ci["details"]
@@ -733,7 +747,9 @@ def locators(pack, stamp):
         fact = pack["facts"][name]
         if name == "bounds":
             result = fact["state"]
-        elif name in {"diff_check", "path_checks"} or isinstance(fact["details"], dict):
+        elif name == "diff_check":
+            result = diff_result(fact["exit_status"])
+        elif name == "path_checks" or isinstance(fact["details"], dict):
             result = fact["result"]
         else:
             result = "not collected"
