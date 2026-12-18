@@ -39,8 +39,6 @@ then verify the original owner review and each independent fit on request (D-03,
 
 ## Tasks
 
-- [ ] T003 Withhold stale review requirements when the evaluated range moves (A2).
-
 ## Checks
 
 R-02, R-11, R-12: inspect the owner tradeoff, same-path deviation and unchanged gate.
@@ -50,11 +48,11 @@ R-02, R-11, R-12: inspect the owner tradeoff, same-path deviation and unchanged 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
 | A1 | P3.B-03, P5.I-01 | Two deliveries, same-path deviation and launcher refusal diagnostics | 3 | PASS |
-| A2 | P6.I-01 | Structural JSON, policy resolution and delegated gate regressions | 5 | FAIL |
+| A2 | P6.I-01 | Structural JSON, policy resolution and delegated gate regressions | 6 | PASS |
 | A3 | R-05 | Trusted 4f78073 installation probe | 1 | PASS |
 
-At `c674795`, 2,591 offline Linux assertions, structural T3 and both trusted
-installs passed. See `correction-4.md` for the skipped checks and parity.
+At `f59b957`, 2,837 offline Linux assertions, structural T3 and both trusted
+installs passed. See `correction-5.md` for stable and moved revisions.
 
 ## Alternatives
 
@@ -64,16 +62,15 @@ Owner, conversation selection for IN-b35407eb30ad r1, 2026-12-18:
 “Align limits (Recommended)”. Allow up to two further A2 review fixes
 (review limit 5, A2 limit 6) for skipped evaluations and parity.
 
-At `6dafb58` an executable record or log could skip a decision check and
-suggest T1 instead of T3. Report unknown when evaluation is incomplete.
+Skipped checks or a moved target could hide mandatory reviews. Report
+unknown until the full evaluation is bound to the current revisions.
 Alternatively keep GitHub required reviews and the existing gate alone, or
 use only the brief. Neither alternative proves prior coverage.
 
 ## State
 
-**Step**: T003 · verify the final binding of the whole advisory.
-**Waiting on**: none
-**Next**: Check stable and moved targets before independent re-review.
-Review fixes 5/5; A1 3/3, A2 5/6, A3 1/3. Linked-spec fix 1; metadata fix 1.
-Late rebind baseline: stale T2 lenses during review and scope reads.
+**Step**: review
+**Waiting on**: independent T3 re-review
+**Next**: Recheck final binding and full change before closing. Stop on failure.
+Review fixes 5/5; A1 3/3, A2 6/6, A3 1/3. Linked-spec, metadata and late rebind fixes: 1 each.
 017-owner-scope, LOCAL_ONLY, no PR or holds.
