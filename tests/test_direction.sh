@@ -93,7 +93,11 @@ assert_eq "$(git rev-parse HEAD)" "$(jq -r .basis_commit <<< "$direction")"
 it 'doctor compares both structured stage fields and ignores lookalike anchors in examples'
 edit 's/Idea · next: MVP/Demo · next: GA/' specs/product.md
 edit 's/^## D-01/## Moved D-01/' "$choice"
-printf '```\n## D-01 One request service, not a help desk\n```\n' >> "$choice"
+cat >> "$choice" <<'MD'
+```
+## D-01 One request service, not a help desk
+```
+MD
 run doctor --strict
 assert_eq 1 "$STATUS"
 assert_contains "$OUTPUT" 'conflicts with Lifecycle Now: Idea'
@@ -147,7 +151,13 @@ assert_eq unknown "$(jq -r .freshness <<< "$direction")"
 rm .git/shallow
 
 it 'a legacy spec with only a literal example keeps its existing status and diagnostics'
-printf '# Product\n```\n## Direction\n- **Next proof**: example\n```\n' > specs/SPEC.md
+cat > specs/SPEC.md <<'MD'
+# Product
+```
+## Direction
+- **Next proof**: example
+```
+MD
 snapshot
 assert_eq null "$direction"
 run doctor --strict
@@ -182,6 +192,40 @@ excess 0 'exactly 100 reading lines fit with 20 for direction'
 excess 1 'twenty-one direction reading lines bring the total to 101'
 run doctor --budget-snapshot
 assert_eq $'prdkit-reading-excess-v1\n1\tspecs/product.md' "$OUTPUT"
+
+it 'linked stage labels match the custom lifecycle at the full split summary limit'
+cat > specs/product/lifecycle.md <<'MD'
+# Lifecycle
+**Stages**: Idea > Demo > Pilot 0 > MVP
+**Now**: Demo · **Next**: Pilot 0
+## Demo
+## Pilot 0
+MD
+printf '# Owner inbox\n\n## Waiting for you\n\n## To incorporate\n' > specs/inbox.md
+for stage in Demo '[Demo](product/lifecycle.md#demo)'; do
+    # The linked current stage pushes the 98-character header onto a second reading line.
+    remaining=79
+    [ "$stage" = Demo ] || remaining=78
+    {
+        printf '**Stage**: %s · next: [Pilot 0](product/lifecycle.md#pilot-0) · [waiting on the owner](inbox.md)\n' "$stage"
+        block 15
+        other "$remaining"
+    } > "$summary"
+    run doctor --strict --json
+    assert_eq 0 "$STATUS" "80 + 20 lines with current stage $stage: $OUTPUT"
+    assert_eq 0 "$(jq .budget_excess_reading_lines <<< "$OUTPUT")" 'linked labels preserve the allowance'
+done
+save 'return to split layout with linked custom stages'
+snapshot
+assert_eq unchanged "$(jq -r .freshness <<< "$direction")" 'reintroduced summary starts a new basis'
+assert_eq "$(git rev-parse HEAD)" "$(jq -r .basis_commit <<< "$direction")"
+edit 's/\[Demo\]/[Idea]/; s/\[Pilot 0\]/[MVP]/' "$summary"
+run doctor --strict
+assert_eq 1 "$STATUS" 'matching destinations cannot mask incorrect visible labels'
+assert_contains "$OUTPUT" 'Stage Idea conflicts with Lifecycle Now: Demo'
+assert_contains "$OUTPUT" 'next MVP conflicts with Lifecycle Next: Pilot 0'
+assert_contains "$OUTPUT" 'Reading lines over budget (total): 0' 'stage mismatch does not consume Direction space'
+rm specs/product/lifecycle.md specs/inbox.md
 
 it 'literal, duplicate, empty and misplaced headings grant no allowance'
 { printf '<!--\n'; block 1; printf '%s\n' '-->'; other 80; } > "$summary"

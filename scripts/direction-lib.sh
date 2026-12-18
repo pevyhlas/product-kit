@@ -14,7 +14,15 @@ direction_fields() { # summary on stdin; signature mode emits only the five valu
     LC_ALL=C awk -v mode="$1" -v now="$SPEC_STAGE_NOW" -v upcoming="$SPEC_STAGE_NEXT" \
         -v stage_order="$SPEC_STAGE_ORDER" -v stage_custom="$SPEC_STAGE_CUSTOM" \
         "$SPEC_SKIP_AWK $DIRECTION_HEADING_AWK $SPEC_STAGE_AWK"'
-        function issue(s) { if (mode != "signature") print "error\037" s }
+        function issue(s) { if (mode != "signature") print (checking_stage ? "stage" : "error") "\037" s }
+        function stage_label(s) {
+            s=stage_trim(s)
+            if (s ~ /^\[[^][]+\]\([^)]+\)/) {
+                sub(/^\[/,"",s); sub(/\]\([^)]+\)/,"",s)
+            }
+            sub(/[;(].*/,"",s)
+            return stage_trim(s)
+        }
         function flush(   i,k) {
             if (!section || !("Next proof" in fields || "Basis" in fields)) return
             if (title!="Direction" && !("Next proof" in fields && "Basis" in fields)) return
@@ -50,9 +58,9 @@ direction_fields() { # summary on stdin; signature mode emits only the five valu
             }
             if (!body && sub(/^\*\*Stage\*\*:[ \t]*/,"")) {
                 stages++; split($0,parts,/·/)
-                current=parts[1]; sub(/[;(].*/,"",current)
+                current=stage_label(parts[1])
                 if (sub(/^[ \t]*next:[ \t]*/,"",parts[2])) {
-                    after=parts[2]; sub(/[;(].*/,"",after); has_next=1
+                    after=stage_label(parts[2]); has_next=1
                 }
             }
             if (section && blank && NR==last+1) lines=lines " " NR
@@ -67,11 +75,12 @@ direction_fields() { # summary on stdin; signature mode emits only the five valu
             flush()
             if (!blocks) exit
             if (!length(target) || seen[target]!=1) issue("missing or ambiguous direction heading")
+            checking_stage=1
             if (stages>1) issue("duplicate Stage")
             if (stages && now!="") {
-                if (stage_rank(current)!=stage_rank(now)) issue("Stage conflicts with Lifecycle Now: " now)
+                if (stage_rank(current)!=stage_rank(now)) issue("Stage " current " conflicts with Lifecycle Now: " now)
                 if (has_next && (upcoming=="" || stage_rank(after)!=stage_rank(upcoming)))
-                    issue("next conflicts with Lifecycle Next: " upcoming)
+                    issue("next " after " conflicts with Lifecycle Next: " upcoming)
             }
         }'
 }
@@ -99,10 +108,13 @@ direction_section() { # heading anchor, today; Markdown on stdin
         END { if (matches!=1) exit 1 }'
 }
 
-direction_blob() { # root commit path
+direction_blob() { # root commit path [--summary]
     local blob
-    blob="$(_spec_regular_blob_at "$1" "$2" "$3")" && [ -n "$blob" ] &&
-        verify_lines _spec_history_git "$1" cat-file blob "$blob"
+    blob="$(_spec_regular_blob_at "$1" "$2" "$3")" || return 1
+    # A verified deletion ends the preceding summary history. A missing basis
+    # at the selected revision, or a failed tree lookup, is still unknown.
+    if [ -z "$blob" ]; then [ "${4:-}" = --summary ]; return; fi
+    verify_lines _spec_history_git "$1" cat-file blob "$blob"
 }
 
 direction_baseline() { # root summary current fields
@@ -115,7 +127,7 @@ direction_baseline() { # root summary current fields
     local count=0
     while IFS= read -r rev; do
         [[ "$rev" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || return 1
-        prior="$(direction_blob "$1" "$rev" "$2" | direction_fields signature)" || return 1
+        prior="$(direction_blob "$1" "$rev" "$2" --summary | direction_fields signature)" || return 1
         [ "$prior" = "$signature" ] || break
         candidate="$rev"; count=$((count+1))
     done <<< "$revisions"
@@ -125,6 +137,7 @@ direction_baseline() { # root summary current fields
 # shellcheck disable=SC2034 # direction_load populates the calling status/doctor view.
 direction_load() { # root mode (doctor, focus or overview) today
     local root="$1" mode="$2" summary=specs/product.md fields key value rest ref path part anchor current old row
+    local stage_errors=0
     local GIT_ALLOW_PROTOCOL='' GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1
     export GIT_ALLOW_PROTOCOL GIT_NO_LAZY_FETCH GIT_NO_REPLACE_OBJECTS
     direction_errors=(); direction_signals=()
@@ -143,6 +156,7 @@ direction_load() { # root mode (doctor, focus or overview) today
             Later) direction_later="$value" ;;
             Basis) direction_basis="$value" ;;
             Question) direction_question="$value" ;;
+            stage) direction_errors+=("$value"); stage_errors=$((stage_errors+1)) ;;
             error) direction_errors+=("$value") ;;
         esac
     done <<< "$fields"
@@ -184,7 +198,8 @@ direction_load() { # root mode (doctor, focus or overview) today
     done
     if [ "${#direction_errors[@]}" -gt 0 ]; then
         direction_freshness=unknown
-        direction_lines=""
+        # A conflicting stage outside the block does not change its reading size.
+        [ "${#direction_errors[@]}" -eq "$stage_errors" ] || direction_lines=""
         direction_signals+=("${direction_errors[@]}")
     fi
 }
