@@ -21,7 +21,7 @@ by skipping releases, before disturbing a working installation (#446).
 
 | Level | ID | Edit | Note |
 |-------|----|------|------|
-| L2 | P4.B-06 | Add | Compare selected releases without changing the pin (R-05, R-13). |
+| L2 | P4.B-07 | Add | Compare selected releases without changing the pin (R-05, R-13). |
 
 ## Bounds
 
@@ -43,15 +43,15 @@ trusted kit checkout so even projects on older pins can plan without installing.
 
 ## Checks
 
-P4.B-06 narrows the pre-upgrade choice in J-04. Check range boundaries, missing
+P4.B-07 narrows the pre-upgrade choice in J-04. Check range boundaries, missing
 evidence, both hosts and the existing installer’s ownership and recovery rules.
 
 ## Acceptance
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P4.B-06, R-13 | Source comparison, staying pinned, skipped releases and refusals | 1 | PASS |
-| A2 | P4.B-06, P4.I-01, R-05 | Local and GitHub install jumps, overrides and interrupted recovery | 1 | PASS |
+| A1 | P4.B-07, R-13 | Source comparison, staying pinned, skipped releases and refusals | 1 | PASS |
+| A2 | P4.B-07, P4.I-01, R-05 | Local and GitHub install jumps, overrides and interrupted recovery | 1 | PASS |
 
 48aa739dd56c8a2288a4482353b5a94cba6330ef · Linux x86_64, Bash 5.2.21,
 Git 2.43.0, offline, exit 0:

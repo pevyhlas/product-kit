@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Product-Kit covers: P4.B-06 P4.I-01 R-05 R-13
+# Product-Kit covers: P4.B-07 P4.I-01 R-05 R-13
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 export GIT_ALLOW_PROTOCOL='' GIT_NO_LAZY_FETCH=1
 impact="$PK_ROOT/scripts/maintainer/upgrade-impact.sh"
