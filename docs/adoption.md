@@ -7,6 +7,7 @@
 Try one decision before tracking changes. From your project’s Git root (at least
 one commit, no `specs/` or `.prdkit/`), use a separate, trusted checkout of this
 revision. You need Bash and Git, no agent, host account or CI.
+Use a full checkout or Git 2.45+ with the needed trees available locally.
 
 ```bash
 kit=/path/to/product-kit
@@ -24,7 +25,7 @@ alternative. Keep assumptions distinct from owner decisions. For example:
 - **R-01 Keep the booking** (hypothesis): If the new slot goes, keep the old one (J-01).
 ```
 
-`check` reads the single file for leftover prompts, a current journey, duplicate
+`check` looks for leftover prompts, a journey due now, duplicate
 or undefined IDs, lifecycle conflicts and the [reading budget](../workflows/spec.md#budgets).
 Review the meaning yourself. Commit the spec in your project. To stop, simply
 stop using the external checkout; your Markdown and its history stay put.

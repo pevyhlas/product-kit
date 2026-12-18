@@ -14,7 +14,7 @@ case "${1:-}:$#" in
     *) echo "$usage" >&2; exit 2 ;;
 esac
 
-export GIT_NO_LAZY_FETCH=1
+export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL='' GIT_NO_REPLACE_OBJECTS=1
 root="$(git rev-parse --show-toplevel)"
 [[ . -ef "$root" && ! . -ef "$scripts/.." ]] || fail 'Run from the root of your project.'
 file=specs/SPEC.md
@@ -22,6 +22,8 @@ refusal="Spec only needs an uninstalled project with no other specs. Keep existi
 [[ ! -e .prdkit && ! -L .prdkit && ! -L specs ]] || fail "$refusal"
 
 # Also catch deleted or sparse paths. A missing working copy is not a fresh start.
+spec_objects_local "$root" ||
+    fail 'Cannot guarantee offline Git object reads. Use a full checkout or Git 2.45+ for partial clones.'
 tracked="$(verify_lines git ls-files --with-tree=HEAD -- .prdkit specs)" ||
     fail 'Cannot check existing work. Use a Git checkout with at least one commit.'
 if [ "$1" = init ]; then
@@ -51,13 +53,17 @@ read -r reading lines <<< "$measure"
 [[ "$reading" =~ ^[0-9]+$ && "$lines" =~ ^[0-9]+$ ]] || fail "Cannot measure $file."
 [ "$reading" -le 300 ] || fail "$file exceeds 300 reading lines; see workflows/spec.md for the split layout."
 
+stages="$(verify_lines spec_stages "$root")"
 items="$(verify_lines spec_items "$root" "$file")"
 citations="$(verify_lines spec_citations "$root" "$file")"
-printf '%s\n%s\n' "$items" "$citations" | awk -F "$SPEC_SEP" '
+printf '%s\n' "$stages" "$items" "$citations" |
+awk -F "$SPEC_SEP" -v now="$SPEC_STAGE_NOW" -v stage_order="$SPEC_STAGE_ORDER" \
+    -v stage_custom="$SPEC_STAGE_CUSTOM" "$SPEC_STAGE_AWK"'
+    NF == 3 && now != "" && stage_rank($2) > stage_rank(now) { later[$1]=1 }
     NF == 7 {
         if ($1 in defined) { print "Duplicate ID " $1 " at " $7; bad=1 }
         defined[$1]=$7
-        if ($1 ~ /^J-[0-9][0-9]+$/ && $5 == "no") journey=1
+        if ($1 ~ /^J-[0-9][0-9]+$/ && $5 == "no" && !($1 in later)) journey=1
     }
     NF == 2 && !($1 in defined) { print "Undefined ID " $1 " at " $2; bad=1 }
     END {

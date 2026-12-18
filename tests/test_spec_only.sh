@@ -17,6 +17,40 @@ git config user.name test
 git config user.email t@example.com
 git commit --allow-empty -qm initial
 
+it 'a missing HEAD tree in a partial clone cannot trigger a fetch or seed a spec'
+git init -q ../partial
+cd ../partial
+echo 'existing' > README
+git add README
+git -c user.name=test -c user.email=t@example.com commit -qm existing
+tree="$(git rev-parse 'HEAD^{tree}')"
+rm ".git/objects/${tree:0:2}/${tree:2}"
+git config remote.placeholder.url "$PWD/absent"
+git config remote.placeholder.promisor true
+# Exercise the old-Git refusal even on runners with lazy-fetch protection.
+mkdir legacy
+REAL_GIT="$(command -v git)"; export REAL_GIT
+cat > legacy/git <<'EOF'
+#!/bin/sh
+if [ "$1" = version ]; then echo 'git version 2.44.0'; exit 0; fi
+unset GIT_NO_LAZY_FETCH
+exec "$REAL_GIT" "$@"
+EOF
+chmod +x legacy/git
+for search in "$PWD/legacy:$PATH" "$PATH"; do
+    : > trace
+    run env PATH="$search" GIT_TRACE="$PWD/trace" bash "$start" init
+    assert_eq 1 "$STATUS" "$OUTPUT"
+    if [ "$search" != "$PATH" ]; then
+        assert_contains "$OUTPUT" 'Cannot guarantee offline Git object reads'
+        assert_not_contains "$(cat trace)" ' ls-files ' 'legacy Git stops before reading the tree'
+    fi
+    assert_contains "$(cat trace)" 'rev-parse' 'Git tracing is active'
+    assert_not_contains "$(cat trace)" ' fetch ' 'no internal promisor fetch'
+    assert_eq absent "$([ -e specs ] && echo present || echo absent)" 'no scaffold'
+done
+cd ../project
+
 it 'only the project spec is seeded and an unfilled draft fails'
 run bash "$start" init
 assert_eq 0 "$STATUS" "$OUTPUT"
@@ -61,6 +95,43 @@ printf '# Appointments\n' > specs/SPEC.md
 run bash "$start" check
 assert_eq 1 "$STATUS"
 assert_contains "$OUTPUT" 'Define a current journey'
+git restore specs/SPEC.md
+
+it 'a current journey must be live and due under the project stage order'
+cat > specs/SPEC.md <<'EOF'
+## Lifecycle
+**Now**: Demo
+**Next**: MVP
+
+## Journeys
+- **J-01 Reschedule** (hypothesis, from: MVP): Compare times while booked.
+EOF
+run bash "$start" check
+assert_eq 1 "$STATUS" 'only journey is due after Demo'
+assert_contains "$OUTPUT" 'Define a current journey'
+echo '- **J-02 Cancel** (retired: no longer offered)' >> specs/SPEC.md
+run bash "$start" check
+assert_eq 1 "$STATUS" 'adding a retired journey does not supply a current one'
+echo '- **J-03 View** (hypothesis): See the original booking.' >> specs/SPEC.md
+run bash "$start" check
+assert_eq 0 "$STATUS" "mixed stages: $OUTPUT"
+cat > specs/SPEC.md <<'EOF'
+## Lifecycle
+**Stages**: Pilot > Field Trial > Release
+**Now**: Pilot
+
+## Journeys
+- **J-01 Reschedule** (hypothesis, from: field trial): Compare alternatives.
+EOF
+run bash "$start" check
+assert_eq 1 "$STATUS" 'custom future stage'
+assert_contains "$OUTPUT" 'Define a current journey'
+echo '- **J-02 View** (hypothesis, from: Pilot): See the booking.' >> specs/SPEC.md
+run bash "$start" check
+assert_eq 0 "$STATUS" "custom current stage: $OUTPUT"
+echo '- **J-01 Reschedule** (hypothesis, from: MVP): Compare alternatives.' > specs/SPEC.md
+run bash "$start" check
+assert_eq 0 "$STATUS" "without a lifecycle everything is due now: $OUTPUT"
 git restore specs/SPEC.md
 
 it 'without the kit a checkout retains the decision and its history'
