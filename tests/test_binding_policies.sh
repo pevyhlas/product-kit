@@ -329,7 +329,15 @@ git reset -q --hard "$first"
 
 it 'an unresolved dependency cannot be hidden behind a complete path map'
 mkdir -p specs/parts
-printf '# P1 Keys\n\n**Code**: `src/`\n\n## Interfaces\n\nUse D-42.\n' > specs/parts/p1-keys.md
+cat > specs/parts/p1-keys.md <<'MD'
+# P1 Keys
+
+**Code**: `src/`
+
+## Interfaces
+
+Use D-42.
+MD
 commit dependency
 compare edit
 full_policy 'uncertain context coverage'
