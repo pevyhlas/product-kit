@@ -8,7 +8,7 @@
 
 **Tags**:
 
-**Tier**: T2
+**Tier**: T3
 
 **Parent**: none
 
@@ -45,16 +45,30 @@ trusted kit checkout so even projects on older pins can plan without installing.
 
 P4.B-06 narrows the pre-upgrade choice in J-04. Check range boundaries, missing
 evidence, both hosts and the existing installer’s ownership and recovery rules.
+
 ## Acceptance
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P4.B-06, R-13 | Source comparison, staying pinned, skipped releases and refusals | 0 | NOT_RUN |
-| A2 | P4.B-06, P4.I-01, R-05 | Local and GitHub install jumps, overrides and interrupted recovery | 0 | NOT_RUN |
+| A1 | P4.B-06, R-13 | Source comparison, staying pinned, skipped releases and refusals | 1 | PASS |
+| A2 | P4.B-06, P4.I-01, R-05 | Local and GitHub install jumps, overrides and interrupted recovery | 1 | PASS |
+
+48aa739dd56c8a2288a4482353b5a94cba6330ef · Linux x86_64, Bash 5.2.21,
+Git 2.43.0, offline, exit 0:
+
+- A1/A2: `bash tests/test_upgrade_impact.sh` — PASS 51 assertions; includes a
+  missing summary, a reserved heading, managed drift and an interrupted install.
+- A2: `bash tests/test_upgrade_impact.sh --releases` — PASS 44 assertions.
+  3.8.1 → 3.13.0 and 3.10.0 → 3.12.1 in both copy profiles. Installer drift
+  preview followed by upgrade, local edits preserved, committed pin verified.
+- `bash tests/test_doc_links.sh` — PASS 206; `bash tests/test_script_safety.sh` — PASS 99.
+  No live host, native macOS, full suite or owner trial.
 
 ## State
 
-**Step**: building
-**Waiting on**: nothing
-**Next**: Exercise the comparison and selected upgrades before independent review.
-Local changes and commits only on 020-upgrade-impact; no PR or holds.
+**Step**: review
+**Waiting on**: independent design review and owner
+**Next**: Review the jump guidance, refusal cases and evidence at this head.
+LOCAL_ONLY on 020-upgrade-impact; local commits authorized, no PR or holds.
+Initial structural check at 48aa739 required T3 for the standalone L2 change.
+Raised the tier; no delegation claimed.
