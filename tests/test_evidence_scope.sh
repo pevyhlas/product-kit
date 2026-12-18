@@ -25,6 +25,11 @@ for scope in live unlisted; do
     assert_eq 1 "$STATUS" "$scope"
     assert_eq '[]' "$(jq -c .controls <<<"$OUTPUT")"
 done
+jq '.scope="unlisted"' original > index
+compare unlisted
+assert_eq 1 "$STATUS" 'matching index cannot define applicability'
+assert_eq '[["unknown-scope"],[]]' "$(jq -c '[.gaps,.controls]' <<<"$OUTPUT")"
+cp original index
 compare pilot 2026-05-01
 assert_eq 1 "$STATUS" 'expiry is exclusive'
 assert_contains "$OUTPUT" expired

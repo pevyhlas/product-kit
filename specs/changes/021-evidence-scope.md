@@ -50,6 +50,8 @@ that neither an expiry nor an unrecognized scope can silently reuse evidence.
 At a2c00aa, local Linux fixtures passed (25 assertions). One switch test
 covers two promises; changing scope, head, date or policy prevents reuse.
 CI planning passed 462 assertions. Live source retrieval is the project's job.
+Review follow-up: isolated an unlisted scope matching its own index, still
+rejected. All 27 assertions passed with the additional regression.
 
 ## State
 
