@@ -11,6 +11,8 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
 import datetime, json, re, sys
 from pathlib import Path
 
+if sys.version_info < (3, 11):
+    sys.exit("Review focus requires Python 3.11 or newer.")
 if len(sys.argv) not in (4, 5):
     sys.exit("Usage: review-focus.sh PACKAGE LENS {start|written|posted|request 'path#section'}")
 folder, lens, phase, *section = sys.argv[1:]
@@ -35,12 +37,15 @@ review_focus_build() {
         if git -C "$REPO_ROOT" merge-base --is-ancestor "$SINCE" "$BASE_SHA"; then :
         elif [ "$?" -eq 1 ]; then delta="$delta_from"; fi
     fi
-    SPEC_SKIP_AWK="$SPEC_SKIP_AWK" python3 -IB -X utf8 - "$PACKAGE_DIR" "$PACKAGE_SCRATCH" \
+    SPEC_SKIP_AWK="$SPEC_SKIP_AWK" CONTEXT_SPANS_AWK="$CONTEXT_SPANS_AWK" \
+        python3 -IB -X utf8 - "$PACKAGE_DIR" "$PACKAGE_SCRATCH" "$SCRIPT_DIR" \
         "$REPO_ROOT" "$CHANGE_ID" "$BASE_SHA" "$HEAD_SHA" "$SINCE" "$delta" "$obligation_status" "$@" <<'PY'
-import datetime, json, os, re, subprocess, sys
+import datetime, functools, json, os, re, subprocess, sys
 from pathlib import Path
 
-folder, scratch, root, change, base, head, since, delta, status, *names = sys.argv[1:]
+if sys.version_info < (3, 11):
+    sys.exit("Review focus requires Python 3.11 or newer.")
+folder, scratch, scripts, root, change, base, head, since, delta, status, *names = sys.argv[1:]
 pkg, tmp = Path(folder), Path(scratch)
 ctx, out = tmp / "context", pkg / "focus"
 out.mkdir()
@@ -62,7 +67,6 @@ def git(*args):
     return subprocess.check_output(["git", "-C", root, *args])
 
 # A --since comparison can narrow the first read, never transfer approval.
-full = (tmp / "full-paths").read_text().splitlines()
 old_base = git("merge-base", "--all", base, since).decode().strip() if delta != "full" else ""
 prior = {}
 for file, length, _, _ in rows(pkg / "manifest.tsv")[1:]:
@@ -72,9 +76,12 @@ for file, length, _, _ in rows(pkg / "manifest.tsv")[1:]:
     stamp = re.match(rb"# Review report\n\nReviewer: [^\n]+\nBase: ([0-9a-f]{40})\nHead: ([0-9a-f]{40})\n"
                      rb"Since: [^\n]+\nScope: [^\n]+\nModel: [^\n]+\n\nLens: ([a-z0-9_.-]+)\n", text)
     verdict = re.search(rb"\nVerdict: (PASS|FAIL)\nCounts: \d+ critical, \d+ high, \d+ medium, \d+ low\n\Z", text)
-    if (stamp and verdict and stamp[1].decode() == old_base and stamp[2].decode() == since
-            and b"\n## Findings\n" in text):
-        prior.setdefault(stamp[3].decode(), []).append((file, verdict[1].decode()))
+    if stamp and stamp[1].decode() == old_base and stamp[2].decode() == since and stamp[3].decode() in lenses:
+        # Check structure only. Trusted policy, applicability and identity are coordinator checks.
+        lint = subprocess.run(["bash", Path(scripts) / "review-report.sh", "lint", "--strict",
+                               "--rigor", "light", pkg / file], capture_output=True)
+        prior.setdefault(stamp[3].decode(), []).append(
+            (file, verdict[1].decode()) if verdict and not lint.returncode else None)
 
 # Only general overviews and whole-part discovery are demoted. Explicit citations,
 # bounds, policy, child, parent and historical obligations stay required even when
@@ -85,7 +92,7 @@ for file, rev, path, blob, first, last, kind, reason in rows(pkg / "context-mani
         continue
     broad = kind.startswith("reference-") and reason.startswith(("Canon (", "Part and cross-interface obligations ("))
     if broad or kind == "changed-spec":
-        sources[rev, path] = file
+        sources[rev, path] = (pkg / file).read_bytes()
     if (broad and kind == "reference-shared") or kind in ("bound-context", "changed-spec", "explicit-snapshot"):
         continue
     required.setdefault(file, f"{kind} {path}:{first}-{last}")
@@ -98,7 +105,7 @@ fallback = (status not in ("0", "2") or not records or
 core = (f"# {change} · {base}..{head}\n\n"
         "Open focus/lens-NAME.md for your assignment. Read diff.patch in full unless "
         "authorized to confirm. Check verified facts if supplied, context-gaps.txt, "
-        "bounds*.txt and all required sources below. Paths are package-relative. "
+        "bounds*.txt with their input bindings and all required sources below. Paths are package-relative. "
         "Use context-manifest.tsv for provenance. BASE binds; proposals and historical "
         "scope cannot override it. Expand for interfaces, missing proof or uncertainty. "
         "Missing required context leaves review pending.\n\n")
@@ -108,7 +115,7 @@ links, inline, shared = "", "", ""
 for file, label in required.items():
     item = f"{file} · {label}"
     data = (pkg / file).read_bytes()
-    if re.search(rb"[\x00-\x08\x0b-\x1f\x7f]", data):
+    if re.search(rb"[\x00-\x08\x0b-\x1f\x7f]|\xc2[\x80-\x9f]", data):
         fallback = True
         break
     if len(data) <= CAP:
@@ -136,102 +143,143 @@ else:
         write("required.md", shared)
 write("core.md", core)
 
-if fallback or not prior:
-    delta = "full"
-paths = (tmp / "expected").read_text().splitlines() if delta != "full" else full
+def paths(raw):
+    return [p.decode(errors="backslashreplace") for p in raw.split(b"\0") if p]
 
-def touches(path):
+def touches(start, path):
     diff = git("diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames",
-               "--unified=0", base if delta == "full" else delta, head, "--", ":(literal)" + path)
+               "--unified=0", start, head, "--", ":(literal)" + path)
     for a, b, c, d in re.findall(rb"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", diff, re.M):
-        for rev, line, count in ((base if delta == "full" else delta, a, b), (head, c, d)):
+        for rev, line, count in ((start, a, b), (head, c, d)):
             if count != b"0":
                 yield rev, int(line), int(line) + int(count or b"1") - 1
 
-def sections(data):
-    # Use the same literal-block exclusions as the spec reader.
-    program = os.environ["SPEC_SKIP_AWK"] + '\n!spec_skip($0) && /^#+[ \\t]+/ {print NR}'
-    starts = subprocess.check_output(["awk", program], input=data, env=dict(os.environ, LC_ALL="C"))
+def awk(data, program, *args):
+    return subprocess.check_output(["awk", *args, os.environ["SPEC_SKIP_AWK"] + program],
+                                   input=data, env=dict(os.environ, LC_ALL="C"))
+
+@functools.cache
+def parse(data):
+    # Exclude literal examples from ownership and citation discovery as well as headings.
+    live = awk(data, '\n!spec_skip($0) {print NR, $0}')
+    headings, visible = [], []
+    for row in live.split(b"\n"):
+        n, _, line = row.partition(b" ")
+        if re.match(rb"^#+[ \t]+", line):
+            headings.append(int(n))
+        visible.append(line.decode())
     lines = data.split(b"\n")
     if not lines[-1]:
         lines.pop()
-    edges = sorted({1, *map(int, starts.split()), len(lines) + 1})
-    for a, end in zip(edges, edges[1:]):
-        yield a, end - 1, b"\n".join(lines[a-1:end-1]).decode()
+    edges = sorted({1, *headings, len(lines) + 1})
+    return "\n".join(visible), [(a, end-1, b"\n".join(lines[a-1:end-1]).decode())
+                                for a, end in zip(edges, edges[1:])]
 
 def code_paths(text):
     for row in re.findall(r"\*\*Code\*\*:[ \t]*([^\n]+)", text):
         for token in re.findall(r"`([^`]+)`", row) or row.split(","):
             yield token.strip().removesuffix("**").rstrip("/")
 
-declared = set(re.findall(r"\bP\d+(?:\.\d+)*\b", "\n".join(records))) if delta == "full" else set()
-owners, matched, missing, candidates = set(), set(), set(), {}
-citations = set()
-changes = {}
-for (rev, path), file in sources.items():
-    data = (pkg / file).read_bytes()
-    try:
-        text = data.decode()
-    except UnicodeError:
-        missing.add(path)
-        continue
-    part = re.match(r"specs/parts/p(\d+(?:\.\d+)*)\b", path)
-    hits = {p for prefix in code_paths(text) if prefix for p in paths
-            if p == prefix or p.startswith(prefix + "/")} if part else set()
-    matched.update(hits)
-    owner = bool(part and (hits or path in paths or "P" + part[1] in declared))
-    if owner:
-        owners.add(path)
-        citations.update(re.findall(r"\b[DC]-\d+\b", text))
-    if not owner and path not in paths:
-        continue
-    if path in paths and path not in changes:
-        changes[path] = list(touches(path))
-    spans = changes.get(path, [])
-    for a, b, body in sections(data):
-        touched = any(side == rev and lo <= b and hi >= a for side, lo, hi in spans)
-        if owner or touched:
-            candidates[rev, path, a, b] = ("edited" if touched else "owner", body)
-
-# Resolve one hop from the affected parts using the builder's checked ID inventories.
+inventories = {}
 for rev, material, items in ((base, ctx / "base", ctx / "base-items"), (head, ctx / "material", ctx / "items")):
     if not items.exists():
         items = ctx / "items"
     ids = {}
     for row in items.read_text(errors="replace").split("\n"):
         fields = row.split("\x1f")
-        if len(fields) == 7 and fields[0] in citations:
+        if len(fields) == 7:
             ids.setdefault(fields[0], []).append(fields[-1])
-    for key in sorted(citations):
-        if len(ids.get(key, [])) != 1:
-            missing.add(f"{rev[:8]}:{key}")
-            continue
-        path, _, line = ids[key][0].rpartition(":")
-        if not path.startswith("specs/") or ".." in Path(path).parts or not line.isdigit():
-            missing.add(key)
+    inventories[rev] = material, ids
+
+@functools.cache
+def citation(rev, key):
+    material, ids = inventories[rev]
+    location, = ids.get(key, [])
+    path, _, line = location.rpartition(":")
+    if not path.startswith("specs/") or ".." in Path(path).parts or not line.isdigit():
+        raise ValueError
+    data = (material / path).read_bytes()
+    # A decision may own subheadings. Use the same whole ID span as mandatory citations.
+    spans = awk(data, os.environ["CONTEXT_SPANS_AWK"], "-v", "at=" + line)
+    a, b = map(int, spans.splitlines()[-1].split())
+    return (rev, path, a, b), b"\n".join(data.split(b"\n")[a-1:b]).decode()
+
+@functools.cache
+def scope(start):
+    # Index once per distinct reading range. A prior for one lens cannot narrow another.
+    initial = start == base
+    changed = paths((ctx / "changed-paths").read_bytes() if initial else
+                    git("diff", "--no-renames", "--ignore-submodules=none", "--name-only", "-z", start, head))
+    selected = set(re.findall(r"\bP\d+(?:\.\d+)*\b", "\n".join(records))) if initial else set()
+    documents = sources.copy()
+    if not initial:
+        # A reverted spec may be absent from both BASE and HEAD captures. Read the
+        # actual comparison objects, including the automatic merge tree for resolutions.
+        for rev in (start, head):
+            for entry in git("ls-tree", "-rz", rev, "--", "specs").split(b"\0"):
+                if not entry:
+                    continue
+                meta, _, raw = entry.partition(b"\t")
+                path = raw.decode(errors="backslashreplace")
+                if path in changed and meta.startswith(b"100") and path.endswith(".md"):
+                    documents[rev, path] = git("cat-file", "blob", meta.split()[2])
+    docs, mappings, missing, changes = {}, {}, set(), {}
+    for (rev, path), data in documents.items():
+        part = re.match(r"specs/parts/p(\d+(?:\.\d+)*)\b", path)
+        if not part and path not in changed:
             continue
         try:
-            for a, b, body in sections((material / path).read_bytes()):
-                if a <= int(line) <= b:
-                    candidates.setdefault((rev, path, a, b), (key, body))
-                    break
-            else:
-                missing.add(key)
-        except (FileNotFoundError, UnicodeError):
-            missing.add(key)
+            text, spans = parse(data)
+        except UnicodeError:
+            missing.add(path)
+            continue
+        key = "P" + part[1] if part else None
+        docs[rev, path] = key, text, spans
+        if part:
+            if path in changed:
+                selected.add(key)
+            for prefix in code_paths(text):
+                for p in changed:
+                    if prefix and (p == prefix or p.startswith(prefix + "/")):
+                        mappings.setdefault(p, set()).add(key)
+                        selected.add(key)
+        if path in changed and path not in changes:
+            changes[path] = list(touches(start, path))
 
-unmapped = [p for p in paths if p not in matched and not p.startswith("specs/")]
-index = ["revision\tpath\tfirst\tlast\treason\tsection"]
-unique = {}
-for (rev, path, a, b), (why, body) in candidates.items():
-    if (path, a, b, body) in unique:
-        continue
-    unique[path, a, b, body] = (rev, why)
-    title = body.partition("\n")[0].replace("\t", " ") if body.startswith("#") else ""
-    index.append(f"{rev}\t{path}\t{a}\t{b}\t{why}\t{title}")
-index.extend(f"-\t{p}\t-\t-\tunmapped\t-" for p in unmapped)
-index.extend(f"-\t{p}\t-\t-\tunresolved\t-" for p in sorted(missing))
-write("sections.tsv", "\n".join(index) + "\n")
+    citations, owners, candidates = set(), set(), {}
+    for (rev, path), (key, text, spans) in docs.items():
+        if key in selected:
+            owners.add(path)
+            citations.update(re.findall(r"\b[DC]-\d+\b", text))
+        for a, b, body in spans:
+            touched = any(side == rev and lo <= b and hi >= a for side, lo, hi in changes.get(path, []))
+            if key in selected or touched:
+                candidates[rev, path, a, b] = ("edited" if touched else "owner", body)
+    for key in sorted(citations):
+        for rev in inventories:
+            try:
+                span, body = citation(rev, key)
+                candidates.setdefault(span, (key, body))
+            except (FileNotFoundError, ValueError, subprocess.CalledProcessError):
+                missing.add(f"{rev[:8]}:{key}")
+
+    unmapped = [p for p in changed if p not in mappings and not p.startswith("specs/")]
+    ambiguous = [p for p, keys in mappings.items() if len(keys) > 1]
+    index = ["revision\tpath\tfirst\tlast\treason\tsection"]
+    unique = {}
+    for (rev, path, a, b), (why, body) in candidates.items():
+        signature = path, a, b, body
+        if signature not in unique or why == "edited":
+            unique[signature] = rev, why
+    for (path, a, b, body), (rev, why) in unique.items():
+        title = body.partition("\n")[0].replace("\t", " ") if body.startswith("#") else ""
+        index.append(f"{rev}\t{path}\t{a}\t{b}\t{why}\t{title}")
+    for reason, items in (("unmapped", unmapped), ("ambiguous", ambiguous), ("unresolved", sorted(missing))):
+        index.extend(f"-\t{ascii(p)[1:-1]}\t-\t-\t{reason}\t-" for p in items)
+    name = "sections.tsv" if initial else "delta-sections.tsv"
+    write(name, "\n".join(index) + "\n")
+    summary = f"{len(unmapped)} unmapped paths, {len(ambiguous)} ambiguous, {len(missing)} unresolved sources."
+    return name, changed, owners, unique, summary
 
 keywords = {"security": r"auth|storage|secur|privac|trust|access|encrypt|secret|permission",
             "test": r"test|verification|acceptance|check|failure",
@@ -240,27 +288,35 @@ keywords = {"security": r"auth|storage|secur|privac|trust|access|encrypt|secret|
 for lens in lenses:
     reports = prior.get(lens, [])
     title = f"# {lens} · {head}\n\n"
-    if len(reports) == 1:
+    confirm = len(reports) == 1 and reports[0] is not None and not fallback
+    index, changed, owners, unique, coverage = scope(delta if confirm else base)
+    if len(reports) == 1 and reports[0]:
         file, verdict = reports[0]
         title += f"Prior {old_base}..{since}: {verdict} ({file}); verify provenance and resolve every finding. No approval carry.\n"
-    if delta != "full" and len(reports) == 1 and not fallback:
+    if confirm:
         title += ("Start at delta.patch including resolutions. Check index.md → Package bindings. "
-                  "Only confirm with verified prior coverage and permission; otherwise read diff.patch in full.\n")
+                  "Only confirm with verified prior coverage and permission; otherwise read diff.patch in full. "
+                  "Section hints cover the delta only; use the full sources for wider review.\n")
     else:
         title += "Full review: diff.patch. No verified shortcut; check all earlier findings.\n"
-    if delta != "full":
-        title += "Section hints cover the delta only; use the full sources for wider review.\n"
     title += ("Read focus/core.md. Request extra path#section by revision. "
-              "Use focus/sections.tsv for omitted spans and gaps.\n")
+              f"Use focus/{index} for omitted spans and gaps.\n")
     entries = []
     for path in sorted(owners):
         entries.append((1, "Owner: " + path))
-    for path in paths:
+    for path in changed:
         if lens == "test" and re.search(r"test|spec[./]|fixture", path, re.I):
             entries.append((0, "Test change: " + path))
     for (path, a, b, body), (rev, why) in unique.items():
         relevant = lens in keywords and re.search(keywords[lens], path + "\n" + body, re.I)
-        rank = 0 if why == "edited" else 2 if relevant else 3 if why.startswith(("D-", "C-")) else 4
+        if why == "edited" and relevant:
+            rank = 0
+        elif relevant:
+            rank = 1
+        elif why == "edited":
+            rank = 2
+        else:
+            rank = 3 if why.startswith(("D-", "C-")) else 4
         if lens in ("test", "security") and rank == 4 and a != 1:
             continue
         entries.append((rank, f"{why} · {rev}:{path}:{a}-{b}\n{body}"))
@@ -270,8 +326,7 @@ for lens in lenses:
         if size(title) + size(text) + size(entry) + 200 <= CAP:
             text += "\n" + entry + "\n"
             shown += 1
-    summary = (f"Showing {shown}/{len(entries)} ranked entries; {len(unmapped)} unmapped paths, "
-               f"{len(missing)} unresolved sources. Check missing coverage before judging.\n")
+    summary = f"Showing {shown}/{len(entries)} ranked entries; {coverage} Check missing coverage before judging.\n"
     view = title + summary + text
     if size(view) > CAP:
         sys.exit("Focused view over budget")

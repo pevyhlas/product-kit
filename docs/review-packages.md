@@ -35,13 +35,13 @@ Use literal paths or directory prefixes in a part's **Code** field, for example
 `` **Code**: `src/labels/`, `tests/labels/` ``. Both revisions contribute.
 Views prioritize edited sections, owning parts, cited decisions and constraints.
 Security and test emphasize relevant sections; design, architecture and other
-lenses see broader part context. Check `focus/sections.tsv` for overflow,
-unmapped paths and unresolved citations. Expand for dependencies and missing
-coverage. Ranking cannot establish relevance or permission to skip an obligation.
+lenses see broader part context. Check `focus/sections.tsv` (`focus/delta-sections.tsv`
+for a follow-up) for overflow, ambiguous ownership, unmapped paths and unresolved citations.
+Expand for dependencies and missing coverage. Ranking cannot waive an obligation.
 
 For a correction add `--since "$previous"` and `--evidence PATH` per prior
-stamped lens report. Verify the copied reports against the originals. A matching
-head and lens help locate a verdict; they cannot authenticate it. Inspect
+stamped lens report (up to 1 MiB). Verify copies against the originals and prior
+policy. A matching base, head and lens locate a verdict; they cannot authenticate it. Inspect
 `delta.patch` and any resolutions first only with verified prior coverage.
 Follow the [merge rules](../workflows/review.md#merge) and brief. On a rewrite,
 incomplete delta, ambiguous evidence or changed scope, review the full range.

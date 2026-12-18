@@ -61,7 +61,8 @@ Keep the full diff available. Review a new closing delta when fresh approval is 
 
 ### Review evidence
 
-Send `.prdkit/templates/review-prompt-template.md`. Normally read the full `diff.patch` first and
+Send `.prdkit/templates/review-prompt-template.md`. On the standard route read
+the full `diff.patch` first and
 the verified `evidence/facts/summary.md` second if available, then `index.md` →
 **Review obligations**. Require `obligations.md` and full context when the index says so. Otherwise
 open supporting files only for findings or obligations. Confirm read paths, shell, network and
@@ -93,18 +94,18 @@ Choose one packaging route. Required lenses specify who must review, not how to 
   Repeat with the package's `evidence/facts` directory and `--expect-index "$stamp"`.
   Require both exits zero. On refusal or mismatch omit the facts, never reuse the old cache; rebuild without bad copies
   and supply verified fallback evidence. `facts.sh --verify` optionally recomputes in CI.
-   Use `--context <path>` for tracked HEAD files and `--evidence <path>` for completed local
-   results. `manifest.tsv` locates attachments under `evidence/`; `facts/` is reserved.
-   For large specs add `--lens NAME` per assignment. Start with `focus/core.md` and the
-   assigned view. Attach prior stamped reports with `--evidence` alongside `--since`.
+  Use `--context <path>` for tracked HEAD files and `--evidence <path>` for completed local
+  results. `manifest.tsv` locates attachments under `evidence/`; `facts/` is reserved.
+  For large specs add `--lens NAME` per assignment. Start with `focus/core.md` and the
+  assigned view. Attach prior stamped reports with `--evidence` alongside `--since`.
 - **Optional automated dispatch**: only if the project adopted it and meets
   `docs/review-dispatch.md` prerequisites (explicit GitHub lenses, single repository,
   open same-repo PR and selected record at HEAD), use `review_dispatch.py` instead.
   It builds one package and binds per-lens briefs. Resolve a refusal before proceeding;
   switching routes cannot waive a missing obligation.
   Keep expected digests outside reviewer write access. Supply additional evidence and trusted
-   prompts separately; never edit the sealed package. It does not attach `--facts`.
-   `--focus` builds the same views for the required lenses.
+  prompts separately; never edit the sealed package. It does not attach `--facts`.
+  `--focus` builds the same views for the required lenses.
 
 **Focused reads**: check the required sources in the core. Follow its fallback on gaps.
 Verify prior report, assignment, range, fixes and current obligations before requesting

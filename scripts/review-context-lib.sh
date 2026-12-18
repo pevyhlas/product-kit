@@ -4,8 +4,8 @@
 # No candidate scripts execute. The installed bounds command is called on object materialization.
 # shellcheck disable=SC2154,SC2034 # Builder globals and bounds' cross-source outputs.
 
-context_select_spans() { # source file; at/selector passed as awk -v arguments
-    awk "$@" "$SPEC_SKIP_AWK"'
+# shellcheck disable=SC2016 # Literal awk, shared with the optional lens reader.
+CONTEXT_SPANS_AWK='
         { text[NR]=$0; if (spec_skip($0)) next; live[NR]=1
           if ($0 ~ /^#+[ \t]+/) {
               h=$0; sub(/[ \t]+.*/, "", h); level[NR]=length(h)
@@ -41,6 +41,9 @@ context_select_spans() { # source file; at/selector passed as awk -v arguments
             } else exit 1
             print at "\t" end
         }'
+
+context_select_spans() { # source file; at/selector passed as awk -v arguments
+    awk "$@" "$SPEC_SKIP_AWK$CONTEXT_SPANS_AWK"
 }
 
 context_gap() {

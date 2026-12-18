@@ -22,6 +22,7 @@ small correction. Rebuilding the whole product context per lens delays feedback.
 | Level | ID | Edit | Note |
 |-------|----|------|------|
 | L2 | P3.B-01, P3.B-02 | Focus initial reads and repeat reviews | Retain complete evidence |
+| L2 | P5.B-03 | Bind assigned views to the handoff | Check package integrity |
 
 ## Bounds
 
@@ -54,7 +55,7 @@ Compare input bytes separately from reviewer latency and finding quality.
 |------|--------|-------|----------|--------|
 | A1 | P3.B-02 | Scope, cap, removed obligations and gap fixtures | 0 | NOT_RUN |
 | A2 | P3.B-01 | Resolution and stale prior report fixtures | 0 | NOT_RUN |
-| A3 | P3.I-01 | Dispatch, timing, expansion and installation checks | 0 | NOT_RUN |
+| A3 | P3.I-01, P5.B-03 | Dispatch, timing, expansion and installation checks | 0 | NOT_RUN |
 
 ## State
 
