@@ -54,7 +54,7 @@ github_review_policy() {
 
 github_review_page() { # repo number cursor [connection [owner-approval mode]]; exec in a dedicated process
     local repo="$1" number="$2" cursor="$3" connection="${4:-reviews}" query actor_type="" args=()
-    if [ "${5:-}" = exact-head-opt-in ]; then
+    if [ "${5:-}" = exact-head-opt-in ] || [ "${owner_scope:-false}" = true ]; then
         actor_type='__typename '
     fi
     query='query PrdkitReviews($owner:String!, $name:String!, $number:Int!, $endCursor:String) {
@@ -245,12 +245,12 @@ github_review_fetch_pages() { # private work directory and GitHub connection (re
 # publisher or candidate-authored report into an independent semantic fit verdict.
 # shellcheck disable=SC2154 # Bound subject and result supplied by check-review.sh.
 github_review_scope() {
-    local helper="$SCRIPT_DIR/review_owner_scope.py"
-    [ -f "$helper" ] && [ -n "$REVIEW_ACCOUNT_FIELDS" ] || return 1
-    owner_proof="$(python3 -IB -X utf8 "$helper" "$BASH" "$root" "$work" \
+    local helper="$SCRIPT_DIR/review-owner-scope.sh"
+    [ -f "$helper" ] && [ -f "$SCRIPT_DIR/review-report.sh" ] && [ -n "$REVIEW_ACCOUNT_FIELDS" ] || return 1
+    owner_proof="$("$BASH" "$helper" "$BASH" "$root" "$work" \
         "$review_repo" "$review_number" "${base_canonical#refs/remotes/origin/}" \
         "$import_base" "$head" "$decision_parent" "$decision_task" "$id" \
-        "$REVIEW_ACCOUNT_FIELDS" "$trusted_bindings" "$result" <<< "$approvals")" &&
+        "$REVIEW_ACCOUNT_FIELDS" "$trusted_bindings" "$result" "$rigor" <<< "$approvals")" &&
         jq -e '.advisory == true and (.status | IN("covered","new-decision","reserved","unproven"))
             and (.reason | type=="string" and length>0)' <<< "$owner_proof" >/dev/null
 }

@@ -1,14 +1,19 @@
-#!/usr/bin/env python3
-"""Optional, read-only decision trace for direct deliveries on the protected default.
-
-Invariants:
-Only an explicit owner review of the admitted tree plus independent exact-head
-fit for each removal can explain coverage. Never issue or modify a gate verdict.
-Threat model:
-Trust the running adapter, Git, gh and project protection setup. Treat candidate
-text, PR descriptions, incomplete observations and prior structural passes as
-insufficient. Reviewers, not this adapter, judge meaning and off-host restrictions.
-"""
+#!/usr/bin/env bash
+# Optional, read-only decision trace for direct deliveries on the protected default.
+#
+# Invariants:
+# Only an explicit owner review of the admitted tree plus independent exact-head
+# fit for each removal can explain coverage. Never issue or modify a gate verdict.
+#
+# Threat model:
+# Trust the running adapter, Git, gh and project protection setup. Treat candidate
+# text, PR descriptions, incomplete observations and prior structural passes as
+# insufficient. Reviewers, not this adapter, judge meaning and off-host restrictions.
+set -euo pipefail
+# Keep the established installer mapping. Only the trusted adapter directory
+# supplies modules and the report linter. FD 3 holds the native approval replay.
+scripts="$(CDPATH='' cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec python3 -IB -X utf8 - "$scripts" "$@" 3<&0 <<'PY'
 
 from datetime import date, datetime, timezone
 import json
@@ -17,7 +22,8 @@ import re
 import subprocess
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+SCRIPTS = Path(sys.argv.pop(1))
+sys.path.insert(0, str(SCRIPTS))
 import record_signals
 from review_check_map import changed_paths, glob_matches, positive_id, unique_object
 from review_merge import governance, local_reader
@@ -45,7 +51,7 @@ query PrdkitOwnerScope($owner:String!, $name:String!, $number:Int!, $branch:Stri
         allowsDeletions bypassPullRequestAllowances(first:1) { totalCount } } }
     current:pullRequest(number:$number) { ...Proof }
     open:pullRequests(states:OPEN,baseRefName:$branch,first:20) {
-      totalCount nodes { number files(first:100) { totalCount nodes { path } } } }
+      totalCount nodes { number headRefOid files(first:100) { totalCount nodes { path changeType } } } }
     HISTORY
   }
 }
@@ -95,7 +101,32 @@ def timestamp(value):
     return parsed.replace(tzinfo=timezone.utc)
 
 
-def review(pr, eligible, owners, kind, expected, merged):
+def check_fit(body, verdict, bash, work, rigor, target, head):
+    """Lint the actual report, then reconcile its verdict and scope with the marker."""
+    need("\r" not in body and "\0" not in body and body, "invalid-fit-report")
+    report = Path(work) / "scope-fit.md"
+    report.write_bytes((body if body.endswith("\n") else body + "\n").encode())
+    lint = subprocess.run([bash, SCRIPTS / "review-report.sh", "lint", "--strict", "--rigor", rigor, report],
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, timeout=10)
+    need(lint.returncode == 0 and not lint.stdout, "invalid-fit-report")
+    lines = body.removesuffix("\n").split("\n")
+    if lines[0] == "# Review report":
+        need(lines[2:5] == ["Reviewer: spec-fit", f"Base: {target}", f"Head: {head}"], "wrong-fit-stamps")
+        lines = lines[9:]
+    positive = verdict == "covered"
+    need(lines[0] == "Lens: spec-fit" and lines[-2] == ("Verdict: PASS" if positive else "Verdict: FAIL"),
+         "inconsistent-fit-verdict")
+    fields = ("Lens:", "Mapped share:", "Acceptance evidence:", "Deviations:", "Unmapped change:",
+              "Unsupported claim:", "Verdict:", "Counts:")
+    if positive:
+        need(all(sum(line.startswith(label) for line in lines) == 1 for label in fields)
+             and {"Mapped share: 100%", "Deviations: 0", "Unmapped change: none",
+                  "Unsupported claim: none"}.issubset(lines)
+             and any(re.fullmatch(r"Acceptance evidence: ([0-9]+)/\1", line) for line in lines),
+             "incomplete-fit")
+
+
+def review(pr, eligible, owners, kind, expected, merged, *, after=None, fit_context=None):
     """Only one unambiguous, unedited attestation, still its author's latest."""
     excluded = {pr["author"]["databaseId"]}
     identity(pr["author"])
@@ -121,20 +152,22 @@ def review(pr, eligible, owners, kind, expected, merged):
             need(row["state"] != "CHANGES_REQUESTED", "other-objection")
             continue
         latest[actor] = max(when, latest.get(actor, when))
-        lines = row["body"].splitlines()
+        line, _, body = row["body"].replace("\r\n", "\n").partition("\n")
         marker = f"Product-Kit {kind}: "
-        if not lines or not lines[0].startswith(marker):
+        if not line.startswith(marker):
             need(row["state"] != "CHANGES_REQUESTED", "other-objection")
             continue
-        need(sum(line.startswith(marker) for line in lines) == 1 and
+        need(not any(extra.startswith(marker) for extra in body.splitlines()) and
              row["lastEditedAt"] is None and row["author"]["databaseId"] not in excluded
              and row["commit"]["oid"] == pr["headRefOid"]
-             and (not merged or when < timestamp(pr["mergedAt"])), f"stale-or-ineligible-{kind}")
-        match = re.fullmatch(expected, lines[0][len(marker):])
+             and (not merged or when < timestamp(pr["mergedAt"]) <= datetime.now(timezone.utc)),
+             f"stale-or-ineligible-{kind}")
+        match = re.fullmatch(expected, line[len(marker):])
         need(match, f"wrong-{kind}-binding")
         value = match[1]
         if kind == "fit":
-            need(any(line.strip() for line in lines[1:]), "missing-fit-report")
+            need(when > after, "fit-before-admission")
+            check_fit(body, value, *fit_context)
         positive = kind == "decision" or value == "covered"
         need(row["state"] == ("APPROVED" if positive else "CHANGES_REQUESTED"), f"inactive-{kind}")
         matches.append((actor, when, key, value))
@@ -225,8 +258,13 @@ def trace(bash, root, work, target, head, parent, carrier, bindings):
     return history, records, approved, list(keys)
 
 
+def review_key(row):
+    return (str(row["fullDatabaseId"]), identity(row["author"]), row["state"],
+            row["submittedAt"], row["commit"]["oid"])
+
+
 def verify(report, bash, root, work, repo, number, branch, target, head, parent, task, carrier,
-           accounts, bindings, result):
+           accounts, bindings, result, rigor):
     _, owner_list, lenses, _, _ = accounts.split(";")
     owners = set(owner_list.split(","))
     fit = set(dict(pair.split("=") for pair in lenses.split(",") if pair).get("spec-fit", "").split("|"))
@@ -248,7 +286,15 @@ def verify(report, bash, root, work, repo, number, branch, target, head, parent,
          "invalid-open-inventory")
     touching = []
     for candidate in active:
-        paths = [item["path"] for item in nodes(candidate["files"])]
+        files = nodes(candidate["files"])
+        if candidate["number"] == int(number):
+            need(candidate["headRefOid"] == head, "implementation-moved")
+        else:
+            # GraphQL exposes only the destination of a rename. Without its
+            # old path we cannot exclude a competing removal of this parent.
+            need(all(item.get("changeType") in ("ADDED", "DELETED", "MODIFIED") for item in files),
+                 "uncertain-competing-paths")
+        paths = [item["path"] for item in files]
         need(all(isinstance(p, str) and p for p in paths) and len(paths) == len(set(paths)),
              "invalid-open-paths")
         if parent in paths:
@@ -279,15 +325,24 @@ def verify(report, bash, root, work, repo, number, branch, target, head, parent,
                            rf"{decision} {prs[0]['headRefOid']} expires=(\d{{4}}-\d{{2}}-\d{{2}})", True)
     report.update(owner={**owner, **records[0], "expires": expiry}, approved=approved, deliveries=[])
     need(date.fromisoformat(expiry) > datetime.now(timezone.utc).date(), "expired-decision")
+    admitted = timestamp(prs[0]["mergedAt"])
     for pr, record in zip(prs[1:], [*records[1:], dict(task=task, target=target)], strict=True):
         marker = f"{decision} {record['task']} {record['target']} {pr['headRefOid']}"
-        proof, verdict = review(pr, fit, owners, "fit", r"(covered|new-decision|reserved) " + marker, pr is not current)
+        proof, verdict = review(pr, fit, owners, "fit", r"(covered|new-decision|reserved) " + marker,
+                                pr is not current, after=admitted,
+                                fit_context=(bash, work, rigor, record["target"], pr["headRefOid"]))
         if pr is not current:
             need(verdict == "covered", "prior-delivery-not-covered")
+            admitted = timestamp(pr["mergedAt"])
             report["deliveries"].append({**proof, **record})
     # Match the native gate's push-bound review, not a second view of a carried
     # or repointed approval. Negative fit can explain a blocked implementation.
     pages = [json.loads(line) for line in (Path(work) / "pages").read_text().splitlines()]
+    # Native replay covers every required publisher, not just spec-fit. Keep
+    # host order (the tiebreaker for equal timestamps) and reject any drift.
+    native = [row for page in pages for row in page["reviews"]["nodes"]]
+    need(list(map(review_key, native)) == list(map(review_key, nodes(current["reviews"]))),
+         "native-reviews-moved")
     actor = int(proof["actor"].split(":")[1])
     need(pages[0]["author"]["databaseId"] == current["author"]["databaseId"]
          and pages[0]["headRefName"] == current["headRefName"]
@@ -295,10 +350,11 @@ def verify(report, bash, root, work, repo, number, branch, target, head, parent,
          and any(str(row["fullDatabaseId"]) == proof["review"] and row["author"]["databaseId"] == actor
                  and row["commit"]["oid"] == head and row["at_tip"] is True
                  and row["state"] == ("APPROVED" if verdict == "covered" else "CHANGES_REQUESTED")
-                 for page in pages for row in page["reviews"]["nodes"]), "unbound-fit")
+                 for row in native), "unbound-fit")
     if verdict == "covered":
-        need(result == "pass" and dict(role="publisher", reviewer=actor, review=proof["review"]) in json.load(sys.stdin),
-             "gate-or-publisher-unresolved")
+        with open(3, encoding="utf-8") as approvals:
+            need(result == "pass" and dict(role="publisher", reviewer=actor, review=proof["review"]) in json.load(approvals),
+                 "gate-or-publisher-unresolved")
     need(snapshot(repo, number, branch, history) == data, "host-evidence-moved")
     need(date.fromisoformat(expiry) > datetime.now(timezone.utc).date(), "expired-decision")
     report.update(status=verdict, reason="independent-fit", fit=proof, remaining=remaining)
@@ -315,3 +371,4 @@ if __name__ == "__main__":
         report["reason"] = "missing-or-invalid-evidence"
         print(f"Owner scope: {type(exc).__name__}", file=sys.stderr)
     print(json.dumps(report, separators=(",", ":")))
+PY

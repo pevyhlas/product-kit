@@ -5,9 +5,11 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$TESTS_DIR/pr-review-launcher-fixture.sh" || exit 1
 
 git checkout -q --detach "$BASE" || exit 1
+sed '/^- review-publishers:/d' .prdkit/memory/config.md > "$FIX/config"
+cp "$FIX/config" .prdkit/memory/config.md
 cat >> .prdkit/memory/config.md <<'POLICY'
-- review-lenses: spec-fit=bot:1001,design=bot:1001
-- review-path-policy: {"paths":[{"glob":"**","min_tier":"T2","require":["spec-fit"]}]}
+- review-lenses: spec-fit=bot:1001,design=bot:1004
+- review-path-policy: {"paths":[{"glob":"**","min_tier":"T2","require":["design","spec-fit"]}]}
 POLICY
 printf '| spec-fit | reviewer |\n| design | reviewer |\n' >> .prdkit/memory/agents.md
 git add -A && git commit -qm 'trusted reviewers' || exit 1
@@ -51,12 +53,14 @@ merged() { # PR, approved head, squash, reviewer type/id, marker
       {oid:$m,associatedPullRequests:{totalCount:1,nodes:[{
         number:$n,state:"MERGED",baseRefName:"main",headRefName:"proposal",headRefOid:$h,
         body:"",headRepository:{nameWithOwner:"owner/repo"},mergeCommit:{oid:$m},
-        mergedAt:"2026-01-03T00:00:00Z",author:{__typename:"User",databaseId:1002},
+        mergedAt:(if $n==5 then "2026-01-03T00:00:00Z" else "2026-01-05T00:00:00Z" end),
+        author:{__typename:"User",databaseId:1002},
         commits:{totalCount:1,nodes:[{commit:{oid:$h,tree:{oid:$tree},
           authors:{totalCount:1,nodes:[{user:{databaseId:1002}}]}}}]},
         reviews:{totalCount:1,nodes:[{state:"APPROVED",fullDatabaseId:($n|tostring),
           author:{__typename:$kind,databaseId:$reviewer},commit:{oid:$h},lastEditedAt:null,
-          submittedAt:"2026-01-02T00:00:00Z",body:$marker}]}}]}}'
+          submittedAt:(if $n==5 then "2026-01-02T00:00:00Z" else "2026-01-04T00:00:00Z" end),
+          body:$marker}]}}]}}'
 }
 merged 5 "$proposal" "$admitted" User 1003 "Product-Kit decision: 004-switch $proposal expires=2099-12-31" > "$FIX/m0"
 make_delivery() { # carrier task status content
@@ -69,6 +73,33 @@ make_delivery() { # carrier task status content
     printf '%s\n' "$4" > src/switch
     git add -A && git commit -qm "$id" || exit 1
 }
+fit_report() {
+    cat <<'REPORT'
+Lens: spec-fit
+Mapped share: 100%
+Acceptance evidence: 1/1
+REPORT
+    if [ "$1" = covered ]; then echo 'Deviations: 0'; else echo 'Deviations: 1'; fi
+    cat <<'REPORT'
+Unmapped change: none
+Unsupported claim: none
+
+Compared src/switch:1 with the original booking on conflict and collision example.
+
+## Findings
+REPORT
+    if [ "$1" = covered ]; then
+        printf 'Verdict: PASS\nCounts: 0 critical, 0 high, 0 medium, 0 low\n'
+    else
+        cat <<'REPORT'
+- High: src/switch:1
+  Scenario: A conflict loses the original booking.
+  Evidence: The service releases before confirmation.
+Verdict: FAIL
+Counts: 0 critical, 1 high, 0 medium, 0 low
+REPORT
+    fi
+}
 observe() { # verdict
     h="$(git rev-parse HEAD)"
     t="$(git rev-parse main)"
@@ -76,20 +107,24 @@ observe() { # verdict
     git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
     bindings "$h" "$id"
     marker="Product-Kit fit: $1 004-switch $task $t $h
-Compared the original booking on conflict against the decision and collision example: $1."
+$(fit_report "$1")"
     state=APPROVED
     if [ "$1" != covered ]; then state=CHANGES_REQUESTED; fi
     printf '[]\n' > "$GH_STUB_DIR/reviews/7.json"
-    fx_review 7 "$marker" "{\"state\":\"$state\"}"
+    when=2026-01-06T00:00:00Z
+    if [ "$task" = T001 ]; then when=2026-01-04T00:00:00Z; fi
+    fx_review 7 "$marker" "{\"state\":\"$state\",\"submittedAt\":\"$when\"}"
+    fx_review 7 'Design approved' "{\"state\":\"APPROVED\",\"author\":{\"databaseId\":1004},\"submittedAt\":\"$when\"}"
     jq -n --arg parent "$parent" --arg h "$h" --arg t "$t" --arg branch "$id" --arg tree "$(git rev-parse 'HEAD^{tree}')" \
         --slurpfile m "$FIX/m0" --slurpfile r "$GH_STUB_DIR/reviews/7.json" '
       {data:{repository:{nameWithOwner:"owner/repo",defaultBranchRef:{name:"main",target:{oid:$t},
         branchProtectionRule:{requiresApprovingReviews:true,isAdminEnforced:true,allowsForcePushes:false,
           allowsDeletions:false,bypassPullRequestAllowances:{totalCount:0}}},
-        open:{totalCount:1,nodes:[{number:7,files:{totalCount:1,nodes:[{path:$parent}]}}]},
+        open:{totalCount:1,nodes:[{number:7,headRefOid:$h,files:{totalCount:1,nodes:[{path:$parent,changeType:"MODIFIED"}]}}]},
         m0:$m[0],current:($m[0].associatedPullRequests.nodes[0] |
           .number=7 | .state="OPEN" | .headRefName=$branch | .headRefOid=$h |
-          .commits.nodes[0].commit.oid=$h | .commits.nodes[0].commit.tree.oid=$tree | .reviews.nodes=$r[0])}}}' > "$FIX/live"
+          .mergedAt=null | .mergeCommit=null | .commits.nodes[0].commit.oid=$h |
+          .commits.nodes[0].commit.tree.oid=$tree | .reviews={totalCount:2,nodes:$r[0]})}}}' > "$FIX/live"
     if [ -f "$FIX/m1" ]; then
         jq --slurpfile prior "$FIX/m1" '.data.repository.m1=$prior[0]' "$FIX/live" > "$route"
     else cp "$FIX/live" "$route"; fi
@@ -110,7 +145,7 @@ assert_not_contains "$(cat "$GH_STUB_DIR/requests")" 'PrdkitOwnerScope' 'preview
 SCOPE_PILOT=on launch
 assert_eq 0 "$STATUS" "$OUTPUT $(cat "$FIX/stderr")"
 assert_eq true "$(jq --arg h "$proposal" --arg m "$admitted" '.native |
-    .review_tier=={tier:"T2",required_lenses:["spec-fit"],owner_approval_required:false}
+    .review_tier=={tier:"T2",required_lenses:["design","spec-fit"],owner_approval_required:false}
     and .owner_decision.status=="covered" and .owner_decision.owner.head==$h and
     .owner_decision.owner.merge==$m and .owner_decision.remaining==["T001","T002"]' "$FIX/stdout")" "$OUTPUT"
 
@@ -125,6 +160,41 @@ observe covered
 check 0 covered
 assert_eq '["T001",["T002"]]' "$(jq -c '.owner_decision|[.deliveries[0].task,.remaining]' "$FIX/result")"
 cp "$route" "$FIX/valid"
+
+it 'only the current PR has a known local diff; peer renames may hide the old path'
+assert_contains "$(cat "$GH_STUB_DIR/requests")" 'files(first:100) { totalCount nodes { path changeType }' \
+    'the observed query asks GitHub to classify renames'
+jq '.data.repository.open |= (.nodes+=[(.nodes[0]|.number=8|.files.nodes[0].path="src/other")] | .totalCount=2)' \
+    "$FIX/valid" > "$FIX/peer"
+cp "$FIX/peer" "$route"
+check 0 covered 'unrelated peer'
+for type in RENAMED unknown; do
+    jq --arg type "$type" '.data.repository.open.nodes[1].files.nodes[0].changeType=$type' "$FIX/peer" > "$route"
+    check 0 unproven "$type"
+    assert_eq uncertain-competing-paths "$(jq -r .owner_decision.reason "$FIX/result")"
+done
+
+it 'an approved marker cannot override a lint-valid failing report, past or current'
+fit_report new-decision > "$FIX/fail.md"
+run bash .prdkit/scripts/bash/review-report.sh lint --strict --rigor full "$FIX/fail.md"
+assert_eq 0 "$STATUS" "$OUTPUT"
+for slot in current m1.associatedPullRequests.nodes[0]; do
+    jq --rawfile report "$FIX/fail.md" ".data.repository.$slot"'.reviews.nodes[0].body |= (split("\n")[0]+"\n"+$report)' \
+        "$FIX/valid" > "$route" || exit 1
+    check 0 unproven "$slot"
+    assert_eq inconsistent-fit-verdict "$(jq -r .owner_decision.reason "$FIX/result")"
+done
+
+it 'an independent required design dismissal before both scope reads invalidates coverage'
+jq '.data.repository.current.reviews.nodes[1].state="DISMISSED"' "$FIX/valid" > "$route"
+check 0 unproven
+assert_eq native-reviews-moved "$(jq -r .owner_decision.reason "$FIX/result")"
+it 'every fit must follow decision admission and each preceding removal'
+for slot in current m1.associatedPullRequests.nodes[0]; do
+    jq ".data.repository.$slot.reviews.nodes[0].submittedAt=\"2026-01-01T06:00:00Z\"" "$FIX/valid" > "$route"
+    check 0 unproven "$slot"
+    assert_eq fit-before-admission "$(jq -r .owner_decision.reason "$FIX/result")"
+done
 
 it 'bad scope evidence never substitutes for an approval or changes the live gate'
 while IFS= read -r mutation; do
@@ -141,13 +211,21 @@ done <<'MUTATIONS'
 .m0.associatedPullRequests.totalCount=2
 .m1.associatedPullRequests.nodes[0].body="Drops: 004-switch T001"
 .m1.associatedPullRequests.nodes[0].reviews.nodes[0].body=""
+.m1.associatedPullRequests.nodes[0].reviews.nodes[0].submittedAt="2026-01-03T00:00:00Z"
+.current.reviews.nodes[0].submittedAt="2026-01-04T12:00:00Z"
+.current.reviews.nodes[1].author.databaseId=1005
+.current.reviews.nodes[1].commit.oid=.m0.oid
 .current.headRefOid=.m0.oid
 .current.reviews.nodes[0].body="Approved"
 .current.reviews.nodes[0].body |= split("\n")[0]
 .current.reviews.nodes[0].body |= sub("T002";"T001")
+.current.reviews.nodes[0].body |= sub("Deviations: 0";"Deviations: 1")
+.current.reviews.nodes[0].body |= sub("1/1";"0/1")
+.current.reviews.nodes[0].body |= sub("spec-fit";"design")
+.current.reviews.nodes[0].body |= sub("0 high";"1 high")
 .current.reviews.nodes[0].lastEditedAt="2026-01-03T00:00:00Z"
 .current.commits.nodes[0].commit.authors.nodes[0].user.databaseId=1001
-.current.reviews.totalCount=2
+.current.reviews.totalCount=3
 .defaultBranchRef.target.oid=.m0.oid
 .defaultBranchRef.branchProtectionRule.allowsForcePushes=true
 .nameWithOwner="wrong/repository"
@@ -202,4 +280,26 @@ for edit in wording policy hold revert missing duplicate extra; do
         *) check 0 unproven "$edit" ;;
     esac
 done
+it 'a trusted gate without the pilot still passes structural delegation but cannot attest owner scope'
+git checkout -q --detach "$prior" || exit 1
+git rm -q .prdkit/scripts/bash/review-owner-scope.sh || exit 1
+# Emulate the pre-pilot interface, retaining the actual native gate.
+awk '/^# Explain the already-final verdict/ {skip=1}
+     /^if \$json; then/ {skip=0}
+     /printf .*"review_tier":/ {skip=1}
+     /if .*lenses.*printf .*"areas":/ {skip=0}
+     !skip && !/--owner-scope\)/' .prdkit/scripts/bash/check-review.sh > "$FIX/legacy"
+cp "$FIX/legacy" .prdkit/scripts/bash/check-review.sh
+git commit -qam 'legacy trusted gate' || exit 1
+git branch -f main HEAD
+make_delivery 006-conflict T002 complete 'preserve on collision'
+observe covered
+launch
+assert_eq 0 "$STATUS" "$OUTPUT"
+jq '.native' "$FIX/stdout" > "$FIX/legacy-native"
+SCOPE_PILOT=on launch
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq true "$(jq --slurpfile legacy "$FIX/legacy-native" '.launcher=="complete" and .native_exit==0 and
+    .native.decision_delivery.status=="verified" and (.native|del(.owner_decision))==$legacy[0] and
+    .native.owner_decision=={advisory:true,status:"unproven",reason:"upgrade-trusted-owner-scope"}' "$FIX/stdout")" "$OUTPUT"
 finish

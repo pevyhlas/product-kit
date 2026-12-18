@@ -781,7 +781,7 @@ extract() {
         case "$file" in review_checks.py|review_check_map.py|review_path_policy.py|record_signals.py|manifest-host-lib.sh)
             if ! $queue && [ -z "$entry" ]; then continue; fi ;;
             spec_topology.py|multi_repo_github.py|review_onboarding.py|review_onboarding_github.py|\
-            merge_queue.py|review_merge.py|review_merge_equivalence.py|review_owner_scope.py)
+            merge_queue.py|review_merge.py|review_merge_equivalence.py|review-owner-scope.sh|review-report.sh)
                 [ -n "$entry" ] || continue ;;
         esac
         read -r mode kind blob path <<< "$entry"
@@ -965,12 +965,16 @@ native_arguments() {
 }
 
 native_pr() {
+local scope_supported=false
 phase=native
 if [ -n "$topology" ]; then
     export PRDKIT_CROSS_REPO_READ_TOKEN="$cross_repo_read_token"
 fi
 native_arguments
-if $owner_scope && [ -f "$root/trusted/review_owner_scope.py" ]; then native_args+=(--owner-scope); fi
+if $owner_scope && [ -f "$root/trusted/review-owner-scope.sh" ] && [ -f "$root/trusted/review-report.sh" ]; then
+    scope_supported=true
+    native_args+=(--owner-scope)
+fi
 if bounded 180 "$root/native.json" "$root/native.err" /bin/bash --noprofile --norc "${native_args[@]}"; then
     : # Keep the observed command exit, distinct from timeout/capture classification.
 fi
@@ -985,6 +989,11 @@ case "$bounded_limit" in
 esac
 check_signal
 validate_native
+# Validate the unmodified native verdict first. Old trusted checkers know
+# structural delegation but cannot attest owner scope, even on a passing PR.
+if $owner_scope && { ! $scope_supported || ! jq -e '.owner_decision.advisory == true' "$native_file" >/dev/null; }; then
+    native="$(jq -c '.owner_decision={advisory:true,status:"unproven",reason:"upgrade-trusted-owner-scope"}' "$native_file")"
+fi
 }
 
 producer_arguments() {
@@ -1202,7 +1211,7 @@ fi
 bind_pr
 fetch_pr
 setup_policy
-if $owner_scope; then extract_closure extract review_owner_scope.py || refuse extract closure; fi
+if $owner_scope; then extract_closure extract review-owner-scope.sh review-report.sh || refuse extract closure; fi
 select_pr
 native_pr
 producers_pr

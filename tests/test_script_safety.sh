@@ -47,7 +47,7 @@ assert_contains "$OUTPUT" "missing or empty # Threat model: block" "threat model
 
 it "risky scripts declare non-empty invariants and threat models"
 for script in cleanup-change close-change github-reviews-lib check-adoption install-source-lib \
-    check-review check-pr-review build-review-package new-change init; do
+    check-review check-pr-review review-owner-scope build-review-package new-change init; do
     run check_safety_headers "$PK_ROOT/scripts/$script.sh"
     assert_eq 0 "$STATUS" "scripts/$script.sh has both safety blocks: $OUTPUT"
 done
@@ -922,7 +922,7 @@ if [ -f "$residue_data" ] && [ ! -x "$residue_data" ] &&
 else
     _no 'template residue catalog is non-executable generated data'
 fi
-# Check these kit-only tools as Python, rather than feeding them to the shell scanner.
+# Check Python imports, including the isolated adapter embedded in its shell launcher.
 run python3 -IB - "$PK_ROOT/scripts" <<'PY'
 import ast
 from pathlib import Path
@@ -934,11 +934,17 @@ for name, local in (
     ("maintainer/source_gate_shadow.py", {"source_probe", "source_review"}),
     ("maintainer/source_review.py", {"source_probe", "record_signals"}),
     ("review_workflow.py", set()),
-    ("review_owner_scope.py", {"record_signals", "review_check_map", "review_merge",
+    ("review-owner-scope.sh", {"record_signals", "review_check_map", "review_merge",
                                "review_merge_equivalence", "review_path_policy"}),
 ):
     source = (root / name).read_text(encoding="utf-8")
-    assert source.splitlines()[0] == "#!/usr/bin/env python3", name
+    if name == "review-owner-scope.sh":
+        assert source.splitlines()[0] == "#!/usr/bin/env bash", name
+        source = source.split("""exec python3 -IB -X utf8 - "$scripts" "$@" 3<&0 <<'PY'\n""", 1)[1]
+        assert source.endswith("\nPY\n")
+        source = source.removesuffix("\nPY\n")
+    else:
+        assert source.splitlines()[0] == "#!/usr/bin/env python3", name
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Import):
             modules = [alias.name for alias in node.names]
@@ -960,7 +966,7 @@ while IFS= read -r -d '' file; do scripts+=("$file"); done < <(
         ! -path scripts/maintainer/source_probe.py ! -path scripts/maintainer/source_gate_shadow.py ! -path scripts/maintainer/source_review.py \
         ! -path scripts/pr-facts.py ! -path scripts/facts.py ! -path scripts/review_checks.py \
         ! -path scripts/review_check_map.py ! -path scripts/review_path_policy.py \
-        ! -path scripts/review_merge.py ! -path scripts/review_merge_equivalence.py ! -path scripts/review_owner_scope.py \
+        ! -path scripts/review_merge.py ! -path scripts/review_merge_equivalence.py \
         ! -path scripts/review_dispatch.py ! -path scripts/review_dispatch_host.py ! -path scripts/review_provenance.py ! -path scripts/review_handoff.py \
         ! -path scripts/review_onboarding.py ! -path scripts/review_onboarding_github.py ! -path scripts/review_onboarding_owner.py ! -path scripts/review_delivery.py \
         ! -path scripts/record_signals.py ! -path scripts/spec_topology.py ! -path scripts/multi_repo_github.py \

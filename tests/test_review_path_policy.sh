@@ -45,6 +45,17 @@ assert_eq 'code:not-checked design:not-checked' \
     "$(jq -r '[.review_path_policy.required_lenses[]|"\(.lens):\(.state)"]|join(" ")' <<< "$OUTPUT")"
 assert_eq '' "$(cat "$GH_STUB_DIR/requests")"
 
+it 'an unresolved floor or missing record cannot advertise a lower tier or waive the owner'
+policy '- review-path-policy: {"paths":[{"glob":"**","min_tier":"T3","require":["unknown"]}]}'
+gate; problem invalid 'unknown'
+assert_eq '[null,null,null,null,"unproven"]' "$(jq -c '[.review_path_policy.effective_tier,
+    .review_tier.tier,.review_tier.required_lenses,.review_tier.owner_approval_required,.owner_decision.status]' <<< "$OUTPUT")"
+policy
+run bash "$bin/check-review.sh" --json 022-missing
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_eq '[null,null,null,"unproven"]' "$(jq -c '[.review_tier.tier,.review_tier.required_lenses,
+    .review_tier.owner_approval_required,.owner_decision.status]' <<< "$OUTPUT")"
+
 it 'matching paths and a tied legacy record floor are all reported'
 policy '- review-path-policy: {"paths":[{"glob":"**","min_tier":"T0"},{"glob":"docs/**","min_tier":"T1"},{"glob":"docs/note","min_tier":"T1"}]}'
 gate; assert_eq 3 "$STATUS" "$OUTPUT"

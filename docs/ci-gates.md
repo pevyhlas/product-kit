@@ -615,6 +615,7 @@ or reject individual effects **before** approving the final set. A fee or early 
 is a new choice even in the same file.
 
 `review_tier` shows the effective tier, mandatory mapped lenses and T3 owner requirement.
+Null means unresolved, never an exemption. Check the record and trusted policy diagnostics.
 Still cover all applicable concerns. `owner_decision` is advisory; the actual `result`,
 approvals, objections, required checks and exit code govern. Local and preview checks
 cannot establish coverage. To trace a T1/T2 delivery from a trusted GitHub installation:
@@ -624,7 +625,8 @@ bash .prdkit/scripts/bash/check-review.sh --owner-scope --json --pr "$url" --hea
 ```
 
 The same optional flag works on direct `check-pr-review.sh` with an upgraded trusted
-installation (`native.owner_decision`). Use a separate observation, outside required CI.
+installation (`native.owner_decision`). `upgrade-trusted-owner-scope` means the trusted
+installation lacks this proof; the native gate still runs. Use a separate observation, outside required CI.
 Before integration repeat against the current protected default, policy, reviews and
 delivery head. Check holds and revocations from all sources. Never act on stale advice.
 
@@ -638,8 +640,12 @@ Product-Kit fit: covered 004-switch T002 TARGET DELIVERY_HEAD
 
 The `review-owner` approves the complete T3 revision. A separate mapped `spec-fit`
 publisher must check the actual effects (including indirect behaviour), task evidence,
-exclusions and escalation triggers against the original and current contracts. Append
-the report. Never infer fit from paths, a general approval or a prior review.
+exclusions and escalation triggers against the original and current contracts. On the
+next line append the [spec-fit report](../templates/spec-fit-prompt-template.md).
+It must pass strict lint at trusted rigor. `covered` needs PASS, complete mapping and
+evidence, no deviations or unresolved claims. The other fit markers need FAIL.
+Submit only after admission and all preceding deliveries. Never infer fit from paths,
+a general approval or a prior review.
 
 | Advice | Response |
 |---|---|
@@ -651,7 +657,8 @@ the report. Never infer fit from paths, a general approval or a prior review.
 The trace follows the record's first-parent history. Each admission or removal needs a
 unique merged PR whose final tree equals the landed tree (including a squash). It checks
 the original keys against single removals, live reviews, policy continuity and open PRs
-touching the record. `remaining` is at the target, **including** the proposed task. A
+touching the record. A changed native review inventory or a peer rename with unknown
+source leaves scope unproven. `remaining` is at the target, **including** the proposed task. A
 complete parent still closes separately at T3. A changed decision needs fresh proof.
 
 Conservative pilot limits: same-repo PRs on the current default with observable classic
