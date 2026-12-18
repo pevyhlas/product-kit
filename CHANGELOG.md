@@ -13,6 +13,8 @@ change by change.
 
 ### Added
 
+- [Preview a jump across releases](docs/upgrade.md) offline before changing
+  the project pin. Compare benefits, fixes, prerequisites and recovery limits (#446).
 - [Lens views](docs/review-packages.md#lens-views) focus reviews on affected parts,
   earlier findings and follow-up changes. Record extra reads and timing locally (#444).
 - [Shared governance paths](docs/base-merges.md#governance-paths) let gates distinguish

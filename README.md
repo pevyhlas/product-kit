@@ -99,6 +99,7 @@ your project. [Installer options](docs/harnesses.md) · [What upgrades preserve]
 <details>
 <summary>Upgrade</summary>
 
+Stay pinned or [preview a jump across releases](docs/upgrade.md) offline.
 Read [breaking changes](CHANGELOG.md) for every intervening minor release first.
 Before upgrading to 3.13.0, rename any `## Binding policies` heading used for
 inline rules on the trusted branch. Keep the rules intact.

@@ -19,6 +19,10 @@ write it. See [parts and journeys](../architecture.md#parts).
 
 ### Installation and upgrade
 
+- **P4.B-06 Choose when to upgrade**: before moving a pin, compare the benefits,
+  prerequisites and recovery limits across [skipped releases](../../docs/upgrade.md).
+  Staying pinned needs no update check. Flag blockers and gaps in coverage.
+  Test: `tests/test_upgrade_impact.sh`.
 - **P4.B-03 Start with the project as it is**: [guided adoption](../../docs/adoption.md)
   can use existing behaviour and documents as a baseline. Each part keeps one
   authority, including a linked legacy description until replaced. Conflicting
