@@ -50,22 +50,24 @@ its subject, and policy still decides which gates apply.
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P2.B-03, P5.B-02 | tests/test_pr_state.sh: draft, stale, unavailable and offline | 0 | FAIL |
-| A2 | P3.B-02 | tests/test_facts.sh: offline export, contradictory result even with matching digest | 0 | FAIL |
+| A1 | P2.B-03, P5.B-02 | tests/test_pr_state.sh: draft, stale, unavailable and offline | 1 | PASS |
+| A2 | P3.B-02 | tests/test_facts.sh: offline export, contradictory result even with matching digest | 1 | PASS |
 
-41aee9eff451b95e3bde45bf7df89e67304e0759, Linux, Git 2.43.0, Python 3.12.3,
-fixture host only: `bash tests/test_pr_state.sh` (110 assertions) and
-`bash tests/test_facts.sh` (695) exited 0. The latter supersedes a run
-interrupted during test edits. No live GitHub or native macOS observation.
+Linux, Git 2.43.0, Python 3.12.3, fixture host only. Baseline 41aee9e
+passed 110 PR and 695 facts assertions but missed both round-one cases.
+At c60f0eb14a5f704d27d259b96507497479ec57c5 `bash tests/test_pr_state.sh`
+(112 assertions), `bash tests/test_facts.sh` (714) and ShellCheck 0.11.0
+on the changed shell files exited 0. No live GitHub or native macOS observation.
 
 ## State
 
-**Step**: building
-**Waiting on**: nothing
-**Next**: Verify the two round-one corrections and return the full range for review.
+**Step**: review
+**Waiting on**: independent design and owner review
+**Next**: Recheck both corrections since a221e4b against the full range.
 
-Independent round 1 at a221e4b found two Medium blockers missed by the baseline:
-A1 rejected a valid DRAFT; A2 exported contradictory diff text for exit 2.
+Independent round 1 at a221e4b found two Medium blockers. Fix round 1 of 3:
+A1 accepts DRAFT; A2 checks and derives the diff result from the exit status.
+One corrective attempt per blocker; both need independent confirmation.
 
 016-delivery-facts, LOCAL_ONLY. Authorized for local implementation, targeted
 fixtures and commit only. No PR. Structural check at 41aee9e required T3
