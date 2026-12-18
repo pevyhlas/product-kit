@@ -34,23 +34,21 @@ Reserve numbers through 022 without marking 016–018 closed.
 
 ## Tasks
 
-- [ ] T001 Consolidate the nine entries and preserve allocation and recovery (A1, A2).
-
 ## Checks
 
-Compare original closes, reviewed records and the full log. Check allocation
-in a disposable clone. The advisory source gate only supports one record's
-history; review the fold directly (#356).
+At `97b3419` on Linux, all nine rows matched the original closes and all
+nine GitHub records matched local Git. A disposable clone passed the checks
+below. Review the fold directly: the advisory gate expects one record (#356).
 
 ## Acceptance
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P2.I-02 | Nine exact rows and locators, prior log intact, GitHub records match Git | 0 | NOT_RUN |
-| A2 | P2.B-02, P4.B-02 | Strict doctor, zero pending before close, reject 021 and allocate 023 | 0 | NOT_RUN |
+| A1 | P2.I-02 | Nine exact rows and locators, prior log intact, GitHub records match Git | 1 | PASS |
+| A2 | P2.B-02, P4.B-02 | Strict doctor, zero pending before close, reject 021 and allocate 023 | 1 | PASS |
 
 ## State
 
-**Step**: T001
-**Waiting on**: nothing
-**Next**: Fold and verify before the tenth close.
+**Step**: review
+**Waiting on**: independent review
+**Next**: Verify the fold, then close and check the new entry.
