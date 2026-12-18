@@ -1,0 +1,1 @@
+- 2026-12-18 022-fold-history: Fold nine entries with their review locators intact — P2.I-02 — verified — #448 — commit 657d99a72325033421ba9c16a5c4b43cb83aed01
