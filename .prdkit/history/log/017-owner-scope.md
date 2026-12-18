@@ -1,0 +1,1 @@
+- 2026-12-18 017-owner-scope: Separate technical review from owner decision scope — P3, P5, P6 — advisory only — #446 — commit fdce02f3127ce1a258664e69f9119975e43fab20
