@@ -55,15 +55,30 @@ No new invariant or quality. Check both layouts, limits and local installation.
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | R-08, Q-01 | Two-proposal walkthrough, strict doctor and focused status | 0 | NOT_RUN |
-| A2 | P2.B-06, Q-02 | Direction suite: reversal, completion, expiry, moved anchors, unrelated edits and legacy | 0 | NOT_RUN |
-| A3 | Q-01 | Direction suite: split limits, wrapping and snapshot ratchet | 0 | NOT_RUN |
+| A1 | R-08, Q-01 | Two-proposal walkthrough, strict doctor and focused status | 1 | PASS |
+| A2 | P2.B-06, Q-02 | Direction suite: reversal, completion, expiry, moved anchors, unrelated edits and legacy | 1 | PASS |
+| A3 | Q-01 | Direction suite: split limits, wrapping and snapshot ratchet | 1 | PASS |
+
+Local evidence at 8eb3b13428d86cb69cd345dcc975b359ff26f141, Linux x86_64,
+Bash 5.2.21, Git 2.43.0, GNU awk 5.2.1 (all exit 0):
+
+- A1: [Request service](../../examples/request-service/specs/product.md#direction):
+  walk through checking progress before adding routing. Requesters lack updates;
+  revisit routing when multiple teams handle requests. Maker walkthrough only.
+  `dev status --checkout-only` led with Direction, inputs unchanged since this commit;
+  `--focus 014-current-direction` linked the block. `dev doctor --checkout-only --strict`
+  passed with zero excess.
+- A2/A3: `bash tests/test_direction.sh` passed 76 assertions including source/installed
+  parity, missing history, controls for literal and duplicate headings, and ratchet deltas.
+  Initial fixture setup deleted a tracked record and combined incompatible doctor options;
+  corrected the fixture before measuring. No product retries or review rounds.
 
 ## State
 
-**Step**: build
-**Waiting on**: nothing
-**Next**: Implement and verify the direction summary before independent review.
+**Step**: review
+**Waiting on**: independent design review and owner
+**Next**: Review the open T3 change at the handoff head against #446.
 
 014-current-direction, LOCAL_ONLY. User authorized local work and commits; leave open.
 No holds or PR. Initial strict doctor found only the unfilled change scaffold.
+Full suite, native macOS and independent reader outcomes unverified.
