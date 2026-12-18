@@ -13,8 +13,6 @@ change by change.
 
 ### Added
 
-- [Compare suggested policy reads](docs/review-packages.md#policy-reading-map)
-  with full review in focused packages. All mandatory reads still apply (#446).
 - [Lens views](docs/review-packages.md#lens-views) focus reviews on affected parts,
   earlier findings and follow-up changes. Record extra reads and timing locally (#444).
 - [Shared governance paths](docs/base-merges.md#governance-paths) let gates distinguish
@@ -27,6 +25,8 @@ change by change.
 
 ### Changed
 
+- Focused review packages can [compare suggested policy reads](docs/review-packages.md#policy-reading-map)
+  with full review. All mandatory reads still apply (#446).
 - The [advisory source gate](docs/self-hosting.md#freshness-and-recovery) uses
   read-only job tokens for final PR and `main` reads after repeated anonymous
   read failures (#356). The installer stays isolated.

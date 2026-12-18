@@ -54,18 +54,21 @@ ShellCheck 0.11.0 passed on changed shell files. A2 includes an earlier
 duplicate-key fixture correction.
 The misplaced blocker was deferred in preview but required in full. Source
 package at c3b3aa8, test lens, unknown effects: no trusted map, 6,039/6,039 bytes.
-No independent trial or observed saving yet.
+At 9494261, 20 synthetic comparisons retained the expected policies, including
+four full fallbacks. Expanding one deferred file per eligible review reduced
+median policy-byte savings from 29% to 7.5–10.8%. Full reading remains required.
 
 ## State
 
 **Step**: review
-**Waiting on**: independent design review and owner approval
-**Next**: Recheck all four findings against the follow-up package and attached verification.
+**Waiting on**: final review and owner approval
+**Next**: Check the closing delta and full validation before draft publication.
 
-LOCAL_ONLY on 015-policy-reading; user authorized implementation and local commits only.
+LOCAL_ONLY on 015-policy-reading; owner authorized the plan and draft publication.
 No holds or PR. Initial strict doctor found the unfilled change scaffold.
 Structural check at 0a598bd required T3 for the part edit without a delegated
 delivery link. Raised to T3 for review (one classification correction).
 Independent round 1 at 6d13650 found a candidate-selected host, missing
 governance paths and report-dependent coverage of reverted parts. Fix round
-1 of 3 addresses each and clarifies source validation limits.
+1 of 3 addresses each and clarifies source validation limits. Independent
+T3/full re-review at 9494261 passed all four findings and 705 assertions.
