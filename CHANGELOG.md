@@ -11,42 +11,48 @@ change by change.
 
 ## [Unreleased]
 
+## [3.14.0] — 2026-12-19 — product direction, delivery facts and owner decisions
+
+### Changed (breaking)
+
+- **GitHub:** before upgrading, check `## Configuration` in `.prdkit/memory/config.md`.
+  The installer now reads `merge-mode`. Rename any unrelated use, preserving its meaning.
+  Invalid or duplicate entries block installation; `direct` removes the managed queue worker.
+  Omit the key or use `- merge-mode: queue` for the first upgrade.
+- **Required workflows:** refresh the trusted checker and [rebuild and re-pin the workflow](https://github.com/pevyhlas/product-kit/blob/v3.14.0/docs/ci-gates.md#direct-required-workflow-recipe).
+  Queue workflows need both `merge_queue.py` and `review_merge_equivalence.py`.
+  Verify protection before relying on it. To switch to direct later, drain the queue
+  first and follow the separate cutover in the recipe (#439). Older checkers expect the worker.
+
+### Adoption
+
+- [Preview the jump](https://github.com/pevyhlas/product-kit/blob/v3.14.0/docs/upgrade.md) before changing your pin.
+  From 3.13.0, commit the `v3.14.0` pin, inspect `bash .product-kit/scripts/init.sh --check`,
+  then run `bash .product-kit/scripts/init.sh --upgrade` from a clean checkout.
+  Review preserved local templates and refresh any adoption pins.
+
 ### Added
 
-- [Preview a jump across releases](docs/upgrade.md) offline before changing
-  the project pin. Compare benefits, fixes, prerequisites and recovery limits (#446).
-- [Lens views](docs/review-packages.md#lens-views) focus reviews on affected parts,
-  earlier findings and follow-up changes. Record extra reads and timing locally (#444).
-- [Compare evidence scope](docs/evidence-scope.md) to find missing or expired
-  proof shared across obligations without duplicating test results (#446).
-- [Shared governance paths](docs/base-merges.md#governance-paths) let gates distinguish
-  trust changes from unrelated policy edits (#438). [Direct-only installs](docs/ci-gates.md#direct-required-workflow-recipe)
-  omit the queue worker (#439). Re-render and re-pin the review workflow on upgrade;
-  queue workflows now also need `scripts/review_merge_equivalence.py`.
-- [Direction](workflows/spec.md#direction) puts the priority and next proof first.
-  Status flags changed sources and milestones; doctor checks links and stage agreement.
-  Existing projects can adopt it in place. Split product summaries get up to 20
-  extra reading lines for Direction only (#446).
-- Owners can [weigh adoption](specs/product/journeys/j-04-adoption.md) before
-  installing, then [compare review and CI options](docs/choose-review-and-ci.md)
-  by setup effort, evidence and delivery time ([#436](https://github.com/pevyhlas/product-kit/issues/436)).
-- [Spec only](docs/adoption.md#spec-only) starts and checks one project-owned
-  Markdown file offline. Add tracked delivery later using the same spec (#446).
-
-- [Owner scope](docs/ci-gates.md#owner-scope) separates the review tier from outstanding
-  choices. An optional GitHub trace checks the original decision and independent fit of
-  each delivery. Advice never replaces a required approval (#446).
+- [Start with one spec](https://github.com/pevyhlas/product-kit/blob/v3.14.0/docs/adoption.md#spec-only) and add delivery later.
+  [Direction](https://github.com/pevyhlas/product-kit/blob/v3.14.0/workflows/spec.md#direction) shows the priority, why it matters and what to prove next.
+  Status flags changed sources. Split product summaries allow up to 20 extra reading lines for Direction (#446).
+- [Compare adoption costs](https://github.com/pevyhlas/product-kit/blob/v3.14.0/docs/choose-review-and-ci.md)
+  before adding review or CI (#436). [Shared governance paths](https://github.com/pevyhlas/product-kit/blob/v3.14.0/docs/base-merges.md#governance-paths)
+  distinguish trust changes from unrelated policy edits (#438).
+- [Status `--pr URL`](https://github.com/pevyhlas/product-kit/blob/v3.14.0/docs/ci-gates.md#pr-and-ci-evidence)
+  reads current GitHub facts alongside local obligations. Export [evidence locators](https://github.com/pevyhlas/product-kit/blob/v3.14.0/docs/review-packages.md#exact-head-facts-pack)
+  offline and [compare scope and expiry](https://github.com/pevyhlas/product-kit/blob/v3.14.0/docs/evidence-scope.md) across obligations (#446).
+- [Owner scope](https://github.com/pevyhlas/product-kit/blob/v3.14.0/docs/ci-gates.md#owner-scope)
+  separates open choices from technical review. The optional GitHub trace is advisory;
+  rulesets alone cannot prove coverage. Required approvals still apply (#446).
+- [Focus reviews](https://github.com/pevyhlas/product-kit/blob/v3.14.0/docs/review-packages.md#lens-views)
+  on affected parts and follow-ups. Compare suggested policy reads with full review
+  and record extra reads and timing. All mandatory reads still apply (#444, #446).
 
 ### Changed
 
-- Focused review packages can [compare suggested policy reads](docs/review-packages.md#policy-reading-map)
-  with full review. All mandatory reads still apply (#446).
-- The [advisory source gate](docs/self-hosting.md#freshness-and-recovery) uses
-  read-only job tokens for final PR and `main` reads after repeated anonymous
-  read failures (#356). The installer stays isolated.
-- [Status](docs/ci-gates.md#pr-and-ci-evidence) now accepts `--pr URL` for one GitHub
-  observation. Checked facts can [export evidence locators](docs/review-packages.md#exact-head-facts-pack)
-  offline (#446).
+- The [advisory source gate](https://github.com/pevyhlas/product-kit/blob/v3.14.0/docs/self-hosting.md#freshness-and-recovery)
+  uses read-only job tokens for final PR and `main` reads. The installer stays isolated (#356).
 
 ## [3.13.0] — 2026-12-15 — binding policy documents and faster focused status
 

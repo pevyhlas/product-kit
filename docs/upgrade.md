@@ -4,7 +4,7 @@ Stay pinned until a benefit or fix justifies the work. You can skip releases.
 From a trusted Product-Kit checkout containing this guide, name the destination:
 
 ```bash
-bash scripts/maintainer/upgrade-impact.sh --target /path/to/project --to 3.13.0
+bash scripts/maintainer/upgrade-impact.sh --target /path/to/project --to 3.14.0
 bash scripts/maintainer/upgrade-impact.sh --from 3.10.0 --to 3.12.1
 ```
 
@@ -28,10 +28,12 @@ See the [changelog](../CHANGELOG.md) for full breaking changes and adoption step
 | 3.12.0 | Optional topic-first IDs and checkout diagnostics. | Keep numbers until all readers and trusted workflows support codes. Strict doctor: check IN- plus 12 lowercase hex digits and the 150-line constitution budget; inbox counts move to information. |
 | 3.12.1 | Focus resume on one change and verify paired review evidence. | Recollect facts; compare custom prompts and refresh any local resume skill. |
 | 3.13.0 | Pin binding documents and detect policy drift. | First rename any existing level-two Binding policies heading (including variants) to Project rules on the trusted branch under the old kit. Keep rules intact. Use LF and a final newline if mentioned. Refresh any resume skill. |
+| 3.14.0 | Start with one spec, show direction and read live GitHub facts. | GitHub: resolve merge-mode collisions first. Keep queue support, upgrade the trusted checker and re-pin the workflow with both group helpers before a separate direct cutover. |
 
-**Tested jumps:** 3.8.1 → 3.13.0 and 3.10.0 → 3.12.1 (local and GitHub copy installs, offline).
-Rehearse with `bash tests/test_upgrade_impact.sh --releases` in a trusted clone
-with those tags already available. No intermediate pin for these jumps.
+**Tested jumps:** 3.8.1 → 3.13.0, 3.10.0 → 3.12.1, 3.12.1 → 3.14.0 and 3.13.0 → 3.14.0 (local and GitHub copy installs, offline).
+Replay the first two with `bash tests/test_upgrade_impact.sh --releases` in a
+trusted clone with those tags. The [3.14.0 checks](https://github.com/pevyhlas/product-kit/issues/455)
+also cover local overrides. No intermediate pin for these jumps.
 Other pairs need their own rehearsal. Before 3.8.0, review the intervening
 releases manually; old formats can require staged cutovers (for example 0.x
 must complete 1.x before the 2.0.0 review migration).
