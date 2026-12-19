@@ -28,7 +28,7 @@ See the [changelog](../CHANGELOG.md) for full breaking changes and adoption step
 | 3.12.0 | Optional topic-first IDs and checkout diagnostics. | Keep numbers until all readers and trusted workflows support codes. Strict doctor: check IN- plus 12 lowercase hex digits and the 150-line constitution budget; inbox counts move to information. |
 | 3.12.1 | Focus resume on one change and verify paired review evidence. | Recollect facts; compare custom prompts and refresh any local resume skill. |
 | 3.13.0 | Pin binding documents and detect policy drift. | First rename any existing level-two Binding policies heading (including variants) to Project rules on the trusted branch under the old kit. Keep rules intact. Use LF and a final newline if mentioned. Refresh any resume skill. |
-| 3.14.0 | Start with one spec, show direction and read live GitHub facts. | GitHub: resolve merge-mode collisions first. Keep queue support, upgrade the trusted checker and re-pin the workflow with both group helpers before a separate direct cutover. |
+| 3.14.0 | Start with one spec, show direction and read live GitHub facts. | Refresh any resume skill. GitHub: resolve merge-mode collisions. Version 1 protected_paths now restrict owner carry; recheck open PRs and get fresh exact-head approval if needed. Upgrade the trusted checker and re-pin the queue workflow with both group helpers before switching to direct. |
 
 **Tested jumps:** 3.8.1 → 3.13.0, 3.10.0 → 3.12.1, 3.12.1 → 3.14.0 and 3.13.0 → 3.14.0 (local and GitHub copy installs, offline).
 Replay the first two with `bash tests/test_upgrade_impact.sh --releases` in a

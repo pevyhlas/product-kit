@@ -19,6 +19,9 @@ change by change.
   The installer now reads `merge-mode`. Rename any unrelated use, preserving its meaning.
   Invalid or duplicate entries block installation; `direct` removes the managed queue worker.
   Omit the key or use `- merge-mode: queue` for the first upgrade.
+- **Carried approvals:** version 1 `protected_paths` in `.prdkit/memory/review-merge.json`
+  now also restrict T3 owner approval carry. Recheck open PRs and obtain fresh
+  approval on the exact head if the earlier approval no longer applies (#438).
 - **Required workflows:** refresh the trusted checker and [rebuild and re-pin the workflow](https://github.com/pevyhlas/product-kit/blob/v3.14.0/docs/ci-gates.md#direct-required-workflow-recipe).
   Queue workflows need both `merge_queue.py` and `review_merge_equivalence.py`.
   Verify protection before relying on it. To switch to direct later, drain the queue
@@ -29,7 +32,9 @@ change by change.
 - [Preview the jump](https://github.com/pevyhlas/product-kit/blob/v3.14.0/docs/upgrade.md) before changing your pin.
   From 3.13.0, commit the `v3.14.0` pin, inspect `bash .product-kit/scripts/init.sh --check`,
   then run `bash .product-kit/scripts/init.sh --upgrade` from a clean checkout.
-  Review preserved local templates and refresh any adoption pins.
+  Review preserved local templates, refresh any adoption pins and compare any
+  [project-owned resume skill](https://github.com/pevyhlas/product-kit/blob/v3.14.0/docs/harnesses.md#resume-skill)
+  with the installed playbook. Refresh stale copies.
 
 ### Added
 
