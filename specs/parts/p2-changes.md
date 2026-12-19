@@ -25,7 +25,8 @@ See [parts and journeys](../architecture.md#parts).
   still have delivery tasks.
   Test: `tests/test_new_change.sh` and `tests/test_status.sh`.
 - **P2.B-06 Prompt reconsideration**: show direction first and link it from focused work.
-  Flag changed sources and completed or expired proofs. Distinguish missing evidence
+  Show either durable choices or the stage priority. Flag changed sources and
+  completed or expired proofs linked from Basis. Distinguish missing evidence
   from unchanged inputs; only people judge intent. Test: `tests/test_direction.sh`.
 
 Focused status locates the change without reading the whole project. For a

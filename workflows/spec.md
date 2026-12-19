@@ -74,11 +74,19 @@ Keep part-specific concerns in the part and cross-part concerns in `architecture
 
 ### Direction
 
-Beside purpose and stage in `product.md` or `SPEC.md`, give the owner's current
-choice in five short bullets: **Now**, **Why**, **Next proof**, **Later** (with a
-revisit trigger) and **Basis**. Reuse an equivalent section. No parallel roadmap or
-required migration. If undecided, keep the last confirmed choice and add **Question**
-with the inbox link; block only dependent work. Never invent a priority or successor.
+Beside purpose and stage in `product.md` or `SPEC.md`, choose one form:
+
+- **Durable** (across stages): **Aim**, **Optimize for**, **Core bets**,
+  **Hard boundaries**, **Basis**. Link the lifecycle from Stage. Keep the current
+  priority, why, next proof and deferrals together on the lifecycle or stage page.
+  Record progress in the change or its evidence. Completing a task alone needs
+  no product or lifecycle edit. Intent and stage changes keep their usual review.
+- **Stage-specific** (when the choice itself lasts one stage): **Now**, **Why**,
+  **Next proof**, **Later** (with a revisit trigger), **Basis**.
+
+Reuse an equivalent section. No migration required. If undecided, keep the last
+confirmed choice and add **Question** with the inbox link; block only dependent
+work. Never invent a priority or successor.
 
 At planning, owner answers, stage changes, proof completion or contrary observations,
 compare the summary with its sources. Fold changed decisions into their governing
@@ -86,13 +94,15 @@ entries and reconcile the summary in the same change. Leave accurate text alone:
 no date bumps. Reviewers check meaning; tools cannot determine owner agreement.
 
 For diagnostics use the template's `- **Label**: value` lines under `## Direction`
-or another unique plain level-two heading. Only **Next proof** and **Basis** together
-opt a section into diagnostics. Put space-separated inline links on
+or another unique plain level-two heading. **Basis** with **Next proof** or any of
+**Optimize for**, **Core bets**, **Hard boundaries** opts in. Use each field once.
+Put space-separated inline links to the governing sources on
 **Basis**, e.g. `[Journey](product/journeys/j-01-start.md#success) [Decision](#choice)`.
 Use simple relative Markdown paths under `specs/` and unique plain ASCII heading
-anchors. Link the proof itself; where known, its source section can declare
+anchors. For the stage form link the proof itself; its source section can declare
 `**Proof status**: complete` or `**Proof expires**: YYYY-MM-DD` (due that day).
-Doctor checks references and compares the summary's Stage and next with Lifecycle.
+Doctor checks references and compares Stage and next with Lifecycle in both forms.
+For durable Direction, check the stage proof manually.
 
 ### Decision disposition
 

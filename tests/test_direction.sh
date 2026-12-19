@@ -284,7 +284,9 @@ MD
     durable
     other 79
 } > "$summary"
-printf 'Next proof: compare two times.\n' >> specs/product/lifecycle.md
+edit '/^## Demo$/a\
+Next proof: compare two times.
+' specs/product/lifecycle.md
 save 'choose a direction across stages'
 decision="$(git rev-parse HEAD)"
 run doctor --strict --json
@@ -305,6 +307,16 @@ run status
 assert_contains "$OUTPUT" 'Aim: Let customers move a booking themselves.'
 assert_contains "$OUTPUT" 'Hard boundaries: Never release the original without confirmation.'
 assert_not_contains "$OUTPUT" 'Next proof:'
+mkdir -p specs/changes
+printf '# Change: Resolve a conflict\n## State\n**Step**: build\n**Next**: Try a conflict.\n' > specs/changes/001-try.md
+snapshot --focus 001-try
+assert_eq '{"source":"specs/product.md#product-choices"}' "$direction"
+edit 's/Try a conflict./Check the confirmation./' specs/changes/001-try.md
+run status --json
+assert_eq 'Check the confirmation.' "$(jq -r '.changes[0].next' <<< "$OUTPUT")"
+assert_eq "$decision" "$(jq -r .direction.basis_commit <<< "$OUTPUT")"
+assert_eq '' "$(git diff HEAD -- specs/product.md specs/product/lifecycle.md)" 'progress stays in the change'
+rm specs/changes/001-try.md
 printf 'Changed promise.\n' >> "$summary"
 snapshot
 assert_contains "$direction" 'changed: specs/product.md#choice'
@@ -323,7 +335,7 @@ assert_eq unknown "$(jq -r .freshness <<< "$direction")"
 it 'mixed, partial and duplicate Direction fields earn no allowance'
 { durable; printf '%s\n' '- **Why**: Delays.'; other 80; } > "$summary"
 excess 7 'one stage label in an otherwise durable block'
-assert_contains "$OUTPUT" 'mixed'
+assert_contains "$OUTPUT" 'mixed stage and durable direction fields'
 { block 1; printf '%s\n' '- **Aim**: Save time.'; other 80; } > "$summary"
 excess 7 'one durable label in an otherwise stage block'
 { durable | sed '/Core bets/d'; other 80; } > "$summary"
@@ -333,6 +345,14 @@ assert_contains "$OUTPUT" 'expected one Core bets field'
 excess 7 'duplicate durable field'
 { durable; block 1; other 80; } > "$summary"
 excess 12 'two different forms in separate sections'
+
+it 'repairing a mixed block cannot silently reuse the invalid revision as its basis'
+{ durable; printf '%s\n' '- **Now**: Schedule calls.'; other 2; } > "$summary"
+save 'mistaken mix'
+edit '/^- \*\*Now/d' "$summary"
+save 'keep just the durable choice'
+snapshot
+assert_eq "$(git rev-parse HEAD)" "$(jq -r .basis_commit <<< "$direction")"
 
 rm specs/product/lifecycle.md specs/inbox.md
 
@@ -382,5 +402,16 @@ excess 1 'legacy 1.0'
 mv "$summary" specs/SPEC.md
 other 150 >> specs/SPEC.md
 excess 1 'combined'
+
+it 'combined specs support durable choices with an open question and no extra budget'
+{
+    durable
+    printf '%s\n' '- **Question**: Is there a cancellation fee?'
+    other 294
+} > specs/SPEC.md
+excess 1 'durable form in combined spec'
+snapshot
+assert_eq 'Is there a cancellation fee?' "$(jq -r .question <<< "$direction")"
+assert_eq 'specs/SPEC.md#product-choices' "$(jq -r .source <<< "$direction")"
 
 finish

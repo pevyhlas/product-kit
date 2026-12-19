@@ -29,7 +29,8 @@ answer either question on its own. See [parts and journeys](../architecture.md#p
 - **P1.I-02 Keep direction with the owner**: evidence can challenge a hypothesis.
   An agent recommendation cannot promote it. Enforced by: owner review.
 - **P1.B-03 Sequence outcomes**: use the [lifecycle](../../templates/lifecycle-template.md)
-  to distinguish current commitments from later stages. A programme connects
+  to distinguish current commitments from later stages. When direction spans
+  stages, keep the next proof with the stage and progress with delivery. A programme connects
   dependent changes to a milestone, available effort and a measurable advance.
   A completed child alone cannot prove the parent outcome.
   Test: `tests/test_outcome_progress.sh` for checkpoint reporting; owner review for value.

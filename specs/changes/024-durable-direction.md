@@ -35,7 +35,7 @@ proof placement. Show where to look for stage evidence without inferring it.
 
 ## Tasks
 
-- [ ] T001 Support durable direction across authoring, doctor and status.
+No remaining implementation tasks.
 
 ## Checks
 
@@ -55,7 +55,7 @@ durable lines all counted as excess; status omitted the choice.
 
 ## State
 
-**Step**: implementation
+**Step**: verification
 **Waiting on**: nothing
-**Next**: Extend the shared parser and verify both forms.
+**Next**: Confirm evidence against the committed candidate.
 **Authority**: Owner requested the Direction fix on 2026-12-19. No consumer policy change.

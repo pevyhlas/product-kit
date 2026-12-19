@@ -22,7 +22,7 @@ flowchart LR
 
 ## <Stage> (now)
 
-- **Goal**: <what this stage proves, and for whom>.
+- **Goal**: <what this stage proves for whom, why it comes first, and what waits>.
 - **Audience**: <who uses it: the owner, invited testers, anyone>.
 - **Environment**: <the environment it runs in (architecture/environments.md); sample or real data>.
 - **Promise**: <support, the quality bands enforced, compatibility>.

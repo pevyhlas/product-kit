@@ -215,8 +215,11 @@ mixed="$(spec_mixed_forms "$root")"
 
 # --- Reading budgets (never targets; never drop an item to fit) -------------------------------
 spec_lifecycle_load "$root"
-direction_lines=""; direction_errors=(); direction_source=""
+direction_lines=""; direction_errors=(); direction_source=""; direction_durable=false
 direction_load "$root" doctor "$today"
+if $direction_durable && [ -n "$direction_lines" ]; then
+    information+=("Durable Direction: stage proof not checked; see the lifecycle or stage page.")
+fi
 # A line counts once per 100 characters (spec_reading_lines), so a long row cannot dodge one.
 budget_fix() { # limit remedy path...
     local limit="$1" fix="$2" path reading lines size problem measured diagnostics relative allowance; shift 2
