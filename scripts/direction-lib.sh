@@ -9,12 +9,15 @@ DIRECTION_HEADING_AWK="$SPEC_HEADING_AWK"'
     }'
 
 # Keep identity independent of source line numbers, questions, stage and unrelated edits.
-# The two distinctive labels also let projects reuse an existing heading.
+# Distinctive labels let projects reuse an existing heading without claiming legacy Aim/Basis prose.
 direction_fields() { # summary on stdin; signature mode emits only the five values
     LC_ALL=C awk -v mode="$1" -v now="$SPEC_STAGE_NOW" -v upcoming="$SPEC_STAGE_NEXT" \
         -v stage_order="$SPEC_STAGE_ORDER" -v stage_custom="$SPEC_STAGE_CUSTOM" \
         "$SPEC_SKIP_AWK $DIRECTION_HEADING_AWK $SPEC_STAGE_AWK"'
-        function issue(s) { if (mode != "signature") print (checking_stage ? "stage" : "error") "\037" s }
+        function issue(s) {
+            # A malformed earlier block cannot establish a valid current baseline.
+            if (mode != "signature" || !checking_stage) print (checking_stage ? "stage" : "error") "\037" s
+        }
         function stage_label(s) {
             s=stage_trim(s)
             if (s ~ /^\[[^][]+\]\([^)]+\)/) {
@@ -24,22 +27,30 @@ direction_fields() { # summary on stdin; signature mode emits only the five valu
             sub(/\.$/,"",s)
             return s
         }
-        function flush(   i,k) {
-            if (!section || !("Next proof" in fields && "Basis" in fields)) return
+        function flush(   i,k,durable,stage) {
+            if (!section || !("Basis" in fields)) return
+            durable=("Optimize for" in fields || "Core bets" in fields || "Hard boundaries" in fields)
+            if (!durable && !("Next proof" in fields)) return
             if (++blocks > 1) { issue("multiple direction sections"); return }
+            stage=("Now" in fields || "Why" in fields || "Next proof" in fields || "Later" in fields)
+            if (stage && (durable || "Aim" in fields)) issue("mixed stage and durable direction fields")
             target=anchor
             if (mode != "signature") {
                 print "heading\037" anchor
                 print "lines\037" lines
             }
             for (i=1; i<=6; i++) {
-                k=labels[i]
+                k=(durable ? enduring[i] : scoped[i])
                 if (i == 6 && (mode == "signature" || !(k in fields))) continue
                 if (!length(fields[k]) || counts[k] != 1) issue("expected one " k " field")
                 print k "\037" fields[k]
             }
         }
-        BEGIN { split("Now|Why|Next proof|Later|Basis|Question",labels,/\|/) }
+        BEGIN {
+            split("Now|Why|Next proof|Later|Basis|Question",scoped,/\|/)
+            split("Aim|Optimize for|Core bets|Hard boundaries|Basis|Question",enduring,/\|/)
+            for (i=1; i<=6; i++) known[scoped[i]]=known[enduring[i]]=1
+        }
         {
             blank=($0=="")
             gsub(/\037/," ")
@@ -67,7 +78,7 @@ direction_fields() { # summary on stdin; signature mode emits only the five valu
             if (!section || !sub(/^(- )?\*\*/,"")) next
             if (!match($0, /\*\*:[ \t]*|:\*\*[ \t]*/)) next
             key=substr($0,1,RSTART-1); value=substr($0,RSTART+RLENGTH)
-            if (key !~ /^(Now|Why|Next proof|Later|Basis|Question)$/) next
+            if (!(key in known)) next
             sub(/[ \t]+$/,"",value); fields[key]=value; counts[key]++
             lines=lines " " NR; last=NR
         }
@@ -155,6 +166,10 @@ direction_load() { # root mode (doctor, focus or overview) today
             Why) direction_why="$value" ;;
             'Next proof') direction_proof="$value" ;;
             Later) direction_later="$value" ;;
+            Aim) direction_durable=true; direction_aim="$value" ;;
+            'Optimize for') direction_optimize="$value" ;;
+            'Core bets') direction_bets="$value" ;;
+            'Hard boundaries') direction_boundaries="$value" ;;
             Basis) direction_basis="$value" ;;
             Question) direction_question="$value" ;;
             stage) direction_errors+=("$value"); stage_errors=$((stage_errors+1)) ;;

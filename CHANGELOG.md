@@ -11,6 +11,12 @@ change by change.
 
 ## [Unreleased]
 
+### Added
+
+- [Durable Direction](workflows/spec.md#direction) keeps long-term choices in the
+  product summary and stage proofs with the lifecycle. Existing stage summaries
+  still work. Both forms share the same reading allowance and source checks (#460).
+
 ## [3.14.0] — 2026-12-19 — product direction, delivery facts and owner decisions
 
 ### Changed (breaking)

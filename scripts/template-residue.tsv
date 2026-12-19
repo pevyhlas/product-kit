@@ -190,7 +190,9 @@ product	<The thesis, and the signal that would prove it wrong.>	prose		.*	.*
 product	<a real target user>	prose		.*	.*
 product	<area>	stage	area	^$	^$
 product	<assumed, desk research, observed or measured; a link>	prose		.*	.*
+product	<assumptions that would change the product if wrong>	prose		.*	.*
 product	<journey>	journey-link		\[J-[0-9][0-9]+ $	^\]\(product/journeys/j-[0-9][0-9]+-[^)]*\.md\)	stage	link	\[J-[0-9][0-9]+ $	^\]\(product/journeys/j-[0-9][0-9]+-[^)]*\.md\)
+product	<link the governing journeys, decisions and constraints by heading>	prose		.*	.*
 product	<link the journey, decision and acceptance example by heading>	prose		.*	.*
 product	<now>	line		(^(- )?|[.;] | · )\*\*Stage\*\*: $	^($|[.;]| · | \(| since )
 product	<observable success or failure>	prose		.*	.*
@@ -200,10 +202,13 @@ product	<surfaces>	table	persona:uses	^$	^$
 product	<their goal>	prose		.*	.*
 product	<what goes wrong today>	prose		.*	.*
 product	<what goes wrong, from their side>	prose		.*	.*
+product	<what the product will never do>	prose		.*	.*
 product	<what waits and when to reconsider>	prose		.*	.*
+product	<what wins when goals conflict>	prose		.*	.*
 product	<where, when, what limits them>	prose		.*	.*
 product	<whoever tests, deploys or hosts it, each with where it belongs: a constraint, Operations or a requirement>	prose		.*	.*
 product	<whose outcome comes first>	prose		.*	.*
+product	<whose situation should improve across stages>	prose		.*	.*
 product@mermaid	<journey>	diagram	flowchart	(^|(-->|\|) *)J1\[J-01 $	^\]
 product@mermaid	<persona>	diagram	flowchart	(^|(-->|\|) *)A\(\[$	^\]\)
 product@mermaid	<surface>	diagram	flowchart	(^|(-->|\|) *)A(\(\[[^]]*\]\))? *--> *\|$	^\| *J1($|[^A-Za-z0-9_])
@@ -236,14 +241,19 @@ requirements	<title>	line		^- \*\*R-[0-9][0-9]+ $	^\*\*
 requirements	<what must be true>	prose		.*	.*
 spec	<One sentence: what it is, for whom, and what changes for them.>	prose		.*	.*
 spec	<Product>	line		^# $	^ —[ ]
+spec	<assumptions that would change the product if wrong>	prose		.*	.*
 spec	<date>	line		(^(- )?|[.;] | · )\*\*Last owner review\*\*: $	^($|[.;]| · | \(| since )
 spec	<intent>	line		^- \*\*J-[0-9][0-9]+ [^*]+\*\*( \([^)]*\))?: .* wants $	^ in[ ]
 spec	<journey>	line		^- \*\*J-[0-9][0-9]+ $	^\*\*
+spec	<link the governing journeys, decisions and constraints by heading>	prose		.*	.*
 spec	<link the journey, decision and acceptance example by heading>	prose		.*	.*
 spec	<observable success or failure>	prose		.*	.*
 spec	<result>	line		^- \*\*J-[0-9][0-9]+ [^*]+\*\*( \([^)]*\))?: .* is $	^\.
 spec	<situation>	line		^- \*\*J-[0-9][0-9]+ [^*]+\*\*( \([^)]*\))?: .* in $	^; success is[ ]
 spec	<what goes wrong today>	prose		.*	.*
+spec	<what the product will never do>	prose		.*	.*
 spec	<what waits and when to reconsider>	prose		.*	.*
+spec	<what wins when goals conflict>	prose		.*	.*
 spec	<who>	line		^- \*\*J-[0-9][0-9]+ [^*]+\*\*( \([^)]*\))?: $	^ wants[ ]
 spec	<whose outcome comes first>	prose		.*	.*
+spec	<whose situation should improve across stages>	prose		.*	.*

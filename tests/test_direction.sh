@@ -267,6 +267,93 @@ assert_eq 1 "$STATUS" 'matching destinations cannot mask incorrect visible label
 assert_contains "$OUTPUT" 'Stage Idea conflicts with Lifecycle Now: Demo'
 assert_contains "$OUTPUT" 'next MVP conflicts with Lifecycle Next: Pilot 0'
 assert_contains "$OUTPUT" 'Reading lines over budget (total): 0' 'stage mismatch does not consume Direction space'
+
+it 'a durable direction fits above 80 lines and survives a new stage proof'
+durable() {
+    cat <<'MD'
+## Product choices
+- **Aim**: Let customers move a booking themselves.
+- **Optimize for**: Certainty over speed.
+- **Core bets**: Comparing times prevents calls.
+- **Hard boundaries**: Never release the original without confirmation.
+- **Basis**: [Promise](#choice)
+MD
+}
+{
+    printf '**Stage**: Demo · next: [Pilot 0](product/lifecycle.md#pilot-0)\n'
+    durable
+    other 79
+} > "$summary"
+edit '/^## Demo$/a\
+Next proof: compare two times.
+' specs/product/lifecycle.md
+save 'choose a direction across stages'
+decision="$(git rev-parse HEAD)"
+run doctor --strict --json
+assert_eq 0 "$STATUS" "durable summary passes: $OUTPUT"
+assert_eq 0 "$(jq .budget_excess_reading_lines <<< "$OUTPUT")" 'six durable lines credited'
+assert_contains "$(jq -r '.information[]?' <<< "$OUTPUT")" 'stage proof not checked'
+edit 's/compare two times/resolve a conflict/' specs/product/lifecycle.md
+save 'advance the proof without editing the product summary'
+snapshot
+assert_eq "$decision" "$(jq -r .basis_commit <<< "$direction")"
+assert_eq unchanged "$(jq -r .freshness <<< "$direction")"
+assert_eq 'Certainty over speed.' "$(jq -r .optimize_for <<< "$direction")"
+assert_eq 'Comparing times prevents calls.' "$(jq -r .core_bets <<< "$direction")"
+assert_eq 'Never release the original without confirmation.' "$(jq -r .hard_boundaries <<< "$direction")"
+assert_eq 'Let customers move a booking themselves.' "$(jq -r .aim <<< "$direction")"
+assert_eq false "$(jq 'has("next_proof")' <<< "$direction")"
+run status
+assert_contains "$OUTPUT" 'Aim: Let customers move a booking themselves.'
+assert_contains "$OUTPUT" 'Hard boundaries: Never release the original without confirmation.'
+assert_not_contains "$OUTPUT" 'Next proof:'
+mkdir -p specs/changes
+printf '# Change: Resolve a conflict\n## State\n**Step**: build\n**Next**: Try a conflict.\n' > specs/changes/001-try.md
+snapshot --focus 001-try
+assert_eq '{"source":"specs/product.md#product-choices"}' "$direction"
+edit 's/Try a conflict./Check the confirmation./' specs/changes/001-try.md
+run status --json
+assert_eq 'Check the confirmation.' "$(jq -r '.changes[0].next' <<< "$OUTPUT")"
+assert_eq "$decision" "$(jq -r .direction.basis_commit <<< "$OUTPUT")"
+assert_eq '' "$(git diff HEAD -- specs/product.md specs/product/lifecycle.md)" 'progress stays in the change'
+rm specs/changes/001-try.md
+printf 'Changed promise.\n' >> "$summary"
+snapshot
+assert_contains "$direction" 'changed: specs/product.md#choice'
+excess 1 'direction does not subsidize unrelated work'
+git restore "$summary" || exit 1
+edit 's/Stage\*\*: Demo/Stage**: Idea/' "$summary"
+run doctor --strict
+assert_contains "$OUTPUT" 'Stage Idea conflicts with Lifecycle Now: Demo'
+git restore "$summary" || exit 1
+edit 's/#choice/#missing/' "$summary"
+excess 6 'a broken basis loses all credit'
+assert_contains "$OUTPUT" 'invalid basis: specs/product.md#missing'
+snapshot
+assert_eq unknown "$(jq -r .freshness <<< "$direction")"
+
+it 'mixed, partial and duplicate Direction fields earn no allowance'
+{ durable; printf '%s\n' '- **Why**: Delays.'; other 80; } > "$summary"
+excess 7 'one stage label in an otherwise durable block'
+assert_contains "$OUTPUT" 'mixed stage and durable direction fields'
+{ block 1; printf '%s\n' '- **Aim**: Save time.'; other 80; } > "$summary"
+excess 7 'one durable label in an otherwise stage block'
+{ durable | sed '/Core bets/d'; other 80; } > "$summary"
+excess 5 'incomplete durable set'
+assert_contains "$OUTPUT" 'expected one Core bets field'
+{ durable; printf '%s\n' '- **Aim**: Again.'; other 80; } > "$summary"
+excess 7 'duplicate durable field'
+{ durable; block 1; other 80; } > "$summary"
+excess 12 'two different forms in separate sections'
+
+it 'repairing a mixed block cannot silently reuse the invalid revision as its basis'
+{ durable; printf '%s\n' '- **Now**: Schedule calls.'; other 2; } > "$summary"
+save 'mistaken mix'
+edit '/^- \*\*Now/d' "$summary"
+save 'keep just the durable choice'
+snapshot
+assert_eq "$(git rev-parse HEAD)" "$(jq -r .basis_commit <<< "$direction")"
+
 rm specs/product/lifecycle.md specs/inbox.md
 
 it 'only a validated navigation footer is excluded from the last linked section'
@@ -315,5 +402,30 @@ excess 1 'legacy 1.0'
 mv "$summary" specs/SPEC.md
 other 150 >> specs/SPEC.md
 excess 1 'combined'
+
+it 'combined specs support durable choices with an open question and no extra budget'
+{
+    durable
+    printf '%s\n' '- **Question**: Is there a cancellation fee?'
+    other 294
+} > specs/SPEC.md
+excess 1 'durable form in combined spec'
+snapshot
+assert_eq 'Is there a cancellation fee?' "$(jq -r .question <<< "$direction")"
+assert_eq 'specs/SPEC.md#product-choices' "$(jq -r .source <<< "$direction")"
+
+it 'strict doctor catches both sets of unfilled prompts in either layout'
+for page in specs/SPEC.md specs/product.md; do
+    for template in product spec; do
+        {
+            sed -n '/^## Direction$/,/^- \*\*Basis\*\*:/p' ".prdkit/templates/$template-template.md" | sed '$d'
+            printf '%s\n' '- **Basis**: [Promise](#choice)' '## Choice' 'Keep the original.'
+        } > "$page"
+        run doctor --strict --json
+        assert_eq 1 "$STATUS" "$page rejects prompts from $template"
+        assert_eq 4 "$(jq '.trace["template-placeholder"]' <<< "$OUTPUT")" "$page checks all four $template fields"
+    done
+    rm "$page"
+done
 
 finish

@@ -433,6 +433,7 @@ fi
 # --- Output -----------------------------------------------------------------------------------
 direction_mode=overview; direction_source=""; direction_signals=()
 direction_now=""; direction_why=""; direction_proof=""; direction_later=""
+direction_durable=false; direction_aim=""; direction_optimize=""; direction_bets=""; direction_boundaries=""
 direction_basis=""; direction_question=""; direction_freshness=unknown; direction_commit=""
 [ -z "$focus" ] || direction_mode=focus
 direction_load "$root" "$direction_mode" "$today"
@@ -527,9 +528,14 @@ status_json() {
     if [ -n "$direction_source" ]; then
         printf ',"direction":{"source":%s' "$(js "$direction_source")"
         if [ -z "$focus" ]; then
-            printf ',"now":%s,"why":%s,"next_proof":%s,"later":%s,"basis":%s,"question":%s' \
-                "$(js "$direction_now")" "$(js "$direction_why")" "$(js "$direction_proof")" \
-                "$(js "$direction_later")" "$(js "$direction_basis")" "$(diagnostic_string "$direction_question")"
+            if $direction_durable; then
+                printf ',"aim":%s,"optimize_for":%s,"core_bets":%s,"hard_boundaries":%s' \
+                    "$(js "$direction_aim")" "$(js "$direction_optimize")" "$(js "$direction_bets")" "$(js "$direction_boundaries")"
+            else
+                printf ',"now":%s,"why":%s,"next_proof":%s,"later":%s' \
+                    "$(js "$direction_now")" "$(js "$direction_why")" "$(js "$direction_proof")" "$(js "$direction_later")"
+            fi
+            printf ',"basis":%s,"question":%s' "$(js "$direction_basis")" "$(diagnostic_string "$direction_question")"
             printf ',"freshness":%s,"basis_commit":%s,"signals":%s' "$(js "$direction_freshness")" \
                 "$(diagnostic_string "$direction_commit")" "$(json_array ${direction_signals[@]+"${direction_signals[@]}"})"
         fi
@@ -565,8 +571,15 @@ fi
 
 printf 'Product-Kit status — %s (read-only)\n' "$today"
 if [ -n "$direction_source" ]; then
-    printf '\nDirection (%s)\n  Now: %s\n  Why: %s\n  Next proof: %s\n  Later: %s\n  Basis: %s\n' \
-        "$direction_source" "$direction_now" "$direction_why" "$direction_proof" "$direction_later" "$direction_basis"
+    printf '\nDirection (%s)\n' "$direction_source"
+    if $direction_durable; then
+        printf '  Aim: %s\n  Optimize for: %s\n  Core bets: %s\n  Hard boundaries: %s\n' \
+            "$direction_aim" "$direction_optimize" "$direction_bets" "$direction_boundaries"
+    else
+        printf '  Now: %s\n  Why: %s\n  Next proof: %s\n  Later: %s\n' \
+            "$direction_now" "$direction_why" "$direction_proof" "$direction_later"
+    fi
+    printf '  Basis: %s\n' "$direction_basis"
     [ -z "$direction_question" ] || printf '  Question: %s\n' "$direction_question"
     printf '  Basis inputs: %s%s\n' "$direction_freshness" "${direction_commit:+ since $direction_commit}"
     for signal in ${direction_signals[@]+"${direction_signals[@]}"}; do printf '  Reconsider: %s\n' "$signal"; done

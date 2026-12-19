@@ -10,11 +10,11 @@ them to specs/product/users.md, linked. -->
 
 ## Direction
 
-- **Now**: <whose outcome comes first>
-- **Why**: <what goes wrong today>
-- **Next proof**: <observable success or failure>
-- **Later**: <what waits and when to reconsider>
-- **Basis**: <link the journey, decision and acceptance example by heading>
+- **Aim**: <whose situation should improve across stages>
+- **Optimize for**: <what wins when goals conflict>
+- **Core bets**: <assumptions that would change the product if wrong>
+- **Hard boundaries**: <what the product will never do>
+- **Basis**: <link the governing journeys, decisions and constraints by heading>
 
 ## Problem
 

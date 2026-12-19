@@ -10,8 +10,8 @@ straight to [implementation](implementation.md). Planning alone authorizes no ex
 
 ## Discover across levels
 
-Reconcile [Direction](spec.md#direction) first. Explain why this proposal advances
-the next proof over a plausible alternative, or what choice is still open.
+Read [Direction](spec.md#direction) with the current stage. Explain why this
+proposal advances the next proof over an alternative, or what choice is still open.
 
 What must work now, where could it fail, and what is missing? Compare L0 requirements and
 journey states (including failure and recovery) with L1/L2 responsibilities, contracts,
