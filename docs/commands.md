@@ -29,7 +29,9 @@ own the operational behavior, starting with [protocol.md](../workflows/protocol.
    even when this checkout shadows another's copy. Reconcile the delivery worktree
    and recheck its policy, holds and evidence before acting. `--checkout-only` limits
    discovery to the current checkout. `--local-only` skips merged PR counts and
-   cannot combine with `--resolve-linked`. See the [resume skill](harnesses.md#resume-skill).
+   cannot combine with `--resolve-linked` or `--pr`. In GitHub mode,
+   `--pr https://github.com/OWNER/REPO/pull/42` adds a [single PR observation](ci-gates.md#pr-and-ci-evidence)
+   to JSON instead of querying counts. See the [resume skill](harnesses.md#resume-skill).
 - [`/prdkit-inbox`](../commands/prdkit-inbox.md) — reconcile recorded answers, then review owner
   questions one at a time through the agent. Select IDs or tags in ordinary words (for example,
   `tags ux, export`); `preview` requests a read-only review. Answers update the governing spec

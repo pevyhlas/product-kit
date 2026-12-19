@@ -20,7 +20,9 @@ See [parts and journeys](../architecture.md#parts).
   project-wide holds or owner questions. Enforced by: `tests/test_status.sh`.
 - **P2.B-03 Resume the right work**: isolate concurrent changes in separate
   worktrees by default. Report competing checkouts, dependencies and the recorded
-  next step. A short handle can locate work; writes need the full ID.
+  next step. A short handle can locate work; writes need the full ID. An optional
+  [PR observation](p5-github.md) sits alongside the record: a merged decision can
+  still have delivery tasks.
   Test: `tests/test_new_change.sh` and `tests/test_status.sh`.
 - **P2.B-06 Prompt reconsideration**: show direction first and link it from focused work.
   Flag changed sources and completed or expired proofs. Distinguish missing evidence

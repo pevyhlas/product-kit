@@ -32,6 +32,7 @@ CACHE = ".prdkit/cache/evidence"
 SCRIPTS = ".prdkit/scripts/bash"
 MANIFEST = ".prdkit/.manifest"
 FILES = ("index.json", "summary.md")
+FACT_NAMES = ("doctor", "bounds", "diff_check", "adoption", "ci", "path_checks")
 BOUNDS_TOOLS = ("review-bounds-lib.sh", "bounds.sh", "review-policy-lib.sh",
                 "spec-lib.sh", "spec-navigation-lib.sh", "common.sh")
 DIFF = ("git", "diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none",
@@ -498,6 +499,15 @@ def bounds_fact(snapshot, change_id, base, head, unsafe_path, tools, stamps, top
     return bounds
 
 
+def diff_result(status):
+    """Derive the public result from the process status, never from diagnostic text."""
+    if status is None:
+        return "diff check failed (could not start)"
+    require(-255 <= status <= 255, "invalid diff check exit status")
+    return {0: "clean", 2: "whitespace or conflict-marker findings"}.get(
+        status, f"diff check failed (exit {status})")
+
+
 def collect(collector, snapshot, change_id, base, head, pr, host="github"):
     inputs = snapshot.inputs(base, head)
     tools = bounds_tools_read(collector)
@@ -530,8 +540,9 @@ def collect(collector, snapshot, change_id, base, head, pr, host="github"):
 
     facts = {"doctor": worktree_fact("doctor.sh", doctor=True), "bounds": bounds}
     diff = snapshot.fact([*DIFF, "--check", span, "--"])
-    diff["result"] = {0: "clean", 2: "whitespace or conflict-marker findings"}.get(
-        diff["exit_status"], f"diff check failed ({diff['result']})")
+    if diff["exit_status"] is None:
+        diff["stderr"] = diff["result"]
+    diff["result"] = diff_result(diff["exit_status"])
     facts["diff_check"] = diff
     facts["adoption"] = worktree_fact("check-adoption.sh", doctor=False)
     if host == "none":
@@ -688,7 +699,7 @@ def check_provenance(pack, base, head):
     require(set(tools) == set(BOUNDS_TOOLS) and
             all(value is None or re.fullmatch(r"[a-f0-9]{64}", value) for value in tools.values()),
             "incomplete bounds stamps")
-    for name in ("doctor", "bounds", "diff_check", "adoption", "ci", "path_checks"):
+    for name in FACT_NAMES:
         fact = facts[name]
         command = fact["command"]
         require(fact["audience"] == "maintainer-rerun-only" and
@@ -710,8 +721,12 @@ def check_provenance(pack, base, head):
             facts["diff_check"]["command"] == [*DIFF, "--check", span, "--"] and
             facts["path_checks"]["command"] == [*DIFF, "--name-only", "-z", "--no-renames", span, "--"],
             "facts commands do not match range")
-    require((facts["diff_check"]["result"] == "clean") == (facts["diff_check"]["exit_status"] == 0),
-            "inconsistent diff check")
+    diff = facts["diff_check"]
+    # Earlier v5 collectors included the OS error in the no-process result.
+    require((diff["exit_status"] is None) == (diff["details"] is None), "inconsistent diff check output")
+    legacy_error = (diff["exit_status"] is None and "stderr" not in diff
+                    and re.fullmatch(r"diff check failed \(could not start: [^\r\n]+\)", diff["result"]))
+    require(legacy_error or diff["result"] == diff_result(diff["exit_status"]), "inconsistent diff check")
     ci = facts["ci"]
     require(digest(json_bytes(ci)) == inputs["ci_sha256"], "CI input stamp mismatch")
     details = ci["details"]
@@ -725,7 +740,26 @@ def check_provenance(pack, base, head):
     check_paths(facts["path_checks"], config, ci)
 
 
-def check_pair(directory, change_id, base, head, expected_index):
+def locators(pack, stamp):
+    """Point back into the checked index without exporting paths, logs or host diagnostics."""
+    entries = []
+    for name in FACT_NAMES:
+        fact = pack["facts"][name]
+        if name == "bounds":
+            result = fact["state"]
+        elif name == "diff_check":
+            result = diff_result(fact["exit_status"])
+        elif name == "path_checks" or isinstance(fact["details"], dict):
+            result = fact["result"]
+        else:
+            result = "not collected"
+        entries.append({"id": name, "source": f"index.json#/facts/{name}", "result": result})
+    return {"change_id": pack["change_id"], **pack["key"], "index_sha256": stamp,
+            "role": "collector", "collector_sha256": pack["inputs"]["collector_sha256"],
+            "policy_version": None, "expires_at": None, "authority": "none", "entries": entries}
+
+
+def check_pair(directory, change_id, base, head, expected_index, export):
     """Check a freshly collected pair or its copy, without running any collectors."""
     require(re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", base or "")
             and re.fullmatch(r"[a-f0-9]{%d}" % len(base), head or ""),
@@ -748,7 +782,8 @@ def check_pair(directory, change_id, base, head, expected_index):
         raise Refusal("malformed facts index") from exc
     require((directory / "summary.md").read_bytes() == expected,
             "facts summary does not match the index")
-    print(digest(index))
+    stamp = digest(index)
+    print(json.dumps(locators(pack, stamp)) if export else stamp)
 
 
 def cache_dir(collector, change_id, verify):
@@ -840,13 +875,16 @@ def main():
     parser.add_argument("--check-pair", type=Path, metavar="DIR",
                         help="check change, full --base/--head IDs and rendered pair; print index SHA-256 without recollecting")
     parser.add_argument("--expect-index", metavar="SHA256", help="require the same index on a copied pair")
+    parser.add_argument("--locators", action="store_true",
+                        help="with --check-pair, print compact evidence locators as JSON instead of the digest")
     args = parser.parse_args()
     try:
         require(record_signals.CHANGE_ID.fullmatch(args.change_id), "invalid change id")
         if args.check_pair is not None:
             require(not args.verify and args.pr is None, "--check-pair cannot collect or recompute")
-            check_pair(args.check_pair, args.change_id, args.base, args.head, args.expect_index)
+            check_pair(args.check_pair, args.change_id, args.base, args.head, args.expect_index, args.locators)
             return 0
+        require(not args.locators, "--locators requires --check-pair")
         require(args.expect_index is None, "--expect-index requires --check-pair")
         require(args.pr is None or re.fullmatch(r"[1-9][0-9]{0,8}", args.pr), "--pr expects a positive PR number")
         budget = os.environ.get("PRDKIT_FACTS_SNAPSHOT_MAX_BYTES", str(SNAPSHOT_MAX_BYTES))

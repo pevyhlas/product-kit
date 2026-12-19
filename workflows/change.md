@@ -51,8 +51,9 @@ sections. Put lasting facts in the [spec](spec.md) in the same PR.
 - **State** before every stop: step, wait, next action, authority per action, sourced holds,
   [attempts](protocol.md#attempts-and-stalls) per item and blocker, branch, PR and applicable
   [outcome checkpoint](planning.md#protect-the-outcome). [Compact](compact.md) superseded
-  entries. State alone drives status prose: refresh the PR's Current status before handover
-  and after material gate, hold, limit or next-action changes.
+  entries. Link host evidence instead of copying changing checks or review counts.
+  Refresh the PR's Current status from State before handover and after material
+  gate, hold, limit or next-action changes. A host refresh alone needs no commit.
 
 ### Acceptance
 

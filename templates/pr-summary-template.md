@@ -2,10 +2,9 @@
 
 ## Current status
 
-<As of <time>, head <sha>: ready/blocked and why; required gates and actual results; remaining
-attempts and fix-round limits separately; active holds; next action and owner. Update this block
-when any of these changes, including after a review fix or owner answer. Link the latest durable
-evidence; older comments retain history but are not the current status.>
+<As of <time>, head <sha>: ready/blocked and why; link required gates and actual results.
+Point to remaining attempts, fix-round limits, holds and next action with owner in State;
+preserve them here before close. Refresh on material changes. Recheck live evidence on resume.>
 
 <For programme work: link the parent's outcome checkpoint. Lead with the milestone/dependency
 advance and evidence, or explicitly no advance/unknown; retain the cumulative no-progress count,

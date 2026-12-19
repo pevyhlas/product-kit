@@ -322,6 +322,27 @@ remote ambiguity. The helpers report observations, not gate decisions or merge a
   including requests on older commits. This is not trusted-policy eligibility or the review
   gate's objection replay.
 
+For handoff, `status.sh --pr https://github.com/OWNER/REPO/pull/42` adds `delivery`
+to overview or focused JSON. It uses `pr-state.sh --delivery --repo OWNER/REPO 42`
+without enabling a gate. The URL selects the PR, not the change: confirm that link
+yourself. It compares the invoking checkout's HEAD by equality only (`pr_head`,
+`merge_commit`, `different` or `unknown`). A squash can have a distinct `merge_sha`;
+a missing merge SHA leaves a merged observation `incomplete`. Neither proves deployment.
+
+This view gives check IDs, app IDs and results, and reports the latest submitted
+review per account. `stale` means a different reported commit; `reported_head`
+doesn't establish the submission-time tip or undo dismissal. Missing history needs
+original evidence. On a failed or moving read, status keeps local results with
+`delivery.status: unavailable` and a diagnostic on stderr. Retry from the exact URL.
+`observed` describes a read, never a pass. Saved observations can immediately age.
+
+Only `--delivery` can report a partial view when [active branch rules](https://docs.github.com/en/rest/repos/rules#get-rules-for-a-branch)
+include `workflows`. Workflow files do not enumerate required check names.
+After rechecking the rules, PR and reviews, it returns `status: incomplete`,
+`required_workflows` in `incomplete_reasons`, `required_checks: null` and
+`authority: none`. Inspect required workflows and checks on GitHub. Ordinary
+`pr-state.sh` and `ci-wait.sh` still refuse these rules.
+
 `ci-wait.sh` accepts a full lowercase head SHA. It waits for every required check to conclude
 and returns 0 only if all concluded `SUCCESS`. Exit 1 prints each non-success result as
 tab-separated name, conclusion and link (or `-`), with up to 12 lines of log excerpt per
@@ -335,7 +356,7 @@ Both helpers match named requirements from the current base branch's classic pro
 and active rulesets to the PR's exact head, not a synthetic merge commit or an older head.
 They read up to 10 numbered ruleset pages of 100 entries and exit 2 if no short (possibly
 empty) page confirms the end within that budget. They refuse missing or repeated pages,
-unsupported required workflow rules, and ambiguous
+unsupported required workflow rules (except for the partial view above), and ambiguous
 duplicate contexts. Before reporting evidence or rerunning a job, they recheck the PR
 binding, requirements, and exact-head check identities, statuses, and conclusions.
 If a check changes during confirmation, `ci-wait.sh` keeps waiting and `pr-state.sh`

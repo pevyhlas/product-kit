@@ -104,7 +104,8 @@ capture() { # payload, script, args...
         sed 's/^Usage: doctor.sh \[--json\] \[--strict\] \[--inventory\]$/& [--checkout-only] [--budget-baseline FILE] | doctor.sh --budget-snapshot/' \
             "$scratch/oracle.stderr" > "$scratch/usage" && mv "$scratch/usage" "$scratch/oracle.stderr" || exit 1
     elif [ "$payload:$script:$rc" = oracle:status.sh:0 ] && [ "${1:-}" = --help ]; then
-        sed 's/^Usage: status.sh \[--json\]$/& [--checkout-only] [--focus HANDLE] [--local-only]/' "$scratch/oracle.stdout" > "$scratch/usage" &&
+        sed 's/^Usage: status.sh \[--json\]$/& [--checkout-only] [--focus HANDLE] [--local-only | --pr URL (GitHub, implies JSON)]/' \
+            "$scratch/oracle.stdout" > "$scratch/usage" &&
             mv "$scratch/usage" "$scratch/oracle.stdout" || exit 1
     fi
     printf '%s\n' "$rc" > "$scratch/$payload.exit"

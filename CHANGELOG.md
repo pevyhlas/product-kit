@@ -40,6 +40,9 @@ change by change.
 - The [advisory source gate](docs/self-hosting.md#freshness-and-recovery) uses
   read-only job tokens for final PR and `main` reads after repeated anonymous
   read failures (#356). The installer stays isolated.
+- [Status](docs/ci-gates.md#pr-and-ci-evidence) now accepts `--pr URL` for one GitHub
+  observation. Checked facts can [export evidence locators](docs/review-packages.md#exact-head-facts-pack)
+  offline (#446).
 
 ## [3.13.0] — 2026-12-15 — binding policy documents and faster focused status
 

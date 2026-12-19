@@ -187,6 +187,19 @@ assert_contains "$(cat "$SUMMARY")" "$stamp"
 pair "$paired" --expect-index "$stamp"
 assert_eq 0 "$STATUS" "$OUTPUT"
 assert_eq "$stamp" "$OUTPUT" "same observations on both sides of attachment"
+# Product-Kit covers: P3.B-02
+it 'compact locators come only from the checked pair, without collection or host reads'
+pair "$paired" --expect-index "$stamp" --locators
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq true "$(jq --arg id "$ID" --arg base "$BASE" --arg head "$HEAD_SHA" --arg stamp "$stamp" '
+    .change_id == $id and .base == $base and .head == $head and .index_sha256 == $stamp
+    and .role == "collector" and .authority == "none" and (.entries | length == 6)
+    and any(.entries[]; .source == "index.json#/facts/diff_check" and .result == "clean")
+    and any(.entries[]; .id == "ci" and .result == "not collected")
+    and all(.entries[]; (keys == ["id","result","source"]))' <<< "$OUTPUT")"
+run bash "$BIN/facts.sh" "$ID" --locators --pr 7
+assert_eq 2 "$STATUS"
+assert_eq '' "$(cat "$GH_STUB_DIR/requests")"
 for args in "002-other $BASE $HEAD_SHA" "$ID $HEAD_SHA $BASE" "$ID $BASE HEAD"; do
     read -r candidate from to <<< "$args"
     run bash "$BIN/facts.sh" "$candidate" --base "$from" --head "$to" --check-pair "$paired"
@@ -197,6 +210,9 @@ assert_eq 2 "$STATUS" "recompute is a separate operation"
 bad_pair="$(mktemp -d)"; track_tmp "$bad_pair"
 cp "$INDEX" "$SUMMARY" "$bad_pair/"
 printf 'Extra claim\n' >> "$bad_pair/summary.md"
+pair "$bad_pair" --locators
+assert_eq 2 "$STATUS"
+assert_not_contains "$OUTPUT" index_sha256
 pair "$bad_pair"
 assert_eq 2 "$STATUS" "a retained digest cannot excuse altered claims"
 cp "$SUMMARY" "$bad_pair/"
@@ -447,13 +463,17 @@ assert_contains "$(cat "$SUMMARY")" '1/4 required check(s) green'
 check_online() { run bash "$BIN/facts.sh" "$ID" --base "$BASE" --head "$NEXT_SHA" --check-pair "$@"; }
 check_online "$CACHE"
 assert_eq 0 "$STATUS" "$OUTPUT"
+check_online "$CACHE" --locators --expect-index "$OUTPUT"
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq 'whitespace or conflict-marker findings' \
+    "$(jq -r '.entries[] | select(.id=="diff_check") | .result' <<< "$OUTPUT")"
 check_online "$CACHE" --expect-index "$stamp"
 assert_eq 2 "$STATUS" 'a different valid collection cannot substitute for the original'
 assert_contains "$OUTPUT" 'previously checked pair'
 it 'self-consistent rendering cannot rescue contradictory CI or absent provenance'
 rm "$bad_pair/index.json"
-for defect in revision provenance diff doctor path-result missing-ci bounds-exit bounds-pin bounds-scope; do
-    python3 -IB - "$BIN" "$INDEX" "$bad_pair" "$defect" <<'PY' || exit 1
+for defect in revision provenance diff diff-claim diff-error diff-null doctor path-result missing-ci bounds-exit bounds-pin bounds-scope; do
+    python3 -IB - "$BIN" "$INDEX" "$bad_pair" "$defect" > "$saved/bad-stamp" <<'PY' || exit 1
 import json, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
@@ -465,6 +485,12 @@ if sys.argv[4] == "revision":
     pack["inputs"]["ci_sha256"] = facts.digest(facts.json_bytes(pack["facts"]["ci"]))
 elif sys.argv[4] == "diff":
     pack["facts"]["diff_check"].update(result="clean", exit_status=2)
+elif sys.argv[4] == "diff-claim":
+    pack["facts"]["diff_check"].update(result="pass: src/example.txt", exit_status=2)
+elif sys.argv[4] == "diff-error":
+    pack["facts"]["diff_check"].update(result="diff check failed (exit 1)", exit_status=128)
+elif sys.argv[4] == "diff-null":
+    pack["facts"]["diff_check"].update(result="whitespace or conflict-marker findings", exit_status=None, details=None)
 elif sys.argv[4] == "doctor":
     pack["facts"]["doctor"]["details"] = None
     pack["facts"]["doctor"]["result"] = "pass: 0 finding(s), 0 advisory item(s)"
@@ -486,10 +512,35 @@ else:
 index = facts.json_bytes(pack)
 (target / "index.json").write_bytes(index)
 (target / "summary.md").write_bytes(facts.summary(pack, index))
+print(facts.digest(index))
 PY
     check_online "$bad_pair"
     assert_eq 2 "$STATUS" "$defect"
+    if [[ "$defect" == diff* ]]; then
+        check_online "$bad_pair" --locators --expect-index "$(cat "$saved/bad-stamp")"
+        assert_eq 2 "$STATUS" "$defect: a matching digest cannot rescue a contradictory result"
+        assert_contains "$OUTPUT" 'inconsistent diff check'
+        assert_not_contains "$OUTPUT" 'src/example.txt'
+    fi
 done
+it 'v5 launch diagnostics remain readable but stay out of locator exports'
+python3 -IB - "$BIN" "$INDEX" "$bad_pair" <<'PY' || exit 1
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import facts
+pack = json.loads(Path(sys.argv[2]).read_bytes())
+diff = pack["facts"]["diff_check"]
+diff.pop("stderr")
+diff.update(exit_status=None, details=None, result="diff check failed (could not start: Permission denied)")
+index = facts.json_bytes(pack)
+(Path(sys.argv[3]) / "index.json").write_bytes(index)
+(Path(sys.argv[3]) / "summary.md").write_bytes(facts.summary(pack, index))
+PY
+check_online "$bad_pair" --locators
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq 'diff check failed (could not start)' \
+    "$(jq -r '.entries[] | select(.id=="diff_check") | .result' <<< "$OUTPUT")"
 run bash "$BIN/build-review-package.sh" "$ID" "$BASE" "$NEXT_SHA" --facts
 assert_eq 0 "$STATUS" "$OUTPUT"
 pkg="$(jq -r .PACKAGE_DIR <<<"$OUTPUT")"
@@ -523,6 +574,10 @@ assert_eq true "$(jq --arg name "$check_name" --arg link "$check_link" '
     and (.facts.path_checks.paths["src/top.txt"][] | select(.name=="Build")) ==
       {name:"Build",state:"not reported as required",status:null,conclusion:null}
 ' "$INDEX")"
+check_online "$CACHE" --locators
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq '1/1 required check(s) green' "$(jq -r '.entries[] | select(.id=="ci") | .result' <<< "$OUTPUT")"
+assert_not_contains "$OUTPUT" "$check_link" 'the export keeps the index pointer, not private run details'
 cp "$saved/rules.json" "$rules"
 cp "$saved/pr-checks.json" "$checks"
 run bash "$BIN/facts.sh" "$ID" --pr 7

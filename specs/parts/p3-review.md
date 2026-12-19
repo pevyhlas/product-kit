@@ -28,6 +28,7 @@ See [parts and journeys](../architecture.md#parts).
   coverage or changed policy calls for all files; broken pins stop comparison.
   A verified facts pack binds the summary and evidence
   index to the change and range; it cannot judge compliance.
+  Exporting locators preserves that binding, not the evidence or authority to act.
   Test: `tests/test_role_digest.sh`, `tests/test_binding_policies.sh` and `tests/test_facts.sh`.
 
 ### Independent judgment
