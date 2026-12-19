@@ -6,6 +6,17 @@ source "$TESTS_DIR/pr-review-launcher-fixture.sh" || exit 1
 
 bindings "$HEAD_SHA"
 
+check_scope_refusal() {
+    cp "$FIX/stdout" "$FIX/refusal" || exit 1
+    SCOPE_PILOT=on launch
+    assert_eq 1 "$STATUS" "$OUTPUT"
+    assert_eq true "$(jq --slurpfile prior "$FIX/refusal" '
+        .launcher=="refused" and .native_exit==0 and .native.result=="pass" and
+        .native.owner_decision=={advisory:true,status:"unproven",reason:"launcher-refused"} and
+        del(.native.owner_decision)==($prior[0]|del(.native.owner_decision))' "$FIX/stdout")" "$OUTPUT"
+    assert_not_contains "$(cat "$FIX/stderr")" 'json.err'
+}
+
 it 'v2 launcher binds the fetched head and target to the reviewed workflow blob and exact attempt'
 producer_fixture="$TESTS_DIR/pr-review-producer-cases.py"
 git checkout -q --detach "$BASE" || exit 1
@@ -40,6 +51,7 @@ launch
 assert_eq 1 "$STATUS" "earlier run: $OUTPUT"
 assert_eq '["pass","producer-proof","hold"]' "$(jq -c '[.native.result,.error.code,.producers.result]' "$FIX/stdout")"
 assert_contains "$(jq -r '.producers.reason' "$FIX/stdout")" 'created before this PR opened'
+check_scope_refusal
 python3 -IB "$producer_fixture" stub "$GH_STUB_DIR" "$producer_head" head feat/producer valid || exit 1
 
 it 'v2 launcher propagates producer hold when the fetched target advances a producer path'
@@ -345,6 +357,8 @@ assert_eq refused "$(printf '%s' "$OUTPUT" | jq -r .launcher)"
 assert_eq policy-ref-mismatch "$(jq -r .error.code "$FIX/stdout")"
 assert_eq 0 "$(jq .native_exit "$FIX/stdout")"
 assert_eq pass "$(printf '%s' "$OUTPUT" | jq -r .native.result)"
+rm "$FIX/reads"
+check_scope_refusal
 cp "$FIX/gh.original" "$FIX/bin/gh"
 
 finish

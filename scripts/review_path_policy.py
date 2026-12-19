@@ -687,6 +687,8 @@ def render(report, mapping, replay, host, head, work):
             report["warnings"].append(f"Required lens {lens} was not host-verified: {why}.")
         elif row["state"] != "missing":
             text.append(f"Required lens {lens}: {row['state']} — {why}")
+    write_json(work / "path-lens-names", [row["lens"] for row in report["required_lenses"]]
+               if report["status"] == "evaluated" else None)
     write_json(work / "path-policy.json", report)
     write_lines(work / "path-policy-problems", problems)
     write_lines(work / "path-policy-text", text)

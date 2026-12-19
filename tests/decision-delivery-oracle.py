@@ -98,6 +98,7 @@ CONTINUATIONS = {"word": "notes: project notes", "dot": ".notes: project notes",
 LAYER_ROWS = {
     "unset": "", "off": f"- {LAYER_KEY}: off\n", "on": f"- {LAYER_KEY}: on\n",
     "invalid-value": f"- {LAYER_KEY}: invalid\n", "invalid-blank": f"- {LAYER_KEY}:\n",
+    "invalid-duplicate": f"- {LAYER_KEY}: off\n- {LAYER_KEY}: on\n",
 }
 for (decoration, (before, after)), (boundary, tail) in product(DECORATIONS.items(), BOUNDARIES.items()):
     row = f"- {before}{LAYER_KEY}{after}{tail}\n"
@@ -332,6 +333,12 @@ def compare(case, base):
         assert result["authority"] == "structural", result
         layer_findings = [problem for problem in result["problems"] if "review-layer-floors" in problem]
         assert len(layer_findings) == int(case.setting.startswith("invalid-")), result
+        if case.setting.startswith("invalid-"):
+            assert result["review_tier"] == dict(tier=None, required_lenses=None, owner_approval_required=None), result
+            assert result["owner_decision"] == dict(advisory=True, status="unproven", reason="unresolved-review-tier"), result
+        elif case.link == "absent" and case.layer in {"L1", "L2"}:
+            assert result["review_tier"] == dict(tier=f"T{required[1]}", required_lenses=[],
+                                                 owner_approval_required=required[1] == 3), result
         if case.parent_fault.startswith("parent-ineligible:step-"):
             assert any("but its floor is T3" in problem and PARENT in problem
                        for problem in result["problems"]), result
@@ -353,6 +360,8 @@ def cases():
                            candidate_setting="on" if setting != "on" and link == "absent" else "")
     for setting in (key for key in LAYER_ROWS if key.startswith(("invalid-", "distinct-"))):
         yield Case(setting=setting, layer="code", path="docs/item.md", link="absent", declared=2, edit="no-parent")
+    for setting, layer in product(("invalid-value", "invalid-duplicate"), ("L1", "L2")):
+        yield Case(setting=setting, layer=layer, link="absent", declared=2, edit="no-parent")
     yield Case(setting="on", candidate_setting="off", link="absent", declared=2, edit="no-parent")
     for link in ("duplicate", "unknown", "self", "malformed", "misplaced", "hidden"):
         yield Case(link=link, edit="no-parent" if link == "hidden" else "exact",

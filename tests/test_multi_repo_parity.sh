@@ -98,9 +98,14 @@ capture() { # payload, script, args...
     local payload="$1" script="$2" rc=0
     shift 2
     bash "$installed/$script" "$@" > "$scratch/$payload.stdout" 2> "$scratch/$payload.stderr" || rc=$?
-    # Account for new standalone options only in the expected
-    # usage line; compare actual output and exit status unchanged.
-    if [ "$payload:$script:$rc" = oracle:doctor.sh:2 ]; then
+    # Extend only the pinned expectations. Compare actual bytes and exit unchanged.
+    if [ "$payload:$script" = oracle:check-review.sh ]; then
+        # Local T0 is resolved; the GitHub fixture lacks trusted reviewer policy.
+        sed -e '/^Usage: check-review\.sh /s/\[--pr <url>\]/[--pr <url> [--owner-scope]]/' \
+            -e '/^{"result":"pass",/s/"problems":\[\]/&,"review_tier":{"tier":"T0","required_lenses":[],"owner_approval_required":false},"owner_decision":{"advisory":true,"status":"unproven","reason":"no-delegated-decision"}/' \
+            -e '/^{"result":"preview",/s/}$/,"review_tier":{"tier":null,"required_lenses":null,"owner_approval_required":null},"owner_decision":{"advisory":true,"status":"unproven","reason":"unresolved-review-tier"}}/' \
+            "$scratch/oracle.stdout" > "$scratch/expected" && mv "$scratch/expected" "$scratch/oracle.stdout" || exit 1
+    elif [ "$payload:$script:$rc" = oracle:doctor.sh:2 ]; then
         sed 's/^Usage: doctor.sh \[--json\] \[--strict\] \[--inventory\]$/& [--checkout-only] [--budget-baseline FILE] | doctor.sh --budget-snapshot/' \
             "$scratch/oracle.stderr" > "$scratch/usage" && mv "$scratch/usage" "$scratch/oracle.stderr" || exit 1
     elif [ "$payload:$script:$rc" = oracle:status.sh:0 ] && [ "${1:-}" = --help ]; then

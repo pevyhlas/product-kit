@@ -33,6 +33,10 @@ change by change.
 - [Spec only](docs/adoption.md#spec-only) starts and checks one project-owned
   Markdown file offline. Add tracked delivery later using the same spec (#446).
 
+- [Owner scope](docs/ci-gates.md#owner-scope) separates the review tier from outstanding
+  choices. An optional GitHub trace checks the original decision and independent fit of
+  each delivery. Advice never replaces a required approval (#446).
+
 ### Changed
 
 - Focused review packages can [compare suggested policy reads](docs/review-packages.md#policy-reading-map)

@@ -11,6 +11,19 @@ advance and evidence, or explicitly no advance/unknown; retain the cumulative no
 lane purpose and remaining allocation. Explain why the next task advances the critical path.
 Preserve this checkpoint here before a child record is deleted or the session is compacted.>
 
+## Owner brief
+
+<One screen when a choice or delegated delivery is involved. Link the exact proposed
+revision, decision and affected contracts. Who benefits, why now, and what happens on failure?>
+
+| Effect to approve together or split | Interface and acceptance example | Excluded or reserved |
+|---|---|---|
+| <Task key and customer-visible change> | <Success and failure> | <Limit or escalation trigger> |
+
+<Review tier, required lenses and actual approval obligations. Separately: advisory owner
+decision, reason and evidence. For a new choice give just the delta, consequence, alternatives
+and recommendation. Invite rejection or splitting by key; confirm only the final revised set.>
+
 ## Intent and design
 
 <Change ID/title; canonical IDs and design references; approved delta or Spec impact: none;

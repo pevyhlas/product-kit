@@ -54,7 +54,7 @@ github_review_policy() {
 
 github_review_page() { # repo number cursor [connection [owner-approval mode]]; exec in a dedicated process
     local repo="$1" number="$2" cursor="$3" connection="${4:-reviews}" query actor_type="" args=()
-    if [ "${5:-}" = exact-head-opt-in ]; then
+    if [ "${5:-}" = exact-head-opt-in ] || [ "${owner_scope:-false}" = true ]; then
         actor_type='__typename '
     fi
     query='query PrdkitReviews($owner:String!, $name:String!, $number:Int!, $endCursor:String) {
@@ -239,6 +239,20 @@ github_review_fetch_pages() { # private work directory and GitHub connection (re
         ([.[] | del(.[$connection].nodes,.[$connection].pageInfo)] | unique | length)==1 and
         (.[0][$connection].totalCount as $n | [.[][$connection].nodes[].fullDatabaseId|tostring] |
          length==$n and (unique|length)==$n)' "$work/pages" >/dev/null || return 1
+}
+
+# A separate observation after replay. Never turn a carried approval, arbitrary
+# publisher or candidate-authored report into an independent semantic fit verdict.
+# shellcheck disable=SC2154 # Bound subject and result supplied by check-review.sh.
+github_review_scope() {
+    local helper="$SCRIPT_DIR/review-owner-scope.sh"
+    [ -f "$helper" ] && [ -f "$SCRIPT_DIR/review-report.sh" ] && [ -n "$REVIEW_ACCOUNT_FIELDS" ] || return 1
+    owner_proof="$("$BASH" "$helper" "$BASH" "$root" "$work" \
+        "$review_repo" "$review_number" "${base_canonical#refs/remotes/origin/}" \
+        "$import_base" "$head" "$decision_parent" "$decision_task" "$id" \
+        "$REVIEW_ACCOUNT_FIELDS" "$trusted_bindings" "$result" "$rigor" <<< "$approvals")" &&
+        jq -e '.advisory == true and (.status | IN("covered","new-decision","reserved","unproven"))
+            and (.reason | type=="string" and length>0)' <<< "$owner_proof" >/dev/null
 }
 
 github_review_owner_opt_in() { # private work directory; output a map of owner IDs to active markers
@@ -510,6 +524,7 @@ host_review_prepare() {
         lenses="$REVIEW_LENSES"
         owner_approval="$REVIEW_OWNER_APPROVAL"
         publisher_approval="$REVIEW_PUBLISHER_APPROVAL"
+        host_policy_known=true
         if $online; then
             if { if [ -n "${topology:-}" ] && [ "$path_route" = active ] && [ "${pr_head:-}" = "$head" ]; then
                     github_review_bind_pushes "$work" "$head"
@@ -605,6 +620,7 @@ host_review_finish() {
     [ -z "$3" ] || base_trusted=true
     # Apply the minimum to the effective tier, after trusted floor and path validation.
     if [ "${path_route:-absent}" != active ] && [ -n "$lenses" ] && [ "$tier" = T3 ] && [[ ",$lenses," != *,design=* ]]; then
+        host_policy_known=false
         problems+=("T3 requires a review-lenses mapping for design")
     fi
     if $reviews_fetched; then

@@ -143,7 +143,8 @@ including scripts, templates, workflows and commands, stays at the merge base fo
 base run. The job summary shows both results and includes failure output; a missing
 base dependency can make the suite fail. **Isolation invariant:** base and head run on
 separate GitHub-hosted runners, so no process or local service from one snapshot can
-serve the other. Each snapshot job has a 20-minute limit. A third job compares both
+serve the other. Each snapshot job has a 40-minute limit. Its log shows each suite’s
+start, elapsed seconds and exit status in plan order. A third job compares both
 one-day result artifacts against the planned suites. A missing job, timeout, or
 incomplete result fails the check as `INCONCLUSIVE`, even for advisory titles.
 With no changed suites, neither snapshot runs and the final check succeeds.

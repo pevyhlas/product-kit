@@ -46,7 +46,7 @@ assert_file "$PROJ/.prdkit/scripts/bash/role-digest.sh"
 assert_contains "$(cat "$PROJ/.prdkit/.manifest")" '.prdkit/scripts/bash/role-digest.sh' 'role digest participates in installation integrity'
 for file in pr-state.sh ci-wait.sh pr-facts-runtime.sh pr-facts.py facts.sh facts.py \
     review_checks.py review_check_map.py review_path_policy.py merge_queue.py review_producers.py \
-    review_merge.py review_merge_equivalence.py review_dispatch.py review_dispatch_host.py review_provenance.py review_handoff.py \
+    review_merge.py review_merge_equivalence.py review-owner-scope.sh review_dispatch.py review_dispatch_host.py review_provenance.py review_handoff.py \
     review-delivery.sh review_delivery.py \
     review-onboarding.sh review_onboarding.py review_onboarding_github.py review_onboarding_owner.py \
     spec_topology.py multi_repo_github.py; do

@@ -332,6 +332,13 @@ ambiguous, inspect the PR and merge commit before acting again.
 
 ## Approval and delegated delivery
 
+Give the owner the one-screen **Owner brief** from `.prdkit/templates/pr-summary-template.md`
+before asking. Group effects by task with success, failure, exclusions and links at the
+proposed SHA. After a split or rejection, revise the set and seek a decision on that revision.
+On delivery report `review_tier` and `owner_decision` separately. For the optional
+`--owner-scope` pilot see `docs/ci-gates.md` → **Owner scope**. A prior decision never
+replaces required review, a hold release or approval of this PR.
+
 An approved T3 [spec-first record](change.md#spec-first-delivery-later) can delegate T1/T2
 delivery under the trusted gate and launcher (`docs/ci-gates.md` → **Decision delivery**).
 Merge with `**Step**: specified` and `**Feature status**: pending` directly under `## State`

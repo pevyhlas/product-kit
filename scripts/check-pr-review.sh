@@ -112,7 +112,7 @@ native=null; native_exit=null; transport=refused; status=1; policy_error=""
 producer_field=""
 capture_error=""
 deadline=$((SECONDS+600))
-queue=false; group=null
+queue=false; group=null; owner_scope=false
 [ "${GITHUB_EVENT_NAME:-}" != merge_group ] || queue=true
 
 # All output is buffered until owned processes are gone and private scratch is deleted.
@@ -179,6 +179,12 @@ finish() {
                 fi ;;
         esac
     fi
+    # Cleanup itself can turn a complete result into a refusal. Buffer both
+    # variants while jq's private diagnostics and TMPDIR are still available.
+    local refused_native=null
+    if $owner_scope && [ "$native" != null ]; then
+        refused_native="$(jq -c '.owner_decision={advisory:true,status:"unproven",reason:"launcher-refused"}' <<< "$native")" || refused_native=null
+    fi
     if ! $groups_verified || ! remove_scratch; then
         phase=cleanup; error_code=cleanup-failed; transport=refused; status=1
     fi
@@ -215,6 +221,7 @@ finish() {
         printf '{"launcher":"complete","error":null,"native_exit":%s,"native":%s%s}\n' \
             "$native_exit" "$native" "$producer_field"
     else
+        if $owner_scope; then native="$refused_native"; fi
         printf '{"launcher":"refused","error":{"stage":"%s","code":"%s"},"native_exit":%s,"native":%s%s}\n' \
             "$phase" "$error_code" "$native_exit" "$native" "$producer_field"
     fi
@@ -229,6 +236,7 @@ trap 'refuse "$phase" command-failed' ERR
 repository=""; event=""; policy_ref=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --owner-scope) $queue && refuse bootstrap usage 2; owner_scope=true ;;
         --repository) [ "$#" -ge 2 ] && [ -z "$repository" ] || refuse bootstrap usage 2; repository="$2"; shift ;;
         --event) [ "$#" -ge 2 ] && [ -z "$event" ] || refuse bootstrap usage 2; event="$2"; shift ;;
         --policy-ref)
@@ -777,7 +785,7 @@ extract() {
         case "$file" in review_checks.py|review_check_map.py|review_path_policy.py|record_signals.py|manifest-host-lib.sh)
             if ! $queue && [ -z "$entry" ]; then continue; fi ;;
             spec_topology.py|multi_repo_github.py|review_onboarding.py|review_onboarding_github.py|\
-            merge_queue.py|review_merge.py|review_merge_equivalence.py)
+            merge_queue.py|review_merge.py|review_merge_equivalence.py|review-owner-scope.sh|review-report.sh)
                 [ -n "$entry" ] || continue ;;
         esac
         read -r mode kind blob path <<< "$entry"
@@ -961,11 +969,16 @@ native_arguments() {
 }
 
 native_pr() {
+local scope_supported=false
 phase=native
 if [ -n "$topology" ]; then
     export PRDKIT_CROSS_REPO_READ_TOKEN="$cross_repo_read_token"
 fi
 native_arguments
+if $owner_scope && [ -f "$root/trusted/review-owner-scope.sh" ] && [ -f "$root/trusted/review-report.sh" ]; then
+    scope_supported=true
+    native_args+=(--owner-scope)
+fi
 if bounded 180 "$root/native.json" "$root/native.err" /bin/bash --noprofile --norc "${native_args[@]}"; then
     : # Keep the observed command exit, distinct from timeout/capture classification.
 fi
@@ -980,6 +993,11 @@ case "$bounded_limit" in
 esac
 check_signal
 validate_native
+# Validate the unmodified native verdict first. Old trusted checkers know
+# structural delegation but cannot attest owner scope, even on a passing PR.
+if $owner_scope && { ! $scope_supported || ! jq -e '.owner_decision.advisory == true' "$native_file" >/dev/null; }; then
+    native="$(jq -c '.owner_decision={advisory:true,status:"unproven",reason:"upgrade-trusted-owner-scope"}' "$native_file")"
+fi
 }
 
 producer_arguments() {
@@ -1197,6 +1215,7 @@ fi
 bind_pr
 fetch_pr
 setup_policy
+if $owner_scope; then extract_closure extract review-owner-scope.sh review-report.sh || refuse extract closure; fi
 select_pr
 native_pr
 producers_pr

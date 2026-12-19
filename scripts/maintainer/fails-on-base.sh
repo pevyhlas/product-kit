@@ -27,10 +27,18 @@ jq -se 'select(length > 0 and length == (unique|length))' "$scratch/paths" > "$s
 if [ "$1" = run ]; then
     result=$3
     rm -f -- "$result"
+    index=0
     while IFS= read -r -d '' path; do
-        [ -f "$path" ] && [ ! -L "$path" ] || inconclusive "cannot run $path"
+        index=$((index + 1))
+        # Keep unusual filenames (including runner commands) out of the job log.
+        label="suite $index"
+        if [[ $path =~ ^tests/test_[a-zA-Z0-9_.-]+\.sh$ ]]; then label="$label $path"; fi
+        [ -f "$path" ] && [ ! -L "$path" ] || inconclusive "cannot run $label"
         status=0
+        printf 'Starting %s\n' "$label" >&2
+        started=$SECONDS
         (unset GITHUB_STEP_SUMMARY; exec bash "$path") </dev/null > "$scratch/log" 2>&1 || status=$?
+        printf 'Finished %s in %ds (exit %d)\n' "$label" "$((SECONDS - started))" "$status" >&2
         # Keep just the harness summary and, for failures, at most 4 KiB / 12 lines.
         LC_ALL=C awk '/^(PASS: [0-9]+ assertion\(s\)|FAIL: [0-9]+ failed, [0-9]+ passed)$/ { s=substr($0,1,120) }
             END { printf "%s", s }' "$scratch/log" > "$scratch/summary"

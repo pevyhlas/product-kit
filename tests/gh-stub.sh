@@ -166,6 +166,11 @@ case "${GH_STUB_FAIL:-}" in
     "$route"|"$endpoint"|"$alias_route"|"$route:$after") echo "gh stub: injected failure: $route" >&2; exit 1 ;;
 esac
 override="$fixture/routes/$(printf '%s' "$route" | tr '/?&=:' '_____').json"
+if [ "$operation" = PrdkitOwnerScope ] && [ -f "$override.next" ]; then
+    emit < "$override"
+    mv "$override.next" "$override"
+    exit
+fi
 if [ "$operation" = ProductKitMergeQueue ]; then
     [ "$operation_name" = "$operation" ] && [ "$hostname" = github.com ] &&
         [ "$queue_size" = 50 ] && git check-ref-format "refs/heads/$queue_branch" || exit 2
