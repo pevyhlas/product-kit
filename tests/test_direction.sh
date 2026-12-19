@@ -414,4 +414,18 @@ snapshot
 assert_eq 'Is there a cancellation fee?' "$(jq -r .question <<< "$direction")"
 assert_eq 'specs/SPEC.md#product-choices' "$(jq -r .source <<< "$direction")"
 
+it 'strict doctor catches both sets of unfilled prompts in either layout'
+for page in specs/SPEC.md specs/product.md; do
+    for template in product spec; do
+        {
+            sed -n '/^## Direction$/,/^- \*\*Basis\*\*:/p' ".prdkit/templates/$template-template.md" | sed '$d'
+            printf '%s\n' '- **Basis**: [Promise](#choice)' '## Choice' 'Keep the original.'
+        } > "$page"
+        run doctor --strict --json
+        assert_eq 1 "$STATUS" "$page rejects prompts from $template"
+        assert_eq 4 "$(jq '.trace["template-placeholder"]' <<< "$OUTPUT")" "$page checks all four $template fields"
+    done
+    rm "$page"
+done
+
 finish

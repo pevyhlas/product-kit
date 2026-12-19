@@ -236,7 +236,11 @@ def line_anchor(before, after):
 
 def contexts(group, rows):
     header, diagram = [], ""
+    other_summary = {"product": "spec", "spec": "product"}.get(group)
+    direction = False
     for i, row in enumerate(rows):
+        if row.startswith("#"):
+            direction = row == "## Direction"
         if group.endswith("@mermaid") and row.startswith(("flowchart ", "sequenceDiagram")):
             diagram = row.split()[0]
         divider = row.startswith("|") and i + 1 < len(rows) and re.fullmatch(
@@ -284,6 +288,9 @@ def contexts(group, rows):
             else:
                 anchor = ("line", "", *line_anchor(before, after))
             yield (group, token), anchor
+            # Both summary layouts accept either Direction template, including older copies.
+            if direction and other_summary:
+                yield (other_summary, token), anchor
 
 
 def main():

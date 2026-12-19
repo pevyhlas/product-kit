@@ -2,7 +2,7 @@
 
 **Opened**: 2026-12-19
 
-**Parts**: P1, P2
+**Parts**: P1, P2, P6
 
 **Journeys**: J-01, J-02, J-03
 
@@ -20,6 +20,7 @@ small proof should not by itself require a new L0 edit and owner approval.
 P1.B-03 and P2.B-06: keep the current priority, reason, next proof and
 deferrals together at the stage when Direction spans stages. R-08 still
 applies. Preserve the existing stage form and all review floors.
+P6.B-01 still applies to unfilled template prompts in either layout.
 
 ## Bounds
 
@@ -49,17 +50,21 @@ fixture, text and JSON for both doctor and status matched byte for byte.
 Strict doctor passed. Structural review raised T2 to T3 for part edits
 without a delegated decision; the record now claims that floor.
 
+Review found the generated placeholder catalog stale at e765167. Restore
+the existing lifecycle prompt and check both Direction templates in both layouts.
+
 ## Acceptance
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
 | A1 | P2.B-06, Q-01 | Both forms, mixed and partial blocks, links and budgets above | 1 | PASS |
 | A2 | R-08, P1.B-03 | Stage proof changes without editing Direction; basis changes still signal | 1 | PASS |
-| A3 | Q-02, Q-03 | Stage comparison above; focus, legacy text and installed guidance | 1 | PASS |
+| A3 | Q-02, Q-03, P6.B-01 | Stage comparison, focus, legacy text and installed template checks | 1 | FAIL |
 
 ## State
 
-**Step**: review
-**Waiting on**: independent review
-**Next**: Check the final revision and both installation profiles before publishing.
+**Step**: verification
+**Waiting on**: nothing
+**Next**: Verify the regenerated catalog and installed doctor.
+**Review fixes**: 1
 **Authority**: Owner requested the Direction fix on 2026-12-19. No consumer policy change.
