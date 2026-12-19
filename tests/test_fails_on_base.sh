@@ -23,6 +23,14 @@ cp "base/$second" "head/$second"
 snapshot() ( cd "$1" && bash "$driver" run "$root/plan.z" "$root/$1.json" )
 for side in base head; do
     run snapshot "$side"; assert_eq 0 "$STATUS" "$side produced a complete result"
+    first=0
+    if [ "$side" = base ]; then first=17; fi
+    # shellcheck disable=SC2001 # Match only decimal durations; a shell glob can span lines.
+    assert_eq "Starting suite 1
+Finished suite 1 in Ns (exit $first)
+Starting suite 2 $second
+Finished suite 2 $second in Ns (exit 0)" \
+        "$(sed 's/ in [0-9][0-9]*s / in Ns /' <<< "$OUTPUT")" 'ordered timing without test output'
 done
 assert_eq '[17,0]' "$(jq -c 'map(.status)' base.json)"
 assert_eq 'FAIL: 1 failed, 3 passed' "$(jq -r '.[0].summary' base.json)"
@@ -100,7 +108,10 @@ printf '```\n\n# excerpt heading\n\n```\n'
 exit 1
 SUITE
 printf 'exit 0\n' > "head/$suite"
-for side in base head; do snapshot "$side" || exit 1; done
+for side in base head; do
+    run snapshot "$side"; assert_eq 0 "$STATUS"
+    assert_not_contains "$OUTPUT" 'name heading' 'multiline names stay out of progress logs'
+done
 run compare base.json head.json 'fix: summary'
 assert_eq 0 "$STATUS"
 # shellcheck disable=SC2016 # Backticks are literal Markdown delimiters.
