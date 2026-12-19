@@ -50,8 +50,11 @@ fixture, text and JSON for both doctor and status matched byte for byte.
 Strict doctor passed. Structural review raised T2 to T3 for part edits
 without a delegated decision; the record now claims that floor.
 
-Review found the generated placeholder catalog stale at e765167. Restore
-the existing lifecycle prompt and check both Direction templates in both layouts.
+Review found the generated placeholder catalog stale at e765167. The new
+installed fixture reproduced four failures. Linux at 2e34aa5: the restored
+lifecycle prompt and shared Direction catalog passed 1,070 doctor and 172
+Direction assertions. Regeneration matches. Both templates are checked in
+both layouts; the original stage example still gives identical output.
 
 ## Acceptance
 
@@ -59,12 +62,12 @@ the existing lifecycle prompt and check both Direction templates in both layouts
 |------|--------|-------|----------|--------|
 | A1 | P2.B-06, Q-01 | Both forms, mixed and partial blocks, links and budgets above | 1 | PASS |
 | A2 | R-08, P1.B-03 | Stage proof changes without editing Direction; basis changes still signal | 1 | PASS |
-| A3 | Q-02, Q-03, P6.B-01 | Stage comparison, focus, legacy text and installed template checks | 1 | FAIL |
+| A3 | Q-02, Q-03, P6.B-01 | Stage comparison, focus, legacy text and installed template checks | 2 | PASS |
 
 ## State
 
-**Step**: verification
-**Waiting on**: nothing
-**Next**: Verify the regenerated catalog and installed doctor.
+**Step**: review
+**Waiting on**: independent re-review
+**Next**: Verify the final revision and both installation profiles before publishing.
 **Review fixes**: 1
 **Authority**: Owner requested the Direction fix on 2026-12-19. No consumer policy change.
