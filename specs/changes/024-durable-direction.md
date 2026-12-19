@@ -6,7 +6,7 @@
 
 **Journeys**: J-01, J-02, J-03
 
-**Tier**: T2
+**Tier**: T3
 
 **Parent**: none
 
@@ -39,23 +39,27 @@ No remaining implementation tasks.
 
 ## Checks
 
-Run installed Direction fixtures against both versions. Compare old stage
-output and review the split and single-file guidance.
-
 Pre-fix Linux at 4718b6e with new tests: 19 failed, 133 passed. The six
 durable lines all counted as excess; status omitted the choice.
+
+Linux at 7f9d0c4: 164 Direction assertions passed. The split template
+offers durable choices; the combined template retains the stage example.
+Both readers accept either form. With the new readers on a clean 4718b6e
+fixture, text and JSON for both doctor and status matched byte for byte.
+Strict doctor passed. Structural review raised T2 to T3 for part edits
+without a delegated decision; the record now claims that floor.
 
 ## Acceptance
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P2.B-06, Q-01 | Both forms, mixed and partial blocks, links and budgets | 0 | NOT_RUN |
-| A2 | R-08, P1.B-03 | Stage evidence advances without editing Direction; basis changes still signal | 0 | NOT_RUN |
-| A3 | Q-02, Q-03 | Compare stage output, focus, legacy text and installed guidance | 0 | NOT_RUN |
+| A1 | P2.B-06, Q-01 | Both forms, mixed and partial blocks, links and budgets above | 1 | PASS |
+| A2 | R-08, P1.B-03 | Stage proof changes without editing Direction; basis changes still signal | 1 | PASS |
+| A3 | Q-02, Q-03 | Stage comparison above; focus, legacy text and installed guidance | 1 | PASS |
 
 ## State
 
-**Step**: verification
-**Waiting on**: nothing
-**Next**: Confirm evidence against the committed candidate.
+**Step**: review
+**Waiting on**: independent review
+**Next**: Check the final revision and both installation profiles before publishing.
 **Authority**: Owner requested the Direction fix on 2026-12-19. No consumer policy change.
