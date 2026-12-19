@@ -1,0 +1,1 @@
+- 2026-12-20 024-durable-direction: Support durable Direction across stages — R-08, P2.B-06 — implemented — #460 — commit 9cb5ff23f68a7078e1cec8881f2f743d2be590aa
