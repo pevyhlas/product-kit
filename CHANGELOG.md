@@ -25,8 +25,10 @@ change by change.
 ### Adoption
 
 - [Preview the upgrade](https://github.com/pevyhlas/product-kit/blob/v3.14.1/docs/upgrade.md).
-  From 3.14.0, no migration is required. Compare any customized product template
-  with the new example if you want to use durable Direction.
+  Standard 3.14.0 summaries need no edits. Run `doctor.sh --strict` in rehearsal:
+  **Basis** with **Optimize for**, **Core bets** or **Hard boundaries** now triggers
+  Direction checks. Adding **Aim** to a stage block mixes forms. Check custom
+  summaries and templates for these combinations.
 
 ## [3.14.0] — 2026-12-19 — product direction, delivery facts and owner decisions
 
