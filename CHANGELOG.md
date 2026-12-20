@@ -11,11 +11,22 @@ change by change.
 
 ## [Unreleased]
 
+## [3.14.1] — 2026-12-20 — durable product direction
+
 ### Added
 
-- [Durable Direction](workflows/spec.md#direction) keeps long-term choices in the
-  product summary and stage proofs with the lifecycle. Existing stage summaries
-  still work. Both forms share the same reading allowance and source checks (#460).
+- [Durable Direction](https://github.com/pevyhlas/product-kit/blob/v3.14.1/workflows/spec.md#direction)
+  keeps **Aim**, **Optimize for**, **Core bets**, **Hard boundaries** and **Basis**
+  in the product summary across stages. Keep the next proof with the stage and
+  routine progress in delivery evidence. Reviewers check the stage proof manually (#460).
+- Both forms get the same Basis checks and up to 20 extra reading lines in a
+  split product summary. Existing stage summaries and approval rules still apply.
+
+### Adoption
+
+- [Preview the upgrade](https://github.com/pevyhlas/product-kit/blob/v3.14.1/docs/upgrade.md).
+  From 3.14.0, no migration is required. Compare any customized product template
+  with the new example if you want to use durable Direction.
 
 ## [3.14.0] — 2026-12-19 — product direction, delivery facts and owner decisions
 
