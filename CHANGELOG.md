@@ -24,6 +24,9 @@ change by change.
 - `review_handoff.py review-check` rechecks a sealed assignment and its
   prepared worktree before launching or resuming a reviewer. Setup and
   launch require empty submodule directories (#470).
+- `doctor.sh --inventory` shows reading lines for nested change documents,
+  with identical copies counted once per change directory. Existing budget
+  snapshots and limits are unchanged (#471).
 
 ## [3.14.1] — 2026-12-20 — durable product direction
 

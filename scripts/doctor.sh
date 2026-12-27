@@ -214,6 +214,67 @@ mixed="$(spec_mixed_forms "$root")"
 [ -z "$mixed" ] || advisories+=("Two spec forms: specs/SPEC.md beside $mixed; keep one form — split SPEC.md fully in one change and delete it, or fold the split files back (.prdkit/workflows/spec.md)")
 
 # --- Reading budgets (never targets; never drop an item to fit) -------------------------------
+# Only --inventory walks change subdirectories. Keep measurements separate
+# from change discovery, strict findings, snapshots and baseline comparisons.
+support_files() {
+    local path relative measured reading lines digest suffix
+    if [ ! -r "$1" ] || [ ! -x "$1" ]; then
+        support_complete=false
+        return
+    fi
+    for path in "$1"/*; do
+        relative="${path#"$root"/}"
+        if [[ "$relative" =~ [[:cntrl:]] ]]; then
+            support_complete=false
+        elif [ -L "$path" ]; then
+            information+=("Change support: $relative: skipped symlink")
+        elif [ -d "$path" ]; then
+            support_files "$path"
+        elif [[ "$path" == *.md ]]; then
+            if [ ! -f "$path" ] || ! verify_lf_file "$path" allow-empty ||
+                ! measured="$(spec_reading_lines "$path")" ||
+                ! read -r reading lines <<< "$measured" ||
+                ! [[ "$reading" =~ ^[0-9]+$ && "$lines" =~ ^[0-9]+$ ]] ||
+                ! digest="$(git hash-object --no-filters -- "$path")"; then
+                support_complete=false
+                information+=("Change support: $relative: unverified")
+                continue
+            fi
+            suffix=""
+            if [[ "$support_seen" == *" $digest "* ]]; then
+                suffix=" (duplicate within this folder)"
+            else
+                support_seen+="$digest "
+                support_total=$((support_total + reading))
+            fi
+            information+=("Change support: $relative: $reading reading lines$suffix")
+        fi
+    done
+}
+support_inventory() {
+    local path folder support_total support_complete support_seen LC_ALL=C
+    if [ -L "$root/specs" ] || [ -L "$root/specs/changes" ]; then
+        information+=("Change support: incomplete; symlinked root")
+        return
+    fi
+    for path in "$root"/specs/changes/*; do
+        folder="${path##*/}"
+        if [[ "$folder" =~ [[:cntrl:]] ]]; then
+            information+=("Change support: skipped unsafe path")
+        elif [ -L "$path" ]; then
+            information+=("Change support: $folder: skipped symlink")
+        elif [ -d "$path" ]; then
+            support_total=0; support_complete=true; support_seen=" "
+            support_files "$path"
+            if $support_complete; then
+                information+=("Change support: $folder: $support_total distinct reading lines")
+            else
+                information+=("Change support: $folder: incomplete")
+            fi
+        fi
+    done
+}
+if $inventory; then support_inventory; fi
 spec_lifecycle_load "$root"
 direction_lines=""; direction_errors=(); direction_source=""; direction_durable=false
 direction_load "$root" doctor "$today"
