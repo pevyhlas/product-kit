@@ -144,14 +144,23 @@ def attribution(routes, commits, makers, exclusions, problems):
     return decision.diagnostics
 
 
-def assign(policy, accounts, routes, author_id):
+def severity_note(rigor):
+    require(rigor in ("light", "full"), "Resolve trusted constitution rigor before dispatch.")
+    blocking = "Critical, High, Medium" if rigor == "full" else "Critical, High"
+    return (f"Block PASS: {blocking}. Check with review-report.sh lint --strict --rigor {rigor}. "
+            "Report conflicting instructions to the coordinator before review.")
+
+
+def assign(policy, accounts, routes, author_id, rigor):
     required = {row["lens"] for row in policy["required_lenses"]}
     require(set(routes) == required, "Assign exactly these required lenses: " + ", ".join(sorted(required)))
     reserved = {author_id, *(int(item.split(":")[1]) for item in accounts["owners"])}
     for lens, route in routes.items():
-        require(route.keys() - {"reviewer"} == {"worker", "publisher", "runner", "valid_until"}
+        require(route.keys() - {"reviewer", "expected_rigor"} == {"worker", "publisher", "runner", "valid_until"}
                 and worker(route["worker"]) and valid_name(route["runner"]),
                 f"Expected worker, publisher, runner and valid_until for {lens}.")
+        require(route.get("expected_rigor", rigor) == rigor,
+                f"Reconcile {lens} expected_rigor with trusted constitution Rigor: {rigor}.")
         publisher = route["publisher"]
         require(valid_name(publisher) and publisher in accounts["lens_publishers"].get(lens, ())
                 and int(publisher.split(":")[1]) not in reserved,
@@ -228,7 +237,8 @@ def dispatch(change, repo, number, directory, since=None, focus=False, prior=(),
     commits, proven, problems = inventory(root, base, head, target, policy_at, makers)
     notes = attribution(routes, commits, makers, exclusions, problems)
     policy, accounts, rigor = obligations(change, live, routes)
-    assign(policy, accounts, routes, live["author_id"])
+    severity = severity_note(rigor)
+    assign(policy, accounts, routes, live["author_id"], rigor)
     checks = path_checks(live, base)
     observed = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -257,6 +267,7 @@ def dispatch(change, repo, number, directory, since=None, focus=False, prior=(),
         f"PR ID: {live['pr_id']}  Branch: {live['branch']}", f"Head: {head}", f"Base: {base}",
         f"Target: {live['base_ref']} {target}", f"Trusted policy: {policy_at}",
         f"Tier: declared {policy['declared_tier']}, effective {policy['effective_tier']}; rigor: {rigor}",
+        severity,
         f"Floor: {canonical(policy['floor'])}", comparison(head, since, proven),
         ("Use the trusted review prompt. Follow the focus route and the review scope above; full review takes precedence."
          if focus else "Use the trusted review prompt. Read the full diff.patch, index.md, obligations and context gaps."),

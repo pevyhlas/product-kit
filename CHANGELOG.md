@@ -17,6 +17,8 @@ change by change.
   custom review lens while keeping its assignment and prior evidence separate (#466).
 - Each focused review view explains why the assignment starts with the entire
   patch or a correction, including problems with prior evidence (#467).
+- Review briefs name the severities that block PASS. An optional `expected_rigor`
+  on each assignment catches conflicting expectations before dispatch (#468).
 
 ## [3.14.1] — 2026-12-20 — durable product direction
 

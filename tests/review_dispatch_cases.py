@@ -95,6 +95,25 @@ class DispatchCases(unittest.TestCase):
             self.assertEqual(brief.with_suffix(".txt.sha256").read_text(), f"{digest}  {brief.name}\n")
         self.assertIn("**Tier**", (folder.parent / "diff.patch").read_text())
 
+    def test_assignment_rigor_is_an_assertion_against_trusted_policy(self):
+        route = self.plan["lenses"]["code"]
+        before = set(self.output.glob("round-*"))
+        for value in ("light", "unknown", "FULL", None, True, ["full"]):
+            route["expected_rigor"] = value
+            with self.assertRaisesRegex(ValueError, "code.*trusted.*full"):
+                self.prepare()
+        self.assertEqual(set(self.output.glob("round-*")), before)
+        route["expected_rigor"] = "full"
+        result = self.prepare()
+        for lens in self.plan["lenses"]:
+            brief = (Path(result["directory"]) / f"{lens}.txt").read_text()
+            self.assertIn("Block PASS: Critical, High, Medium", brief)
+            self.assertIn("--rigor full", brief)
+            self.assertIn("Trusted policy: " + self.live["policy"], brief)
+        self.assertIn("Block PASS: Critical, High.", dispatch.severity_note("light"))
+        with self.assertRaisesRegex(ValueError, "trusted"):
+            dispatch.severity_note("unknown")
+
     def test_race_after_build_never_exposes_a_brief(self):
         before = set(self.output.glob("round-*/dispatch"))
         self.confirm.side_effect = ValueError("head moved")
