@@ -56,7 +56,9 @@ folder, scratch, scripts, root, change, base, head, since, delta, status, effect
 pkg, tmp = Path(folder), Path(scratch)
 ctx, out = tmp / "context", pkg / "focus"
 out.mkdir()
-lenses = sorted(set(names))
+# Validated by the builder before allocation. An assignment never contains '='.
+profiles = dict(name.split("=", 1) for name in names if "=" in name)
+lenses = sorted({name for name in names if "=" not in name})
 CAP = 8192
 if not all(re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,63}", name) for name in lenses):
     sys.exit("Invalid lens name")
@@ -298,6 +300,9 @@ keywords = {"security": r"auth|storage|secur|privac|trust|access|encrypt|secret|
 for lens in lenses:
     reports = prior.get(lens, [])
     title = f"# {lens} · {head}\n\n"
+    order = profiles.get(lens, lens)
+    if lens in profiles:
+        title += f"Reading order: {order}. Assignment: {lens}.\n"
     confirm = len(reports) == 1 and reports[0] is not None and not fallback
     index, changed, owners, unique, coverage, _ = scope(delta if confirm else base)
     if len(reports) == 1 and reports[0]:
@@ -315,10 +320,10 @@ for lens in lenses:
     for path in sorted(owners):
         entries.append((1, "Owner: " + path))
     for path in changed:
-        if lens == "test" and re.search(r"test|spec[./]|fixture", path, re.I):
+        if "test" in (lens, order) and re.search(r"test|spec[./]|fixture", path, re.I):
             entries.append((0, "Test change: " + path))
     for (path, a, b, body), (rev, why) in unique.items():
-        relevant = lens in keywords and re.search(keywords[lens], path + "\n" + body, re.I)
+        relevant = order in keywords and re.search(keywords[order], path + "\n" + body, re.I)
         if why == "edited" and relevant:
             rank = 0
         elif relevant:
@@ -327,7 +332,8 @@ for lens in lenses:
             rank = 2
         else:
             rank = 3 if why.startswith(("D-", "C-")) else 4
-        if lens in ("test", "security") and rank == 4 and a != 1:
+        # A requested order must never introduce the built-in excerpt filter.
+        if order == lens and lens in ("test", "security") and rank == 4 and a != 1:
             continue
         entries.append((rank, f"{why} · {rev}:{path}:{a}-{b}\n{body}"))
     text = ""

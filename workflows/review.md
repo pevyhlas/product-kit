@@ -97,7 +97,9 @@ Choose one packaging route. Required lenses specify who must review, not how to 
   Use `--context <path>` for tracked HEAD files and `--evidence <path>` for completed local
   results. `manifest.tsv` locates attachments under `evidence/`; `facts/` is reserved.
   For large specs add `--lens NAME` per assignment. Start with `focus/core.md` and the
-  assigned view. Attach prior stamped reports with `--evidence` alongside `--since`.
+  assigned view. For custom lenses, `--rank-as NAME=PROFILE` can order suggestions
+  by `test`, `security`, `architecture` or `design`. Keep the actual lens name
+  for assignments, reports and events. Attach prior stamped reports with `--evidence` alongside `--since`.
 - **Optional automated dispatch**: only if the project adopted it and meets
   `docs/review-dispatch.md` prerequisites (explicit GitHub lenses, single repository,
   open same-repo PR and selected record at HEAD), use `review_dispatch.py` instead.

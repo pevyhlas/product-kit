@@ -11,6 +11,11 @@ change by change.
 
 ## [Unreleased]
 
+### Added
+
+- `build-review-package.sh --rank-as NAME=PROFILE` orders suggestions for a
+  custom review lens while keeping its assignment and prior evidence separate (#466).
+
 ## [3.14.1] — 2026-12-20 — durable product direction
 
 ### Added
