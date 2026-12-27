@@ -15,6 +15,7 @@ See [parts and journeys](../architecture.md#parts).
 
 - **P3.B-01 Show the whole change**: a reviewer can compare the full proposed
   range with its base even when starting with a correction or merge resolution.
+  Each assigned view explains why it starts at the full patch or the delta.
   Prior findings inform confirmation; only current evidence can justify a verdict.
   Test: `tests/test_review_package.sh`.
 - **P3.B-02 Deliver relevant context**: [review packages](../../docs/review-packages.md)

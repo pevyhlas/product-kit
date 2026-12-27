@@ -78,6 +78,7 @@ def git(*args):
 # A --since comparison can narrow the first read, never transfer approval.
 old_base = git("merge-base", "--all", base, since).decode().strip() if delta != "full" else ""
 prior = {}
+stale = set()
 for file, length, _, _ in rows(pkg / "manifest.tsv")[1:]:
     if not since or not file.startswith("evidence/") or int(length) > 1024 * 1024:
         continue
@@ -85,11 +86,15 @@ for file, length, _, _ in rows(pkg / "manifest.tsv")[1:]:
     stamp = re.match(rb"# Review report\n\nReviewer: [^\n]+\nBase: ([0-9a-f]{40})\nHead: ([0-9a-f]{40})\n"
                      rb"Since: [^\n]+\nScope: [^\n]+\nModel: [^\n]+\n\nLens: ([a-z0-9_.-]+)\n", text)
     verdict = re.search(rb"\nVerdict: (PASS|FAIL)\nCounts: \d+ critical, \d+ high, \d+ medium, \d+ low\n\Z", text)
-    if stamp and stamp[1].decode() == old_base and stamp[2].decode() == since and stamp[3].decode() in lenses:
+    if stamp and stamp[3].decode() in lenses:
+        lens = stamp[3].decode()
+        if stamp[1].decode() != old_base or stamp[2].decode() != since:
+            stale.add(lens)
+            continue
         # Check structure only. Trusted policy, applicability and identity are coordinator checks.
         lint = subprocess.run(["bash", Path(scripts) / "review-report.sh", "lint", "--strict",
                                "--rigor", "light", pkg / file], capture_output=True)
-        prior.setdefault(stamp[3].decode(), []).append(
+        prior.setdefault(lens, []).append(
             (file, verdict[1].decode()) if verdict and not lint.returncode else None)
 
 # Only general overviews and whole-part discovery are demoted. Explicit citations,
@@ -297,13 +302,31 @@ keywords = {"security": r"auth|storage|secur|privac|trust|access|encrypt|secret|
             "test": r"test|verification|acceptance|check|failure",
             "architecture": r"interface|component|dependenc|invariant|decision",
             "design": r"design|journey|experience|decision|interface"}
+def route(lens, reports):
+    if not since:
+        return False, "initial review; no previous head supplied"
+    if delta == "full":
+        return False, "no eligible delta; check the comparison in index.md"
+    if fallback:
+        return False, "required context needs full review; check index.md and context-gaps.txt"
+    if not reports:
+        if lens in stale:
+            return False, "prior range mismatch; check the stamped base and head"
+        return False, "no matching report; check the stamp, lens and 1 MiB limit"
+    if len(reports) > 1:
+        return False, "multiple matching reports; reconcile the evidence"
+    if reports[0] is None:
+        return False, "invalid report; check the original with review-report.sh lint"
+    return True, "one matching report for this lens and range; structure checked only"
+
 for lens in lenses:
     reports = prior.get(lens, [])
     title = f"# {lens} · {head}\n\n"
     order = profiles.get(lens, lens)
     if lens in profiles:
         title += f"Reading order: {order}. Assignment: {lens}.\n"
-    confirm = len(reports) == 1 and reports[0] is not None and not fallback
+    confirm, reason = route(lens, reports)
+    title += f"Reason: {reason}.\n"
     index, changed, owners, unique, coverage, _ = scope(delta if confirm else base)
     if len(reports) == 1 and reports[0]:
         file, verdict = reports[0]

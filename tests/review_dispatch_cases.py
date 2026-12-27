@@ -58,6 +58,8 @@ class DispatchCases(unittest.TestCase):
         for lens in result["sha256"]:
             brief = (folder / f"{lens}.txt").read_text()
             self.assertIn(f"focus/lens-{lens}.md", brief)
+            self.assertIn("full review takes precedence", brief)
+            self.assertIn("Reason:", (folder.parent / f"focus/lens-{lens}.md").read_text())
             self.assertIn("Full review of the entire change.", brief)
             self.assertIn(self.head, (folder.parent / f"focus/lens-{lens}.md").read_text())
         (folder.parent / "focus/lens-design.md").write_text("different")

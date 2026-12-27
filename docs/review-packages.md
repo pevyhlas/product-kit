@@ -60,6 +60,14 @@ policy. A matching base, head and lens locate a verdict; they cannot authenticat
 Follow the [merge rules](../workflows/review.md#merge) and brief. On a rewrite,
 incomplete delta, ambiguous evidence or changed scope, review the full range.
 
+The `Reason:` line in each lens view explains the starting point. Check the
+comparison and required context first. If the range differs, check the stamped
+base and head. For a missing match, check the lens, size and original header.
+Keep the completed `review-report.sh` scaffold intact and attach any local
+summary as separate evidence. Reconcile duplicates and lint invalid reports.
+One matching PASS or FAIL can locate a correction. Recheck every finding;
+the brief can still require the whole patch.
+
 ### Measure a round
 
 Use the returned package directory for `pkg`. Append events outside the package:

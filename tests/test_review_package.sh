@@ -521,6 +521,7 @@ assert_contains "$(cat "$pack/focus/lens-security.md")" 'Retain the archived key
 assert_contains "$(cat "$pack/focus/lens-security.md")" 'Only with owner consent.'
 assert_not_contains "$(cat "$pack/focus/lens-security.md")" 'Check a duplicate label twice'
 assert_contains "$(cat "$pack/focus/lens-test.md")" 'Test change: tests/label'
+assert_contains "$(cat "$pack/focus/lens-test.md")" 'Reason: initial review'
 assert_contains "$(cat "$pack/focus/lens-test.md")" 'Check a duplicate label twice'
 assert_contains "$(cat "$pack/focus/lens-design.md")" 'Label clients require'
 assert_not_contains "$(cat "$pack"/focus/*.md)" 'Unrelated canon'
@@ -593,6 +594,8 @@ out="$(bash "$SCRIPT" 021-focus "$start" --lens test --lens design --since "$fir
 pack="$(pkg_of "$out")"
 assert_contains "$(cat "$pack/focus/lens-design.md")" "Prior $start..$first: PASS"
 assert_contains "$(cat "$pack/focus/lens-design.md")" "Start at delta.patch"
+assert_contains "$(cat "$pack/focus/lens-design.md")" 'Reason: one matching report'
+assert_contains "$(cat "$pack/focus/lens-test.md")" 'Reason: no matching report'
 assert_contains "$(cat "$pack/focus/lens-test.md")" 'Full review: diff.patch'
 assert_contains "$(cat "$pack/focus/lens-test.md")" 'Test change: tests/label'
 assert_contains "$(cat "$pack/focus/lens-test.md")" 'Check the client fixture.'
@@ -616,9 +619,42 @@ assert_eq 1 "$STATUS" 'unknown lens refused'
 sed "s/^Head: .*/Head: $start/" "$prior" > .prdkit/cache/stale.md
 out="$(bash "$SCRIPT" 021-focus "$start" --lens design --since "$first" --evidence .prdkit/cache/stale.md)"
 assert_contains "$(cat "$(pkg_of "$out")/focus/lens-design.md")" 'Full review: diff.patch'
+assert_contains "$(cat "$(pkg_of "$out")/focus/lens-design.md")" 'Reason: prior range mismatch'
 sed 's/^Counts: 0/Counts: 1/' "$prior" > .prdkit/cache/malformed.md
 out="$(bash "$SCRIPT" 021-focus "$start" --lens design --since "$first" --evidence .prdkit/cache/malformed.md)"
 assert_contains "$(cat "$(pkg_of "$out")/focus/lens-design.md")" 'Full review: diff.patch'
+assert_contains "$(cat "$(pkg_of "$out")/focus/lens-design.md")" 'Reason: invalid report'
+
+it "explain conflicting evidence and keep failure resolution with its own assignment"
+cp "$prior" .prdkit/cache/copy.md
+out="$(bash "$SCRIPT" 021-focus "$start" --lens design --since "$first" --evidence "$prior" --evidence .prdkit/cache/copy.md)"
+view="$(cat "$(pkg_of "$out")/focus/lens-design.md")"
+assert_contains "$view" 'Full review: diff.patch'
+assert_contains "$view" 'Reason: multiple matching reports'
+printf 'Local result: PASS\n' > .prdkit/cache/foreign.md
+out="$(bash "$SCRIPT" 021-focus "$start" --lens design --since "$first" --evidence .prdkit/cache/foreign.md)"
+assert_contains "$(cat "$(pkg_of "$out")/focus/lens-design.md")" 'Reason: no matching report'
+sed '/^Verdict:/,$d' "$prior" > .prdkit/cache/failed.md
+cat >> .prdkit/cache/failed.md <<'EOF'
+- High: src/label:1
+  Scenario: The original label is lost.
+  Evidence: The label is overwritten.
+
+Verdict: FAIL
+Counts: 0 critical, 1 high, 0 medium, 0 low
+EOF
+out="$(bash "$SCRIPT" 021-focus "$start" --lens design --since "$first" --evidence .prdkit/cache/failed.md)"
+view="$(cat "$(pkg_of "$out")/focus/lens-design.md")"
+assert_contains "$view" "Prior $start..$first: FAIL"
+assert_contains "$view" 'Reason: one matching report'
+assert_contains "$view" 'resolve every finding'
+assert_contains "$view" 'Start at delta.patch'
+assert_contains "$(cat "$(pkg_of "$out")/diff.patch")" 'tests/label'
+out="$(bash "$SCRIPT" 022-absent "$start" --lens design --since "$first" --evidence "$prior")"
+view="$(cat "$(pkg_of "$out")/focus/lens-design.md")"
+assert_contains "$view" 'Reason: required context needs full review'
+assert_contains "$view" 'Full review: diff.patch'
+assert_not_contains "$view" 'Start at delta.patch'
 
 it "deleted and oversized sections remain discoverable rather than being clipped"
 rm specs/product/constraints.md
@@ -658,4 +694,5 @@ assert_contains "$(cat "$pack/focus/delta-sections.tsv")" $'specs/architecture/t
 out="$(PATH="$FAKE:$PATH" bash "$SCRIPT" 021-focus "$main" --lens design --since "$first" --evidence "$prior")"
 pack="$(pkg_of "$out")"
 assert_contains "$(cat "$pack/focus/lens-design.md")" 'Full review: diff.patch' 'non-merge fallback cannot support confirm'
+assert_contains "$(cat "$pack/focus/lens-design.md")" 'Reason: no eligible delta'
 finish
