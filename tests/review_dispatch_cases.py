@@ -1,6 +1,6 @@
 """Use the installed GitHub adapter with the real gate, Git inventory and package builder."""
 
-from contextlib import redirect_stderr
+from contextlib import chdir, redirect_stderr
 import hashlib
 import io
 import json
@@ -309,12 +309,79 @@ class DispatchCases(unittest.TestCase):
             self.assertEqual(git("-C", worktree, "rev-parse", "HEAD"), self.head)
             self.assertEqual(git("-C", worktree, "branch", "--show-current"), "")
             self.assertEqual((worktree / f"specs/changes/{self.change}.md").stat().st_mode & 0o222, 0)
+            check = ["review-check", *flags]
+            check[check.index("--out")] = "--worktree"
+            for _ in range(2):
+                receipt = handoff.main(check)
+                self.assertEqual(receipt["head"], self.head)
+                self.assertEqual(receipt["worker"], "code-reader")
+                self.assertEqual(receipt["lens"], "code")
+                self.assertEqual(receipt["policy"], self.live["policy"])
+                self.assertEqual(receipt["brief_sha256"], flags[flags.index("--sha256") + 1])
+            with self.assertRaisesRegex(ValueError, "worktree"):
+                handoff.main([str(Path.cwd()) if arg == str(worktree) else arg for arg in check])
+            with self.assertRaisesRegex(ValueError, "worktree"):
+                handoff.main([str(worktree / "specs") if arg == str(worktree) else arg for arg in check])
+            with self.assertRaisesRegex(ValueError, "assigned worker"):
+                handoff.main(["other" if arg == "code-reader" else arg for arg in check])
+            self.confirm.side_effect = [None, ValueError("head moved")]
+            with self.assertRaisesRegex(ValueError, "head moved"):
+                handoff.main(check)
+            self.confirm.side_effect = None
+            record = f"specs/changes/{self.change}.md"
+            git("-C", worktree, "update-index", "--assume-unchanged", record)
+            with self.assertRaisesRegex(ValueError, "sparse"):
+                handoff.main(check)
+            git("-C", worktree, "update-index", "--no-assume-unchanged", record)
+            worktree.chmod(0o700)
+            with self.assertRaisesRegex(ValueError, "writable"):
+                handoff.main(check)
+            (worktree / "unexpected").touch()
+            with self.assertRaisesRegex(ValueError, "content"):
+                handoff.main(check)
+            (worktree / "unexpected").unlink()
         finally:
             worktree.chmod(0o700)
             for path in worktree.rglob("*"):
                 if path.is_dir() and not path.is_symlink():
                     path.chmod(0o700)
             git("worktree", "remove", worktree)
+
+    def test_restart_requires_empty_submodules_even_when_ignored(self):
+        project = self.directory / "project"
+        view = self.directory / "view"
+        git("init", "-q", project)
+        with chdir(project):
+            git("config", "user.name", "Fixture")
+            git("config", "user.email", "fixture@example.org")
+            git("commit", "-qm", "Initial", "--allow-empty")
+            pin = git("rev-parse", "HEAD")
+            Path(".gitmodules").write_text('[submodule "kit"]\n\tpath = kit files\n\turl = ./kit\n\tignore = all\n')
+            git("add", ".gitmodules")
+            git("update-index", "--add", "--cacheinfo", f"160000,{pin},kit files")
+            git("commit", "-qm", "Pin kit")
+            head = git("rev-parse", "HEAD")
+            git("worktree", "add", "-q", "--detach", view, head)
+            binding = dict(live=dict(head=head, policy=head), change=self.change, lens="code",
+                           assignment=dict(worker="code-reader"), base=pin, since=None)
+            kit = view / "kit files"
+            try:
+                for item in [*view.rglob("*"), view]:
+                    item.chmod(item.stat().st_mode & 0o555)
+                self.assertEqual(handoff.check_launch(binding, view, "digest")["head"], head)
+                kit.chmod(0o700)
+                git("clone", "-q", "--local", project, kit)
+                git("-C", kit, "checkout", "-q", "--detach", pin)
+                (kit / "local.txt").write_text("Local notes\n")
+                for item in [*kit.rglob("*"), kit]:
+                    item.chmod(item.stat().st_mode & 0o555)
+                self.assertEqual(git("-C", view, "status", "--porcelain", "--ignored"), "")
+                with self.assertRaisesRegex(ValueError, "submodule"):
+                    handoff.check_launch(binding, view, "digest")
+            finally:
+                for item in [view, *view.rglob("*")]:
+                    if item.is_dir():
+                        item.chmod(0o700)
 
     def test_setup_refuses_skipped_paths_and_final_ledger_append(self):
         _, flags = self.issue()
