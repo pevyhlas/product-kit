@@ -464,7 +464,23 @@ it "focused views retain the starting promise without preloading unrelated parts
 focus="$(setup_fixture_repo)"; track_tmp "$focus"
 cd "$focus" || exit 1
 package_context_fixture 021-focus
-mkdir -p specs/parts/p1-labels specs/architecture specs/decisions src tests
+mkdir -p specs/parts/p1-labels specs/architecture specs/decisions specs/product/journeys src tests
+cat >> specs/architecture.md <<'MD'
+
+| Part | Purpose | Journeys |
+|---|---|---|
+| P1 Labels | Store labels | J-01 |
+| P4 Viewer | Display old labels | J-01 |
+| P10 Export | Separate component | J-10 |
+
+| Risk | Comparison |
+|---|---|
+| P10 timeout | Contrast with the fallback in J-01 |
+MD
+printf '# J-01 Read a label\n\n## Success\n\nPrevious labels remain readable.\n' > specs/product/journeys/j-01-read.md
+printf '# J-10 Export\n\nExports are sorted.\n' > specs/product/journeys/j-10-export.md
+printf '# P4 Viewer\n\n## Interfaces\n\nUse the historical label.\n' > specs/parts/p4-viewer.md
+printf '# P10 Export\n\n## Interfaces\n\nExport sorted labels.\n' > specs/parts/p10-export.md
 printf 'before\n' > src/label
 printf 'before\n' > tests/label
 printf '## Acceptance\n\nRetain the original label.\n' >> specs/changes/021-focus.md
@@ -524,6 +540,14 @@ assert_contains "$(cat "$pack/focus/lens-test.md")" 'Test change: tests/label'
 assert_contains "$(cat "$pack/focus/lens-test.md")" 'Reason: initial review'
 assert_contains "$(cat "$pack/focus/lens-test.md")" 'Check a duplicate label twice'
 assert_contains "$(cat "$pack/focus/lens-design.md")" 'Label clients require'
+assert_contains "$(cat "$pack/focus/lens-design.md")" 'P1 → J-01'
+assert_contains "$(cat "$pack/focus/lens-design.md")" 'Previous labels remain readable.'
+assert_contains "$(cat "$pack/focus/lens-design.md")" 'J-01 → P4'
+assert_not_contains "$(cat "$pack/focus/lens-design.md")" 'J-01 → P10' 'risk comparisons are not part mappings'
+assert_not_contains "$(cat "$pack/focus/sections.tsv")" 'p10-export.md'
+assert_contains "$(cat "$pack/focus/sections.tsv")" 'specs/parts/p4-viewer.md'
+assert_contains "$(cat "$pack/focus/sections.tsv")" 'specs/product/journeys/j-01-read.md'
+assert_not_contains "$(cat "$pack/focus/sections.tsv")" 'j-10-export'
 assert_not_contains "$(cat "$pack"/focus/*.md)" 'Unrelated canon'
 assert_contains "$(cat "$pack/context-manifest.tsv")" 'p2-other.md' 'full source available'
 assert_contains "$(cat "$pack/manifest.tsv")" 'focus/lens-security.md'
@@ -604,6 +628,10 @@ assert_contains "$(cat "$pack/focus/lens-design.md")" 'Retain the archived key.'
 assert_contains "$(cat "$pack/focus/lens-design.md")" 'Keep the original key.'
 assert_contains "$(cat "$pack/focus/delta-sections.tsv")" "$first"$'\tspecs/architecture/temporary.md\t3\t5\tedited'
 assert_not_contains "$(cat "$pack/focus/delta-sections.tsv")" 'p3-clients'
+assert_contains "$(cat "$pack/focus/lens-design.md")" 'P1 → J-01'
+assert_contains "$(cat "$pack/focus/delta-sections.tsv")" 'specs/parts/p4-viewer.md'
+assert_not_contains "$(cat "$pack/focus/lens-design.md")" 'J-01 → P10'
+assert_not_contains "$(cat "$pack/focus/delta-sections.tsv")" 'p10-export.md'
 assert_not_contains "$(cat "$pack/delta.patch")" 'tests/label'
 assert_contains "$(cat "$pack/diff.patch")" 'tests/label'
 assert_not_contains "$(cat "$pack/focus/lens-design.md")" 'Test change: tests/label'
@@ -657,6 +685,9 @@ assert_contains "$view" 'Full review: diff.patch'
 assert_not_contains "$view" 'Start at delta.patch'
 
 it "deleted and oversized sections remain discoverable rather than being clipped"
+printf '# Architecture\n' > specs/architecture.md
+printf '\nJourney: J-99\n' >> specs/parts/p1-labels.md
+git mv specs/product/journeys/j-01-read.md specs/product/journeys/j-01-lookup.md
 rm specs/product/constraints.md
 printf '\n**Code**: src/label\n' >> specs/parts/p3-clients.md
 printf '\n## Extra\n' >> specs/parts/p1-labels.md
@@ -667,6 +698,9 @@ pack="$(pkg_of "$out")"
 assert_contains "$(cat "$pack"/focus/*.md)" 'bound-removed'
 assert_contains "$(cat "$pack/focus/sections.tsv")" 'edited'
 assert_contains "$(cat "$pack/focus/sections.tsv")" $'src/label\t-\t-\tambiguous'
+assert_contains "$(cat "$pack/focus/sections.tsv")" 'j-01-read.md'
+assert_contains "$(cat "$pack/focus/sections.tsv")" 'j-01-lookup.md'
+assert_contains "$(cat "$pack/focus/sections.tsv")" ':J-99'
 assert_not_contains "$(cat "$pack/focus/lens-design.md")" 'Oversized example'
 for page in "$pack"/focus/*.md; do
     run test "$(wc -c < "$page")" -le 8192

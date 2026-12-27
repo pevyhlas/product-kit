@@ -19,6 +19,8 @@ change by change.
   patch or a correction, including problems with prior evidence (#467).
 - Review briefs name the severities that block PASS. An optional `expected_rigor`
   on each assignment catches conflicting expectations before dispatch (#468).
+- Focused review packages connect affected parts to journey promises and
+  suggest other parts sharing those journeys, including unchanged callers (#469).
 
 ## [3.14.1] — 2026-12-20 — durable product direction
 

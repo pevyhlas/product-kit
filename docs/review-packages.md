@@ -53,6 +53,14 @@ orders suggestions and can add test-path hints. It cannot narrow required reads.
 Use the assignment name for evidence and events. Without the option, existing
 views keep their usual order.
 
+Follow `Journey link: P1 → J-01` from an affected part to the customer promise.
+`J-01 → P4` suggests another part to inspect, even if its code did not change.
+Check the `shared-journey` spans for interfaces and compare the promise with the
+record's acceptance evidence. The hints combine explicit journey IDs in part
+files and architecture table rows on either side. They stop after one shared
+journey. For a gap, request the indexed revision and section. With that revision
+checked out, use `read-spec.sh --index PATH` and `read-spec.sh --section 'Success' PATH`.
+
 For a correction add `--since "$previous"` and `--evidence PATH` per prior
 stamped lens report (up to 1 MiB). Verify copies against the originals and prior
 policy. A matching base, head and lens locate a verdict; they cannot authenticate it. Inspect
