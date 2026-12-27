@@ -30,6 +30,8 @@ See [parts and journeys](../architecture.md#parts).
   An optional [reading map](../../docs/review-packages.md#policy-reading-map)
   compares trusted whole-file suggestions with mandatory full reading. Uncertain
   coverage or changed policy calls for all files; broken pins stop comparison.
+  Compare the visibility of known obligations before and after expansion,
+  separately from a reader's judgment.
   A verified facts pack binds the summary and evidence
   index to the change and range; it cannot judge compliance.
   Exporting locators preserves that binding, not the evidence or authority to act.

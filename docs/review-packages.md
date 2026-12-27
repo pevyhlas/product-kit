@@ -147,6 +147,28 @@ artifacts once; full cost on fallback). Log each simulated extra read with
 Measure actual reads, repeats and tokens separately. Check for blockers hidden
 in deferred files; report misses and stop the pilot before relying on it.
 
+### Compare two reading maps
+
+Run `bash tests/test_binding_policies.sh -v` in the source checkout. Each
+`policy trial` line shows rule visibility, distinct bytes opened in the
+simulation and total policy bytes. The mixed preview's `STOP: missed rule`
+is the expected warning: relying on that preview alone would miss a blocker.
+
+The paired fixture removes an original key. The same blocking rule appears first in an
+export procedure, then in the universal rules. The expected decision is to
+block both edits. The test checks whether the rule is visible, including after
+a simulated expansion, on a follow-up and under full fallback. It records an
+initial miss even if an expansion later recovers the rule.
+
+For a reader trial, freeze the obligations, expected decisions and acceptable
+evidence before generating either package. Have independent reviewers log
+which rules they would consult, then read all required originals. Record one
+row per revision, assignment and layout: expected and found obligations,
+decision, fallback reason, preview bytes, unique extra bytes, repeated reads,
+full bytes and elapsed time. Keep transcripts private. Stop on any omission
+or incorrect decision. A fixture showing the right text cannot establish
+reader comprehension or authorize a shorter review.
+
 ## Read order
 
 In an opted-in repository, a package or facts pack collected from local objects alone

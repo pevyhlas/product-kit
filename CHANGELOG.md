@@ -27,6 +27,8 @@ change by change.
 - `doctor.sh --inventory` shows reading lines for nested change documents,
   with identical copies counted once per change directory. Existing budget
   snapshots and limits are unchanged (#471).
+- A repeatable policy reading trial compares a cross-cutting rule in a procedure
+  with the same rule in mandatory guidance. All original reads remain required (#472).
 
 ## [3.14.1] — 2026-12-20 — durable product direction
 
