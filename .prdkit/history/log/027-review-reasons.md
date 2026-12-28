@@ -1,0 +1,1 @@
+- 2026-12-28 027-review-reasons: Explain each review starting point — P3.B-01 — implemented — commit a63d41f282274c2ea3c7a4f50046ee4d1aaf7e24 · **Tags**: review
