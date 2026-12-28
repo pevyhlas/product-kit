@@ -71,6 +71,18 @@ lowercase names or numbers, up to 96 characters; dots, underscores and hyphens
 are allowed after the first character. A shared account does not identify a
 worker. Keep a configured runner consistent with its trusted tier map.
 
+If a reviewer prompt assumes a particular severity rule, record that expectation
+inside its assignment, for example `"expected_rigor": "full"`. Dispatch compares
+it with the single `Rigor` declaration in the constitution at the trusted policy
+revision. A mismatch stops dispatch before building a package. Omitting the field
+uses the trusted rule. A proposed policy edit cannot change this review.
+
+Each brief explains which findings block a report's PASS: Critical and High
+under `light`, plus Medium under `full`. Compare any free-form instructions
+manually. Resolve conflicts with the policy owner before proceeding. Use the
+brief's `--rigor` when linting. Report checks and hosted approvals are separate:
+the host gate can check a review event without interpreting its prose.
+
 `001-example.jsonl` is the project's **append-only** change record. Enforce
 append-only access at the source. Supply every row, including earlier
 revisions. Write one LF-terminated JSON object per line, for example:

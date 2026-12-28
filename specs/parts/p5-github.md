@@ -31,7 +31,9 @@ See [checking a change](../product/journeys/j-06-compliance.md).
 - **P5.B-03 Prepare independent work**: [dispatch](../../docs/review-dispatch.md)
   prepares a shared package and separate briefs for explicitly required review
   perspectives (lenses) on an eligible same-repository PR with an open record.
-  Optional lens views share the package binding. Handoff checks assignment,
+  Each brief names the blocking severities. A conflicting assignment expectation
+  stops dispatch under the trusted policy. Optional lens views share the package
+  binding. Handoff checks assignment,
   independence, revision and report identity.
   Publishing under the right account remains a separate action.
   Test: `tests/test_review_lenses.sh` runs the dispatch and provenance cases.
