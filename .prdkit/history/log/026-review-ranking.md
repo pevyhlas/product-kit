@@ -1,1 +1,0 @@
-- 2026-12-27 026-review-ranking: Separate reading order from assignment identity — P3.B-02 — implemented — commit c2bf9302dbc0b92184f0e6cf2dfe22a816712f43 · **Tags**: review, navigation

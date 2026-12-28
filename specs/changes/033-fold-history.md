@@ -34,8 +34,6 @@ intact and reserve through 033. Leave 018 and the active 029–032 out of the lo
 
 ## Tasks
 
-- [ ] T001 Fold the nine entries and verify recovery and allocation.
-
 ## Checks
 
 Compare every moved row with the original close and each referenced record
