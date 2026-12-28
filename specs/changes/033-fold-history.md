@@ -36,18 +36,21 @@ intact and reserve through 033. Leave 018 and the active 029–032 out of the lo
 
 ## Checks
 
-Compare every moved row with the original close and each referenced record
-with GitHub. Test allocation in a disposable clone. Run the self-host suite.
+At `2aad55d` on Linux, all nine rows matched the original closes byte for
+byte. Each linked record on GitHub matched Git. In disposable clones, adding
+the same pending 029 entry triggered the ten-close diagnostic on `dad164d`
+and passed strict Doctor after the fold. No simulated row belongs in this PR.
+Check the fold directly: the advisory reader expects one change's history.
 
 ## Acceptance
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P2.I-02 | All 27 rows once, nine records recoverable, prior log intact | 0 | NOT_RUN |
-| A2 | P2.B-02, P4.B-02 | Strict Doctor, self-host, reject reuse of 028 and allocate 034 | 0 | NOT_RUN |
+| A1 | P2.I-02 | All 27 rows once, nine records recoverable, prior log intact | 1 | PASS |
+| A2 | P2.B-02, P4.B-02 | Strict Doctor, 91 self-host assertions, reject 028 and allocate 034 | 1 | PASS |
 
 ## State
 
-**Step**: implement
-**Waiting on**: nothing
-**Next**: Verify the fold before closing the maintenance record.
+**Step**: review
+**Waiting on**: independent review
+**Next**: Review the fold, then close and recheck the maintenance entry.
