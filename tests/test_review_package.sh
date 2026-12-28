@@ -529,6 +529,34 @@ assert_contains "$(cat "$pack/manifest.tsv")" 'focus/lens-security.md'
 run bash "$SCRIPT" 021-focus "$start" --lens ../outside
 assert_eq 1 "$STATUS" 'invalid name refused'
 
+it "custom assignments can share a reading order without inheriting filters or identity"
+for mapping in 'qa' 'qa=' '=test' 'qa=other' 'qa=test=design' 'other=test' '../qa=test'; do
+    run bash "$SCRIPT" 021-focus "$start" --lens qa --rank-as "$mapping"
+    assert_eq 1 "$STATUS" "invalid mapping $mapping refused"
+done
+run bash "$SCRIPT" 021-focus "$start" --rank-as qa=test
+assert_eq 1 "$STATUS" 'mapping requires an assignment'
+run bash "$SCRIPT" 021-focus "$start" --rank-as qa=test --lens qa --rank-as qa=security
+assert_eq 1 "$STATUS" 'duplicate assignment refused'
+out="$(bash "$SCRIPT" 021-focus "$start" --rank-as qa=test --lens qa --lens qa.second \
+    --rank-as qa.second=test --lens independent --lens audit --rank-as audit=security)"
+assert_eq 2 "$(jq -r .ROUND <<< "$out")" 'bad options allocate no rounds'
+pack="$(pkg_of "$out")"
+for assignment in qa qa.second; do
+    view="$(cat "$pack/focus/lens-$assignment.md")"
+    assert_contains "$view" "# $assignment · $first"
+    assert_contains "$view" 'Reading order: test'
+    assert_contains "$view" 'Test change: tests/label'
+    assert_contains "$view" 'Storage must protect previous labels'
+    assert_contains "$(cat "$pack/manifest.tsv")" "focus/lens-$assignment.md"
+done
+assert_contains "$(cat "$pack/focus/lens-audit.md")" 'Check a duplicate label twice'
+assert_not_contains "$(cat "$pack/focus/lens-independent.md")" 'Test change: tests/label'
+assert_eq 'audit independent qa qa.second' "$(jq -r '.lenses|join(" ")' "$pack/focus/round.json")"
+assert_contains "$(cat "$pack/focus/core.md")" 'Retain the original label.'
+assert_contains "$(cat "$pack/diff.patch")" 'tests/label'
+assert_contains "$(cat "$pack/focus/sections.tsv")" 'specs/parts/p1-labels.md'
+
 it "only the right report and lens can direct the reader to a follow-up delta"
 printf 'follow-up\n' > src/label
 rm specs/architecture/temporary.md
@@ -552,6 +580,15 @@ Lens: design
 Verdict: PASS
 Counts: 0 critical, 0 high, 0 medium, 0 low
 EOF
+sed 's/^Lens: design$/Lens: qa/' "$prior" > .prdkit/cache/qa.md
+out="$(bash "$SCRIPT" 021-focus "$start" --lens qa --rank-as qa=test --lens qa.second \
+    --rank-as qa.second=test --lens test --since "$first" --evidence .prdkit/cache/qa.md)"
+pack="$(pkg_of "$out")"
+assert_contains "$(cat "$pack/focus/lens-qa.md")" 'Start at delta.patch'
+assert_contains "$(cat "$pack/focus/lens-qa.second.md")" 'Full review: diff.patch'
+assert_contains "$(cat "$pack/focus/lens-test.md")" 'Full review: diff.patch'
+assert_contains "$(cat "$pack/diff.patch")" 'tests/label'
+assert_not_contains "$(cat "$pack/delta.patch")" 'tests/label'
 out="$(bash "$SCRIPT" 021-focus "$start" --lens test --lens design --since "$first" --evidence "$prior")"
 pack="$(pkg_of "$out")"
 assert_contains "$(cat "$pack/focus/lens-design.md")" "Prior $start..$first: PASS"

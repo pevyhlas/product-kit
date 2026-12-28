@@ -22,7 +22,9 @@ See [parts and journeys](../architecture.md#parts).
   all binding policies at the trusted revision and distinguish proposed rules
   even when the new declaration names an unchanged file. A reviewer can start
   with bounded excerpts for the affected parts, request a named section and
-  measure the round. Missing context stays visible. Role digests locate excerpts.
+  measure the round. Custom assignments can share a reading order while retaining
+  independent identities, evidence and obligations. Missing context stays visible.
+  Role digests locate excerpts.
   An optional [reading map](../../docs/review-packages.md#policy-reading-map)
   compares trusted whole-file suggestions with mandatory full reading. Uncertain
   coverage or changed policy calls for all files; broken pins stop comparison.

@@ -39,6 +39,20 @@ lenses see broader part context. Check `focus/sections.tsv` (`focus/delta-sectio
 for a follow-up) for overflow, ambiguous ownership, unmapped paths and unresolved citations.
 Expand for dependencies and missing coverage. Ranking cannot waive an obligation.
 
+For custom assignments, the manual builder accepts `--rank-as NAME=PROFILE`
+once per declared lens. Choose `test`, `security`, `architecture` or `design`.
+For example, to put test changes first for two independent reviewers:
+
+```bash
+bash "$bin/build-review-package.sh" "$id" "$base" "$head" \
+  --lens qa-client --rank-as qa-client=test --lens qa-service --rank-as qa-service=test
+```
+
+Each view retains its own name, prior reports and policy triggers. The profile
+orders suggestions and can add test-path hints. It cannot narrow required reads.
+Use the assignment name for evidence and events. Without the option, existing
+views keep their usual order.
+
 For a correction add `--since "$previous"` and `--evidence PATH` per prior
 stamped lens report (up to 1 MiB). Verify copies against the originals and prior
 policy. A matching base, head and lens locate a verdict; they cannot authenticate it. Inspect
