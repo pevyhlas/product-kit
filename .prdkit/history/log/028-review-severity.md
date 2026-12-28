@@ -1,1 +1,0 @@
-- 2026-12-28 028-review-severity: Compare assignment rigor with trusted policy — P5.B-03 — implemented — commit d946d49f040f22bb843ed955fece2bfce4b8f4c0 · **Tags**: review

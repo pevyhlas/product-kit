@@ -1,0 +1,1 @@
+- 2026-12-28 033-fold-history: Fold nine source entries and preserve review locators — P2.I-02 — verified — #480 — commit 84a1af53b19eacd98999f00800bd3bd2905b2de8

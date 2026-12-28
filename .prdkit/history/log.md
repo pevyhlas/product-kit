@@ -3,6 +3,16 @@
 Find an original close with `git log --diff-filter=A -- .prdkit/history/log/<id>.md`.
 Each row points to the reviewed pre-close commit.
 
+- 2026-12-28 compaction: Folded 016, 017 and 022–028 into this log. All entries remain live.
+- 2026-12-28 028-review-severity: Compare assignment rigor with trusted policy — P5.B-03 — implemented — commit d946d49f040f22bb843ed955fece2bfce4b8f4c0 · **Tags**: review
+- 2026-12-28 027-review-reasons: Explain each review starting point — P3.B-01 — implemented — commit a63d41f282274c2ea3c7a4f50046ee4d1aaf7e24 · **Tags**: review
+- 2026-12-27 026-review-ranking: Separate reading order from assignment identity — P3.B-02 — implemented — commit c2bf9302dbc0b92184f0e6cf2dfe22a816712f43 · **Tags**: review, navigation
+- 2026-12-20 025-release-3141: Release Product-Kit 3.14.1 with durable Direction — R-05, R-13 — prepared — #460 — commit c64be73899e84f2c3b02624cb9e423afd7059b15
+- 2026-12-20 024-durable-direction: Support durable Direction across stages — R-08, P2.B-06 — implemented — #460 — commit 9cb5ff23f68a7078e1cec8881f2f743d2be590aa
+- 2026-12-19 023-release-3140: Prepare 3.14.0 with GitHub migration guidance — R-05, R-13 — #455 — commit 8e92c22bd9e9a0ca4c0fd5ed09808d6a6ce169fd
+- 2026-12-18 022-fold-history: Fold nine entries with their review locators intact — P2.I-02 — verified — #448 — commit 657d99a72325033421ba9c16a5c4b43cb83aed01
+- 2026-12-18 017-owner-scope: Separate technical review from owner decision scope — P3, P5, P6 — advisory only — #446 — commit fdce02f3127ce1a258664e69f9119975e43fab20
+- 2026-12-18 016-delivery-facts: Show live PR facts and export evidence locators — P2, P3, P5 — implemented — #446 — commit 5a97151e3d3082a08497ae7c18b13002bab2037a
 - 2026-12-18 compaction: Folded 010–015 and 019–021 into this log. All entries remain live.
 - 2026-12-18 021-evidence-scope: Check scope and freshness of shared evidence — R-11 — implemented — #446 — commit 7ca69f3d4435f92f7f8c3ff5e9715577ca161df4 · **Tags**: evidence
 - 2026-12-18 020-upgrade-impact: Preview skipped releases before choosing a pin — R-05, R-13 — implemented — #446 — commit 958a51c768f9891e94364bdd3f55a51688820f56
