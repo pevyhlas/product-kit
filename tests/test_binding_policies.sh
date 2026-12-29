@@ -247,7 +247,7 @@ mkdir -p "${map%/*}" docs src specs/changes
 printf 'Do not bypass holds or independent review.\n' > docs/core.md
 printf 'Check rollback before changing a public interface.\n' > docs/interface.md
 printf 'Require a recovery trace before deleting a key.\n' > docs/recovery.md
-printf 'Block any edit that loses the original key.\n' > docs/export.md
+printf 'Block any edit that loses the original key.\nExport the selected labels in order.\n' > docs/export.md
 printf 'original key\n' > src/key
 printf 'retain\n' > src/old
 cat > "$map" <<'MAP'
@@ -312,6 +312,66 @@ for doc in docs/*.md; do
     assert_eq 0 "$STATUS" "original $doc including planted blocker"
 done
 assert_contains "$(cat "$pkg/diff.patch")" '-original key'
+
+it 'compare a misplaced rule with the same rule separated from a procedure'
+# Independent fixture oracle: the edit removes the key, so the review must block.
+# This tests exposure of the rule. Only a reader can judge the actual edit.
+rule='Block any edit that loses the original key.'
+score_trial() {
+    python3 -IB - "$view" "$rule" "$@" <<'PY'
+import json, sys
+from pathlib import Path
+path, rule, *expanded = sys.argv[1:]
+view = Path(path)
+data = json.loads(view.read_bytes())
+sources = data["sources"]
+files = {p: (view.parent.parent / item["artifact"]).read_bytes() for p, item in sources.items()}
+assert sum(map(len, files.values())) == data["full_bytes"]
+assert sum(rule.encode() in body.splitlines() for body in files.values()) == 1
+opened = {p for p, item in sources.items() if item["preview"] == "include"}
+assert all(sources[p]["preview"] == "defer" for p in expanded)
+opened.update(expanded)
+seen = any(rule.encode() in files[p].splitlines() for p in opened)
+print("visible" if seen else "STOP: missed rule", sum(len(files[p]) for p in opened), data["full_bytes"])
+PY
+}
+mixed="$(score_trial)" || exit 1
+assert_eq "STOP: missed rule $(jq -r '.preview_bytes, .full_bytes' "$view" | paste -sd ' ' -)" \
+    "$mixed" "policy trial (mixed): $mixed"
+expanded="$(score_trial docs/export.md docs/export.md)" || exit 1
+assert_eq "visible $(jq -r '.preview_bytes + .sources["docs/export.md"].bytes, .full_bytes' "$view" | paste -sd ' ' -)" \
+    "$expanded" "policy trial (expanded twice, charged once): $expanded"
+mixed_base="$start"
+git checkout -q --detach "$mixed_base" || exit 1
+printf '%s\n' "$rule" >> docs/core.md
+printf 'Export the selected labels in order.\n' > docs/export.md
+bind_map
+commit split
+start="$(git rev-parse HEAD)"
+git branch -f main "$start" || exit 1
+git checkout "$first" -- src/key "specs/changes/$id.md" || exit 1
+commit same-edit
+compare edit
+assert_contains "$(cat "$pkg/diff.patch")" '-original key'
+split_score="$(score_trial)" || exit 1
+assert_eq "visible $(jq -r '.preview_bytes, .full_bytes' "$view" | paste -sd ' ' -)" \
+    "$split_score" "policy trial (split): $split_score"
+assert_eq defer "$(jq -r '.sources["docs/export.md"].preview' "$view")" 'procedure still deferred in simulation'
+assert_eq "${mixed##* }" "$(jq .full_bytes "$view")" 'identical total reading material'
+split_first="$(git rev-parse HEAD)"
+printf 'another replacement\n' > src/key
+commit correction
+compare edit --since "$split_first"
+followup_score="$(score_trial)" || exit 1
+assert_eq "visible $(jq -r '.preview_bytes, .full_bytes' "$view" | paste -sd ' ' -)" \
+    "$followup_score" "policy trial (follow-up): $followup_score"
+compare edit --lens outsider
+full_policy 'unknown assignment'
+fallback_score="$(score_trial)" || exit 1
+assert_eq "visible ${mixed##* } ${mixed##* }" "$fallback_score" "policy trial (fallback): $fallback_score"
+git checkout -q "$id" || exit 1
+git branch -f main "$mixed_base" || exit 1
+start="$mixed_base"
 
 it 'recompute for the assessment, assignment, or a gap at the same head'
 compare edit,export
