@@ -796,7 +796,112 @@ def carrier_range(local, start, head):
         raise Unavailable("A carrier close needs a PR with its own change apart from records and history.")
 
 
-def carrier_preflight(work, repo, policy, head, carrier, name):
+def check_sweep_record(record, label):
+    # The ordinary specified-task reader treats duplicate Steps as no opt-in.
+    # An ambiguous state cannot justify dropping the inherited tier.
+    steps = re.findall(r"^[ \t]*\*\*Step\*\*:(.*)$", text(record.read_bytes()), re.MULTILINE)
+    if len(steps) > 1 or any(step.strip().lower() == "specified" for step in steps):
+        raise Unavailable(f"{label}: ambiguous or specified Step in sweep record.")
+    if not re.fullmatch(rb"T[0-3]\n", portable(READER + 'record_tiers < "$2"', record)):
+        raise Unavailable(f"{label}: unreadable tier in sweep record.")
+
+
+def sweep_key(name):
+    """Match claimed_numbers: 123b-x reserves 123, but 123b-x1 is a coded ID."""
+    lead = re.match(r"[0-9]{3,}", name)
+    if not lead or (not name.startswith(lead[0] + "-") and CHANGE_ID.fullmatch(name)):
+        return name
+    return lead[0].lstrip("0") or "0"
+
+
+def check_sweep_history(local, policy, start, carrier, targets):
+    """The carrier must be new and each target must have only its open record."""
+    names = [carrier, *sorted(targets)]
+    by_key = {sweep_key(name): name for name in names}
+    if len(by_key) != len(names):
+        raise Unavailable("A sweep needs distinct carrier and record identities.")
+    logs = [close_paths(name)[1] for name in names]
+    for at in {start, policy}:
+        if close_paths(carrier)[0] in local.tree(at):
+            raise Unavailable("A sweep needs a new carrier record.")
+        existing = nul_records(local.git("ls-tree", "-z", "--name-only", at, "--", *logs))
+        if existing:
+            raise Unavailable(f"A sweep needs a new carrier and unclosed records: {existing[0]} already exists.")
+
+    try:
+        claims = portable(READER + r'''
+            set -o pipefail
+            export GIT_ALLOW_PROTOCOL=""
+            tmp=$(mktemp)
+            trap 'rm -f "$tmp"' EXIT
+            for at in "$3" "$4"; do
+                [ -n "$at" ] || continue
+                for file in .prdkit/history/log.md .prdkit/history/archive.md; do
+                    blob=$(_spec_regular_blob_at "$2" "$at" "$file")
+                    [ -n "$blob" ] || continue
+                    _spec_history_git "$2" cat-file blob "$blob" > "$tmp"
+                    verify_lf_file "$tmp"
+                done
+                spec_number_claims_at "$2" "$at"
+                index=$(spec_archive_log_details_at "$2" "$at")
+                for id in "${@:5}"; do
+                    if spec_archive_log_covers "${index%%"$SPEC_SEP"*}" "$id"; then
+                        printf 'committed archive %s\n' "$id"
+                    fi
+                done
+            done
+        ''', local.repo, start, policy if policy != start else "", *names)
+    except Unavailable:
+        raise Unavailable(f"Cannot verify sweep carrier {carrier} against committed history.") from None
+    for row in claims.decode("utf-8", "surrogateescape").split("\n"):
+        if not row:
+            continue
+        _, source, name = row.split(" ", 2)
+        subject = by_key.get(sweep_key(name))
+        if subject == carrier:
+            raise Unavailable(f"A sweep needs a new carrier: {carrier} is already in use.")
+        if subject and (source != "changes" or name != subject):
+            raise Unavailable(f"Carrier close {subject}: previous disposition or conflicting record in trusted history.")
+
+
+def sweep_range(local, policy, start, head, carrier, verified=None, *, preparing=None):
+    """Only a new carrier, its optional final close and isolated, bound deletions.
+
+    Check every commit, including reverted work. During preparation the structural
+    gate separately validates all previous closes. At review match its full set.
+    """
+    path, log = close_paths(carrier)
+    previous = start
+    found = set()
+    for row in text(local.git("rev-list", "--reverse", "--parents", f"{start}..{head}")).splitlines():
+        commit, *parents = row.split()
+        if parents != [previous]:
+            raise Unavailable("A sweep needs a linear history from the default branch.")
+        files = set(local.changed(previous, commit))
+        if files == {path}:
+            if local.tree(commit).get(path, ())[:2] != ("100644", "blob"):
+                raise Unavailable("Keep the sweep carrier as a regular file until its final close.")
+        elif previous == start:
+            raise Unavailable("Open the sweep carrier in its own first commit.")
+        elif files == {path, log} and commit == head and path not in local.tree(commit):
+            # The selected record's ordinary close is validated by check-review.
+            pass
+        else:
+            fields = local.git("show", "-s", f"--format=%(trailers:key={CLOSE_CARRIER},valueonly)", commit).decode("ascii").split()
+            if (len(fields) != 3 or fields[0] != carrier or fields[2] != "sweep"
+                    or not CHANGE_ID.fullmatch(fields[1]) or fields[1] == carrier or fields[1] in found
+                    or files != set(close_paths(fields[1]))):
+                raise Unavailable("A sweep permits only the new carrier and single-record sweep closes.")
+            found.add(fields[1])
+        previous = commit
+    if previous != head or (verified is not None and found != set(verified)):
+        raise Unavailable("Cannot verify all sweep closes.")
+    if preparing:
+        found.add(preparing)
+    check_sweep_history(local, policy, start, carrier, found)
+
+
+def carrier_preflight(work, repo, policy, head, carrier, name, *, sweep=False):
     local = Local(repo, transport.SpecBudget())
     bases = local.git("merge-base", "--all", policy, head).decode("ascii").split()
     if len(bases) != 1 or local.git("rev-parse", "--is-shallow-repository") != b"false\n":
@@ -812,15 +917,22 @@ def carrier_preflight(work, repo, policy, head, carrier, name):
     if local.tree(head).get(path) != baseline or local.git(
             "rev-list", "--full-history", f"{start}..{head}", "--", path, log):
         raise Unavailable(f"{label}: {path} and its history entry must have no edits on the carrier branch.")
-    carrier_range(local, start, head)
+    if sweep:
+        sweep_range(local, policy, start, head, carrier, preparing=name)
+    else:
+        carrier_range(local, start, head)
     carrier_record = write_file(work, "checked-carrier-record", local.blob(head, carrier_path))
     tier = text(portable(READER + 'record_tiers < "$2"', carrier_record)).removesuffix("\n")
     if not re.fullmatch(r"T[0-3]", tier):
         raise Unavailable(f"{label}: carrier {carrier} must name exactly one **Tier**: T0–T3.")
-    floor = portable(READER + 'record_tiers < "$2"', record).decode("ascii").removesuffix("\n")
-    # Match the review gate's conservative floor for unreadable tier markup on the default.
-    if not re.fullmatch(r"T[0-3]", floor):
-        floor = "T3"
+    if sweep:
+        check_sweep_record(record, label)
+        floor = "T2"
+    else:
+        # Match the review gate's conservative floor for unreadable tier markup on the default.
+        floor = portable(READER + 'record_tiers < "$2"', record).decode("ascii").removesuffix("\n")
+        if not re.fullmatch(r"T[0-3]", floor):
+            floor = "T3"
     if tier < floor:
         raise Unavailable(f"{label}: the trusted record requires {floor}, but carrier {carrier} claims {tier}; "
                           f"raise its tier to at least {floor} and review that head before closing.")
@@ -838,6 +950,7 @@ def carrier_closes(work, repo, policy, start, head, carrier, topology_status):
         deleted.add(name)
     # A bound close still needs proof if it was later reverted and fell out of the net diff.
     bindings = {}
+    modes = set()
     for commit in dict.fromkeys(nul_records((work / "ancillary-deletion-commits").read_bytes())):
         if not local.git("rev-list", "-n", "1", commit, f"^{policy}"):
             continue
@@ -845,6 +958,8 @@ def carrier_closes(work, repo, policy, start, head, carrier, topology_status):
         if binding == b"\n":
             continue
         fields = binding.decode("ascii").split()
+        mode = fields.pop() if len(fields) == 3 and fields[2] in ("before-review", "sweep") else "ordinary"
+        modes.add(mode)
         if (len(fields) != 2 or fields[0] != carrier or not CHANGE_ID.fullmatch(fields[1])
                 or fields[1] == carrier or fields[1] in bindings):
             raise Unavailable(f"Carrier close {commit[:12]} does not bind to the selected record {carrier}.")
@@ -857,14 +972,25 @@ def carrier_closes(work, repo, policy, start, head, carrier, topology_status):
         label = f"Carrier close {name}"
         if name not in bindings:
             raise Unavailable(f"{label}: deleted {path} without a carrier binding or a verified distributed close.")
-        baseline, _ = same_repo_close_record(work, local, policy, start, name, label)
+        baseline, record = same_repo_close_record(work, local, policy, start, name, label)
+        if "sweep" in modes:
+            check_sweep_record(record, label)
         commit, _ = close_commit(work, local, start, head, name, baseline[2], label)
         if commit != bindings[name]:
             raise Unavailable(f"{label}: the bound commit must close {path} on this branch.")
         closes.append(name)
         print(f"Carrier close {name}: verified against {carrier}.")
     if closes:
-        carrier_range(local, start, head)
+        if "sweep" in modes:
+            if modes != {"sweep"} or distributed:
+                raise Unavailable("A sweep cannot mix closure modes.")
+            sweep_range(local, policy, start, head, carrier, closes)
+            mode = "sweep"
+            write_file(work, "sweep-paths", "".join(close_paths(name)[0] + "\n" for name in closes).encode("ascii"))
+        else:
+            carrier_range(local, start, head)
+            mode = "before-review" if "before-review" in modes else "ordinary"
+        write_file(work, "carrier-mode", (mode + "\n").encode("ascii"))
         write_file(work, "carrier-closes", "".join(name + "\n" for name in closes).encode("ascii"))
 
 
@@ -1231,10 +1357,10 @@ def main(argv):
         return 0
     work = Path(work)
     os.umask(0o077)
-    if op in ("carrier-preflight", "carrier-closes"):
+    if op in ("carrier-preflight", "sweep-preflight", "carrier-closes"):
         try:
-            if op == "carrier-preflight":
-                carrier_preflight(work, *args)
+            if op != "carrier-closes":
+                carrier_preflight(work, *args, sweep=op == "sweep-preflight")
             else:
                 carrier_closes(work, *args)
         except (Unavailable, OSError, ValueError) as exc:

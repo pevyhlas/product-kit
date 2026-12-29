@@ -49,7 +49,10 @@ See [parts and journeys](../architecture.md#parts).
   ranges from eligible documentation (T0), through one part (T1) and cross-part
   concerns (T2), to design and owner review (T3). Apply the effective minimum
   and all applicable concerns. Enforced by: owner review and
-  `tests/test_check_review.sh` for mechanical checks.
+  `tests/test_check_review.sh` for mechanical checks. Only a verified
+  [sweep](../../docs/ci-gates.md#closing-merged-records) replaces the inherited
+  tiers of unchanged archived records with a T2 minimum. All required roles
+  review the final head. Test: `tests/test_pr_finalization.sh`.
 
 An approved decision can precede implementation. A
 [delegated delivery](../../docs/ci-gates.md#decision-delivery) has to prove that

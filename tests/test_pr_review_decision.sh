@@ -241,6 +241,24 @@ assert_eq 1 "$STATUS" 'native verification must refuse a carried deletion withou
 assert_contains "$OUTPUT" 'must hold exactly the deletion'
 git branch -f main "$BASE" || exit 1
 
+it 'trusted launcher selects a closed sweep carrier and verifies its isolated T3 deletion'
+git checkout -q --detach "$BASE" || exit 1
+mkdir -p specs/changes
+printf '# Older\n**Tier**: T3\n## State\n**Step**: delivered\n' > specs/changes/019-older.md
+git add specs/changes && git commit -qm 'Already delivered' && git branch -f main HEAD || exit 1
+printf '# Cleanup\n**Tier**: T2\n## State\n**Step**: review\n' > specs/changes/001-carrier.md
+git add specs && git commit -qm 'New carrier' || exit 1
+git rm -q specs/changes/019-older.md && mkdir -p .prdkit/history/log || exit 1
+printf -- '- 2026-01-01 019-older: delivered\n' > .prdkit/history/log/019-older.md
+git add .prdkit/history/log && git commit -qm close --trailer 'Prdkit-Close-Carrier: 001-carrier 019-older sweep' || exit 1
+git rm -q specs/changes/001-carrier.md || exit 1
+printf -- '- 2026-01-01 001-carrier: archived one record\n' > .prdkit/history/log/001-carrier.md
+git add .prdkit/history/log && git commit -qm 'Close carrier' || exit 1
+bindings "$(git rev-parse HEAD)" 001-carrier; launch
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq '["001-carrier","T2",false,"host"]' "$(jq -c '.native | [.change,.tier,.record_open,.authority]' "$FIX/stdout")"
+git branch -f main "$BASE" || exit 1
+
 it 'trusted launcher refuses an unbound ancillary deletion in an otherwise approved T1 PR'
 git checkout -q --detach "$BASE" || exit 1
 mkdir -p specs/changes

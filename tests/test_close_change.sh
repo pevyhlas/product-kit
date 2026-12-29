@@ -1013,7 +1013,7 @@ assert_eq 1 "$STATUS" "refuses an over-long row"; assert_contains "$OUTPUT" "ove
 run bash "$B/close-change.sh" --before-review --pr "$pr" 033-other "other — R-01 — #7"
 assert_eq 1 "$STATUS" "refuses a change with no record"
 run bash "$B/close-change.sh" --before-review --ride-along --pr "$pr" 032-guard "guard — R-01 — #7"
-assert_eq 1 "$STATUS" "refuses a ride-along combination"; assert_contains "$OUTPUT" "cannot combine with --ride-along"
+assert_eq 1 "$STATUS" "cannot carry itself before review"; assert_contains "$OUTPUT" "branch of another change"
 run bash "$B/close-change.sh" --before-review 032-guard "guard — R-01 — #7"
 assert_eq 2 "$STATUS" "GitHub mode still needs --pr"
 for bad in --base '#7' https://github.com/owner/repo/pull/0 https://github.com/owner/repo/issues/7; do

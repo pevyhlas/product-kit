@@ -50,7 +50,9 @@ the current playbook; otherwise read the installed operation.
 
 - **P2.B-02 Close without losing intent**: keep the current promises in the spec.
   Replace the temporary change record with a short history entry on the delivery
-  branch. Test: `tests/test_close_change.sh`.
+  branch. A same-repository carrier can prepare an unchanged merged record's
+  close before final review. Tests: `tests/test_close_change.sh` and
+  `tests/test_pr_finalization.sh`.
 - **P2.I-02 Preserve active obligations**: [compaction](../../workflows/compact.md)
   can fold past work into history but cannot discard open tasks, attempts,
   restrictions or unresolved decisions. Enforced by: owner review.

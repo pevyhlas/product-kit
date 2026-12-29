@@ -9,15 +9,17 @@
 #
 # Usage: close-change.sh [--pr <locator>] [--base <rev>] [--date YYYY-MM-DD] [-m <message>] <change-id> "<log text>"
 #        close-change.sh --before-review --pr <url> [--date YYYY-MM-DD] [-m <message>] <change-id> "<log text>"
-#        close-change.sh --ride-along --pr <url> [--date YYYY-MM-DD] [-m <message>] <record-id> "<log text>"
+#        close-change.sh --ride-along [--before-review] --pr <url> [--date YYYY-MM-DD] [-m <message>] <record-id> "<log text>"
+#        close-change.sh --sweep --pr <url> [--date YYYY-MM-DD] [-m <message>] <record-id> "<log text>"
 #   In GitHub mode --pr is required. Local mode appends the reviewed commit to the row.
 #   --before-review closes a single-PR change before its final review: the same preflight and
 #   structural pass, without the host approval requirement. The gate reads the closed record at
 #   the close's parent. The final head must pass CI and review; later fixes may need fresh
-#   approvals or a higher tier. Do not combine with --ride-along.
+#   approvals or a higher tier. Combine with --ride-along only for a same-repo record.
 #   --ride-along closes an unchanged record from the trusted default inside the PR for
 #   the carrier change named by the current branch. A same-repo record must no longer be
 #   specified; a distributed record must be specified and every listed PR merged or dropped.
+#   --sweep prepares same-repo closes on a dedicated record-only branch before review.
 #   <log text> follows "- <date> <id>: " on the entry: "<intent> — <IDs and parts> — <disposition> — <PR>".
 #   The entire row is at most 200 characters. Omit **Tags**: the helper appends valid header tags.
 #   The entry is its own file, .prdkit/history/log/<id>.md, so two branches that
@@ -26,7 +28,7 @@
 #
 # Invariants:
 # Require a host pass in GitHub mode or a structural pass in local mode before writing;
-# --before-review requires the structural pass in both modes.
+# --before-review requires the structural pass in both modes; --sweep implies it.
 # Closing does not grant host authority or approve the new head.
 # Refuse a dirty record, pre-existing staged changes and symlinked close paths at preflight.
 # Publish a complete per-change log entry without replacing an existing entry. An entry
@@ -42,9 +44,10 @@ source "$SCRIPT_DIR/common.sh"
 source "$SCRIPT_DIR/spec-lib.sh"
 source "$SCRIPT_DIR/manifest-host-lib.sh"
 source "$SCRIPT_DIR/review-policy-lib.sh"
-usage="Usage: close-change.sh [--ride-along|--before-review] [--pr <locator>] [--base <rev>] [--date YYYY-MM-DD] [-m <message>] <change-id> \"<log text>\" (whole row at most $SPEC_CLOSE_ROW_MAX characters; --pr required for GitHub)"
+usage="Usage: close-change.sh [--ride-along|--sweep] [--before-review] [--pr <locator>] [--base <rev>] [--date YYYY-MM-DD] [-m <message>] <change-id> \"<log text>\" (whole row at most $SPEC_CLOSE_ROW_MAX characters; --pr required for GitHub)"
 github_usage="Usage: close-change.sh --pr <url> [--base <rev>] [--date YYYY-MM-DD] [-m <message>] <change-id> \"<intent> — <IDs and parts> — <disposition> — <PR>\" (whole row at most $SPEC_CLOSE_ROW_MAX characters)"
 base_args=(); base=""; pr=""; day=""; message=""; id=""; text=""; options=true; ride_along=false; before_review=false
+sweep=false
 while [ "$#" -gt 0 ]; do
     if $options; then
         case "$1" in
@@ -53,11 +56,14 @@ while [ "$#" -gt 0 ]; do
                 case "$1" in --pr) pr="$2" ;; --base) base="$2"; base_args=(--base "$2") ;; --date) day="$2" ;; *) message="$2" ;; esac
                 shift 2; continue ;;
             --ride-along) ride_along=true; shift; continue ;;
+            --sweep) sweep=true; shift; continue ;;
             --before-review) before_review=true; shift; continue ;;
             --help|-h)
                 printf '%s\n' "$usage" \
                     "--before-review closes before the final review: structural pass only, no host approval requirement." \
                     "--ride-along closes a merged non-specified record or a ready distributed record in another change's PR." \
+                    "Combine --ride-along with --before-review only for merged same-repository records." \
+                    "--sweep prepares an unchanged merged record on a dedicated GitHub cleanup branch before review." \
                     "Omit **Tags** from the description; the helper appends header tags." \
                     "Publishing the entry requires hard-link support in .prdkit/history/log/." \
                     "The closing commit uses the checkout's ambient Git identity." \
@@ -84,7 +90,12 @@ root="$(git rev-parse --show-toplevel 2>/dev/null)" || refuse "not inside a Git 
 host="$(install_manifest_writer_host "$root/.prdkit/.manifest")" || exit 2
 if [ "$host" = github ] && [ -z "$pr" ]; then echo "$github_usage" >&2; exit 2; fi
 carrier="$id"
-if $before_review && $ride_along; then refuse "--before-review closes this change's own record; it cannot combine with --ride-along"; fi
+if $sweep; then
+    if $ride_along; then refuse "--sweep and --ride-along are separate modes"; fi
+    [ "$host" = github ] || refuse "--sweep needs host: github"
+    ride_along=true
+    before_review=true
+fi
 if $before_review && [ "$host" = github ]; then
     # The structural preview below deliberately omits --pr.
     source "$SCRIPT_DIR/github-reviews-lib.sh"
@@ -207,6 +218,8 @@ if $ride_along; then
     delivery="$(spec_change_metadata "$root/$path" carrier 2>/dev/null)" ||
         refuse "cannot read the delivery markup of $path"
     if LC_ALL=C grep -qx "scope${SPEC_SEP}Delivery${SPEC_SEP}cross-repo" <<< "$delivery"; then
+        if $sweep; then refuse "a distributed record cannot close in a sweep"; fi
+        if $before_review; then refuse "a distributed ride-along requires host verification; omit --before-review"; fi
         distributed=true
         topology="$(install_manifest_spec_root "$root/.prdkit/.manifest")" || exit 2
         [ -n "$topology" ] || refuse "--ride-along needs a committed spec-root (multi-repository spec mode)"
@@ -219,7 +232,9 @@ if $ride_along; then
             refuse "--ride-along needs the trusted default at origin/HEAD"
         carrier_work="$(mktemp -d)" || refuse "cannot allocate carrier close scratch"
         trap 'rm -rf "$carrier_work"' EXIT
-        python3 -I -B -X utf8 "$SCRIPT_DIR/spec_topology.py" carrier-preflight "$carrier_work" \
+        preflight="carrier-preflight"
+        if $sweep; then preflight="sweep-preflight"; fi
+        python3 -I -B -X utf8 "$SCRIPT_DIR/spec_topology.py" "$preflight" "$carrier_work" \
             "$root" "$carrier_tip" "$reviewed" "$carrier" "$id" ||
             refuse "cannot prepare a carrier close for $id"
         rm -rf "$carrier_work"; trap - EXIT
@@ -370,7 +385,10 @@ git -C "$root" add -- "$entry"
 git -C "$root" rm -q -- "$path"
 commit_args=()
 if [ -n "$carrier_tip" ]; then
-    commit_args=(--trailer "Prdkit-Close-Carrier: $carrier $id" --only -- "$entry" "$path")
+    binding="$carrier $id"
+    if $sweep; then binding="$binding sweep"
+    elif $before_review; then binding="$binding before-review"; fi
+    commit_args=(--trailer "Prdkit-Close-Carrier: $binding" --only -- "$entry" "$path")
 fi
 if [ "$host" = none ]; then
     check_reviewed_head
@@ -389,7 +407,11 @@ if [ "$host" = none ]; then
     printf 'Closed %s in %s (reviewed commit %s).\n' "$id" "$head" "$reviewed"
     exit 0
 fi
-if $distributed; then
+if $sweep; then
+    printf 'Closed %s in %s under sweep %s. Finish the sweep and obtain fresh approvals on the final head.\n' "$id" "$head" "$carrier"
+    exit 0
+fi
+if $distributed || { $ride_along && $before_review; }; then
     printf 'Closed %s in %s, riding along with %s. Push this commit and rerun check-review.sh for %s; a ride-along close needs fresh approvals on the final head from every role.\n' "$id" "$head" "$carrier" "$carrier"
     exit 0
 fi
