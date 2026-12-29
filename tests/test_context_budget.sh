@@ -20,6 +20,43 @@ assert_contains "$OUTPUT" '"strict":false' "strict mode is off by default"
 assert_contains "$(cat "$CONFIG")" "context-budget-bytes: 16384" "budget key seeded with its default"
 fill_seeded_policy "$PROJ" || exit 1
 
+it "inventory shows supporting files independently of authoritative budgets"
+folder=specs/changes/001-labels
+mkdir -p "$folder/notes"
+printf '%0101d\n' 0 > "$folder/approach.md"
+cp "$folder/approach.md" "$folder/notes/copy.md"
+awk 'BEGIN {for (i=0;i<152;i++) print "Check."}' > "$folder/notes/check results.md"
+ln -s .. "$folder/notes/link"
+run bash "$DOCTOR" --json
+assert_not_contains "$OUTPUT" 'Change support:'
+run bash "$DOCTOR" --inventory --json
+assert_eq 0 "$STATUS" "inventory command succeeds"
+OUTPUT="$(jq 'del(.configuration)' <<< "$OUTPUT")"
+assert_contains "$OUTPUT" 'Change support: specs/changes/001-labels/approach.md: 2 reading lines'
+assert_contains "$OUTPUT" 'notes/check results.md: 152 reading lines'
+assert_contains "$OUTPUT" 'notes/copy.md: 2 reading lines (duplicate'
+assert_contains "$OUTPUT" '001-labels: 154 distinct reading lines'
+assert_contains "$OUTPUT" 'notes/link: skipped symlink'
+assert_eq 0 "$(jq .budget_excess_reading_lines <<< "$OUTPUT")" 'no new budget'
+run bash "$DOCTOR" --budget-snapshot
+assert_eq 'prdkit-reading-excess-v1' "$OUTPUT"
+printf '%s\n' "$OUTPUT" > .git/prior-budget
+mv "$folder/notes/check results.md" "$folder/moved.md"
+rm "$folder/notes/copy.md"
+printf 'extra\n' >> "$folder/approach.md"
+run bash "$DOCTOR" --inventory --budget-baseline .git/prior-budget
+assert_eq 0 "$STATUS" "inventory accepts prior baseline"
+OUTPUT="${OUTPUT%%Effective configuration*}"
+assert_contains "$OUTPUT" 'approach.md: 3 reading lines'
+assert_contains "$OUTPUT" 'moved.md: 152 reading lines'
+assert_not_contains "$OUTPUT" 'copy.md:'
+printf 'unterminated' > "$folder/moved.md"
+run bash "$DOCTOR" --inventory
+OUTPUT="${OUTPUT%%Effective configuration*}"
+assert_contains "$OUTPUT" 'moved.md: unverified'
+assert_contains "$OUTPUT" '001-labels: incomplete'
+rm -rf "$folder"
+
 it "an over-budget agent context file is an advisory, not a failure"
 { printf '# Project\n\n'; filler 20000; } > "$PROJ/CLAUDE.md"
 BEFORE="$(cat "$PROJ/CLAUDE.md")"

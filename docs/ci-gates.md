@@ -1448,6 +1448,14 @@ path. Other findings still fail; `--strict` still promotes all advisories. A mis
 malformed baseline fails. To lower allowances, capture a new snapshot separately and review
 the reductions. Doctor never edits the baseline.
 
+Use `doctor.sh --inventory --json` on both checkouts to see supporting files
+separately. Compare the `Change support:` rows in `information` by path.
+Each visible subdirectory of `specs/changes/` gets a total for its nested
+Markdown files, counting identical file contents once per directory tree.
+All copies retain their own rows. Hidden paths and symlinks are excluded.
+Investigate incomplete measurements before comparing totals. These files
+neither open changes nor contribute to the snapshot or strict budget checks.
+
 ### Check changed records
 
 Run the installed checker with Python 3.11 or newer and two commits available in the local repository:
