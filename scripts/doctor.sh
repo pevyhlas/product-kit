@@ -383,8 +383,8 @@ budget 150 "$root"/specs/product/users.md "$root"/specs/product/users/*.md \
     ${observed_paths[@]+"${observed_paths[@]}"} "$root"/specs/changes/*.md "$root"/.prdkit/history/archive.md
 budget 300 "$root"/specs/product/requirements.md "$root"/specs/product/qualities.md "$root"/specs/product/constraints.md \
     "$root"/specs/product/requirements/*.md "$root"/specs/product/qualities/*.md "$root"/specs/product/constraints/*.md \
-    "$root"/specs/architecture/*.md "$root"/specs/architecture/*/*.md "$root"/specs/decisions/*.md \
-    "$root"/specs/SPEC.md
+    "$root"/specs/architecture/*.md "$root"/specs/architecture/*/*.md "$root"/specs/decisions/*.md
+budget_fix 300 "tighten the wording or preview /prdkit-product split (spec.md, Split a growing spec); never drop an item to fit" "$root"/specs/SPEC.md
 budget 200 "$root"/specs/parts/*.md "$root"/specs/parts/*/*.md
 budget_fix 150 "condense its older entries into .prdkit/history/archive.md only for numbered changes; retain coded closes here and shorten their summaries (compact.md)" "$root"/.prdkit/history/log.md
 inbox_limit=150; item_limit=30

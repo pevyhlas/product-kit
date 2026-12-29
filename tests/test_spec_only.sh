@@ -90,6 +90,7 @@ awk 'BEGIN { for (i=0;i<300;i++) print "More" }' >> specs/SPEC.md
 run bash "$start" check
 assert_eq 1 "$STATUS"
 assert_contains "$OUTPUT" '300 reading lines'
+assert_contains "$OUTPUT" '/prdkit-product split after installation'
 git restore specs/SPEC.md
 printf '# Appointments\n' > specs/SPEC.md
 run bash "$start" check

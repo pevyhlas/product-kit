@@ -51,7 +51,7 @@ spec_lifecycle_require "$root"
 measure="$(spec_reading_lines "$file")"
 read -r reading lines <<< "$measure"
 [[ "$reading" =~ ^[0-9]+$ && "$lines" =~ ^[0-9]+$ ]] || fail "Cannot measure $file."
-[ "$reading" -le 300 ] || fail "$file exceeds 300 reading lines; see workflows/spec.md for the split layout."
+[ "$reading" -le 300 ] || fail "$file exceeds 300 reading lines; tighten it or see workflows/spec.md, Split a growing spec (/prdkit-product split after installation)."
 
 stages="$(verify_lines spec_stages "$root")"
 items="$(verify_lines spec_items "$root" "$file")"

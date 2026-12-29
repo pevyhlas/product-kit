@@ -13,6 +13,8 @@ change by change.
 
 ### Added
 
+- `/prdkit-product split` previews a move from `specs/SPEC.md` to linked pages.
+  Confirm the plan to carry over IDs, maturity and active Markdown links (#488).
 - `close-change.sh --ride-along --before-review` prepares a merged same-repository
   record for closure without an intermediate approval round. The final head
   needs fresh approvals. Upgrade the trusted gate before using this option (#459).

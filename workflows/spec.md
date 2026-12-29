@@ -292,8 +292,8 @@ Split beyond about a dozen nodes. Quote punctuation (`A["Saved; not sent"]`); ba
 ## Layout
 
 Use one core form. Small projects can use `specs/SPEC.md` (`spec-template.md`, L0–L2,
-300 reading lines). On overflow move everything to the split form in one change and delete
-`SPEC.md`. Optional L1 `specs/design.md` works with either: Direction, Composition, Copy
+300 reading lines). On overflow tighten it or [preview a split](#split-a-growing-spec).
+Optional L1 `specs/design.md` works with either: Direction, Composition, Copy
 and Decisions citing J-/Q- IDs, implementation values in code.
 
 Start each file from its project template in `.prdkit/templates/`: `product-template.md`,
@@ -332,6 +332,43 @@ Folder links reach direct files; retired files are exempt from reachability chec
 `observed.md` links its own pieces. Links must resolve, including in the archive.
 Never cite `.prdkit/history/` in the spec. Read the archive only on demand for past
 directions, lessons or outcomes. `git show <sha>:<path>` is code, not a link.
+
+### Split a growing spec
+
+Use `/prdkit-product split` whenever separate pages would help. Keep one file if it
+still fits. After installation, from the project root (optional Python 3.11+):
+
+```bash
+bash .prdkit/scripts/bash/split-spec.sh --preview
+```
+
+1. Compare the printed section, ID and link map with the raw spec and your
+   [project templates](#layout). This reads only. The helper moves template sections,
+   journey bullets and `## P1 Name` sections with Parts rows. Nested text travels
+   with its heading or item. Check custom template instructions and groupings,
+   especially shared prose. Resolve unfamiliar sections, duplicate headings and
+   competing files with the maintainer. Never overwrite another layout.
+2. Use a complete checkout so no tracked document is hidden. Check local inline
+   Markdown links in `SPEC.md`, open changes, design, inbox and
+   other project `.md` files. Use plain `[label](path#heading)` links. Convert
+   reference definitions that span pages before splitting. Review literal paths,
+   ignored files, kit configuration and external references separately.
+3. Open or resume one change in its own worktree. Checkpoint the source and files
+   to update in Git. Repeat the preview there. After explicit confirmation, run
+   `bash .prdkit/scripts/bash/split-spec.sh --apply PLAN` with the printed value.
+   The helper checks the new inventory, headings and links before retiring
+   `SPEC.md`. It leaves an unstaged change. For unsupported layouts, use the same
+   reviewed map and checks by hand, keeping the original until coverage is proved.
+4. Inspect **new files too** (`git status --short`). Follow Direction and open
+   changes to the same promises. Compare IDs, maturity, decisions, design and open
+   questions. Run `bash .prdkit/scripts/bash/doctor.sh --checkout-only --strict`
+   and `bash .prdkit/scripts/bash/status.sh --local-only --checkout-only`. Resolve
+   remaining budgets and links. Review and deliver the whole move together under
+   the usual approval rules.
+
+To undo before commit, restore only the printed updated and retired paths from
+the checkpoint and remove only the listed new files after inspecting them for
+later edits. After commit revert the migration as a unit.
 
 ## Budgets
 

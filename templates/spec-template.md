@@ -1,7 +1,7 @@
 # <Product> — spec
 
-Single-file form for a small product. Split into the Layout's files (`.prdkit/workflows/spec.md`)
-when it passes its reading budget: move everything in one change and delete this file.
+<!-- Single-file form. Use /prdkit-product split to preview linked pages as you grow
+(.prdkit/workflows/spec.md, Split a growing spec). -->
 
 <One sentence: what it is, for whom, and what changes for them.>
 
