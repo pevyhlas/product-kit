@@ -75,6 +75,9 @@ instrument() {
         -e "/^set -euo pipefail/a\\
 printf '%s\\\\n' \"\\\$BASH_VERSION\" > \"$FIX/interpreter\"
 " \
+        -e "/^set -euo pipefail/a\\
+: > \"$FIX/guard-startup.diag\"
+" \
         -e '/^probe_group() {/a\
     export phase operation role work
 ' \
@@ -104,6 +107,18 @@ bindings() { # head [branch] [target] [policy branch]
     jq -n --arg sha "$tip" --arg ref "refs/heads/$t" '{ref:$ref,object:{type:"commit",sha:$sha}}' \
         > "$GH_STUB_DIR/routes/git_ref_heads_${t_route}.json"
 }
+report_guard_startup() {
+    # Keep raw guard stderr and directory listings private. Print only the
+    # fixture's markers and the guard's structured exit records, once each.
+    [ -s "$FIX/guard-startup.diag" ] || return 0
+    awk '
+        /^startup op=op\.[[:alnum:]]+$/ ||
+        /^missing-ready op=op\.[[:alnum:]]+ role=(work|out|err)$/ ||
+        /^role=(work|out|err) step=[a-z-]+ (status=[0-9]+ )?op=op\.[[:alnum:]]+$/ {
+            if (!seen[$0]++) print
+        }
+    ' "$FIX/guard-startup.diag"
+}
 invoke_launcher() {
     local policy_args=()
     if [ -n "${POLICY_REF-main}" ]; then policy_args=(--policy-ref "${POLICY_REF-main}"); fi
@@ -115,6 +130,7 @@ invoke_launcher() {
         ${policy_args[@]+"${policy_args[@]}"} \
         > "$FIX/stdout" 2>"$FIX/stderr"; then STATUS=0; else STATUS=$?; fi
     OUTPUT="$(cat "$FIX/stdout")"
+    report_guard_startup
 }
 scratch_entries() {
     local entry
@@ -156,10 +172,16 @@ assert_terminated() {
     state="${state//[[:space:]]/}"
     if [[ -z "$state" || "$state" =~ ^Z[+\<NsL]*$ ]]; then _ok "$2"; else _no "$2" "$state"; fi
 }
-await_fixture() { # explicit fixture readiness, including on a loaded runner
-    local pid="$1" first="$2" second="${3:-$2}" end=$((SECONDS+120))
+await_fixture() { # launcher PID followed by one or more nonempty readiness markers
+    local pid="$1" marker ready end=$((SECONDS+120))
+    shift
+    [ "$#" -gt 0 ] || return 1
     while [ "$SECONDS" -lt "$end" ]; do
-        if [ -s "$first" ] && [ -s "$second" ]; then return 0; fi
+        ready=true
+        for marker in "$@"; do
+            if [ ! -s "$marker" ]; then ready=false; break; fi
+        done
+        if $ready; then return 0; fi
         kill -0 "$pid" 2>/dev/null || return 1
         sleep 0.1
     done

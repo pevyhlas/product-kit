@@ -13,6 +13,9 @@ change by change.
 
 ### Fixed
 
+- The shutdown fixture waits for all three guards before sending TERM.
+  Queue tests report startup failures from the current invocation without
+  exposing private stderr or changing the launcher's deadlines (#363).
 - Product-Kit runs full Linux CI on PR edits so the latest run reports the
   required `test` check. Use comments for updates that need no new run (#490).
 
