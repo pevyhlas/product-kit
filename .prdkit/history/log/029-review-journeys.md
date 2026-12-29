@@ -1,0 +1,1 @@
+- 2026-12-29 029-review-journeys: Trace shared journey promises — P3.B-02 — implemented — commit 7dacc374f8db9409c223a9feff9b9d1a943dcc72 · **Tags**: navigation

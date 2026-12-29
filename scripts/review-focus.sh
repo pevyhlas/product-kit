@@ -43,7 +43,7 @@ review_focus_build() {
         if git -C "$REPO_ROOT" merge-base --is-ancestor "$SINCE" "$BASE_SHA"; then :
         elif [ "$?" -eq 1 ]; then delta="$delta_from"; fi
     fi
-    SPEC_SKIP_AWK="$SPEC_SKIP_AWK" CONTEXT_SPANS_AWK="$CONTEXT_SPANS_AWK" \
+    SPEC_SKIP_AWK="$SPEC_SKIP_AWK" SPEC_PART_AWK="$SPEC_PART_AWK" CONTEXT_SPANS_AWK="$CONTEXT_SPANS_AWK" \
         python3 -IB -X utf8 - "$PACKAGE_DIR" "$PACKAGE_SCRATCH" "$SCRIPT_DIR" \
         "$REPO_ROOT" "$CHANGE_ID" "$BASE_SHA" "$HEAD_SHA" "$SINCE" "$delta" "$obligation_status" \
         "$POLICY_SHADOW" "$POLICY_AT" "$@" <<'PY'
@@ -241,9 +241,10 @@ def scope(start):
                 if path in changed and meta.startswith(b"100") and path.endswith(".md"):
                     documents[rev, path] = git("cat-file", "blob", meta.split()[2])
     docs, mappings, missing, changes = {}, {}, set(), {}
+    journeys = {}
     for (rev, path), data in documents.items():
         part = re.match(r"specs/parts/p(\d+(?:\.\d+)*)\b", path)
-        if not part and path not in changed:
+        if not part and path != "specs/architecture.md" and path not in changed:
             continue
         try:
             text, spans = parse(data)
@@ -252,7 +253,17 @@ def scope(start):
             continue
         key = "P" + part[1] if part else None
         docs[rev, path] = key, text, spans
+        if path == "specs/architecture.md":
+            # Scan the original lines so spec_skip tracks table boundaries and hidden examples.
+            part_rows = awk(data, os.environ["SPEC_PART_AWK"] + '''
+                !spec_skip($0) && (id = spec_part_row($0)) != "" { print id, $0 }
+            ''')
+            for line in part_rows.decode().split("\n"):
+                if line:
+                    part_id, row = line.split(" ", 1)
+                    journeys.setdefault(part_id, set()).update(re.findall(r"\bJ-\d{2,}\b", row))
         if part:
+            journeys.setdefault(key, set()).update(re.findall(r"\bJ-\d{2,}\b", text))
             if path in changed:
                 selected.add(key)
             for prefix in code_paths(text):
@@ -263,7 +274,13 @@ def scope(start):
         if path in changed and path not in changes:
             changes[path] = list(touches(start, path))
 
-    citations, owners, candidates = set(), set(), {}
+    # One shared journey can connect an unchanged caller. Do not follow its
+    # other journeys recursively or claim it owns the changed path.
+    routes = {f"{p} → {j}" for p in selected for j in journeys.get(p, ())}
+    affected = {j for p in selected for j in journeys.get(p, ())}
+    related = {p for p, ids in journeys.items() if p not in selected and ids & affected}
+    routes.update(f"{j} → {p}" for p in related for j in journeys[p] & affected)
+    citations, owners, candidates = affected.copy(), set(), {}
     for (rev, path), (key, text, spans) in docs.items():
         if key in selected:
             owners.add(path)
@@ -272,6 +289,10 @@ def scope(start):
             touched = any(side == rev and lo <= b and hi >= a for side, lo, hi in changes.get(path, []))
             if key in selected or touched:
                 candidates[rev, path, a, b] = ("edited" if touched else "owner", body)
+            elif key in related:
+                candidates[rev, path, a, b] = ("shared-journey", body)
+    for key in related - {value[0] for value in docs.values()}:
+        missing.add(key)
     for key in sorted(citations):
         for rev in inventories:
             try:
@@ -296,7 +317,7 @@ def scope(start):
     name = "sections.tsv" if initial else "delta-sections.tsv"
     write(name, "\n".join(index) + "\n")
     summary = f"{len(unmapped)} unmapped paths, {len(ambiguous)} ambiguous, {len(missing)} unresolved sources."
-    return name, changed, owners, unique, summary, bool(ambiguous or missing)
+    return name, changed, owners, unique, summary, routes, bool(ambiguous or missing)
 
 keywords = {"security": r"auth|storage|secur|privac|trust|access|encrypt|secret|permission",
             "test": r"test|verification|acceptance|check|failure",
@@ -327,7 +348,7 @@ for lens in lenses:
         title += f"Reading order: {order}. Assignment: {lens}.\n"
     confirm, reason = route(lens, reports)
     title += f"Reason: {reason}.\n"
-    index, changed, owners, unique, coverage, _ = scope(delta if confirm else base)
+    index, changed, owners, unique, coverage, routes, _ = scope(delta if confirm else base)
     if len(reports) == 1 and reports[0]:
         file, verdict = reports[0]
         title += f"Prior {old_base}..{since}: {verdict} ({file}); verify provenance and resolve every finding. No approval carry.\n"
@@ -339,7 +360,7 @@ for lens in lenses:
         title += "Full review: diff.patch. No verified shortcut; check all earlier findings.\n"
     title += ("Read focus/core.md. Request extra path#section by revision. "
               f"Use focus/{index} for omitted spans and gaps.\n")
-    entries = []
+    entries = [(1, "Journey link: " + route) for route in routes]
     for path in sorted(owners):
         entries.append((1, "Owner: " + path))
     for path in changed:
@@ -354,7 +375,7 @@ for lens in lenses:
         elif why == "edited":
             rank = 2
         else:
-            rank = 3 if why.startswith(("D-", "C-")) else 4
+            rank = 3 if why.startswith(("D-", "C-", "J-")) else 4
         # A requested order must never introduce the built-in excerpt filter.
         if order == lens and lens in ("test", "security") and rank == 4 and a != 1:
             continue
