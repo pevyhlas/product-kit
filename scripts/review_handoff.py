@@ -105,18 +105,47 @@ def setup(binding, inputs, own, destination):
     require(not os.path.lexists(destination) and not destination.resolve().is_relative_to(Path.cwd()),
             "Choose a new private worktree directory outside the trusted checkout.")
     run_git("worktree", "add", "--detach", "--", str(destination.absolute()), head, timeout=90)
-    entries = run_git("-C", str(destination), "ls-files", "-t", "-z")
-    require(entries.endswith(b"\0") and all(row.startswith(b"H ") for row in entries[:-1].split(b"\0")),
-            "Incomplete or sparse review worktree; discard it and use a full checkout.")
-    require(run_git("-C", str(destination), "rev-parse", "HEAD") == f"{head}\n".encode()
-            and not run_git("-C", str(destination), "status", "--porcelain", "--untracked-files=all"),
-            "Unexpected worktree content; discard the private worktree.")
+    check_content(destination, head)
     # Permission bits protect against accidental edits. Enforce the worker's
     # access boundary separately, including the shared Git directory.
     for path in [*destination.rglob("*"), destination]:
         if not path.is_symlink():
             path.chmod(path.stat().st_mode & 0o555)
     return dict(directory=str(destination), head=head)
+
+
+def check_content(destination, head):
+    entries = run_git("-C", str(destination), "ls-files", "-v", "--stage", "-z")
+    require(entries.endswith(b"\0"), "Incomplete review worktree inventory.")
+    for row in entries[:-1].split(b"\0"):
+        meta, _, name = row.partition(b"\t")
+        require(meta.startswith(b"H ") and name, "Incomplete or sparse review worktree; use a full checkout.")
+        # Git status can hide populated submodules. Setup only prepares the enclosing repository.
+        if meta.startswith(b"H 160000 "):
+            path = destination / os.fsdecode(name)
+            require(not path.is_symlink() and path.is_dir() and not any(path.iterdir()),
+                    "Review submodule directories must be empty; repeat setup in a new directory.")
+    require(run_git("-C", str(destination), "rev-parse", "HEAD") == f"{head}\n".encode()
+            and not run_git("-C", str(destination), "status", "--porcelain", "--untracked-files=all", "--ignored"),
+            "Unexpected worktree content; discard the private worktree.")
+
+
+def check_launch(binding, destination, expected):
+    live = binding["live"]
+    path = destination.resolve(strict=True)
+    records = run_git("worktree", "list", "--porcelain", "-z").split(b"\0\0")
+    prefix = b"worktree " + os.fsencode(path) + b"\0HEAD " + live["head"].encode() + b"\0detached"
+    require(not destination.is_symlink() and not path.is_relative_to(Path.cwd())
+            and any(row == prefix or row.startswith(prefix + b"\0") for row in records),
+            "Expected the detached review worktree at the assigned head.")
+    check_content(path, live["head"])
+    for item in [path, *path.rglob("*")]:
+        require(item.is_symlink() or not item.stat().st_mode & 0o222,
+                "Review worktree is writable; repeat setup in a new directory.")
+    return dict(change=binding["change"], worker=binding["assignment"]["worker"],
+                lens=binding["lens"], base=binding["base"], since=binding["since"],
+                head=live["head"], policy=live["policy"], brief_sha256=expected,
+                directory=str(path))
 
 
 def deliver(binding, report, scaffold, destination, recheck):
@@ -159,16 +188,19 @@ def main(argv):
     maker = commands.add_parser("maker-row", help="Read one verified maker report as JSON and emit a worker record.")
     maker.add_argument("report", type=Path)
     prepare = commands.add_parser("review-setup")
+    check = commands.add_parser("review-check", help="Recheck a prepared worktree before launching a reviewer.")
+    check.add_argument("--worktree", type=Path, required=True, action=Once)
     send = commands.add_parser("review-deliver")
     send.add_argument("report", type=Path)
     send.add_argument("--scaffold", type=Path, required=True, action=Once)
-    for sub in (prepare, send):
+    for sub in (prepare, check, send):
         sub.add_argument("brief", type=Path)
         sub.add_argument("--own", required=True, type=Path, action=Once)
         sub.add_argument("--sha256", required=True, action=Once)
         sub.add_argument("--worker", required=True, action=Once)
         sub.add_argument("--inputs", type=Path, required=True, action=Once)
-        sub.add_argument("--out", type=Path, required=True, action=Once)
+        if sub is not check:
+            sub.add_argument("--out", type=Path, required=True, action=Once)
     args = parser.parse_args(argv)
     if args.action == "maker-brief":
         return maker_brief(args.assignment, args.out)
@@ -194,6 +226,10 @@ def main(argv):
         recheck()
         return result
     independent(binding, inputs, own)
+    if args.action == "review-check":
+        result = check_launch(binding, args.worktree, args.sha256)
+        recheck()
+        return result
     return deliver(binding, args.report, args.scaffold, args.out, recheck)
 
 

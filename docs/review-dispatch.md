@@ -197,6 +197,40 @@ a separate read-only view with no access to the shared Git directory, private
 inputs or credentials. Use only a successful setup receipt. After a late
 refusal, discard the unissued worktree before trying again.
 
+## Check a launch or restart
+
+From the coordinator's trusted checkout, recheck the setup receipt's directory
+immediately before starting a fresh reviewer or resuming one where permitted:
+
+```bash
+python3 -IB -X utf8 "$handoff" review-check "$brief" \
+  --sha256 "$expected" --worker reader-2 --inputs "$private_directory" \
+  --own "$private_directory/reader-2.json" --worktree "$new_worktree"
+```
+
+Leave submodule directories empty. Setup and launch both refuse populated
+submodules, even when Git ignores changes inside them. If a review needs their
+contents, provide separate evidence for the pinned revisions.
+
+Require exit zero and compare the returned directory, assignment and revision
+with the intended launch. Use the same protected inputs as setup. This checks
+the current request, live PR, independence, detached checkout and file modes.
+Keep the checkout isolated. The check cannot observe a future edit or prove
+what a worker read. On refusal, withhold launch and refresh the affected inputs.
+For a new head, dispatch again and create a fresh worktree.
+
+Give the reviewer the current brief, full package and original prior reports.
+Carry forward unresolved findings, holds, attempts and limits from the change
+record. Recheck scope and new obligations after compaction. If policy requires
+a fresh session, start one. In offline review, compare the same revisions,
+assignment, outstanding work and evidence by hand under the local review rules.
+
+Optionally use Claude Code's `SessionStart` hook or an OpenCode plugin's
+`session.created` event to point the worker to its current read-only brief.
+After compaction, repeat the pointer using the harness's supported event.
+Keep the launch check in the coordinator even when hooks are disabled. Keep
+private inputs and credentials out of hooks. No hook or receipt grants approval.
+
 ## Return a report
 
 Use `review-report.sh scaffold` for the assigned registry name and range in

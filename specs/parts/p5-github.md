@@ -34,7 +34,8 @@ See [checking a change](../product/journeys/j-06-compliance.md).
   Each brief names the blocking severities. A conflicting assignment expectation
   stops dispatch under the trusted policy. Optional lens views share the package
   binding. Handoff checks assignment,
-  independence, revision and report identity.
+  independence, revision and report identity. Before launch or restart the
+  coordinator can recheck the prepared worktree against the current request.
   Publishing under the right account remains a separate action.
   Test: `tests/test_review_lenses.sh` runs the dispatch and provenance cases.
 - **P5.I-01 Bind approval to the reviewed work**: the

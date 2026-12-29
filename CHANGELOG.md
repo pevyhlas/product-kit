@@ -21,6 +21,9 @@ change by change.
   on each assignment catches conflicting expectations before dispatch (#468).
 - Focused review packages connect affected parts to journey promises and
   suggest other parts sharing those journeys, including unchanged callers (#469).
+- `review_handoff.py review-check` rechecks a sealed assignment and its
+  prepared worktree before launching or resuming a reviewer. Setup and
+  launch require empty submodule directories (#470).
 
 ## [3.14.1] — 2026-12-20 — durable product direction
 
