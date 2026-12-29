@@ -4,7 +4,7 @@ Stay pinned until a benefit or fix justifies the work. You can skip releases.
 From a trusted Product-Kit checkout containing this guide, name the destination:
 
 ```bash
-bash scripts/maintainer/upgrade-impact.sh --target /path/to/project --to 3.14.1
+bash scripts/maintainer/upgrade-impact.sh --target /path/to/project --to 3.14.2
 bash scripts/maintainer/upgrade-impact.sh --from 3.10.0 --to 3.12.1
 ```
 
@@ -30,8 +30,9 @@ See the [changelog](../CHANGELOG.md) for full breaking changes and adoption step
 | 3.13.0 | Pin binding documents and detect policy drift. | First rename any existing level-two Binding policies heading (including variants) to Project rules on the trusted branch under the old kit. Keep rules intact. Use LF and a final newline if mentioned. Refresh any resume skill. |
 | 3.14.0 | Start with one spec, show direction and read live GitHub facts. | Refresh any resume skill. GitHub: resolve merge-mode collisions. Version 1 protected_paths now restrict owner carry; recheck open PRs and get fresh exact-head approval if needed. Upgrade the trusted checker and re-pin the queue workflow with both group helpers before switching to direct. |
 | 3.14.1 | Keep Direction stable across stages. | Standard summaries need no edits. Run strict doctor on custom labels and compare templates: mixed or incomplete forms can now trigger diagnostics. For durable Direction, check the stage proof manually. |
+| 3.14.2 | Reviewers can trace shared journeys and see why a full patch or delta is needed. | No migration. For automated reviewer setup, keep private worktrees free of ignored files and leave submodule directories empty. Run `review-check` before launch or restart. |
 
-**Tested jumps:** 3.8.1 → 3.13.0, 3.10.0 → 3.12.1, 3.12.1 → 3.14.0, 3.13.0 → 3.14.0 and 3.14.0 → 3.14.1 (local and GitHub copy installs, offline).
+**Tested jumps:** 3.8.1 → 3.13.0, 3.10.0 → 3.12.1, 3.12.1 → 3.14.0, 3.13.0 → 3.14.0, 3.14.0 → 3.14.1 and 3.14.1 → 3.14.2 (local and GitHub copy installs, offline).
 Replay the first two with `bash tests/test_upgrade_impact.sh --releases` in a
 trusted clone with those tags. The [3.14.0 checks](https://github.com/pevyhlas/product-kit/issues/455)
 also cover local overrides. No intermediate pin for these jumps.

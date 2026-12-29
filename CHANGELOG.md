@@ -11,6 +11,8 @@ change by change.
 
 ## [Unreleased]
 
+## [3.14.2] — 2026-12-29 — review guidance and worktree checks
+
 ### Added
 
 - `build-review-package.sh --rank-as NAME=PROFILE` orders suggestions for a
@@ -29,6 +31,18 @@ change by change.
   snapshots and limits are unchanged (#471).
 - A repeatable policy reading trial compares a cross-cutting rule in a procedure
   with the same rule in mandatory guidance. All original reads remain required (#472).
+
+### Adoption
+
+- [Preview the upgrade](https://github.com/pevyhlas/product-kit/blob/v3.14.2/docs/upgrade.md).
+  No record migration is needed from 3.14.1. Custom review lenses can keep
+  their current names. If you set `expected_rigor`, match the trusted
+  constitution. Continue reading every required policy in full.
+- For [automated reviewer setup](https://github.com/pevyhlas/product-kit/blob/v3.14.2/docs/review-dispatch.md#check-a-launch-or-restart),
+  use a fresh, full detached worktree. Setup rejects ignored files and populated
+  submodules. Leave submodule directories empty and provide separate evidence
+  for their pins. Run `review-check` before launch or restart and stop on
+  refusal. These checks apply only to prepared reviewer worktrees.
 
 ## [3.14.1] — 2026-12-20 — durable product direction
 
