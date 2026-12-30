@@ -11,6 +11,16 @@ change by change.
 
 ## [Unreleased]
 
+## [3.15.0] — 2026-12-29 — review guidance and worktree checks
+
+### Changed (breaking)
+
+- **Automated reviewer setup:** `review_handoff.py review-setup` now refuses
+  populated submodule directories even at the correct pin. Ignored files and
+  entries marked `assume-unchanged` also block setup. Check any checkout hooks
+  that populate private reviewer worktrees before upgrading. Ordinary project
+  checkouts can keep their submodules populated (#470).
+
 ### Added
 
 - `build-review-package.sh --rank-as NAME=PROFILE` orders suggestions for a
@@ -29,6 +39,17 @@ change by change.
   snapshots and limits are unchanged (#471).
 - A repeatable policy reading trial compares a cross-cutting rule in a procedure
   with the same rule in mandatory guidance. All original reads remain required (#472).
+
+### Adoption
+
+- [Preview the upgrade](https://github.com/pevyhlas/product-kit/blob/v3.15.0/docs/upgrade.md).
+  No record migration is needed from 3.14.1. Custom review lenses can keep
+  their current names. If you set `expected_rigor`, match the trusted
+  constitution. Continue reading every required policy in full.
+- For [automated reviewer setup](https://github.com/pevyhlas/product-kit/blob/v3.15.0/docs/review-dispatch.md#check-a-launch-or-restart),
+  use a fresh, full detached worktree. Leave submodule directories empty and
+  provide separate evidence for their pins. Run `review-check` before launch
+  or restart and stop on refusal.
 
 ## [3.14.1] — 2026-12-20 — durable product direction
 
