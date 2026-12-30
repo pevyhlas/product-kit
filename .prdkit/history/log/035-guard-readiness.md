@@ -1,1 +1,0 @@
-- 2026-12-30 035-guard-readiness: Synchronize shutdown and report queue startup failures — P5.I-01 — fixture coverage; startup cause open #363 — commit 15a91eb529a5781ab5a0038acde8e4c8b550bf8a

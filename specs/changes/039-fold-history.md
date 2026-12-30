@@ -35,8 +35,6 @@ The split-spec PR owns 037. Leave the startup investigation in #363 open.
 
 ## Tasks
 
-- [ ] T001 Fold nine entries, confirm retrieval and test the next close (A1, A2).
-
 ## Checks
 
 ## Acceptance
@@ -50,4 +48,4 @@ The split-spec PR owns 037. Leave the startup investigation in #363 open.
 
 **Step**: implement
 **Waiting on**: nothing
-**Next**: Fold and verify the nine integrated entries.
+**Next**: Check recovery, allocation and the next close on the committed fold.

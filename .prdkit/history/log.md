@@ -3,6 +3,16 @@
 Find an original close with `git log --diff-filter=A -- .prdkit/history/log/<id>.md`.
 Each row points to the reviewed pre-close commit.
 
+- 2026-12-30 compaction: Folded 029–036 and 038 into this log. All entries remain live.
+- 2026-12-30 038-ci-edits: Run full Linux CI on PR edits and report the required test — R-12 — implemented for #490 — commit ae761b562ce3cd8dc9babb7c102f9f4d2e1e7534
+- 2026-12-30 036-record-sweep: Prepare merged closes and verify cleanup sweeps — P2, P3 — implemented #459 #464 — commit e1a66e4f7f4f7aaa13671254b5d495278cc836c1
+- 2026-12-30 035-guard-readiness: Synchronize shutdown and report queue startup failures — P5.I-01 — fixture coverage; startup cause open #363 — commit 15a91eb529a5781ab5a0038acde8e4c8b550bf8a
+- 2026-12-29 034-release-3142: Prepare 3.15.0 and document breaking reviewer setup changes — P4.B-07 — tested — commit f101493deb8d887852e53f5c44620c64c0693984
+- 2026-12-29 032-policy-trial: Compare rule visibility across policy layouts — P3.B-02 — tested — commit 86bbdbc8ae083440b14d216742462f2c22c400cc · **Tags**: review
+- 2026-12-29 031-nested-reading: Inventory nested supporting documents — P6.B-01 — implemented — commit 5c4523fc780d02e4fcf441d4efdc237bf449815a · **Tags**: diagnostics
+- 2026-12-29 030-review-handoff: Recheck a prepared review at launch — P5.B-03 — implemented — commit 8d4896ebc7ba7bc67257fb8b391cec90f502f89b · **Tags**: review
+- 2026-12-29 029-review-journeys: Trace shared journey promises — P3.B-02 — implemented — commit 7dacc374f8db9409c223a9feff9b9d1a943dcc72 · **Tags**: navigation
+- 2026-12-28 033-fold-history: Fold nine source entries and preserve review locators — P2.I-02 — verified — #480 — commit 84a1af53b19eacd98999f00800bd3bd2905b2de8
 - 2026-12-28 compaction: Folded 016, 017 and 022–028 into this log. All entries remain live.
 - 2026-12-28 028-review-severity: Compare assignment rigor with trusted policy — P5.B-03 — implemented — commit d946d49f040f22bb843ed955fece2bfce4b8f4c0 · **Tags**: review
 - 2026-12-28 027-review-reasons: Explain each review starting point — P3.B-01 — implemented — commit a63d41f282274c2ea3c7a4f50046ee4d1aaf7e24 · **Tags**: review
