@@ -145,6 +145,62 @@ git restore specs/changes/001-book.md
 assert_eq '' "$(git status --porcelain)"
 if [ ! -f specs/SPEC.md ]; then finish; exit 1; fi
 
+it 'unsupported groupings and references require a decision before migration'
+refuse_preview() {
+    run split --preview
+    assert_eq 1 "$STATUS" "$1"
+    assert_contains "$OUTPUT" "$1" "$1"
+    run split --apply "$plan"
+    assert_eq 1 "$STATUS" "$1"
+    assert_contains "$OUTPUT" "$1" "$1"
+    assert_file specs/SPEC.md
+    git restore specs/SPEC.md README.md
+}
+sed '/^## Requirements and qualities/a\
+### Staffed line
+/^## Constraints and non-goals/i\
+### After hours\
+- **R-02 Callback** (validated): Return calls the next morning.
+' specs/SPEC.md > .git/edit && mv .git/edit specs/SPEC.md
+echo '[Policy](specs/SPEC.md#after-hours)' > README.md
+refuse_preview 'grouped Requirements and qualities'
+echo '[Journey](specs/%53PEC.md#journeys)' > README.md
+refuse_preview 'encoded path'
+sed '/^## Journeys/a\
+[![Calendar](calendar.svg)](design.md)
+' specs/SPEC.md > .git/edit && mv .git/edit specs/SPEC.md
+refuse_preview 'image'
+sed 's/^## P1 Calendar/### P1 Calendar/' specs/SPEC.md > .git/edit && mv .git/edit specs/SPEC.md
+refuse_preview 'use ## P1 Calendar'
+sed 's/^## P1 Calendar/### Promises/' specs/SPEC.md > .git/edit && mv .git/edit specs/SPEC.md
+refuse_preview 'P1.B-01 belongs'
+assert_eq '' "$(git status --porcelain)"
+
+it 'cancelling while retiring the source restores the entire checkpoint'
+mkdir .git/cancel
+cat > .git/cancel/python3 <<'SH'
+#!/usr/bin/env bash
+exec "$INTERPRETER" -IB -X utf8 -c '
+import os, signal, sys
+from pathlib import Path
+sys.argv = sys.argv[sys.argv.index("-"):]
+def cancel(event, args):
+    if event == "os.remove" and args[0] == "specs/SPEC.md":
+        assert Path("specs/product.md").exists()
+        assert "product/journeys/" in Path("specs/changes/001-book.md").read_text()
+        os.kill(os.getpid(), signal.SIGTERM)
+sys.addaudithook(cancel)
+exec(compile(sys.stdin.read(), "split-spec", "exec"))
+' "$@"
+SH
+chmod +x .git/cancel/python3
+INTERPRETER="$(command -v python3)" PATH="$PWD/.git/cancel:$PATH" run split --apply "$plan"
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'split cancelled'
+assert_eq '' "$(git status --porcelain)"
+assert_eq '' "$(find specs -mindepth 1 -type d ! -name changes -print)"
+if [ -e specs/product.md ]; then finish; exit 1; fi
+
 it 'one confirmed move preserves the same journey, decisions, design and open work'
 run split --apply "$plan"
 assert_eq 0 "$STATUS" "$OUTPUT"
@@ -157,6 +213,7 @@ assert_contains "$(cat "specs/$journey")" 'J-01 Reschedule** (validated)'
 assert_contains "$(cat "specs/$journey")" '[Design](../../design.md)'
 assert_contains "$(cat specs/product/requirements.md)" 'Supporting evidence 270.'
 assert_contains "$(cat specs/architecture.md)" 'How long should a held slot last?'
+assert_eq '## Left open' "$(grep '^## ' specs/architecture.md | tail -1)"
 assert_contains "$(cat specs/architecture/decisions.md)" '[Requirement](../product/requirements.md#requirements-and-qualities)'
 assert_contains "$(cat README.md)" 'specs/architecture/decisions.md#d-01-confirm-first'
 assert_eq '' "$(git diff -- specs/design.md)"
@@ -192,7 +249,8 @@ it 'several journeys keep distinct anchors and project-owned titles'
 git show HEAD~1:specs/SPEC.md | sed '/^## Requirements/i\
 - **J-02 Cancel** (hypothesis): Release a booking.\
 ### Cancellation proof\
-The original slot is free.
+The original slot is free.\
+
 ' > specs/SPEC.md
 printf '\n[Second journey](specs/SPEC.md#cancellation-proof)\n' >> README.md
 printf '# <Product> — service overview\n' > .prdkit/templates/architecture-template.md
@@ -207,4 +265,7 @@ journeys=$(awk '/^## / {show=($0=="## Journeys")} show' specs/product.md)
 assert_contains "$journeys" 'product/journeys/j-02-cancel.md'
 assert_contains "$journeys" 'product/journeys/j-01-reschedule.md'
 assert_contains "$(cat specs/changes/001-book.md)" '../product.md#journeys'
+git add -A
+run git diff --cached --check
+assert_eq 0 "$STATUS" "$OUTPUT"
 finish

@@ -35,31 +35,27 @@ changes after moving the promises to linked pages. Keep the small form viable.
 
 ## Approach
 
-Reconciled on 1524284 after the release. Use the existing product operation and Doctor budget hint. Map the
-single-file template by heading and definition; compare the inventory and links
-before retiring the original. Require a Git checkpoint for recovery.
-The initial T2 structural check required T3 for the new part contract without
-a delegated decision. Keep independent design review and the final owner gate.
+Use the existing product operation and Doctor budget hint. Map the single-file
+template by heading and definition; compare the inventory and links before
+retiring the original. Require a Git checkpoint for recovery. Keep independent
+design review and the final owner gate for the new part contract.
 
 ## Tasks
 
 ## Checks
 
-Installed split and spec-only fixtures: 61 and 55 assertions. Workflow contracts: 158.
-Initial test found lifecycle fields hidden below the moved heading; promote the
-heading and compare stages in the staged copy. Correct the fixture's branch and
-design sections. Use the existing workflow vocabulary. All targeted checks passed.
-An installed trial showed a sparse checkout could hide a live reference. Five
-regression assertions failed before the correction. Stop on missing Markdown
-and put the journey links under their original heading for multiple journeys.
-Full suite, ShellCheck, whitespace, source checks and review evidence follow in the PR.
+Installed split and spec-only fixtures: 93 and 55 assertions. Workflow contracts: 158.
+Review correction 1: the first design review found misplaced groups, missed
+links and incomplete cancellation recovery. Confirm refusals before writing,
+placement of open questions, rollback on SIGTERM and clean generated pages.
+Preserve the failed checks, resolutions and final validation with PR #489.
 
 ## Acceptance
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P1.B-04 | test_split_spec.sh: Direction, open work, sparse checkout, Doctor and repeat | 2 | PASS |
-| A2 | P1.B-04 | test_split_spec.sh: small project, ambiguity, conflict and rollback | 1 | PASS |
+| A1 | P1.B-04 | test_split_spec.sh: Direction, open work, sparse checkout, Doctor and repeat | 3 | PASS |
+| A2 | P1.B-04 | test_split_spec.sh: small project, ambiguity, conflict and rollback | 2 | PASS |
 
 ## State
 

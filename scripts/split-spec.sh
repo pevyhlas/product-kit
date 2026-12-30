@@ -17,9 +17,11 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import tempfile
+from urllib.parse import unquote, unquote_to_bytes
 
 if sys.version_info < (3, 11):
     sys.exit("split-spec needs Python 3.11+")
@@ -102,7 +104,7 @@ def layout(count, inventory):
     section = ""
     destination = product
     journeys = [k for k in inventory if k.startswith("J-")]
-    journey_index = None
+    index_rows = {}
     for n in range(1, count + 1):
         key = definitions.get(n, "")
         depth, name = heads.get(n, (0, ""))
@@ -114,7 +116,9 @@ def layout(count, inventory):
                     j = journeys[0]
                     destination = detail(j, inventory[j][0][0])
                 elif name == "Journeys":
-                    journey_index = n
+                    index_rows[product] = n
+                elif name == "Left open":
+                    index_rows[architecture] = n
             elif key.startswith("D-"):
                 destination = by_name["Decisions"]
             elif key.startswith("J-"):
@@ -125,6 +129,8 @@ def layout(count, inventory):
                 destination = detail(part, label)
             else:
                 raise ValueError(f"{source}:{n}: decide where custom section '{name}' belongs")
+        if depth > 2 and re.match(r"P\d+(?:\.\d+)* ", name):
+            raise ValueError(f"{source}:{n}: use ## {name} for a part page")
         if depth == 3 and section == "Journeys" and re.match(r"J-\d+ ", name):
             journey = name.split(" ", 1)[0]
             require(journey in journeys, f"{source}:{n}: missing journey bullet for {journey}")
@@ -133,10 +139,15 @@ def layout(count, inventory):
             require(section == "Journeys" or depth == 1, f"{source}:{n}: group {key} under Journeys")
             destination = detail(key, inventory[key][0][0])
         if section in ("Requirements and qualities", "Constraints and non-goals"):
+            require(depth <= 2, f"{source}:{n}: map grouped {section} by hand or separate the sections first")
             for prefix, target in (("R-", "Requirements"), ("Q-", "Qualities"),
                                    ("C-", "Constraints"), ("N-", "Non-goals")):
                 if key.startswith(prefix):
                     destination = by_name[target]
+        if key.startswith("P") and "-" in key:
+            owner = key.rsplit(".", 1)[0]
+            require(destination.parent == Path("specs/parts") and destination.stem.startswith(owner.lower() + "-"),
+                    f"{source}:{n}: {key} belongs under ## {owner} Name")
         home[n] = destination
         if depth:
             slug = anchor(name)
@@ -146,7 +157,7 @@ def layout(count, inventory):
         if key:
             print(f"{n}: {key} -> {destination}")
     require(architecture in home.values(), "identify Shape and parts or another architecture section")
-    return title, home, anchors, journey_index
+    return title, home, anchors, index_rows
 
 def references():
     names = run("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard",
@@ -160,7 +171,7 @@ def references():
             continue
         # A sparse checkout can hide a tracked document that still points to SPEC.md.
         require(path.is_file(), f"missing Markdown file: {path}; use a complete checkout")
-        if b"SPEC.md" in path.read_bytes():
+        if b"SPEC.md" in unquote_to_bytes(path.read_bytes()):
             require(not re.search(r"[\x00-\x1f]|^-|^\w+=", name), f"unsupported Markdown path: {name!r}")
             yield path
 
@@ -168,11 +179,18 @@ def repair(original, home, anchors):
     result = {}
     expected = Counter()
     for path, text in original.items():
+        # A linked image contains a second destination hidden by the outer link.
+        require("![" not in text or (path != source and not re.search(r"!\[[^\n]*SPEC\.md", unquote(text))),
+                f"{path}: review image destinations by hand before splitting")
         lines = [line + "\n" for line in text.split("\n")[:-1]]
         page_links = Counter()
         for _, row, target, status, raw in links(".", [path]):
             n = int(row)
             dest = home[n] if path == source else path
+            local = raw.partition("#")[0].partition("?")[0]
+            if target and "SPEC.md" in unquote(local):
+                require(unquote(local) == local.replace("%20", " "),
+                        f"{path}:{n}: use a plain link instead of an encoded path: {raw}")
             if path != source and target != str(source):
                 page_links[path, raw] += 1
                 continue
@@ -202,14 +220,17 @@ def repair(original, home, anchors):
             expected.update(page_links)
     return result, expected
 
-def render(title, lines, home, inventory, expected, journey_index):
+def render(title, lines, home, inventory, expected, index_rows):
     pages = {product: [], architecture: []}
+    insert_at = {}
     journey_links = []
     for n, line in enumerate(lines, 1):
-        pages.setdefault(home[n], []).append(line)
-        if n == journey_index:
-            insert_at = len(pages[product])
-    output = {}
+        path = home[n]
+        body = pages.setdefault(path, [])
+        if index_rows.get(path) == n:
+            # Journey links go after their heading; architecture links before Left open.
+            insert_at[path] = len(body) + (1 if path == product else 0)
+        body.append(line)
     for path, body in pages.items():
         if path == product or body[0].startswith("# "):
             header = ""
@@ -228,7 +249,10 @@ def render(title, lines, home, inventory, expected, journey_index):
             first = read(template).split("\n", 1)[0]
             require(first.startswith("# ") and "<Product>" in first, f"check custom heading: {template}")
             header = first.replace("<Product>", title) + "\n\n"
-        output[path] = header + "".join(body)
+        if header:
+            body.insert(0, header)
+            if path in insert_at:
+                insert_at[path] += 1
     indexes = {product: [], architecture: []}
     for path in pages:
         if path in (product, architecture):
@@ -236,22 +260,25 @@ def render(title, lines, home, inventory, expected, journey_index):
         parent = product if path.parts[1] == "product" else architecture
         label = path.stem.replace("-", " ").capitalize()
         if path.parent.name in ("journeys", "parts"):
-            label = output[path].split("\n", 1)[0].removeprefix("# ")
+            label = pages[path][0].split("\n", 1)[0].removeprefix("# ")
             label = re.sub(r"[\[\]]", "", label)
         target = str(path.relative_to("specs"))
         link = f"- [{label}]({target})\n"
-        if journey_index and path.parent.name == "journeys":
+        if product in insert_at and path.parent.name == "journeys":
             journey_links.append(link)
         else:
             indexes[parent].append(link)
         expected[parent, target] += 1
     if journey_links:
-        pages[product].insert(insert_at, "\n" + "".join(journey_links) + "\n")
-        output[product] = "".join(pages[product])
+        pages[product].insert(insert_at[product], "\n" + "".join(journey_links) + "\n")
     for parent, links_to_pages in indexes.items():
         if links_to_pages:
-            output[parent] += "\n## Linked pages\n\n" + "".join(links_to_pages)
-    return output
+            block = "## Linked pages\n\n" + "".join(links_to_pages)
+            if parent == architecture and parent in insert_at:
+                pages[parent].insert(insert_at[parent], "\n" + block + "\n")
+            else:
+                pages[parent].append("\n" + block)
+    return {path: "".join(body).rstrip("\n") + "\n" for path, body in pages.items()}
 
 def verify(output, inventory, anchors, expected):
     with tempfile.TemporaryDirectory() as scratch:
@@ -285,9 +312,19 @@ def checkpoint(path):
 
 def publish(original, output):
     created, folders, replaced = [], [], []
-    with tempfile.TemporaryDirectory(dir="specs") as tmp:
+    # Defer cancellation to a point where every filesystem change is journaled.
+    cancelled = False
+    def cancel(signum, frame):
+        nonlocal cancelled
+        cancelled = True
+    signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    with tempfile.TemporaryDirectory(dir="specs", prefix=".split-spec-") as tmp:
+        saved = {sig: signal.signal(sig, cancel) for sig in signals}
+        checkpoint_copy = Path(tmp) / source.name
         try:
+            os.link(source, checkpoint_copy)
             for path, text in output.items():
+                require(not cancelled, "split cancelled")
                 for parent in reversed(path.parents):
                     if not parent.exists():
                         parent.mkdir()
@@ -307,8 +344,12 @@ def publish(original, output):
                         new.write(text)
             require(all(read(p) == text for p, text in output.items()), "written pages changed")
             require(read(source) == original[source], "source changed; preview again")
+            require(not cancelled, "split cancelled")
             source.unlink()
+            require(not cancelled, "split cancelled")
         except BaseException:
+            if not source.exists():
+                checkpoint_copy.replace(source)
             for backup, path in reversed(replaced):
                 backup.replace(path)
             for path in reversed(created):
@@ -316,6 +357,9 @@ def publish(original, output):
             for folder in reversed(folders):
                 folder.rmdir()
             raise
+        finally:
+            for sig, handler in saved.items():
+                signal.signal(sig, handler)
 
 def main():
     require(run("git", "rev-parse", "--show-toplevel").strip() == str(Path.cwd()),
@@ -337,10 +381,10 @@ def main():
     rows('source "$2"; spec_focused "$1" index "" "$3" "$4"', source,
          [lib.with_name("spec-focused-lib.sh"), str(count), str(len(original[source].encode()))])
     inventory = items(".", [source])
-    title, home, anchors, journey_index = layout(count, inventory)
+    title, home, anchors, index_rows = layout(count, inventory)
     original.update((p, read(p)) for p in references())
     fixed, expected = repair(original, home, anchors)
-    pages = render(title, fixed.pop(source), home, inventory, expected, journey_index)
+    pages = render(title, fixed.pop(source), home, inventory, expected, index_rows)
     ignored = subprocess.run(["git", "check-ignore", "--no-index", "--", *pages],
                              stdout=subprocess.PIPE, text=True)
     require(ignored.returncode == 1, f"check ignored destinations: {ignored.stdout.strip()}")

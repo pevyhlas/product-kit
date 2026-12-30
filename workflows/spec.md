@@ -345,13 +345,15 @@ bash .prdkit/scripts/bash/split-spec.sh --preview
 1. Compare the printed section, ID and link map with the raw spec and your
    [project templates](#layout). This reads only. The helper moves template sections,
    journey bullets and `## P1 Name` sections with Parts rows. Nested text travels
-   with its heading or item. Check custom template instructions and groupings,
-   especially shared prose. Resolve unfamiliar sections, duplicate headings and
+   with its heading or item. Separate grouped requirements from qualities and
+   constraints from non-goals first if they have subheadings. Check custom
+   template instructions and shared prose. Resolve unfamiliar sections, duplicate headings and
    competing files with the maintainer. Never overwrite another layout.
 2. Use a complete checkout so no tracked document is hidden. Check local inline
    Markdown links in `SPEC.md`, open changes, design, inbox and
-   other project `.md` files. Use plain `[label](path#heading)` links. Convert
-   reference definitions that span pages before splitting. Review literal paths,
+   other project `.md` files. Use plain `[label](path#heading)` links. Expand
+   encoded paths and convert reference definitions that span pages. Map images
+   in the source by hand, including links around images. Review literal paths,
    ignored files, kit configuration and external references separately.
 3. Open or resume one change in its own worktree. Checkpoint the source and files
    to update in Git. Repeat the preview there. After explicit confirmation, run
@@ -366,9 +368,13 @@ bash .prdkit/scripts/bash/split-spec.sh --preview
    remaining budgets and links. Review and deliver the whole move together under
    the usual approval rules.
 
-To undo before commit, restore only the printed updated and retired paths from
-the checkpoint and remove only the listed new files after inspecting them for
-later edits. After commit revert the migration as a unit.
+Keep the preview until commit. A write error or cancellation during publication
+triggers rollback. After a crash or forced stop, compare `git status --short -uall`
+and the files on disk with the preview and checkpoint. To undo, restore only
+the updated and retired paths from the checkpoint and remove only the listed
+new files after checking for later edits. Inspect any `specs/.split-spec-*`
+backup directory and remove it only after verifying recovery. After commit
+revert the migration as a unit.
 
 ## Budgets
 
