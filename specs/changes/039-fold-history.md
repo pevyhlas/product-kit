@@ -51,6 +51,8 @@ across several entries. Review the history directly.
 | A1 | P2.I-02 | All 36 rows once, nine records recoverable, prior log intact | 1 | PASS |
 | A2 | P2.B-02, P4.B-02 | Strict Doctor with and without 037, 91 self-host assertions, refuse reuse and allocate 040 | 1 | PASS |
 
+[Recovery, Doctor, allocation and self-host results](https://github.com/pevyhlas/product-kit/issues/492#issuecomment-8232705451)
+
 ## State
 
 **Step**: review
