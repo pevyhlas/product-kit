@@ -37,15 +37,22 @@ The split-spec PR owns 037. Leave the startup investigation in #363 open.
 
 ## Checks
 
+On Linux at `ed0052f`, the nine rows matched their original closes and all
+nine GitHub records matched Git. In isolated copies, adding the same 037
+entry from #489 triggered the ten-close warning at `62a36567` and passed
+strict Doctor after the fold. Reuse of 018 and 037–039 failed. The next
+number was 040. The advisory reader reports `change-conflict` for a fold
+across several entries. Review the history directly.
+
 ## Acceptance
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P2.I-02 | All 36 rows once, nine records recoverable, prior log intact | 0 | NOT_RUN |
-| A2 | P2.B-02, P4.B-02 | Strict Doctor with and without 037, self-host suite, refuse reuse and allocate 040 | 0 | NOT_RUN |
+| A1 | P2.I-02 | All 36 rows once, nine records recoverable, prior log intact | 1 | PASS |
+| A2 | P2.B-02, P4.B-02 | Strict Doctor with and without 037, 91 self-host assertions, refuse reuse and allocate 040 | 1 | PASS |
 
 ## State
 
-**Step**: implement
-**Waiting on**: nothing
-**Next**: Check recovery, allocation and the next close on the committed fold.
+**Step**: review
+**Waiting on**: independent review
+**Next**: Review the fold, then close and recheck the maintenance entry.
