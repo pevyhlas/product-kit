@@ -13,7 +13,8 @@ on:
     branches: [main]
 
 concurrency:
-  # A title or description edit must not cancel even a pending validation.
+  # Title and description edits validate again in their own group. They can
+  # supersede earlier edits without cancelling even a pending push validation.
   # Keep retargets and unrecognized edits in the full group. Every push is unique.
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}${{ github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.title || github.event.changes.body) && '-metadata' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -23,7 +24,6 @@ permissions:
 
 jobs:
   test-shards:
-    if: &validate ${{ !(github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.title || github.event.changes.body)) }}
     name: shell tests (${{ matrix.shard }}/2)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -50,7 +50,6 @@ jobs:
           bash tests/run.sh --jobs 4 --shard "${{ matrix.shard }}/2"
 
   checks:
-    if: *validate
     name: lint and compatibility
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -110,12 +109,12 @@ jobs:
         # checkout, so it could never fail.
         run: git diff --check 4b825dc642cb6eb9a060e54bf8d69288fbee4904 HEAD
 
-  # GitHub can count skipped jobs as passing. Never emit the required check
-  # name (or use it as the job ID) for an edit that did not validate the tree.
+  # Branch protection uses the newest suite for this workflow. Every event
+  # must report test and check actual results, including on PR edits.
   linux-gate:
-    name: ${{ github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.title || github.event.changes.body) && 'metadata only' || 'test' }}
+    name: test
     needs: [test-shards, checks]
-    if: ${{ always() && !(github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.title || github.event.changes.body)) }}
+    if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:

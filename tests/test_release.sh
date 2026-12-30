@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Product-Kit covers: R-04 R-12
 # Automatic release tooling (scripts/maintainer/, .github/workflows/release.yml): the offline
 # plan decides from a local Git history and one SHA; the GitHub side (both jobs verify CI on their
 # own) runs against a fake gh that records every call. Installer coverage is in test_init.sh.
@@ -528,15 +529,13 @@ pr_plan="$(/bin/bash "$TESTS_DIR/run.sh" --native-pr --list)" || exit 1
 for suite in test_release.sh test_fails_on_base.sh; do
     assert_eq 1 "$(printf '%s\n' "$pr_plan" | grep -cxF "$suite" || true)" "$suite runs on macOS pull requests too"
 done
-# A skipped metadata run must not supersede either gate, even a pending one.
-metadata="github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.title || github.event.changes.body)"
+# Branch protection evaluates only the latest suite for a workflow. Every
+# Linux suite must produce test; only regression replay skips body-only edits.
 description="github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base"
 assert_eq "  group: \${{ github.workflow }}-\${{ github.event.pull_request.number }}\${{ $description && '-description' || '' }}
   cancel-in-progress: true" "$(grep -E '^  (group|cancel-in-progress):' "$REPLAY")" "only description edits leave earlier replays current"
 assert_contains "$(cat "$REPLAY")" "    name: \${{ $description && 'description only' || 'Fails before the fix' }}" "no skipped duplicate replay verdict"
-assert_eq "test-shards:    if: &validate \${{ !($metadata) }}
-checks:    if: *validate
-linux-gate:    if: \${{ always() && !($metadata) }}
+assert_eq "linux-gate:    if: \${{ always() }}
 replay-plan:    if: \${{ !($description) }}
 base:    if: needs.replay-plan.outputs.changed == 'true'
 head:    if: needs.replay-plan.outputs.changed == 'true'
