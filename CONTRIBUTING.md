@@ -117,13 +117,18 @@ Use the same worker count for every shard and for both listing and running its p
 When macOS runner slots are busy, shards start in waves, so total workflow time can exceed the
 longest shard's run time.
 
-Pushing a new commit to a pull request cancels older runs of each CI workflow for that
-pull request. Other pull requests, pushes to main and manually dispatched runs are not
-cancelled by this policy. Required checks must pass for the current PR revision; an older
-revision's check cannot satisfy them. Editing a title or description leaves the
-existing Linux validation running. A retarget or an edit without recognizable
-change information runs the full Linux checks. A metadata-only run never
-supplies the required `test` result.
+Pushing a new commit supersedes earlier runs in the PR's main Linux concurrency
+group. Retargets and edits with unknown changes use that same group.
+Title and description edits run **full Linux validation** in a separate group:
+they can cancel earlier edits but leave the original validation running.
+A push can leave an older edit run active. Only results for the current
+revision can satisfy branch protection.
+Other PRs, pushes to main and manual runs remain independent.
+
+GitHub [evaluates the latest suite for each workflow](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks#check-runs-created-with-github_token-stay-expected).
+Even on the same commit, a later suite without `test` can leave the required
+check waiting. Use comments for routine updates to avoid another Linux run.
+Check the newest run on the current revision before merging.
 
 The required checks, `test` and `portable helpers (macOS)`, pass only when their expected
 shards (and the Linux checks job) all succeed; the one exception is the Markdown-only skip
@@ -135,8 +140,8 @@ maintainer's approval.
 
 The Linux-only **Fails before the fix** job runs in
 [Regression replay](.github/workflows/replay.yml) on pull requests. A title
-edit supersedes only the replay. A description-only edit supersedes neither
-validation nor replay. Check the replay result separately before merging.
+edit supersedes the previous replay. A description-only edit leaves replay
+alone. Check the replay result separately before merging.
 It runs each added or changed `tests/test_*.sh` suite at the exact PR head and at the
 merge base with the PR head's entire `tests/` directory. Everything outside `tests/`,
 including scripts, templates, workflows and commands, stays at the merge base for the

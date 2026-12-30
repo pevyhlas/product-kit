@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Product-Kit covers: R-12
 # shellcheck disable=SC2016 # GitHub expressions and fixture shell scripts are literal data.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -394,8 +395,7 @@ for platform in linux native-pr native-schedule native-manual; do
     if [ "$platform" = linux ]; then
         workflow="$PK_ROOT/.github/workflows/ci.yml"
         matrix=test-shards; ids='[1, 2]'; count=2; image=ubuntu-24.04; ceiling=45
-        gate=linux-gate; check_name="\${{ $metadata && 'metadata only' || 'test' }}"; deps='[test-shards, checks]'
-        condition="\${{ always() && !($metadata) }}"
+        gate=linux-gate; check_name='test'; deps='[test-shards, checks]'
         jobs=4; suite_command='bash tests/run.sh --jobs 4 --shard "${{ matrix.shard }}/2"'
     else
         workflow="$PK_ROOT/.github/workflows/ci-macos.yml"
@@ -421,7 +421,8 @@ for platform in linux native-pr native-schedule native-manual; do
             "$(printf '%s\n' "$matrix_body" | grep '^    if:')" "native shards skip only when classify succeeded and said docs-only"
         assert_contains "$matrix_body" '    needs: [classify]' "native shards wait for the classifier"
     else
-        assert_eq "    if: &validate \${{ !($metadata) }}" "$(printf '%s\n' "$matrix_body" | grep 'if:')" "only metadata edits skip validation"
+        assert_eq "" "$(printf '%s\n' "$matrix_body" | grep -E '^[[:space:]]*(- )?if:' || true)" \
+            "every Linux suite runs both shards, including PR edits"
     fi
     assert_contains "$matrix_body" "    runs-on: $image" "$platform uses its native hosted image"
     assert_contains "$matrix_body" "    timeout-minutes: $ceiling" "$platform retains its timeout ceiling"
@@ -441,7 +442,8 @@ for platform in linux native-pr native-schedule native-manual; do
         checks_body="$(job_body "$workflow" checks)"
         assert_contains "$checks_body" '    runs-on: ubuntu-24.04' "Linux checks run on the hosted Linux image"
         assert_not_contains "$checks_body" '    needs:' "Linux checks run in parallel"
-        assert_eq '    if: *validate' "$(printf '%s\n' "$checks_body" | grep 'if:')" "Linux checks share the shard condition"
+        assert_eq "" "$(printf '%s\n' "$checks_body" | grep -E '^[[:space:]]*(- )?if:' || true)" \
+            "every Linux suite runs lint and compatibility, including PR edits"
         for legacy in adoption_gate doctor lifecycle spec_navigation; do
             assert_contains "$checks_body" "bash tests/test_$legacy.sh" "legacy mawk: $legacy still runs"
         done

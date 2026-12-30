@@ -11,6 +11,11 @@ change by change.
 
 ## [Unreleased]
 
+### Fixed
+
+- Product-Kit runs full Linux CI on PR edits so the latest run reports the
+  required `test` check. Use comments for updates that need no new run (#490).
+
 ## [3.15.0] — 2026-12-29 — review guidance and worktree checks
 
 ### Changed (breaking)
