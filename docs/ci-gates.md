@@ -598,6 +598,33 @@ must have its own per-change entry at the closing commit; the shared log alone c
 establish a close.
 See [the configuration template](../templates/config-template.md) for key syntax.
 
+### Closing merged records
+
+Install the updated trusted gate and launcher before using the new
+[carrier options](../workflows/review.md#review-carrier). Older gates refuse the new
+commit trailers. GitHub `--ride-along --before-review` keeps the ordinary carrier's
+non-record change and tier requirements. `--sweep` instead prepares a dedicated
+cleanup PR targeting the trusted default. Both prepare locally without host approval.
+At the final head every required reviewer must approve again, including an owner where
+required. Neither a close-parent approval nor a carry policy satisfies that check.
+
+For a sweep the gate walks the linear history from the merge base. The first commit
+adds only a new carrier. At both the merge base and trusted default the gate checks
+the carrier and each record to be closed against open records, individual and folded
+log entries and condensed numbers. Legacy number reservations still apply. Each
+record to be closed must have a single open identity and no prior disposition.
+Later commits may update the carrier, archive one merged
+record apiece, or close the carrier last. Each archive commit binds both IDs with
+`Prdkit-Close-Carrier: <carrier> <id> sweep`, deletes the unchanged regular file and
+adds exactly one new, valid entry. The old file must match both the merge base and
+the trusted default. Specified or distributed records, edits to prior records, extra
+paths, merges and mixed closure modes disqualify the sweep.
+
+Only those proven deletions contribute T2 in place of their former tiers. The gate
+still checks identities, the new carrier's entire tier history, path floors, required
+lenses and checks. Reviewers verify delivery or supersession and the preservation of
+obligations. Git history alone cannot prove those judgments.
+
 ### Decision delivery
 
 For [delegated delivery](../workflows/review.md#approval-and-delegated-delivery), the gate binds

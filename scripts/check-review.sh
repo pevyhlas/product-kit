@@ -8,6 +8,8 @@
 # Require the exact PR head, its effective tier's approvals and no eligible open objection.
 # Independent publisher and lens approvals can carry from the parent of a validated close commit,
 # or with an unchanged PR diff under trusted diff-carry policy.
+# A verified pre-review carrier close requires fresh approvals at the final head.
+# Only a verified sweep can replace inherited deletion tiers with a T2 floor.
 # Only trusted policy (per-PR or that owner's opt-in) lets a T3 owner approval carry from an ancestor. Net
 # changes on the policy surface must match the head's single merge base with the trusted target.
 # With lenses, only a mapped independent publisher covers an area; T3 requires design.
@@ -167,6 +169,7 @@ authority=none; pr_head=""; approvals='[]'; blocking='[]'; head_is_pr_head=false
 lenses=""; areas='[]'; reviews_fetched=false; host_policy_known=false
 owner_evidence=""; rejected_owner_commits='[]'; repointed='[]'
 publisher_approval=""; reviews_carried='[]'; close_parent=""; closes=false
+sweep_paths=""
 owner_policy_change=""; path_checks=""; path_policy=""
 declared_tier=""; floor=""; floor_at=""; floor_kind=""; legacy_known=false; carrier_declared=""
 topology=""; topology_evidence=""; topology_summary=""; topology_status=""; topology_invalid=false
@@ -421,7 +424,7 @@ trusted_floors() { # file
 touched_record_floors() {
     local file found revision shown
     if ! verify_lf_file "$work/tier-paths" allow-empty ||
-        ! review_record_floors "$work" "$exempt_parent" > "$work/record-floors" ||
+        ! review_record_floors "$work" "$exempt_parent" "$sweep_paths" > "$work/record-floors" ||
         ! verify_lf_file "$work/record-floors" allow-empty; then
         problems+=("Cannot determine which records changed: fetch the complete local history and trees")
         return 0
@@ -434,6 +437,7 @@ touched_record_floors() {
             # The exact branch may select a numbered carrier alongside other
             # records. Check every distinct touched identity, even an exempt parent.
             if [ "$start" != "$head" ]; then check_coded_identity "$file"; fi
+            if [ -n "$sweep_paths" ] && LC_ALL=C grep -Fxq -- "$file" "$sweep_paths"; then continue; fi
             [ "$file" = "$exempt_parent" ] || trusted_floors "$file"
         fi
     done < "$work/tier-paths"
@@ -677,7 +681,7 @@ ride_along_closes() {
     fi
 }
 check_carrier_closes() {
-    local detail
+    local detail mode
     # The committed record diff supplies net deletions and any earlier deletion commits.
     # The selected record's ordinary close is checked separately.
     if [ -s "$work/ancillary-deletions" ] || [ -s "$work/ancillary-deletion-commits" ]; then
@@ -688,6 +692,22 @@ check_carrier_closes() {
             problems+=("${detail:-Cannot verify the carrier closes for $head}")
         elif [ -s "$work/carrier-closes" ]; then
             carrier_close_summary="$detail"
+            if ! mode="$(verify_lines cat "$work/carrier-mode")" ||
+                ! [[ "$mode" =~ ^(ordinary|before-review|sweep)$ ]]; then
+                problems+=("Cannot read the verified carrier close mode.")
+                return 0
+            fi
+            if [ "$mode" != ordinary ]; then closes=true; fi
+            if [ "$mode" = sweep ]; then
+                if [ "$base_canonical" != "$trusted_default" ] || [ "$import_base" != "$policy_at" ]; then
+                    problems+=("A sweep must target the trusted default branch.")
+                elif ! verify_lf_file "$work/sweep-paths"; then
+                    problems+=("Cannot read the verified sweep paths.")
+                else
+                    sweep_paths="$work/sweep-paths"
+                    raise_floor T2 "verified record sweep"
+                fi
+            fi
         fi
     fi
 }
@@ -1113,6 +1133,16 @@ evaluate_path_policy() {
     fi
 }
 
+if $closes && [ "$path_route" != active ]; then
+    # Here host_review_prepare has already read the policy and fetched reviews.
+    # shellcheck disable=SC2034 # consumed by host_review_finish
+    owner_approval=exact-head
+    REVIEW_OWNER_APPROVAL=exact-head
+    if [ "$publisher_approval" = diff-carry ]; then
+        publisher_approval=exact-head
+        REVIEW_PUBLISHER_APPROVAL=exact-head
+    fi
+fi
 path_evaluated=false; path_state=""
 if [ "$path_route" = active ]; then
     if ! evaluate_path_policy; then

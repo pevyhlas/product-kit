@@ -396,15 +396,30 @@ deletions and integrated outcomes. Run the [live gate](#merge) on the carrier's 
 obtain fresh coverage for changed work. Avoid mutually dependent record updates.
 
 **GitHub ride-along**: close an unchanged trusted-default record on the next relevant
-change's branch (named for that carrier), never a cleanup-only PR. After the carrier
-passes at least the old tier and before final review run
+change's branch (named for that carrier). Claim at least the old tier. After a host pass run
 `.prdkit/scripts/bash/close-change.sh --ride-along --pr <url> <record-id> "<log text>"`.
 The single-parent commit only deletes that record and adds its log.
 
-- **Merged without closing**, neither specified nor distributed: writing and verifying
-  require Python 3.11+. Clean default-branch syncs may follow if both close paths survive.
+- **Merged without closing**, neither specified nor distributed: add `--before-review`
+  for structural preparation before any approvals. Close the carrier with `--before-review`
+  too. Push both commits and obtain fresh approvals on the final head from every required
+  role. Writing and verifying require Python 3.11+. Clean default-branch syncs may follow
+  if both close paths survive.
 - [Distributed record](spec.md#ownership-across-repositories) (`**Delivery**: cross-repo`):
   require every listed PR merged
   or owner-dropped and a net change of the carrier's own. Declare at least the closed
   tier and cover its path-policy lenses. Require fresh final-head approvals from every
   role, no carry. Merge outside the queue (`native ride-along-close`).
+
+**GitHub sweep**: for a backlog of delivered or superseded records, open a dedicated
+change on the default branch's tip. Name the branch for the new carrier, declare at least
+T2 and commit its record alone. Document each disposition with evidence. Keep active
+obligations open. For each unchanged merged record, neither specified nor distributed, run
+`.prdkit/scripts/bash/close-change.sh --sweep --pr <url> <record-id> "<log text>"`.
+Close the carrier last with `--before-review`. Push and obtain fresh approvals on that
+head. Upgrade the trusted gate and launcher first. Python 3.11+ is required.
+
+Only a verified sweep replaces the archived records' tier contributions with a T2
+minimum. Keep the carrier's own tier history, path rules, lenses and checks. No merges,
+unrelated edits or shared history changes, even if reverted. For a new decision or an
+edit to an existing record, use the normal review process.

@@ -9,6 +9,7 @@ test_cleanup_change.sh | scripts/cleanup-change.sh | Device and inode identity w
 test_role_digest.sh | scripts/role-digest.sh | Native find and sed section extraction and truncation checks.
 test_review_path_policy.sh | scripts/review-policy-lib.sh scripts/review_path_policy.py | Invalid UTF-8 policy refusal on the native awk path.
 test_close_change.sh | scripts/close-change.sh | File-size limit and coherent refusal during close.
+test_pr_finalization.sh | scripts/close-change.sh scripts/check-review.sh scripts/spec_topology.py | Prepare same-repository closes and sweeps, read compacted history and verify final approvals with native Git and Bash.
 test_source_probe.sh | scripts/maintainer/source_probe.py | Real child resource ceilings and setup refusal; no Linux-only address-space ceiling on Darwin.
 test_pr_review_process.sh | scripts/check-pr-review.sh scripts/review_workflow.py tests/pr-review-launcher-fixture.sh tests/pr-review-process-cases.sh | System Bash 3.2, fixed PATH, absolute executables, FIFO descriptors, process groups and signals.
 test_pr_review_queue.sh | scripts/check-pr-review.sh scripts/merge_queue.py scripts/review_workflow.py | Absolute workers and fixed PATH in the native merge-queue lane.

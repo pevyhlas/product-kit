@@ -582,14 +582,15 @@ review_record_history() ( # root id base head work
 
 # Parse each distinct blob once, but choose the first source only after filtering
 # by literal path. An identical blob at another path still supplies a floor.
-review_record_floors() { # work [exempt path]
-    local work="$1" exempt="${2:-}" file="" mode blob revision meta shown
+review_record_floors() { # work [exempt path] [verified sweep paths]
+    local work="$1" exempt="${2:-}" sweep="${3:-}" file="" mode blob revision meta shown
     local sources="$work/record-blobs"
-    if [ -n "$exempt" ]; then
+    if [ -n "$exempt" ] || [ -n "$sweep" ]; then
         sources="$work/record-floor-sources"
         while IFS= read -r -d '' file; do
             IFS= read -r -d '' meta || return 1
             [ "$file" != "$exempt" ] || continue
+            if [ -n "$sweep" ] && LC_ALL=C grep -Fxq -- "$file" "$sweep"; then continue; fi
             IFS=' ' read -r mode blob revision <<< "$meta"
             case "$mode" in
                 100644|100755)

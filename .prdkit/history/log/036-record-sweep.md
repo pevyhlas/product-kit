@@ -1,0 +1,1 @@
+- 2026-12-30 036-record-sweep: Prepare merged closes and verify cleanup sweeps — P2, P3 — implemented #459 #464 — commit e1a66e4f7f4f7aaa13671254b5d495278cc836c1
