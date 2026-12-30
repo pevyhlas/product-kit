@@ -1,0 +1,1 @@
+- 2026-12-30 039-fold-history: Fold nine source entries and preserve reviewed records — P2.I-02 — verified — #492 — commit a88bbaa679b31c4798197c12a57947f122b5f401

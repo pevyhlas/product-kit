@@ -1,1 +1,0 @@
-- 2026-12-29 032-policy-trial: Compare rule visibility across policy layouts — P3.B-02 — tested — commit 86bbdbc8ae083440b14d216742462f2c22c400cc · **Tags**: review
