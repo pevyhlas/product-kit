@@ -634,13 +634,31 @@ for shutdown in clean survivor threaded ambiguous stalled-once stalled-budget la
     rm -f "$FIX/stubborn" "$FIX/group" "$FIX/remove-attempted" "$FIX/live-at-remove" "$FIX/signal-trace" "$FIX/signal-clock"
     rm -f "$FIX/probe-pids" "$FIX/probe-children" "$FIX/old-inventory" "$FIX/fresh-inventory" "$FIX/verification-probe"
     rm -f "$FIX/group-term-sent" "$FIX/reap-trace" "$FIX/probe-pgid" "$FIX/startup-entered"
+    rm -f "$FIX/guards-ready" "$FIX/children-first"
     grace_seconds=1
     if [ "$shutdown" = stalled-once ]; then grace_seconds=5; fi
     bound_gate . stubborn
     awk -v dir="$FIX" -v mode="$shutdown" -v grace="$grace_seconds" '
         { sub(/read -r -t 5 request <&7/, "read -r -t " grace " request <\\&7") }
-        /^    work=\$!/ {
+        /^    start_guard 4 out / {
             print "    [ \"$phase\" != native ] || : > \"$operation/native\""
+        }
+        # A child can publish both PIDs before its guard has finished startup.
+        # Force that ordering once, without delaying any earlier operation.
+        /^step="ready-write"/ && mode == "clean" {
+            print "if [ \"$role\" = work ] && [ -f \"$op/native\" ]; then"
+            print "    for n in {1..600}; do"
+            print "        if [ -s \"" dir "/stubborn\" ] && [ -s \"" dir "/group\" ]; then break; fi"
+            print "        sleep 0.1"
+            print "    done"
+            print "    [ -s \"" dir "/stubborn\" ] && [ -s \"" dir "/group\" ] || exit 43"
+            print "    : > \"" dir "/children-first\""
+            print "fi"
+        }
+        /^ +guards_ready=true$/ {
+            print
+            print "                [ \"$phase\" != native ] || echo ready > \"" dir "/guards-ready\""
+            next
         }
         /^stop_guard\(\) {/ && mode ~ /^(stalled-budget|group-term|late-reap|startup-stall|probe-survivor)$/ {
             print
@@ -775,15 +793,18 @@ for shutdown in clean survivor threaded ambiguous stalled-once stalled-budget la
         "$REAL_BASH" --noprofile --norc "$FIX/launcher" --repository owner/repo --event "$FIX/event" --policy-ref main \
         > "$FIX/stdout" 2>"$launcher_stderr" &
     LAUNCHER_PID=$!
-    if ! await_fixture "$LAUNCHER_PID" "$FIX/group" "$FIX/stubborn"; then
+    if ! await_fixture "$LAUNCHER_PID" "$FIX/group" "$FIX/stubborn" "$FIX/guards-ready"; then
         _no 'native stubborn fixture did not become ready' "$(cat "$FIX/stdout" "$FIX/stderr")"
         kill -TERM "$LAUNCHER_PID" 2>/dev/null || :
         wait "$LAUNCHER_PID" || :
+        report_guard_startup
         if [ -n "$stderr_reader" ]; then kill "$stderr_reader" 2>/dev/null || :; wait "$stderr_reader" 2>/dev/null || :; fi
         restore_control
         continue
     fi
     assert_file "$FIX/group"; assert_file "$FIX/stubborn"
+    if [ "$shutdown" = clean ]; then assert_file "$FIX/children-first" 'both PIDs preceded work readiness'; fi
+    assert_eq ready "$(cat "$FIX/guards-ready")" "$shutdown: launcher observed all three guards before TERM"
     STUBBORN="$(cat "$FIX/stubborn")"
     START="$SECONDS"
     kill -TERM "$LAUNCHER_PID"

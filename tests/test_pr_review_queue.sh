@@ -228,6 +228,30 @@ queue_fixture_case() {
     esac
 }
 
+it 'a queue guard exiting before readiness reports only this operation in the test log'
+queue_fixture_case overlap || exit 1
+SCRATCH_BEFORE="$(scratch_entries)"
+printf 'missing-ready op=op.old role=err\n' > "$FIX/guard-startup.diag"
+awk '
+    /^pgid=/ {
+        print "if [ \"$role\" = work ]; then echo private-noise >&2; exit 42; fi"
+    }
+    { print }
+' "$FIX/launcher" > "$FIX/injected" || exit 1
+mv "$FIX/injected" "$FIX/launcher" || exit 1
+invoke_queue > "$FIX/startup-report"
+instrument || exit 1
+assert_eq 1 "$STATUS"
+assert_eq '["refused","bootstrap","guard-startup",null]' \
+    "$(jq -c '[.launcher,.error.stage,.error.code,.group]' "$FIX/stdout")" "$OUTPUT"
+assert_eq 'check-pr-review: bootstrap/guard-startup' "$(cat "$FIX/stderr")"
+report="$(cat "$FIX/startup-report")"
+assert_contains "$report" 'role=work step=pgid-lookup status=42 op=op.'
+assert_contains "$report" 'missing-ready op=op.'
+assert_not_contains "$report" 'op.old'
+assert_not_contains "$report" 'private-noise'
+assert_scratch_clean "$SCRATCH_BEFORE"
+
 it 'GitHub queue routing proves live members and evaluates each on its own head'
 # This table is the verdict oracle. Graph construction and API fixture writers never use it.
 # "-" is an empty member/result list; IDs are native review IDs, in member order.
