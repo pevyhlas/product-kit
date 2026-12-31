@@ -18,7 +18,8 @@ if __name__ == "__main__":
 from multi_repo_github import safe_path
 from record_signals import GIT_SECONDS, read_git
 from review_check_map import require, unique_object
-from review_merge_equivalence import CHANGE_ID, HISTORY_LIMIT, PROTECTED, compare_target, oid, prove
+from review_merge_equivalence import (CHANGE_ID, HISTORY_LIMIT, PROTECTED, HistoryRefusal,
+                                      compare_target, oid, prove, require_history)
 
 
 POLICY = ".prdkit/memory/review-merge.json"
@@ -143,11 +144,11 @@ def check_carry(root, policy, target, reviewed, head):
         child, *parents = row.split()
         require(child == expected and parents and all(map(oid, parents)), "Incomplete publisher history.")
         if len(parents) > 1:
-            require(child == head and parents[0] == reviewed,
-                    "Only one direct base merge can carry publisher review; request fresh review.")
+            require_history(child == head and parents[0] == reviewed,
+                            "Only one direct base merge can carry publisher review; request fresh review.")
             return prove(root, reviewed, head, target, trust, governed)
         expected = parents[0]
-    require(expected == reviewed, "Reviewed commit is not the first-parent ancestor; request fresh review.")
+    require_history(expected == reviewed, "Reviewed commit is not the first-parent ancestor; request fresh review.")
 
 
 def run_git(*args, env=None, timeout=30):
@@ -305,7 +306,7 @@ if __name__ == "__main__":
                     return stream.read(65537)
 
             parse_governance(proposed)
-        elif sys.argv[1:2] == ["carry"]:
+        elif sys.argv[1:2] in (["carry"], ["carry-status"]):
             require(len(sys.argv) == 7, "Expected carry ROOT POLICY TARGET REVIEWED HEAD.")
             check_carry(*sys.argv[2:])
             print("history-ok", sys.argv[5], sys.argv[6])
@@ -313,4 +314,8 @@ if __name__ == "__main__":
             operator(sys.argv[1:])
     except (ValueError, OSError) as exc:
         print(str(exc), file=sys.stderr)
+        # Only the gate's private query distinguishes a proven mismatch.
+        # Ordinary carry, operator and governance commands retain their exits.
+        if sys.argv[1:2] == ["carry-status"] and isinstance(exc, HistoryRefusal):
+            sys.exit(3)
         sys.exit(1)

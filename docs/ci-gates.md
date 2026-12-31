@@ -682,9 +682,12 @@ approval minimum at that observation. Refresh it when reviews or refs change.
   Unknown reasons include `preview`, `host-unavailable` and `carry-unavailable`.
   For example, if push activity cannot establish the tip when a review
   was submitted, an approval that depends on carrying that review can be
-   `unknown` only for requirements that reviewer could satisfy. An unreadable
-   owner opt-in affects only unresolved owner carry. Verified exact-head
-   approvals still count.
+  `unknown` only for requirements that reviewer could satisfy. An unreadable
+  opt-in matters only if an owner approval could carry. With no such
+  approval, the owner requirement is `missing`. A publisher approval is
+  also `missing` when verified history rules out carry, for example after
+  an extra commit on top of a base merge. Unavailable history leaves the
+  affected requirement `unknown`. Verified exact-head approvals still count.
 
 For example, list the outstanding actions without interpreting messages:
 

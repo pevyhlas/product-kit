@@ -834,6 +834,20 @@ for state in CHANGES_REQUESTED DISMISSED; do
     assert_eq "2004 $after" "$(jq -r '.owner_approval.opt_in | [.id,.at] | join(" ")' <<< "$OUTPUT")"
 done
 
+it 'unreadable markers cannot supply a missing or revoked owner approval'
+printf '[]\n' > "$f"
+publisher_review APPROVED "$h"
+for state in absent CHANGES_REQUESTED DISMISSED; do
+    if [ "$state" != absent ]; then
+        fx_owner_review 7 APPROVED "$opt_approved"
+        fx_owner_review 7 "$state" "$opt_approved"
+    fi
+    GH_STUB_FAIL=graphql:PrdkitOwnerComments assert_opt_in_exact_required
+    assert_contains "$OUTPUT" 'owner approval opt-in could not be read'
+    assert_eq '["complete","satisfied","missing","no-qualifying-review"]' "$(jq -c '.approval_obligations |
+        [.coverage,.items[0].status,.items[1].status,.items[1].reason]' <<< "$OUTPUT")" "$state"
+done
+
 it 'unavailable or incomplete comment pages discard even a valid marker'
 reset_opt_in "$opt_approved"
 owner_comment "$carry" "$t1"
@@ -1430,8 +1444,13 @@ cp "$f.diff-carry" "$f"
 printf 'not JSON\n' | trusted_edit refs/remotes/origin/main .prdkit/memory/review-merge.json
 assert_publisher_carry_refused 'the trusted merge policy is malformed'
 assert_contains "$(jq -r '.warnings[]' <<< "$OUTPUT")" '.prdkit/memory/review-merge.json'
+assert_eq unknown "$(jq -r '.approval_obligations.items[0].status' <<< "$OUTPUT")"
 
 it 'even identical endpoint trees cannot hide imported edits or a merge behind an empty commit'
+assert_publisher_history_refusal() {
+    assert_eq '["complete","missing","no-qualifying-review","satisfied"]' "$(jq -c '.approval_obligations |
+        [.coverage,.items[0].status,.items[0].reason,.items[1].status]' <<< "$OUTPUT")" "$1"
+}
 pure_update="$moved"
 for touched in source.txt .prdkit/memory/config.md; do
     git update-ref refs/remotes/origin/main "$unchanged_base"
@@ -1448,6 +1467,7 @@ for touched in source.txt .prdkit/memory/config.md; do
     publisher_review APPROVED "$moved" "{\"submittedAt\":\"$t2\"}"
     fx_owner_review 7 APPROVED "$moved" '{"submittedAt":"2026-01-06T00:00:00Z"}'
     assert_publisher_carry_refused "imported and reverted $touched"
+    assert_publisher_history_refusal "$touched"
     case "$touched" in
         source.txt) reason='Imported path overlap' ;;
         *) reason='Imported policy drift' ;;
@@ -1462,6 +1482,7 @@ moved="$(git rev-parse HEAD)"
 pushed "$given" "$t1" "$refused_merge" "$t3" "$moved" 2026-01-07T00:00:00Z
 fx_owner_review 7 APPROVED "$moved" '{"submittedAt":"2026-01-08T00:00:00Z"}'
 assert_publisher_carry_refused 'an empty follow-up cannot bypass the refused merge'
+assert_publisher_history_refusal 'empty follow-up'
 assert_contains "$(jq -r '.warnings[]' <<< "$OUTPUT")" 'direct base merge'
 git checkout -q --detach "$pure_update"; moved="$pure_update"
 git update-ref refs/remotes/origin/main "$enabled_base"
