@@ -43,6 +43,7 @@ dismiss_review() { # GitHub updates the original review, not a separate timeline
     local f="$GH_STUB_DIR/reviews/7.json"
     jq --arg id "$1" 'map(if (.fullDatabaseId|tostring)==$id then .state="DISMISSED" else . end)' "$f" > "$f.new" && mv "$f.new" "$f"
 }
+# Product-Kit covers: P3.B-04, P5.I-01
 it 'only native approvals from an allowed non-author account count'
 fx_review 7 'Verdict: PASS'
 online; assert_eq 1 "$STATUS" 'review body is not approval'
@@ -51,6 +52,9 @@ fx_owner_review 7 APPROVED "$HEAD_SHA" '{"author":{"databaseId":1002}}'
 online; assert_eq 1 "$STATUS" 'even an allowlisted PR author never counts'
 fx_review 7 'reviewed' '{"state":"APPROVED"}'
 online; assert_eq 0 "$STATUS" "eligible publisher: $OUTPUT"
+assert_eq true "$(jq '. as $gate | .approval_obligations.items == [
+    {role:"publisher",lens:null,any_of:[],status:"satisfied",reason:"exact-head",
+     evidence:{reviewer:1001,review:$gate.reviews[0].review,given_on:$gate.head,kind:"exact-head"}}]' <<< "$OUTPUT")"
 git show "$BASE:.prdkit/memory/config.md" | { cat; echo '- review-publisher-isolation: shared'; } |
     trusted_edit refs/remotes/origin/main .prdkit/memory/config.md
 online; assert_eq 1 "$STATUS" 'retired receipt policy fails closed'
@@ -86,6 +90,7 @@ assert_contains "$OUTPUT" '"blocking":[]'
 
 it 'pushing even a metadata-only commit requires fresh approval'
 git commit -q --allow-empty -m 'new exact head'; online; assert_eq 1 "$STATUS" 'unpublished descendant cannot pass'
+assert_eq unknown "$(jq -r '.approval_obligations.coverage' <<< "$OUTPUT")"
 HEAD_SHA="$(git rev-parse HEAD)"; fx_pr 7 "$HEAD_SHA"; online; assert_eq 1 "$STATUS" 'old commit cannot approve new head'
 fx_pr 7 ''; online; assert_eq 1 "$STATUS" 'empty PR head is an error'; assert_contains "$OUTPUT" '"authority":"unavailable"'
 fx_pr 7 "$HEAD_SHA"
@@ -99,6 +104,8 @@ assert_contains "$(cat "$GH_STUB_DIR/requests")" 'after=cursor-1'
 publisher_review APPROVED "$HEAD_SHA" '{"submittedAt":"2026-02-02T00:00:00Z"}'
 GH_STUB_PAGE_SIZE=1 online; assert_eq 0 "$STATUS" 'last page restores approval'
 GH_STUB_FAIL=graphql:PrdkitReviews online; assert_eq 1 "$STATUS" 'API failure'; assert_contains "$OUTPUT" '"authority":"unavailable"'
+assert_eq '["unknown","host-unavailable",null]' "$(jq -c \
+    '.approval_obligations.items[0]|[.status,.reason,.evidence]' <<< "${OUTPUT##*$'\n'}")"
 query='query PrdkitReviews { fixture }'
 route="$GH_STUB_DIR/routes/graphql_PrdkitReviews-7.json"
 GH_STUB_PAGE_SIZE=1 gh api graphql -f query="$query" -F number=7 > "$GH_STUB_DIR/first"
@@ -121,7 +128,7 @@ git update-ref refs/remotes/origin/main "$BASE"
 
 TOOLS="$(mktemp -d)"; track_tmp "$TOOLS"
 sha_tool=sha256sum; command -v sha256sum >/dev/null 2>&1 || sha_tool=shasum
-for cmd in bash dirname basename git sed awk tr head tail grep cat mktemp rm mv mkdir wc sort "$sha_tool"; do
+for cmd in bash dirname basename git sed awk tr head tail grep cat mktemp rm mv mkdir wc od sort "$sha_tool"; do
     ln -s "$(command -v "$cmd")" "$TOOLS/$cmd"
 done
 : > "$GH_STUB_DIR/requests"
@@ -132,12 +139,16 @@ for missing in gh jq; do
     assert_eq 1 "$STATUS" "missing $missing cannot pass"
     assert_contains "$OUTPUT" '"authority":"unavailable"'
     assert_contains "$OUTPUT" '"result":"preview"' 'unavailable is never a JSON pass or fail verdict'
+    assert_eq '["unknown","unknown",null]' "$(jq -c \
+        '.approval_obligations|[.coverage,.items[0].status,.items[0].evidence]' <<< "$OUTPUT")"
     assert_eq '' "$(cat "$GH_STUB_DIR/requests")"
 done
 
 it 'offline structure is a preview and cannot approve'
 run bash "$CHECK" --json 001-reviewed
 assert_eq 3 "$STATUS" "$OUTPUT"
+assert_eq '["unknown","publisher","unknown","preview"]' "$(jq -c \
+    '.approval_obligations|[.coverage,(.items[0]|.role,.status,.reason)]' <<< "$OUTPUT")"
 assert_contains "$OUTPUT" '"result":"preview"'
 for retired in --receipts --save-receipts; do
     run bash "$CHECK" "$retired" snapshot 001-reviewed
@@ -314,6 +325,7 @@ rewritten="$(git commit-tree "$approved^{tree}" -p "$BASE" -m 'old version of th
 fx_owner_review 7 APPROVED "$approved"; fx_owner_review 7 APPROVED "$rewritten"
 online; assert_eq 1 "$STATUS" 'latest approval on rewritten history cannot carry or restore the prior one'
 assert_eq "$rewritten" "$(jq -r '.owner_approval_not_ancestors[]' <<< "$OUTPUT")"
+assert_eq missing "$(jq -r '.approval_obligations.items[1].status' <<< "$OUTPUT")"
 run bash "$CHECK" --pr "$PR" 001-reviewed
 assert_contains "$OUTPUT" "approval on $rewritten does not carry over: not a verified ancestor of $h"
 fx_owner_review 7 APPROVED "$approved" '{"author":{"databaseId":1005}}'
@@ -830,6 +842,7 @@ for fault in graphql:PrdkitOwnerComments graphql:PrdkitOwnerComments:cursor-1; d
     : > "$GH_STUB_DIR/requests"
     GH_STUB_FAIL="$fault" GH_STUB_PAGE_SIZE=1 assert_opt_in_exact_required
     assert_contains "$OUTPUT" 'owner approval opt-in could not be read'
+    assert_eq unknown "$(jq -r '.approval_obligations.items[]|select(.role=="owner").status' <<< "$OUTPUT")"
     assert_not_contains "$OUTPUT" "$hint"
     if [[ "$fault" == *cursor-1 ]]; then
         assert_contains "$(cat "$GH_STUB_DIR/requests")" 'endCursor=cursor-1'
@@ -1108,6 +1121,8 @@ assert_eq 'design:1001 publisher' "$(jq -r '[.areas[]|"\(.area):\(.reviewer)"] +
 git show "$lens_base:.prdkit/memory/config.md" | { cat; printf '%s\n' '- owner-approval: per-pr'; } |
     trusted_edit refs/remotes/origin/main .prdkit/memory/config.md
 online; assert_eq 0 "$STATUS" "T3 design and owner approvals can both carry: $OUTPUT"
+assert_eq "close-parent:$lens_parent per-pr:$lens_parent" "$(jq -r \
+    '[.approval_obligations.items[].evidence|"\(.kind):\(.given_on)"]|join(" ")' <<< "$OUTPUT")"
 assert_eq "per-pr $lens_parent 1" \
     "$(jq -r '.owner_approval | [.mode,.commit,(.commits_since|length)] | join(" ")' <<< "$OUTPUT")"
 
@@ -1125,6 +1140,8 @@ for explicit in false true; do
     online
     if $explicit; then
         assert_eq 1 "$STATUS"; assert_contains "$OUTPUT" 'Missing required lens design'
+        assert_eq '["design","missing","exact-head-required",null]' "$(jq -c \
+            '.approval_obligations.items[0]|[.lens,.status,.reason,.evidence]' <<< "$OUTPUT")"
         assert_eq '["missing",["builtin-tier","path"],null]' "$(jq -c \
             '.review_path_policy.required_lenses[0]|[.state,[.reasons[].kind],.approval]' <<< "$OUTPUT")"
     else
@@ -1221,6 +1238,8 @@ diff_carry='- publisher-approval: diff-carry'
 publisher_policy "$diff_carry"
 enabled_base="$(git rev-parse origin/main)"
 online; assert_eq 0 "$STATUS" 'the repointed publisher approval carries from its original commit'
+assert_eq "diff-carry:$given" "$(jq -r \
+    '.approval_obligations.items[0].evidence|"\(.kind):\(.given_on)"' <<< "$OUTPUT")"
 assert_eq true "$(jq --arg given "$given" --arg head "$moved" '
     .publisher_approval.mode == "diff-carry" and
     .reviews_carried == [{review:"1001",reviewer:1001,given_on:$given,head:$head}] and
@@ -1382,6 +1401,8 @@ it 'a clean merge needs the trusted proof and valid policy, but a fresh approval
 entry=.prdkit/scripts/bash/review_merge.py
 if [ -f "$entry" ]; then mv "$entry" "$compat_dir/entry" || exit 1; fi
 assert_publisher_carry_refused 'the installed carry entry is missing'
+assert_eq '["partial","unknown","carry-unavailable","satisfied"]' "$(jq -c \
+    '.approval_obligations | [.coverage,.items[0].status,.items[0].reason,.items[1].status]' <<< "$OUTPUT")"
 assert_contains "$(jq -r '.warnings[]' <<< "$OUTPUT")" 'Publisher diff-carry unavailable'
 printf 'pass\n' > "$entry"
 assert_publisher_carry_refused 'zero exit with no history response cannot establish carry'

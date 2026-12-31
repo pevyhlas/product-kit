@@ -167,6 +167,7 @@ fi
 problems=(); warnings=(); tier=""; record_at=""; record_only=false; start=""
 authority=none; pr_head=""; approvals='[]'; blocking='[]'; head_is_pr_head=false
 lenses=""; areas='[]'; reviews_fetched=false; host_policy_known=false
+approval_read_gap=false; publisher_carry_gap=false
 owner_evidence=""; rejected_owner_commits='[]'; repointed='[]'
 publisher_approval=""; reviews_carried='[]'; close_parent=""; closes=false
 sweep_paths=""
@@ -1207,6 +1208,50 @@ if [ "$result" = pass ] && [ "$record_at" = "$head" ]; then
         case $'\n'"$open_changes"$'\n' in *$'\n'"$id"$'\n'*) record_open=true ;; esac
     fi
 fi
+# Build the list even without jq. Only normalized lens IDs can reach these
+# comma-separated lists (no quotes, escapes, whitespace or delimiters in IDs).
+approval_requirements() {
+    local reason="$1" entry names="" comma="" lens
+    local -a entries
+    printf '['
+    if [ "$reported_tier" != T0 ] && { [ "$reported_tier" != T3 ] || [ -z "$lenses" ]; }; then
+        if [ -n "$lenses" ]; then
+            IFS=, read -r -a entries <<< "$lenses"
+            for entry in "${entries[@]}"; do names="${names}${names:+,}\"${entry%%=*}\""; done
+        fi
+        printf '{"role":"publisher","lens":null,"any_of":[%s],"status":"unknown","reason":"%s","evidence":null}' "$names" "$reason"
+        comma=,
+    fi
+    if [ "$required_lenses" != '[]' ]; then
+        names="${required_lenses#\[}"
+        IFS=, read -r -a entries <<< "${names%\]}"
+        for lens in "${entries[@]}"; do
+            printf '%s{"role":"publisher","lens":%s,"any_of":[],"status":"unknown","reason":"%s","evidence":null}' "$comma" "$lens" "$reason"
+            comma=,
+        done
+    fi
+    if $requires_owner; then
+        printf '%s{"role":"owner","lens":null,"any_of":[],"status":"unknown","reason":"%s","evidence":null}' "$comma" "$reason"
+    fi
+    printf ']'
+}
+
+approval_obligations() {
+    local reason=preview items facts
+    if [ -z "$reported_tier" ]; then
+        printf '{"coverage":"unknown","reason":"unresolved-review-tier","items":null}'
+        return
+    fi
+    if $online; then reason="host-unavailable"; fi
+    items="$(approval_requirements "$reason")"
+    if [ "$authority" = host ] && $head_is_pr_head && [ "$pr_head" = "$head" ] &&
+        ! $approval_read_gap && facts="$(github_approval_facts "$items" "$publisher_carry_gap")" && [ -n "$facts" ]; then
+        printf '%s' "$facts"
+    else
+        printf '{"coverage":"unknown","reason":"%s","items":%s}' "$reason" "$items"
+    fi
+}
+
 # Explain the already-final verdict. No advice feeds tier, problems, approvals or exit.
 owner_status=unproven; owner_reason=no-delegated-decision
 owner_proof=""; required_lenses='[]'; requires_owner=false
@@ -1262,6 +1307,7 @@ if $json; then
         "$blocking" "$authority" "$(json_escape "$pr_url")" "$pr_head" "$head_is_pr_head" "$(json_array ${problems[@]+"${problems[@]}"})"
     printf ',"review_tier":{"tier":%s,"required_lenses":%s,"owner_approval_required":%s}' \
         "$(decision_json_value "$reported_tier")" "$required_lenses" "$requires_owner"
+    printf ',"approval_obligations":%s' "$(approval_obligations)"
     if [ -n "$owner_proof" ]; then printf ',"owner_decision":%s' "$owner_proof"
     else printf ',"owner_decision":{"advisory":true,"status":"%s","reason":"%s"}' "$owner_status" "$owner_reason"; fi
     if [ -n "$lenses" ]; then printf ',"areas":%s' "$areas"; fi

@@ -16,6 +16,8 @@ change by change.
 - `close-change.sh --ride-along --before-review` prepares a merged same-repository
   record for closure without an intermediate approval round. The final head
   needs fresh approvals. Upgrade the trusted gate before using this option (#459).
+- `check-review.sh --json` reports which approvals are satisfied, missing or
+  unknown, including mapped alternatives and required lenses (#485).
 - `close-change.sh --sweep` archives unchanged merged records in a dedicated
   GitHub PR. Only verified deletions use a T2 minimum in place of the old
   tiers. Carrier history, path rules and required reviews still apply (#464).
