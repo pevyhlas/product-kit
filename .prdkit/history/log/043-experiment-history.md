@@ -1,0 +1,1 @@
+- 2026-12-31 043-experiment-history: Recover a decision after repeated trials — P2.B-03, P2.I-02 — implemented — commit f40b244d1b26b550dc24137c1b4aa33e5dc1ac54
