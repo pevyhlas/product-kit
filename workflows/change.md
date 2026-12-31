@@ -72,6 +72,26 @@ and required checks remain gates unless the authorized owner explicitly changes 
 Never demote a failure to finish. Live claims without live proof stay unverified. Put
 non-gating observations and their next check on the PR.
 
+## Experiment history
+
+Ordinary changes need no experiment history. When repeated trials obscure the
+next decision, link one short history from State to the PR or to durable
+[local evidence](review.md#local-review-closing-and-integration). Keep raw logs
+outside the spec. Use one entry per trial:
+
+- Date, acceptance ID, hypothesis, variable changed, controls and sample selection.
+- Before → after with units, sample counts, revision, environment and a direct
+  link to the run. Preserve the source and scope of each owner decision.
+- Keep, reject or revert; name the alternative and why it lost. Link a reversal
+  to the original trial and identify the restored revision and any retest.
+
+Keep the current outcome and milestone in State or its parent checkpoint.
+In State distinguish the latest measurement from the selected approach, explain
+the last reversal and name the outstanding trial, blocker or owner decision
+and next eligible action. Keep failures, holds and cumulative attempts with
+their limits visible. A revert never restores attempts. Earlier evidence cannot
+clear a changed requirement; identify the new check before claiming success.
+
 ## While building
 
 Default for T1/T2: one delivery range, one PR including close. Apply

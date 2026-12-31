@@ -27,6 +27,8 @@ change by change.
   exposing private stderr or changing the launcher's deadlines (#363).
 - Product-Kit runs full Linux CI on PR edits so the latest run reports the
   required `test` check. Use comments for updates that need no new run (#490).
+- Resume guidance keeps the selected approach, failures and remaining attempts
+  visible after a revert. Link an experiment history for repeated trials (#495).
 
 ## [3.15.0] — 2026-12-29 — review guidance and worktree checks
 

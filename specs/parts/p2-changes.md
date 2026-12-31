@@ -22,8 +22,10 @@ See [parts and journeys](../architecture.md#parts).
   worktrees by default. Report competing checkouts, dependencies and the recorded
   next step. A short handle can locate work; writes need the full ID. An optional
   [PR observation](p5-github.md) sits alongside the record: a merged decision can
-  still have delivery tasks.
-  Test: `tests/test_new_change.sh` and `tests/test_status.sh`.
+  still have delivery tasks. After [repeated trials](../../workflows/change.md#experiment-history),
+  recover the selected approach, the reason for a reversal and remaining attempts.
+  Tests: `tests/test_new_change.sh`, `tests/test_status.sh` and
+  `tests/test_workflow_contracts.sh`; fresh-reader trial for understanding.
 - **P2.B-06 Prompt reconsideration**: show direction first and link it from focused work.
   Show either durable choices or the stage priority. Flag changed sources and
   completed or expired proofs linked from Basis. Distinguish missing evidence

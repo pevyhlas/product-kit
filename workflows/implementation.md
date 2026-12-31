@@ -56,6 +56,9 @@ remain valid. Apply [recovery and attempt limits](protocol.md#attempts-and-stall
 Repair routine invocation errors within authority; never retry through a hold or reset a
 substantive failure. Keep held Tasks, Acceptance and evidence intact; observations go in State.
 
+For repeated trials, update the [experiment history](change.md#experiment-history)
+and State together. Record inconclusive runs and reversals before selecting more work.
+
 Local verification is not delivery. Leave tasks unchecked until the delivering PR deletes
 them (the record at single-PR close). List authorized drops in its description:
 `Drops: <change-id> T004, T005`. [Checkpoint and publish](change.md#while-building)

@@ -22,6 +22,9 @@ Preserve operative holds, waivers and referenced authority. Move long quotes by
   child or spec home. Git pointers show provenance only.
 - Retain current attempts, authority and outcome checkpoints. Fold superseded State into
   the current snapshot; keep history in Git, the PR or durable evidence.
+- For [experiments](change.md#experiment-history), verify the link from the receiving
+  checkout before trimming. Compare the selected approach, failures, open questions
+  and remaining allocation before and after. Keep any disputed detail live.
 - [Close](review.md#closing) an over-budget record only when eligible; otherwise split
   into independently shippable changes.
 
