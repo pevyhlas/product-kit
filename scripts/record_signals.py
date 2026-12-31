@@ -22,7 +22,7 @@ CHANGE_ID = re.compile(
 HEADING = re.compile(r"^ {0,3}(#{1,6})(?=[ \t]|$)(.*)$")
 BULLET = re.compile(r"^[ \t]*[-+*][ \t]+")
 CHECKBOX = re.compile(r"^\[([ xX])\][ \t]+(\S.*)$")
-PART = re.compile(r"^\(P[0-9]+(?:\.[0-9]+){0,2}\)[ \t]+")
+PART = re.compile(r"^\((P[0-9]+(?:\.[0-9]+){0,2})\)[ \t]+")
 SLUG = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9._-]{1,100}")
 # Carrier metadata already strips the part prefix. The PR ends the task; a
 # decision's usual trailing check name would make this locator unreadable.
@@ -517,6 +517,9 @@ def select_task(rows, key):
             if (not checkbox or line[0] in " \t" or task_advisory(text, checkbox, task)
                     or not re.match(key + r"[ \t]+\S", PART.sub("", checkbox[2]))):
                 raise ValueError(f"Expected an open task with an outcome at line {number}")
+            prefix = PART.match(checkbox[2])
+            if prefix:
+                check_task_part(rows, prefix[1])
             matches.append(dict(key=key, line=number, text=line))
     if len(matches) != 1:
         raise ValueError(f"Expected one open task {key}; found {len(matches)}")
@@ -532,7 +535,27 @@ def header_fields(rows):
             continue
         fields = re.split(r"(?:^ {0,3}|·[ \t]*)\*\*([^*]+)\*\*:", line)
         for label, value in zip(fields[1::2], fields[2::2]):
-            yield label, value.strip()
+            yield label, value.strip(" \t") if label == "Parts" else value.strip()
+
+
+def check_task_part(rows, part):
+    """Require the same explicit header scope in the carrier and decision readers."""
+    # The decision reader also recognizes indented headings, a second
+    # title and fields in lists or quotes. Refuse conflicting header spans.
+    title = False
+    labels = 0
+    for _, line, _, level in rows:
+        if level >= 2:
+            break
+        heading = HEADING.fullmatch(line)
+        if heading:
+            if title or heading[1] != "#":
+                raise ValueError("Ambiguous header before task scope")
+            title = True
+        labels += line.count("**Parts**:")
+    values = [value for label, value in header_fields(rows) if label == "Parts"]
+    if labels != 1 or len(values) != 1 or part not in re.split(r"[, \t]+", values[0]):
+        raise ValueError(f"Expected task part {part} in one explicit Parts field")
 
 
 def brief_parent(git, commit, change, rows, unknowns):

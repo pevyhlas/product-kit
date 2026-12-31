@@ -79,6 +79,47 @@ class Brief(unittest.TestCase):
         self.assertEqual(brief["task"]["text"], TASK)
         self.assertEqual(brief["bounds"]["text"], "## Bounds" + bounds.split("## Bounds")[1].rstrip())
 
+    def test_task_scope(self):
+        for header, prefix, issue in (
+            ("**Parts**: P1", "(P2) ", "outside"),
+            ("**Parts**: P1", "(P1.1) ", "outside"),
+            ("**Parts**: P10, P1.2", "(P1) ", "outside"),
+            ("", "(P1) ", "outside"),
+            ("**Parts**: P1 · **Parts**: P1", "(P1) ", "outside"),
+            ("**Parts**: P2\n**Parts**: P1", "(P1) ", "outside"),
+            ("<!-- **Parts**: P1 -->", "(P1) ", "outside"),
+            ("**Parts**: P2", "(P2) ", ""),
+            ("   **Tags**: batch·**Parts**: P2,\tP1.2.3 · **Tier**: T1", "(P1.2.3) ", ""),
+            ("**Parts**: P1 P2", "(P2)\t", ""),
+            ("**Parts**: P2", "", ""),
+            ("", "", ""),
+        ):
+            with self.subTest(header=header, prefix=prefix):
+                task = TASK.replace("(P1) ", prefix)
+                record = RECORD.replace("**Parts**: P1", header).replace(TASK, task)
+                self.record.write_text(record)
+                line = str(record.splitlines().index(task) + 1)
+                for mode, kind, column, expected in (
+                    ("carrier", "task", 3, issue),
+                    ("decision", "decision-task", 2, issue + " task part" if issue else ""),
+                ):
+                    rows = self.reference("spec_change_metadata", self.record, mode)
+                    fields = (row.split("\x1f") for row in rows)
+                    row, = [r for r in fields if r[0] == kind and r[column] == line]
+                    self.assertEqual(row[column + 1], expected)
+                output = self.run_brief(self.commit(), reject=bool(issue))
+                if not issue:
+                    self.assertEqual(json.loads(output)["brief"]["task"]["text"], task)
+
+    def test_unclear_scope(self):
+        for header in ("  ## Example\n**Parts**: P1", "# Another title\n**Parts**: P1",
+                       "**Parts**: P1\n- **Parts**: P2", "**Parts**: P1\n> **Parts**: P2"):
+            with self.subTest(header=header):
+                self.record.write_text(RECORD.replace("**Parts**: P1", header))
+                self.assertTrue(any(row.endswith("\x1foutside task part") for row in
+                                    self.reference("spec_change_metadata", self.record, "decision")))
+                self.run_brief(self.commit(), reject=True)
+
     def test_checkpoint_syntax(self):
         for separator in ("", " ", "\t"):
             field = "**Outcome**:" + separator + "No double booking"
@@ -150,7 +191,7 @@ class Brief(unittest.TestCase):
             "**Parent**: 001-plan · **Tier**: T1",
             "   **Tags**: batch·**Parent**:`001-plan`·**Tier**: T1",
             "**Parent**: [001-plan](001-plan.md)",
-            "**Parts**: P1 · **Parent**: [001-plan](./001-plan.md)",
+            "**Parent**: [001-plan](./001-plan.md)",
             "**Tags**: prose **Parent**: none\n**Parent**: 001-plan",
         ):
             with self.subTest(header=header):
@@ -158,6 +199,9 @@ class Brief(unittest.TestCase):
                 brief = json.loads(self.run_brief(self.commit()))["brief"]
                 self.assertEqual(brief["parent"], expected)
                 self.assertNotIn("parent_outcome", brief["unknowns"])
+        combined = "P1 · **Parent**: [001-plan](./001-plan.md)"
+        self.record.write_text(RECORD.replace("P1\n**Parent**: `001-plan`", combined))
+        self.assertEqual(json.loads(self.run_brief(self.commit()))["brief"]["parent"], expected)
         for header in ("**Parent**: none · **Parent**: 001-plan",
                        "**Tags**: batch·**Parent**: 001-plan\n**Parent**: none",
                        "**Tags**: batch · **Parent**: 001-plan extra",
@@ -238,7 +282,7 @@ class Brief(unittest.TestCase):
         self.assertIsNone(json.loads(self.run_brief(self.commit()))["brief"]["parent"])
 
     def test_partial_context(self):
-        self.record.write_text("**Parent**: 001-plan\n## Tasks\n" + TASK + "\n")
+        self.record.write_text("**Parent**: 001-plan\n## Tasks\n" + TASK.replace("(P1) ", "") + "\n")
         self.parent.write_text("## State\n### Outcome checkpoint\n**Progress**: unknown\n")
         self.stops.write_text("")
         brief = json.loads(self.run_brief(self.commit()))["brief"]

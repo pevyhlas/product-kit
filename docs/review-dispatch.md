@@ -158,7 +158,10 @@ Anyone can recalculate a digest; confirm the assignment with its issuer.
 
 - `commit`, `record.path`, `record.blob` and one-based `line` fields locate
   the task and excerpts. Use one open `- [ ] T003 Outcome` line under
-  `## Tasks`, optionally with a part prefix before the key. Start the
+  `## Tasks`. An optional prefix such as `(P2.1)` before the key must
+  appear as an exact ID in a single `**Parts**:` header field. Listing
+  `P2` alone does not include `P2.1`. Omit the prefix for an unassigned
+  task. Check the part against the project spec separately. Start the
   heading and assignment at column zero. An indented heading inside a
   Bounds bullet stays in the quoted Bounds. A missing,
   delivered or ambiguous task fails without a brief. Uncommitted edits and
