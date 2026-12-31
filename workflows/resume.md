@@ -49,6 +49,12 @@ PR link, optionally refresh [status](status.md) with `--pr URL` instead of
 `--local-only`. Treat older summaries as historical. After squash, use the
 merge commit and original PR evidence; check remaining tasks even if merged.
 
+For [experiments](change.md#experiment-history), start with State. Check the
+linked trial and any reversal behind the next decision against current requirements.
+Report which approach remains, why, attempts left and what still needs testing.
+If the evidence is missing or conflicts, mark that conclusion unknown and
+recover the source before relying on it.
+
 For a question, stop with the answer. Verification alone leaves Tasks unchanged,
 including the task just verified. For authorized work, continue under
 `.prdkit/workflows/change.md` or `.prdkit/workflows/review.md` as appropriate.

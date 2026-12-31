@@ -176,4 +176,15 @@ assert_contains "$compact" 'Log condensed through' "preserve numbering after log
 assert_contains "$protocol" '`.prdkit/history/archive.md` only on demand' "the archive is read on demand"
 assert_not_contains "$protocol" '`specs/archive/`' "no archive folder on the load table"
 
+# Product-Kit covers: P2.B-03 P2.I-02
+it "an experiment is optional and a reversal cannot renew an allocation"
+for file in planning implementation compact resume; do
+    assert_contains "$(flat "$W/$file.md")" 'change.md#experiment-history' "$file connects to the same experiment history"
+done
+assert_contains "$change" '## Experiment history' "the linked section exists"
+assert_contains "$change" 'Ordinary changes need no experiment history' "no extra record by default"
+assert_contains "$change" 'A revert never restores attempts' "failures survive a reversal"
+assert_contains "$change" 'Earlier evidence cannot clear a changed requirement' "rerun after a changed promise"
+assert_contains "$compact" 'verify the link from the receiving checkout' "recovery must work away from the author"
+
 finish

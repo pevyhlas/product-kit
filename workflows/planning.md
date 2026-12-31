@@ -65,6 +65,10 @@ For programmes and continuing queues, fill the `--programme` scaffold
 State. Children link it. Ordinary State prose isn't a checkpoint; a small standalone change
 can describe outcome and selection in prose.
 
+For [successive experiments](change.md#experiment-history), first agree on the
+comparison, sample selection and stopping rule. Keep the same baseline or
+explain what changed and which results can still be compared.
+
 Define each enabling check in Tasks **before** starting. A reviewed interface, working
 source path or deployment can advance the milestone. Link proof at its actual level
 (source, deployed, user-validated); use `none` only for known absence of progress.
