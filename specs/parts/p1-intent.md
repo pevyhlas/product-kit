@@ -1,7 +1,7 @@
 # P1 Intent and planning
 
 **What it is**: Agent operations for shaping a software product’s spec · **Maturity**: hypothesis
-**Code**: `commands/`, `workflows/`, `templates/`
+**Code**: `commands/`, `workflows/`, `templates/`, `scripts/split-spec.sh`
 
 ## Why it exists
 
@@ -20,6 +20,10 @@ answer either question on its own. See [parts and journeys](../architecture.md#p
 - **P1.I-01 Preserve the distinction between fact and intent**: observed behaviour
   alone never makes a requirement. Keep assumptions distinguishable from decisions
   and retain the owner’s words for product intent. Enforced by: owner review.
+- **P1.B-04 Split a growing spec**: preview section, ID and link destinations.
+  Leave the choice to the maintainer. On confirmation, preserve existing promises,
+  decisions, maturity and live references in one change. Stop for ambiguous content
+  or competing files. Test: `tests/test_split_spec.sh`.
 
 ### Planning and learning
 

@@ -1,0 +1,1 @@
+- 2026-12-31 037-split-spec: Preview and check an opt-in move from one specification to linked pages — P1.B-04 — implemented — commit fdef51588898017db7e11c53f31a7792c2f35a9d

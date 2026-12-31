@@ -8,6 +8,8 @@ $ARGUMENTS
 
 Read `.prdkit/workflows/protocol.md`, the constitution and its binding policies,
 then `.prdkit/workflows/spec.md`.
+For `split`, follow “Split a growing spec” there. Start with the read-only preview
+and wait for confirmation of the plan before moving anything.
 Shape L0 around journeys in a change. Quote the owner's words. Keep the summary,
 requirements and architecture aligned: each journey reaches a part, the core loop
 is visible and every requirement allocated. Do not start implementation.

@@ -292,8 +292,8 @@ Split beyond about a dozen nodes. Quote punctuation (`A["Saved; not sent"]`); ba
 ## Layout
 
 Use one core form. Small projects can use `specs/SPEC.md` (`spec-template.md`, L0–L2,
-300 reading lines). On overflow move everything to the split form in one change and delete
-`SPEC.md`. Optional L1 `specs/design.md` works with either: Direction, Composition, Copy
+300 reading lines). On overflow tighten it or [preview a split](#split-a-growing-spec).
+Optional L1 `specs/design.md` works with either: Direction, Composition, Copy
 and Decisions citing J-/Q- IDs, implementation values in code.
 
 Start each file from its project template in `.prdkit/templates/`: `product-template.md`,
@@ -332,6 +332,57 @@ Folder links reach direct files; retired files are exempt from reachability chec
 `observed.md` links its own pieces. Links must resolve, including in the archive.
 Never cite `.prdkit/history/` in the spec. Read the archive only on demand for past
 directions, lessons or outcomes. `git show <sha>:<path>` is code, not a link.
+
+### Split a growing spec
+
+Use `/prdkit-product split` whenever separate pages would help. Keep one file if it
+still fits. After installation, from the project root (optional Python 3.11+):
+
+```bash
+bash .prdkit/scripts/bash/split-spec.sh --preview
+```
+
+1. Compare the printed section, ID and link map with the raw spec and your
+   [project templates](#layout). This reads only. The helper moves template sections,
+   journey bullets and `## P1 Name` sections with Parts rows. For multiple journeys
+   use flat bullets with indented details, or start each group with `### J-01 Name`
+   and include its matching bullet. Put the group's rules and deeper headings
+   inside it. In combined sections indent details under each item. For shared
+   prose or subheadings, separate requirements from qualities and constraints
+   from non-goals first. Combined headings link to any items moved to a second
+   page. Follow these links from open changes and check the intended item.
+   Use plain headings, including template titles and journey names. Markup or
+   character references such as `&#83;` can make two headings share an anchor.
+   If preview stops, simplify the headings with the maintainer and update their
+   links, or map the move by hand. Resolve unfamiliar sections, duplicate
+   headings and competing files together. Never overwrite another layout.
+2. Use a complete checkout so no tracked document is hidden. Check local inline
+   Markdown links in `SPEC.md`, open changes, design, inbox and
+   other project `.md` files. Use plain `[label](path#heading)` links. Expand
+   encoded paths. Preview checks each page in memory; convert references
+   that would lose their definitions to inline links. Map images
+   in the source by hand, including links around images. Review literal paths,
+   ignored files, kit configuration and external references separately.
+3. Open or resume one change in its own worktree. Checkpoint the source and files
+   to update in Git. Repeat the preview there. After explicit confirmation, run
+   `bash .prdkit/scripts/bash/split-spec.sh --apply PLAN` with the printed value.
+   The helper checks the new inventory, headings and links before retiring
+   `SPEC.md`. It leaves an unstaged change. For unsupported layouts, use the same
+   reviewed map and checks by hand, keeping the original until coverage is proved.
+4. Inspect **new files too** (`git status --short`). Follow Direction and open
+   changes to the same promises. Compare IDs, maturity, decisions, design and open
+   questions. Run `bash .prdkit/scripts/bash/doctor.sh --checkout-only --strict`
+   and `bash .prdkit/scripts/bash/status.sh --local-only --checkout-only`. Resolve
+   remaining budgets and links. Review and deliver the whole move together under
+   the usual approval rules.
+
+Keep the preview until commit. A write error or cancellation during publication
+triggers rollback. After a crash or forced stop, compare `git status --short -uall`
+and the files on disk with the preview and checkpoint. To undo, restore only
+the updated and retired paths from the checkpoint and remove only the listed
+new files after checking for later edits. Inspect any `specs/.split-spec-*`
+backup directory and remove it only after verifying recovery. After commit
+revert the migration as a unit.
 
 ## Budgets
 

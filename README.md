@@ -123,8 +123,9 @@ checkout. For a gated upgrade PR, add the review record **after** installation.
 
 ## The spec
 
-Start with `specs/SPEC.md` for a small product. Larger specs link short summaries
-to the detail each decision needs:
+Start with `specs/SPEC.md` for a small product. As it grows, use
+[`/prdkit-product split`](workflows/spec.md#split-a-growing-spec) to preview
+short summaries linked to the detail each decision needs:
 
 | Where | What belongs there |
 |---|---|
