@@ -17,6 +17,11 @@
 Maintainers outgrowing one file need to follow the same Direction and resume open
 changes after moving the promises to linked pages. Keep the small form viable.
 
+IN-897936c4b65e rev 1: owner selected “One correction (Recommended)” in
+the maintainer conversation on 2026-12-31. Stop on ambiguous groups and
+check references before confirmation. One extra A1 attempt (four total),
+alongside A2's third. No change to Direction or approval requirements.
+
 ## Spec edits
 
 | Level | ID | Edit | Note |
@@ -42,23 +47,41 @@ design review and the final owner gate for the new part contract.
 
 ## Tasks
 
+### Alternatives for T001
+
+The [review examples](https://github.com/pevyhlas/product-kit/pull/489#pullrequestreview-6567342651)
+show that links can resolve to the wrong audience. A shared condition can
+also become detached from a quality. Preview can miss a cross-page reference
+that apply rejects. Which items a free-standing paragraph governs is unknown.
+
+Prefer stopping before confirmation for ambiguous groups and checking link
+coverage in preview. An existing Markdown parser can identify structure but
+cannot infer who a rule applies to and would need a dependency decision.
+Alternatively drop automatic application and guide a manual move instead;
+this requires revisiting the proposed contract.
+
 ## Checks
 
-Installed split and spec-only fixtures: 93 and 55 assertions. Workflow contracts: 158.
-Review correction 1: the first design review found misplaced groups, missed
-links and incomplete cancellation recovery. Confirm refusals before writing,
-placement of open questions, rollback on SIGTERM and clean generated pages.
-Preserve the failed checks, resolutions and final validation with PR #489.
+Linux installed fixtures on the correction for ab67c651: 151 split and 55
+spec-only assertions passed. The added cases first reproduced 26 failures.
+Check explicit journey groups, rejection of shared prose, reference coverage
+in memory, whitespace and cancellation rollback. Keep the prior failures
+and validation of the closing revision with PR #489.
 
 ## Acceptance
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P1.B-04 | test_split_spec.sh: Direction, open work, sparse checkout, Doctor and repeat | 3 | PASS |
-| A2 | P1.B-04 | test_split_spec.sh: small project, ambiguity, conflict and rollback | 2 | PASS |
+| A1 | P1.B-04 | test_split_spec.sh: Direction and open work reach the right audience; sparse checkout, Doctor, repeat | 4 | PASS |
+| A2 | P1.B-04 | test_split_spec.sh: small project, ambiguous group, separated reference, conflict and rollback | 3 | PASS |
 
 ## State
 
 **Step**: review
 **Waiting on**: nothing
-**Next**: Verify the final revision in CI and obtain independent design and owner approval.
+**Next**: Verify the closing revision in CI and obtain design review and owner approval.
+
+037-split-spec, [draft #489](https://github.com/pevyhlas/product-kit/pull/489).
+T001: review fixes 2/3; A1 4/4, A2 3/3. No further attempts authorized.
+Source delivery authorized subject to validation. Fresh independent
+review and separate T3 owner approval required before merge. No release.

@@ -76,7 +76,7 @@ assert_not_contains "$OUTPUT" '/prdkit-product split'
 assert_file specs/SPEC.md
 
 it 'overflow points to an opt-in preview'
-awk '/^- \*\*Q-01/ {for(i=1;i<=270;i++) print "Supporting evidence " i "."} {print}' specs/SPEC.md > .git/grown
+awk '/^- \*\*Q-01/ {for(i=1;i<=270;i++) print "  Supporting evidence " i "."} {print}' specs/SPEC.md > .git/grown
 mv .git/grown specs/SPEC.md
 save 'growing project'
 run doctor
@@ -150,11 +150,12 @@ refuse_preview() {
     run split --preview
     assert_eq 1 "$STATUS" "$1"
     assert_contains "$OUTPUT" "$1" "$1"
+    assert_not_contains "$OUTPUT" 'use --apply'
     run split --apply "$plan"
     assert_eq 1 "$STATUS" "$1"
     assert_contains "$OUTPUT" "$1" "$1"
     assert_file specs/SPEC.md
-    git restore specs/SPEC.md README.md
+    git restore specs/SPEC.md README.md specs/changes/001-book.md
 }
 sed '/^## Requirements and qualities/a\
 ### Staffed line
@@ -174,6 +175,34 @@ sed 's/^## P1 Calendar/### P1 Calendar/' specs/SPEC.md > .git/edit && mv .git/ed
 refuse_preview 'use ## P1 Calendar'
 sed 's/^## P1 Calendar/### Promises/' specs/SPEC.md > .git/edit && mv .git/edit specs/SPEC.md
 refuse_preview 'P1.B-01 belongs'
+it 'free-standing conditions must not be assigned to just one kind of promise'
+sed '/^## Requirements and qualities/a\
+The following guarantees apply only to reservations made in advance.
+' specs/SPEC.md > .git/edit && mv .git/edit specs/SPEC.md
+refuse_preview 'shared text in Requirements and qualities'
+sed '/^- \*\*C-01/a\
+\
+Only for guest bookings.
+' specs/SPEC.md > .git/edit && mv .git/edit specs/SPEC.md
+refuse_preview 'shared text in Constraints and non-goals'
+
+it 'an audience heading or eligibility rule cannot silently follow the previous journey'
+sed 's/#journeys/#hosts/
+/^## Journeys/a\
+### Guests\
+Guests can change their own time.
+/^## Requirements/i\
+### Hosts\
+Only account owners can use this journey.\
+- **J-02 Cancel** (hypothesis): Release a booking.
+' specs/SPEC.md > .git/audiences
+cp .git/audiences specs/SPEC.md
+echo '[Who may cancel?](../SPEC.md#hosts)' >> specs/changes/001-book.md
+refuse_preview 'grouped Journeys'
+sed '/^### Guests$/d; /^Guests can/d; /^### Hosts$/d; s/#hosts/#journeys/' .git/audiences > specs/SPEC.md
+refuse_preview 'shared text in Journeys'
+sed 's/### Guests/### J-02 Guests/; s/### Hosts/### J-01 Hosts/' .git/audiences > specs/SPEC.md
+refuse_preview 'does not match'
 assert_eq '' "$(git status --porcelain)"
 
 it 'cancelling while retiring the source restores the entire checkpoint'
@@ -233,30 +262,47 @@ git restore --source=HEAD --staged --worktree -- specs README.md
 assert_eq '' "$(git status --porcelain)"
 assert_file specs/SPEC.md
 
-it 'a shared reference cannot silently lose its target across pages'
+it 'preview and apply both catch shared references before offering a migration'
 printf '\n[research]: https://example.com/proof\n' >> specs/SPEC.md
-sed '/^## Problem and users/a\
+sed '/^## Direction/a\
 See [research].
 ' specs/SPEC.md > .git/edit && mv .git/edit specs/SPEC.md
 save 'shared reference'
-run split
-run split --apply "${OUTPUT##* }"
-assert_eq 1 "$STATUS" "$OUTPUT"
-assert_contains "$OUTPUT" 'link coverage changed'
+refuse_preview 'link coverage changed'
+sed 's/See \[research\]\./See [the study][research]./' specs/SPEC.md > .git/edit && mv .git/edit specs/SPEC.md
+refuse_preview 'link coverage changed'
 assert_eq '' "$(git status --porcelain)"
 
-it 'several journeys keep distinct anchors and project-owned titles'
-git show HEAD~1:specs/SPEC.md | sed '/^## Requirements/i\
+it 'flat journeys and references on the same page still preview without writes'
+git show HEAD~1:specs/SPEC.md | sed '/^## Journeys/,/^## Requirements/c\
+## Journeys\
+- **J-01 Reschedule** (validated): Compare times while booked.\
+  Keep the original on conflict.\
 - **J-02 Cancel** (hypothesis): Release a booking.\
-### Cancellation proof\
+## Requirements and qualities
+' > specs/SPEC.md
+printf '\nSee [research].\n\n[research]: https://example.com/proof\n' >> specs/SPEC.md
+run split --preview
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'J-02 -> specs/product/journeys/j-02-cancel.md'
+assert_contains "$OUTPUT" 'use --apply'
+assert_file specs/SPEC.md
+
+it 'several journeys keep distinct anchors and project-owned titles'
+sed 's/#hosts/#j-02-hosts/; s/### Guests/### J-01 Guests/; s/### Hosts/### J-02 Hosts/
+/^- \*\*J-02/a\
+#### Cancellation proof\
 The original slot is free.\
 
-' > specs/SPEC.md
+' .git/audiences > specs/SPEC.md
+echo '[Who may cancel?](../SPEC.md#j-02-hosts)' >> specs/changes/001-book.md
 printf '\n[Second journey](specs/SPEC.md#cancellation-proof)\n' >> README.md
 printf '# <Product> — service overview\n' > .prdkit/templates/architecture-template.md
 save 'multiple journeys'
 run split
 assert_eq 0 "$STATUS" "$OUTPUT"
+assert_contains "$OUTPUT" 'J-02 Hosts -> specs/product/journeys/j-02-cancel.md'
+assert_contains "$OUTPUT" '../product/journeys/j-02-cancel.md#j-02-hosts'
 run split --apply "${OUTPUT##* }"
 assert_eq 0 "$STATUS" "$OUTPUT"
 assert_contains "$(cat specs/architecture.md)" '# Booking — service overview'
@@ -265,6 +311,15 @@ journeys=$(awk '/^## / {show=($0=="## Journeys")} show' specs/product.md)
 assert_contains "$journeys" 'product/journeys/j-02-cancel.md'
 assert_contains "$journeys" 'product/journeys/j-01-reschedule.md'
 assert_contains "$(cat specs/changes/001-book.md)" '../product.md#journeys'
+cancel=product/journeys/j-02-cancel.md
+assert_contains "$(cat specs/product.md)" "[Proof]($cancel#j-02-hosts)"
+assert_contains "$(cat specs/changes/001-book.md)" "[Who may cancel?](../$cancel#j-02-hosts)"
+assert_contains "$(cat "specs/$cancel")" 'Only account owners can use this journey.'
+assert_contains "$(cat "specs/$cancel")" 'J-02 Cancel** (hypothesis)'
+assert_not_contains "$(cat "specs/$journey")" 'Only account owners'
+assert_contains "$(cat "specs/$journey")" 'Guests can change their own time.'
+run doctor
+assert_eq 0 "$STATUS" "$OUTPUT"
 git add -A
 run git diff --cached --check
 assert_eq 0 "$STATUS" "$OUTPUT"

@@ -41,8 +41,8 @@ def require(condition, message):
     if not condition:
         raise ValueError(message)
 
-def run(*command):
-    return subprocess.check_output(command).decode()
+def run(*command, data=None):
+    return subprocess.check_output(command, input=data).decode()
 
 def read(path):
     require(not any(p.is_symlink() for p in (path, *path.parents)) and path.is_file(),
@@ -51,12 +51,12 @@ def read(path):
     require(text.endswith("\n") and not re.search(r"[\0\r\x1f]", text), f"expected LF text: {path}")
     return text
 
-def rows(command, root, files):
+def rows(command, root, files, data=None):
     try:
-        data = run("bash", "-euc", 'source "$1"; shift; ' + command, "split", lib, root, *files)
+        result = run("bash", "-euc", 'source "$1"; shift; ' + command, "split", lib, root, *files, data=data)
     except subprocess.CalledProcessError as error:
         raise ValueError(error.output.decode().strip() or "project reader failed; check the installation and inputs") from error
-    return [line.split("\x1f") for line in data.split("\n") if line]
+    return [line.split("\x1f") for line in result.split("\n") if line]
 
 def items(root, files):
     result = {}
@@ -65,8 +65,8 @@ def items(root, files):
         result[key] = (fields, int(where.rsplit(":", 1)[1]))
     return result
 
-def links(root, files):
-    return rows('root=$1; shift; spec_links "$root" --with-destinations "$@"', root, files)
+def links(root, files, data=None):
+    return rows('root=$1; shift; spec_links "$root" --with-destinations "$@"', root, files, data)
 
 def headings(root, path):
     command = '''awk "$SPEC_SKIP_AWK $SPEC_HEADING_AWK"'
@@ -83,7 +83,46 @@ def detail(key, title):
     folder = "product/journeys" if key.startswith("J-") else "parts"
     return Path(f"specs/{folder}/{key.lower()}-{slug}.md")
 
-def layout(count, inventory):
+combined = {"Requirements and qualities": ("R-", "Q-"), "Constraints and non-goals": ("C-", "N-")}
+
+def check_groups(lines, heads, definitions, journeys):
+    # Only these sections can divide one heading's contents between several pages.
+    starts = [n for n, (depth, _) in heads.items() if depth <= 2]
+    for start, end in zip(starts, starts[1:] + [len(lines) + 1]):
+        if start == 1:
+            continue
+        section = heads[start][1]
+        multiple = section == "Journeys" and len(journeys) > 1
+        if not multiple and section not in combined:
+            continue
+        body = range(start + 1, end)
+        if multiple and any(n in heads for n in body):
+            # Every audience must identify its journey before any governing prose.
+            groups = [n for n in body if heads.get(n, (0,))[0] == 3]
+            require(groups and not any(lines[n-1].strip() for n in range(start + 1, groups[0])),
+                    f"{source}:{start}: start grouped Journeys with ### J-01 Name and its bullet")
+            for first, stop in zip(groups, groups[1:] + [end]):
+                match = re.match(r"(J-\d+) ", heads[first][1])
+                require(match, f"{source}:{first}: use ### J-01 Name for grouped Journeys")
+                keys = [definitions[n] for n in range(first + 1, stop) if n in definitions]
+                require(keys == [match[1]] and match[1] in journeys,
+                        f"{source}:{first}: journey heading does not match a single defining bullet")
+            continue
+        prefixes = ("J-",) if multiple else combined[section]
+        have_item = False
+        for n in body:
+            line = lines[n-1]
+            if not line.strip():
+                continue
+            require(n not in heads, f"{source}:{n}: map grouped {section} by hand or separate the sections first")
+            if definitions.get(n, "").startswith(prefixes):
+                require(line.startswith(("- ", "* ", "+ ")), f"{source}:{n}: use a top-level bullet")
+                have_item = True
+            else:
+                require(n not in definitions and have_item and line.startswith(("  ", "\t")),
+                        f"{source}:{n}: map shared text in {section} by hand or indent it under its item")
+
+def layout(lines, inventory):
     heads = headings(".", source)
     require(heads.get(1, (0,))[0] == 1, "start SPEC.md with a product heading")
     title = heads[1][1].removesuffix(" — spec")
@@ -104,8 +143,9 @@ def layout(count, inventory):
     section = ""
     destination = product
     journeys = [k for k in inventory if k.startswith("J-")]
+    check_groups(lines, heads, definitions, journeys)
     index_rows = {}
-    for n in range(1, count + 1):
+    for n in range(1, len(lines) + 1):
         key = definitions.get(n, "")
         depth, name = heads.get(n, (0, ""))
         if n > 1 and depth in (1, 2):
@@ -138,8 +178,7 @@ def layout(count, inventory):
         if key.startswith("J-"):
             require(section == "Journeys" or depth == 1, f"{source}:{n}: group {key} under Journeys")
             destination = detail(key, inventory[key][0][0])
-        if section in ("Requirements and qualities", "Constraints and non-goals"):
-            require(depth <= 2, f"{source}:{n}: map grouped {section} by hand or separate the sections first")
+        if section in combined:
             for prefix, target in (("R-", "Requirements"), ("Q-", "Qualities"),
                                    ("C-", "Constraints"), ("N-", "Non-goals")):
                 if key.startswith(prefix):
@@ -280,6 +319,17 @@ def render(title, lines, home, inventory, expected, index_rows):
                 pages[parent].append("\n" + block)
     return {path: "".join(body).rstrip("\n") + "\n" for path, body in pages.items()}
 
+def check_references(output, expected):
+    # Feed each rendered document separately to the installed Markdown reader.
+    # stdin has no project path, so compare raw destinations here. Apply also
+    # checks resolved paths in a complete temporary layout before publishing.
+    found = Counter()
+    for path, text in output.items():
+        for _, row, _, state, raw in links(".", ["-"], text.encode()):
+            require(state == "resolved", f"{path}:{row}: link coverage changed; convert [{raw}] to an inline link")
+            found[path, raw] += 1
+    require(found == expected, "link coverage changed; convert shared references to inline links")
+
 def verify(output, inventory, anchors, expected):
     with tempfile.TemporaryDirectory() as scratch:
         for path, text in output.items():
@@ -381,7 +431,7 @@ def main():
     rows('source "$2"; spec_focused "$1" index "" "$3" "$4"', source,
          [lib.with_name("spec-focused-lib.sh"), str(count), str(len(original[source].encode()))])
     inventory = items(".", [source])
-    title, home, anchors, index_rows = layout(count, inventory)
+    title, home, anchors, index_rows = layout(original[source].split("\n")[:-1], inventory)
     original.update((p, read(p)) for p in references())
     fixed, expected = repair(original, home, anchors)
     pages = render(title, fixed.pop(source), home, inventory, expected, index_rows)
@@ -389,6 +439,7 @@ def main():
                              stdout=subprocess.PIPE, text=True)
     require(ignored.returncode == 1, f"check ignored destinations: {ignored.stdout.strip()}")
     output = pages | {p: "".join(lines) for p, lines in fixed.items()}
+    check_references(output, expected)
     digest = hashlib.sha256()
     for files in (original, output):
         for path, text in files.items():

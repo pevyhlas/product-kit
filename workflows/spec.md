@@ -344,15 +344,18 @@ bash .prdkit/scripts/bash/split-spec.sh --preview
 
 1. Compare the printed section, ID and link map with the raw spec and your
    [project templates](#layout). This reads only. The helper moves template sections,
-   journey bullets and `## P1 Name` sections with Parts rows. Nested text travels
-   with its heading or item. Separate grouped requirements from qualities and
-   constraints from non-goals first if they have subheadings. Check custom
-   template instructions and shared prose. Resolve unfamiliar sections, duplicate headings and
+   journey bullets and `## P1 Name` sections with Parts rows. For multiple journeys
+   use flat bullets with indented details, or start each group with `### J-01 Name`
+   and include its matching bullet. Put the group's rules and deeper headings
+   inside it. In combined sections indent details under each item. For shared
+   prose or subheadings, separate requirements from qualities and constraints
+   from non-goals first. Resolve unfamiliar sections, duplicate headings and
    competing files with the maintainer. Never overwrite another layout.
 2. Use a complete checkout so no tracked document is hidden. Check local inline
    Markdown links in `SPEC.md`, open changes, design, inbox and
    other project `.md` files. Use plain `[label](path#heading)` links. Expand
-   encoded paths and convert reference definitions that span pages. Map images
+   encoded paths. Preview checks each page in memory; convert references
+   that would lose their definitions to inline links. Map images
    in the source by hand, including links around images. Review literal paths,
    ignored files, kit configuration and external references separately.
 3. Open or resume one change in its own worktree. Checkpoint the source and files
