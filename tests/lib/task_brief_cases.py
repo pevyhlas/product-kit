@@ -1,0 +1,146 @@
+"""Exercise the installed reader in repositories with no remote."""
+
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+READER = Path(sys.argv.pop()).resolve()
+TASK = "- [ ] (P1) T003 Keep the booking until confirmed; after T002; replacement trial"
+RECORD = f"""# Change: Replace a booking
+**Parts**: P1
+**Parent**: `001-plan`
+## Intent
+Avoid losing a reservation.
+## Bounds
+- Retain the original on failure.
+## Tasks
+<!-- - [ ] T003 not an assignment -->
+- [ ] T002 Confirm availability
+{TASK}
+## Acceptance
+| Item | Proves | Check | Attempts | Result |
+|------|--------|-------|----------|--------|
+| A1 | R-01 | replacement trial | 2 | FAIL |
+## State
+**Step**: build
+**Waiting on**: owner
+**Next**: Stop until the owner lifts H-1.
+"""
+HOLD = "HOLD H-1 owner=owner scope=P1 since=2025-01-01 until=2025-02-01 — Pause replacements"
+
+
+class Brief(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.repo = self.root / "source"
+        self.record = self.repo / "specs/changes/002-replace.md"
+        self.record.parent.mkdir(parents=True)
+        self.git("init", "-q")
+        self.record.write_text(RECORD)
+        self.parent = self.record.with_name("001-plan.md")
+        self.parent.write_text("# Change: Plan\n## State\n### Outcome checkpoint\n**Outcome**: No double booking\n")
+        self.stops = self.repo / "specs/records.md"
+        self.stops.write_text("# Records\n<!--\nHOLD example\n-->\n" + HOLD + "\n")
+        self.head = self.commit()
+
+    def git(self, *args):
+        return subprocess.check_output(["git", *args], cwd=self.repo, text=True).strip()
+
+    def commit(self):
+        self.git("add", ".")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "snapshot")
+        return self.git("rev-parse", "HEAD")
+
+    def run_brief(self, pin, key="T003", change="002-replace", *, reject=False, repo=None):
+        proc = subprocess.run([sys.executable, "-IB", READER, "task-brief", change, pin, key],
+                              cwd=repo or self.repo, capture_output=True)
+        if reject:
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertEqual(proc.stdout, b"")
+            self.assertIn(b"Cannot prepare task brief", proc.stderr)
+            return
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        result = json.loads(proc.stdout)
+        data = json.dumps(result["brief"], sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
+        self.assertEqual(result["sha256"], hashlib.sha256(data).hexdigest())
+        return proc.stdout
+
+    def test_assignment(self):
+        brief = json.loads(self.run_brief(self.head))["brief"]
+        self.assertEqual((brief["version"], brief["commit"], brief["change"]), (1, self.head, "002-replace"))
+        self.assertEqual(brief["authority"], "none")
+        self.assertEqual(brief["task"]["text"], TASK)
+        self.assertEqual(brief["task"]["key"], "T003")
+        self.assertEqual(brief["task"]["line"], RECORD.splitlines().index(TASK) + 1)
+        self.assertEqual(brief["record"]["path"], "specs/changes/002-replace.md")
+        self.assertEqual(brief["record"]["blob"], self.git("rev-parse", "HEAD:specs/changes/002-replace.md"))
+        self.assertIn("original on failure", brief["bounds"]["text"])
+        self.assertIn("2 | FAIL", brief["acceptance"]["text"])
+        self.assertIn("Stop until", brief["state"]["text"])
+        self.assertIn("No double booking", brief["parent"]["state"]["text"])
+        self.assertEqual(brief["parent"]["outcome"]["line"], 4)
+        self.assertEqual(brief["parent"]["id"], "001-plan")
+        self.assertEqual(brief["holds"], [{"line": 5, "text": HOLD}])
+        self.assertIn("current_authority", brief["unknowns"])
+        self.assertIn("hold_applicability", brief["unknowns"])
+
+    def test_repeatability(self):
+        first = self.run_brief(self.head)
+        clone = self.root / "other checkout"
+        self.git("clone", "-q", "--no-local", ".", str(clone))
+        self.assertEqual(first, self.run_brief(self.head, repo=clone))
+        self.stops.unlink()
+        self.record.write_text(RECORD.replace("until confirmed", "until requested"))
+        self.git("add", ".")
+        self.parent.unlink()
+        status = self.git("status", "--porcelain")
+        self.assertEqual(first, self.run_brief(self.head))
+        self.assertEqual(status, self.git("status", "--porcelain"))
+        newer = self.commit()
+        self.assertEqual(first, self.run_brief(self.head))
+        current = json.loads(self.run_brief(newer))["brief"]
+        self.assertIn("until requested", current["task"]["text"])
+        self.assertIn("parent_outcome", current["unknowns"])
+        self.assertIn("recorded_holds", current["unknowns"])
+        self.assertIsNone(current["holds"])
+        self.record.write_text(RECORD.replace("`001-plan`", "none"))
+        self.assertIsNone(json.loads(self.run_brief(self.commit()))["brief"]["parent"])
+
+    def test_partial_context(self):
+        self.record.write_text("**Parent**: 001-plan\n## Tasks\n" + TASK + "\n")
+        self.parent.write_text("## State\n### Outcome checkpoint\n**Progress**: unknown\n")
+        self.stops.write_text("")
+        brief = json.loads(self.run_brief(self.commit()))["brief"]
+        self.assertEqual(brief["holds"], [])
+        for field in ("bounds", "state", "acceptance", "parent_outcome"):
+            self.assertIn(field, brief["unknowns"])
+        self.assertIsNone(brief["parent"]["outcome"])
+        self.assertIsNone(brief["bounds"])
+
+    def test_reject(self):
+        for pin in ["HEAD", self.head[:12], "f" * 40, self.git("rev-parse", "HEAD^{tree}")]:
+            self.run_brief(pin, reject=True)
+        self.run_brief(self.head, "T004", reject=True)
+        self.run_brief(self.head, "T003", "003-missing", reject=True)
+        self.run_brief(self.head, "T003", "../002-replace", reject=True)
+        for replacement in [TASK + "\n- [ ] T003 Another", TASK + "\n- [x] T003 Done",
+                            "- [x] T003 Done", "- [ ] T003 — delivered in PR #1",
+                            "```\n" + TASK + "\n```", "- [ ] T0030 Longer", TASK + "\n## Tasks",
+                            TASK + "\n## Bounds\nAnother", "- [ ] T003"]:
+            with self.subTest(replacement=replacement):
+                self.record.write_text(RECORD.replace(TASK, replacement))
+                self.run_brief(self.commit(), reject=True)
+        self.record.unlink()
+        self.record.symlink_to(self.parent.name)
+        self.run_brief(self.commit(), reject=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

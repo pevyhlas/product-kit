@@ -19,6 +19,8 @@ change by change.
 - `close-change.sh --sweep` archives unchanged merged records in a dedicated
   GitHub PR. Only verified deletions use a T2 minimum in place of the old
   tiers. Carrier history, path rules and required reviews still apply (#464).
+- `record_signals.py task-brief` produces a reproducible offline assignment
+  from a committed change and task key before a PR exists (#484).
 
 ### Fixed
 

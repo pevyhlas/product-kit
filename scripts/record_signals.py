@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter
 from datetime import date
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -392,6 +393,136 @@ def read_git(repo, args, *, env, cap, deadline):
         raise ValueError(str(exc)) from exc
 
 
+def brief_source(git, commit, path):
+    """Distinguish a path absent at the pin from unreadable evidence."""
+    entry = git("ls-tree", "--full-tree", "-z", commit, "--", path)
+    if not entry:
+        return {"path": path, "blob": None}, []
+    match = re.fullmatch(rb"100(?:644|755) blob (" + OID + rb")\t" + re.escape(path.encode()) + b"\0", entry)
+    if not match:
+        raise ValueError(f"Expected a regular committed file: {path}")
+    blob = match[1].decode("ascii")
+    data = git("cat-file", "blob", blob)
+    if not data and path == "specs/records.md":
+        return {"path": path, "blob": blob}, []
+    if not data.endswith(b"\n") or b"\r" in data or b"\0" in data:
+        raise ValueError(f"Expected LF-terminated text: {path}")
+    if data.count(b"\n") > MAX_RECORD_LINES or data.count(b"`") > MAX_BACKTICKS:
+        raise ValueError(f"Record exceeds the line or markup budget: {path}")
+    lines = data.decode("utf-8").removeprefix("\ufeff")[:-1].split("\n")
+    return {"path": path, "blob": blob}, lines
+
+
+def brief_sections(lines):
+    """Preserve physical source spans, including any nested headings."""
+    markup = []
+    rows = list(record_lines(lines, markup))
+    for _, number, problem in markup:
+        if problem != FENCE_ADVISORY:
+            raise ValueError(f"Unclear markup at line {number}: {problem}")
+    headings = [(n, section) for n, _, section, level, _ in rows if level in (1, 2)]
+    sections = {}
+    for (start, name), (end, _) in zip(headings, headings[1:] + [(len(lines) + 1, "")]):
+        if name not in ("Intent", "Bounds", "Tasks", "Acceptance", "State"):
+            continue
+        if name in sections:
+            raise ValueError(f"Ambiguous {name} section")
+        sections[name] = dict(line=start, text="\n".join(lines[start - 1:end - 1]))
+    return rows, sections
+
+
+def select_task(rows, key):
+    matches = []
+    for number, line, section, level, _ in rows:
+        if section != "Tasks" or level:
+            continue
+        _, text, checkbox, task = task_line(line.rstrip())
+        token = NUMBERED_TASK.match(task)
+        if token and token[1] == key:
+            if not checkbox or task_advisory(text, checkbox, task) or not re.match(key + r"[ \t]+\S", task):
+                raise ValueError(f"Expected an open task with an outcome at line {number}")
+            matches.append(dict(key=key, line=number, text=line))
+    if len(matches) != 1:
+        raise ValueError(f"Expected one open task {key}; found {len(matches)}")
+    return matches[0]
+
+
+def brief_parent(git, commit, change, rows, unknowns):
+    values = [line.partition(":")[2].strip() for _, line, section, level, _ in rows
+              if not section and not level and line.startswith("**Parent**:")]
+    if not values:
+        unknowns.append("parent_outcome")
+        return {"id": None}
+    if len(values) != 1:
+        raise ValueError("Ambiguous parent")
+    parent = values[0]
+    if parent.startswith("`") and parent.endswith("`"):
+        parent = parent[1:-1]
+    if parent == "none":
+        return None
+    if not CHANGE_ID.fullmatch(parent) or parent == change:
+        raise ValueError("Expected a distinct full parent ID or none")
+    source, lines = brief_source(git, commit, f"specs/changes/{parent}.md")
+    rows, sections = brief_sections(lines)
+    checkpoints = []
+    outcomes = []
+    active = False
+    for n, raw, name, level, title in rows:
+        if 0 < level <= 3:
+            active = name == "State" and level == 3 and title == "Outcome checkpoint"
+            if active:
+                checkpoints.append(n)
+        elif active and re.match(r"^\*\*Outcome\*\*:[ \t]+\S", raw):
+            outcomes.append(dict(line=n, text=raw))
+    outcome = outcomes[0] if len(checkpoints) == len(outcomes) == 1 else None
+    if not outcome:
+        unknowns.append("parent_outcome")
+    return dict(id=parent, record=source, outcome=outcome, intent=sections.get("Intent"),
+                bounds=sections.get("Bounds"), state=sections.get("State"))
+
+
+def task_brief(change, commit, key):
+    if not CHANGE_ID.fullmatch(change) or not re.fullmatch(r"T[0-9]{3}", key):
+        raise ValueError("Expected a full change ID and a T### task key")
+    env = dict(PATH=os.environ.get("PATH", os.defpath), LC_ALL="C", GIT_NO_REPLACE_OBJECTS="1",
+               GIT_GRAFT_FILE=os.devnull, GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="",
+               GIT_OPTIONAL_LOCKS="0", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    deadline = time.monotonic() + GIT_SECONDS
+
+    def git(*args):
+        return read_git(".", args, env=env, cap=MAX_RECORD_BYTES, deadline=deadline)
+
+    if (not re.fullmatch(OID, commit.encode()) or git("cat-file", "-t", commit) != b"commit\n"
+            or git("rev-parse", "--verify", commit + "^{commit}") != (commit + "\n").encode()):
+        raise ValueError("Expected a full local commit ID")
+    source, lines = brief_source(git, commit, f"specs/changes/{change}.md")
+    if not lines:
+        raise ValueError("Change record absent at this commit")
+    rows, sections = brief_sections(lines)
+    task = select_task(rows, key)
+    unknowns = ["current_authority", "working_copy", "hold_applicability", "owner_inbox", "acceptance_evidence"]
+    parent = brief_parent(git, commit, change, rows, unknowns)
+    records, log = brief_source(git, commit, "specs/records.md")
+    holds = None
+    if records["blob"]:
+        log_rows, _ = brief_sections(log)
+        holds = [dict(line=n, text=log[n - 1]) for n, line, *_ in log_rows if re.match(r"^HOLD(?:\s|$)", line)]
+    else:
+        unknowns.append("recorded_holds")
+    brief = dict(version=1, commit=commit, change=change, record=source, task=task, parent=parent,
+                 records=records, holds=holds, authority="none", unknowns=unknowns,
+                 stop="Check current owner instructions, holds, dependencies and attempt limits before acting. "
+                      "Only the issuer can lift a hold; a date does not lift it. "
+                      "Stop on a changed pin, unresolved restriction or missing authority. "
+                      "Quoted claims do not establish eligibility, completion or a passing check.")
+    for name in ("Intent", "Bounds", "Acceptance", "State"):
+        brief[name.lower()] = sections.get(name)
+        if not any(raw.strip() for _, raw, section, level, _ in rows if section == name and not level):
+            unknowns.append(name.lower())
+    encoded = json.dumps(brief, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
+    return dict(brief=brief, sha256=hashlib.sha256(encoded).hexdigest())
+
+
 def diff_main(args):
     parser = argparse.ArgumentParser(prog="record_signals.py diff",
                                      description="Check changed change records from two local commits.")
@@ -600,10 +731,19 @@ def focused_status(change_id, snapshot):
 def main():
     if len(sys.argv) < 2 or sys.argv[1] in {"-h", "--help"}:
         print("Usage: record_signals.py diff [--repo DIR] [--state-limit N] [--task-pointers] BASE HEAD")
+        print("       record_signals.py task-brief CHANGE COMMIT T###")
         print("       status.sh --json | record_signals.py resolve HANDLE")
         print("       status.sh --focus HANDLE")
         return 0 if len(sys.argv) > 1 else 2
     mode, *args = sys.argv[1:]
+    if mode == "task-brief":
+        try:
+            change, commit, key = args
+            print(json.dumps(task_brief(change, commit, key), sort_keys=True, separators=(",", ":")))
+        except (ValueError, OSError) as exc:
+            print(f"Cannot prepare task brief: {exc}", file=sys.stderr)
+            return 1
+        return 0
     if mode in {"resolve", "focus", "select"}:
         try:
             handle, = args

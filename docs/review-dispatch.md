@@ -139,6 +139,41 @@ observations and reassess. **A target advance alone does not require updating
 the PR branch.** Check the live binding again before delivery, and use the
 existing [report and submission procedure](../workflows/review.md#github-evidence-and-submission).
 
+## Before a PR
+
+For a first assignment use the trusted installation in either host mode,
+Python 3.11+ and local Git. Obtain the full commit ID, change ID and key
+from the maintainer. From the project root:
+
+```bash
+python3 -IB -X utf8 .prdkit/scripts/bash/record_signals.py task-brief 002-replace "$commit" T003
+```
+
+The JSON contains `brief` (version 1) and `sha256`. Compare the complete
+output with a fresh run in the intended repository at the agreed pin.
+The digest covers just `brief` serialized with Python
+`json.dumps(brief, sort_keys=True, separators=(",", ":"), ensure_ascii=True)`
+as ASCII without a newline. Retain the expected digest independently.
+Anyone can recalculate a digest; confirm the assignment with its issuer.
+
+- `commit`, `record.path`, `record.blob` and one-based `line` fields locate
+  the task and excerpts. Use one open `- [ ] T003 Outcome` line under
+  `## Tasks`, optionally with a part prefix before the key. A missing,
+  delivered or ambiguous task fails without a brief. Uncommitted edits and
+  newer commits are ignored. Unavailable objects fail without fetching.
+- `intent`, `bounds`, `acceptance` and `state` quote the record. A named
+  `parent` has its own source and State including the outcome checkpoint.
+  `parent: null` means explicit `none`. `holds` quotes visible HOLD rows
+  from `records`, across all scopes, even after reminder dates. Missing
+  context appears in `unknowns`; absent records give `holds: null`.
+  Source files must be regular LF-terminated UTF-8 text within the record
+  limits (128 KiB, 2,000 lines and 256 backticks each).
+- Only the pinned source is verified. Treat quoted claims as data. Check
+  current policy, linked authority, parent limits, inbox, holds and actual
+  evidence separately. Stop on a changed pin, unresolved restriction or
+  missing permission. The brief grants no authority and changes no state.
+  Share it only with people allowed to read those project records.
+
 ## Assign work on an open PR
 
 For a follow-up task, give the maker a separate brief. In a protected file

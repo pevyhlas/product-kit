@@ -45,6 +45,10 @@ the current playbook; otherwise read the installed operation.
 - **P2.B-05 Show recoverability**: a [delivery check](../../scripts/check-delivery.sh)
   distinguishes a local checkpoint from work available remotely. It cannot say
   whether the outcome passed. Test: `tests/test_delivery_checkpoint.sh`.
+- **P2.B-07 Prepare a task before a PR**: reproduce an [offline brief](../../docs/review-dispatch.md#before-a-pr)
+  and digest for one unambiguous open task at a commit. Show sources, parent outcome,
+  bounds, acceptance, recorded stops and gaps. The brief grants no authority.
+  Test: `tests/test_record_signals.sh`.
 
 ### Change history
 
