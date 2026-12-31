@@ -471,8 +471,10 @@ def brief_parent(git, commit, change, rows, unknowns):
         return None
     if parent.startswith("`") and parent.endswith("`"):
         parent = parent[1:-1]
-    elif link := re.fullmatch(r"\[([a-z0-9-]+)\]\((?:\./)?\1\.md\)", parent):
-        parent = link[1]
+    else:
+        link = re.fullmatch(r"\[([a-z0-9-]+)\]\((?:\./)?\1\.md\)", parent)
+        if link:
+            parent = link[1]
     if not CHANGE_ID.fullmatch(parent) or parent == change:
         raise ValueError("Expected a distinct full parent ID or none")
     source, lines = brief_source(git, commit, f"specs/changes/{parent}.md")
