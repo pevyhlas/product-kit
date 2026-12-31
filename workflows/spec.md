@@ -349,7 +349,9 @@ bash .prdkit/scripts/bash/split-spec.sh --preview
    and include its matching bullet. Put the group's rules and deeper headings
    inside it. In combined sections indent details under each item. For shared
    prose or subheadings, separate requirements from qualities and constraints
-   from non-goals first. Resolve unfamiliar sections, duplicate headings and
+   from non-goals first. Combined headings link to any items moved to a second
+   page. Follow these links from open changes and check the intended item.
+   Resolve unfamiliar sections, duplicate headings (including generated titles) and
    competing files with the maintainer. Never overwrite another layout.
 2. Use a complete checkout so no tracked document is hidden. Check local inline
    Markdown links in `SPEC.md`, open changes, design, inbox and

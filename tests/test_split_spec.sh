@@ -58,6 +58,8 @@ cat > specs/changes/001-book.md <<'MD'
 
 ## Intent
 Follow [the journey](../SPEC.md#journeys).
+Check [one-second confirmation](../SPEC.md#requirements-and-qualities).
+Respect [excluded sales](../SPEC.md#constraints-and-non-goals).
 
 ## Tasks
 - [ ] T001 Show available slots.
@@ -88,6 +90,8 @@ assert_contains "$OUTPUT" 'J-01 -> specs/product/journeys/j-01-reschedule.md'
 assert_contains "$OUTPUT" 'P1.B-01 -> specs/parts/p1-calendar.md'
 assert_contains "$OUTPUT" 'D-01 -> specs/architecture/decisions.md'
 assert_contains "$OUTPUT" 'Update specs/changes/001-book.md'
+assert_contains "$OUTPUT" 'specs/product/requirements.md#requirements-and-qualities -> qualities.md'
+assert_contains "$OUTPUT" 'specs/product/constraints.md#constraints-and-non-goals -> non-goals.md'
 assert_eq '' "$(git status --porcelain)"
 plan="${OUTPUT##* }"
 
@@ -205,6 +209,20 @@ sed 's/### Guests/### J-02 Guests/; s/### Hosts/### J-01 Hosts/' .git/audiences 
 refuse_preview 'does not match'
 assert_eq '' "$(git status --porcelain)"
 
+it 'preview and apply reject anchors duplicated by generated headings'
+sed 's/#hosts/#cancel/; s/### Guests/### J-01 Guests/; s/### Hosts/### J-02 Hosts/
+/^- \*\*J-02/a\
+#### Cancel\
+Only after confirmation.
+' .git/audiences > specs/SPEC.md
+echo '[When?](../SPEC.md#cancel)' >> specs/changes/001-book.md
+refuse_preview 'ambiguous specs/product/journeys/j-02-cancel.md#cancel'
+sed '/^## Problem and users/a\
+### Linked pages
+' specs/SPEC.md > .git/edit && mv .git/edit specs/SPEC.md
+refuse_preview 'ambiguous specs/product.md#linked-pages'
+assert_eq '' "$(git status --porcelain)"
+
 it 'cancelling while retiring the source restores the entire checkpoint'
 mkdir .git/cancel
 cat > .git/cancel/python3 <<'SH'
@@ -244,6 +262,17 @@ assert_contains "$(cat specs/product/requirements.md)" 'Supporting evidence 270.
 assert_contains "$(cat specs/architecture.md)" 'How long should a held slot last?'
 assert_eq '## Left open' "$(grep '^## ' specs/architecture.md | tail -1)"
 assert_contains "$(cat specs/architecture/decisions.md)" '[Requirement](../product/requirements.md#requirements-and-qualities)'
+it 'an open change can reach both halves of each combined section from the old heading'
+assert_contains "$(cat specs/changes/001-book.md)" '[one-second confirmation](../product/requirements.md#requirements-and-qualities)'
+assert_contains "$(cat specs/changes/001-book.md)" '[excluded sales](../product/constraints.md#constraints-and-non-goals)'
+requirements=$(awk '/^## / {show=($0=="## Requirements and qualities")} show' specs/product/requirements.md)
+constraints=$(awk '/^## / {show=($0=="## Constraints and non-goals")} show' specs/product/constraints.md)
+assert_contains "$requirements" 'R-01 Keep booking'
+assert_contains "$requirements" '[Qualities](qualities.md)'
+assert_contains "$(cat specs/product/qualities.md)" 'Q-01 Fast** (validated): Confirm in a second.'
+assert_contains "$constraints" 'C-01 Private'
+assert_contains "$constraints" '[Non-goals](non-goals.md)'
+assert_contains "$(cat specs/product/non-goals.md)" 'N-01 Sell tickets'
 assert_contains "$(cat README.md)" 'specs/architecture/decisions.md#d-01-confirm-first'
 assert_eq '' "$(git diff -- specs/design.md)"
 run doctor

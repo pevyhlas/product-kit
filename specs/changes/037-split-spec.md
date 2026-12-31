@@ -22,6 +22,16 @@ the maintainer conversation on 2026-12-31. Stop on ambiguous groups and
 check references before confirmation. One extra A1 attempt (four total),
 alongside A2's third. No change to Direction or approval requirements.
 
+IN-6b259223dcdd rev 1: owner selected “One final correction (Recommended)”
+in the maintainer conversation on 2026-12-31. Link separated pages under
+the original heading, check rendered anchors before confirmation and repeat
+validation and independent review. A1 five total, A2 four total, fix 3/3.
+
+IN-1c6ace4ba9b8 rev 1: owner selected “Repair invocation (Recommended)”
+in the maintainer conversation on 2026-12-31. One additional correction
+limited to passing a valid directory to the reader. A1 six total, A2 five
+total, fix 4/4. Repeat validation and independent review.
+
 ## Spec edits
 
 | Level | ID | Edit | Note |
@@ -49,6 +59,24 @@ design review and the final owner gate for the new part contract.
 
 ### Alternatives for T001
 
+The third correction printed both new links but passed a missing root to
+the heading reader's subprocess. The installed suite stopped with 11 failed
+assertions and 101 passes. The authorized repair supplies a valid working
+directory for the stdin reader.
+The installed Markdown reader already handles stdin. A separate rendering
+library would add a dependency and still need a working invocation.
+Alternatively leave automatic migration blocked and proceed with #494.
+
+The [next review](https://github.com/pevyhlas/product-kit/pull/489#pullrequestreview-6568361860)
+confirmed the prior fixes. A link to a combined section can still lose access
+to the quality it described. A generated title can collide with an existing
+anchor after preview. A link label alone cannot identify the intended item.
+
+Prefer linking every separated destination from the original heading and
+checking rendered anchors before confirmation. A Markdown renderer could
+detect duplicate anchors but cannot infer link intent. Alternatively decline
+these combined-section links and require manual mapping before migration.
+
 The [review examples](https://github.com/pevyhlas/product-kit/pull/489#pullrequestreview-6567342651)
 show that links can resolve to the wrong audience. A shared condition can
 also become detached from a quality. Preview can miss a cross-page reference
@@ -62,26 +90,25 @@ this requires revisiting the proposed contract.
 
 ## Checks
 
-Linux installed fixtures on the correction for ab67c651: 151 split and 55
-spec-only assertions passed. The added cases first reproduced 26 failures.
-Check explicit journey groups, rejection of shared prose, reference coverage
-in memory, whitespace and cancellation rollback. Keep the prior failures
-and validation of the closing revision with PR #489.
+The installed cases reproduced 12 failures on the previous implementation.
+After the reader repair, Linux passed 174 split and 55 spec-only assertions.
+Check both combined headings, journey and index collisions, reference coverage,
+whitespace and cancellation rollback. Retain all previous failures with PR #489.
 
 ## Acceptance
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P1.B-04 | test_split_spec.sh: Direction and open work reach the right audience; sparse checkout, Doctor, repeat | 4 | PASS |
-| A2 | P1.B-04 | test_split_spec.sh: small project, ambiguous group, separated reference, conflict and rollback | 3 | PASS |
+| A1 | P1.B-04 | test_split_spec.sh: open changes reach journeys and both halves of combined sections, Doctor, repeat | 6 | PASS |
+| A2 | P1.B-04 | test_split_spec.sh: small project, ambiguity, duplicate headings, references, conflict and rollback | 5 | PASS |
 
 ## State
 
 **Step**: review
 **Waiting on**: nothing
-**Next**: Verify the closing revision in CI and obtain design review and owner approval.
+**Next**: Repeat full validation and independent design review on the closing revision.
 
 037-split-spec, [draft #489](https://github.com/pevyhlas/product-kit/pull/489).
-T001: review fixes 2/3; A1 4/4, A2 3/3. No further attempts authorized.
-Source delivery authorized subject to validation. Fresh independent
-review and separate T3 owner approval required before merge. No release.
+T001: review fixes 4/4; A1 6/6, A2 5/5. No further corrections authorized.
+The owner approved the planned T3 scope subject to green CI and independent
+review. Prior review failed on 69f4a755. No release.
