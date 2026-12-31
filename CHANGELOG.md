@@ -22,6 +22,8 @@ change by change.
 
 ### Fixed
 
+- Revision comparisons can miss replaced files. `dependency-evidence.sh`
+  compares exported and installed identities and flags affected checks (#497).
 - The shutdown fixture waits for all three guards before sending TERM.
   Queue tests report startup failures from the current invocation without
   exposing private stderr or changing the launcher's deadlines (#363).

@@ -4,6 +4,9 @@ One failed-switch test can inform two booking promises: preserve the old
 appointment and show its confirmed time. The same test run on a different
 service, revision or release lane may prove neither.
 
+For checks that use another project's output, [compare installed inputs](dependency-evidence.md)
+to see which observations a new export, tool or platform could affect.
+
 Use the optional `evidence-scope.sh` diagnostic (Python 3.11+) when several
 obligations share evidence. Supply **trusted** project policy, never a proposal
 that drops a duty. Each literal scope identifies the applicable combination of

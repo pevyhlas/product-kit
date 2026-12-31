@@ -29,6 +29,10 @@ promises and policies. Product-Kit does not certify external standards.
   [adoption gate](../../docs/ci-gates.md#adoption-gate--check-adoptionsh) checks
   the installation. Neither substitutes for the project’s own tests.
   Test: `tests/test_record_signals.sh` and `tests/test_adoption_gate.sh`.
+- **P6.B-06 Trace installed inputs**: consumers can [compare artifact evidence](../../docs/dependency-evidence.md)
+  offline to find which checks depend on changed or uncertain inputs. Unrelated
+  checks stay separate. Matching measurements establish no approval or authorship.
+  Test: `tests/test_dependency_evidence.sh`.
 - **P6.B-04 Find shared proof**: the optional [scope comparison](../../docs/evidence-scope.md)
   groups obligations by control. Unknown scope, a different revision or policy,
   and missing or stale references stay visible. A match invites inspection;
