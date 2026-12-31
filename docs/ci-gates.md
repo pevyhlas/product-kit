@@ -682,7 +682,9 @@ approval minimum at that observation. Refresh it when reviews or refs change.
   Unknown reasons include `preview`, `host-unavailable` and `carry-unavailable`.
   For example, if push activity cannot establish the tip when a review
   was submitted, an approval that depends on carrying that review can be
-  `unknown`. A verified exact-head approval still counts.
+   `unknown` only for requirements that reviewer could satisfy. An unreadable
+   owner opt-in affects only unresolved owner carry. Verified exact-head
+   approvals still count.
 
 For example, list the outstanding actions without interpreting messages:
 

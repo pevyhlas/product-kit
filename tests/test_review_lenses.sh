@@ -150,6 +150,23 @@ assert_eq 1 "$STATUS"; assert_eq '1001' "$(jq -r '.blocking[].reviewer' <<< "$OU
 assert_eq true "$(jq '(.blocking|length)==1 and .result=="fail" and
     ([.approval_obligations.items[].status]==["satisfied","satisfied"])' <<< "$OUTPUT")"
 
+it 'only a possible design approval leaves T3 design carry unresolved'
+policy "$separate" '- publisher-approval: diff-carry'
+for reviewer in 1001 1004; do
+    tier T3
+    fx_pr 7 "$head" "{\"pushes\":[{\"before\":\"0000000000000000000000000000000000000000\",
+        \"after\":\"$head\",\"timestamp\":\"2026-01-02T00:00:00Z\"}]}"
+    review APPROVED "$reviewer"
+    fx_owner_review 7 APPROVED "$head" '{"submittedAt":"2026-01-03T00:00:00Z"}'
+    gate
+    assert_eq 1 "$STATUS" "$OUTPUT"
+    assert_contains "$OUTPUT" 'approval for the design area'
+    expected='["complete","missing","no-qualifying-review","satisfied"]'
+    if [ "$reviewer" = 1004 ]; then expected='["partial","unknown","carry-unavailable","satisfied"]'; fi
+    assert_eq "$expected" "$(jq -c '.approval_obligations |
+        [.coverage,.items[0].status,.items[0].reason,.items[1].status]' <<< "$OUTPUT")" "$OUTPUT"
+done
+
 it 'T3 per-PR owner approval does not carry forward an independent design approval'
 tier T3
 policy "$separate" '- owner-approval: per-pr'

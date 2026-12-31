@@ -843,6 +843,8 @@ for fault in graphql:PrdkitOwnerComments graphql:PrdkitOwnerComments:cursor-1; d
     GH_STUB_FAIL="$fault" GH_STUB_PAGE_SIZE=1 assert_opt_in_exact_required
     assert_contains "$OUTPUT" 'owner approval opt-in could not be read'
     assert_eq unknown "$(jq -r '.approval_obligations.items[]|select(.role=="owner").status' <<< "$OUTPUT")"
+    assert_eq '["partial","satisfied","exact-head","carry-unavailable"]' "$(jq -c '.approval_obligations |
+        [.coverage,.items[0].status,.items[0].reason,.items[1].reason]' <<< "$OUTPUT")"
     assert_not_contains "$OUTPUT" "$hint"
     if [[ "$fault" == *cursor-1 ]]; then
         assert_contains "$(cat "$GH_STUB_DIR/requests")" 'endCursor=cursor-1'
@@ -861,6 +863,10 @@ rm "$route"
 fx_owner_review 7 APPROVED "$h"
 GH_STUB_FAIL=graphql:PrdkitOwnerComments online
 assert_eq 0 "$STATUS" 'comment failure cannot invalidate an exact-head approval'
+assert_eq true "$(jq '. as $gate | .approval_obligations |
+    .coverage=="complete" and (.items|length)==2 and all(.items[];
+        .status=="satisfied" and .reason=="exact-head" and .evidence.given_on==$gate.head and
+        (.evidence.review as $id | any($gate.reviews[]; .review==$id)))' <<< "$OUTPUT")"
 assert_not_contains "$OUTPUT" '"owner_approval"'
 assert_not_contains "$OUTPUT" 'could not be read'
 

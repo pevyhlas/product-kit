@@ -317,23 +317,24 @@ github_review_publisher_diffs() { # root private-work head trusted-target (empty
         ! base="$(git -C "$root" merge-base --all "$target_oid" "$head" 2>/dev/null)" ||
         ! [[ "$base" =~ ^[0-9a-f]{40}$ ]] ||
         ! github_review_publisher_patch "$root" "$base" "$head" > "$work/head-patch" 2>/dev/null; then
-        publisher_carry_gap=true
+        publisher_carry_gaps="$candidates"
         return 0
     fi
     while IFS= read -r commit; do
         git -C "$root" merge-base --is-ancestor "$commit" "$head" 2>/dev/null ||
-            { [ "$?" = 1 ] || publisher_carry_gap=true; continue; }
+            { [ "$?" = 1 ] || publisher_carry_gaps+="$commit"$'\n'; continue; }
         base="$(git -C "$root" merge-base --all "$target_oid" "$commit" 2>/dev/null)" ||
-            { publisher_carry_gap=true; continue; }
+            { publisher_carry_gaps+="$commit"$'\n'; continue; }
         [[ "$base" =~ ^[0-9a-f]{40}$ ]] || continue
         github_review_publisher_patch "$root" "$base" "$commit" > "$work/given-patch" 2>/dev/null ||
-            { publisher_carry_gap=true; continue; }
+            { publisher_carry_gaps+="$commit"$'\n'; continue; }
         cmp -s "$work/given-patch" "$work/head-patch" ||
-            { [ "$?" = 1 ] || publisher_carry_gap=true; continue; }
+            { [ "$?" = 1 ] || publisher_carry_gaps+="$commit"$'\n'; continue; }
         # Only the trusted entry can establish a linear range or prove the merge.
         # Failure denies this carry, not the host evidence or an independent approval.
         if [ ! -s "$SCRIPT_DIR/review_merge.py" ] || ! command -v python3 >/dev/null; then
-            publisher_carry_gap=true
+            # The runtime is unavailable for this candidate and every remaining tip.
+            publisher_carry_gaps+="$commit"$'\n'"$(cat)"
             warnings+=("Publisher diff-carry unavailable: $runtime_error")
             return 0
         fi
@@ -341,7 +342,7 @@ github_review_publisher_diffs() { # root private-work head trusted-target (empty
             [ "$detail" = "history-ok $commit $head" ]; then
             printf '%s\n' "$commit" >> "$work/publisher-diffs" || return 1
         else
-            publisher_carry_gap=true
+            publisher_carry_gaps+="$commit"$'\n'
             case "$detail" in ''|*[[:cntrl:]]*) detail="$runtime_error" ;; esac
             warnings+=("Publisher diff-carry from $commit refused: $detail")
         fi
@@ -396,7 +397,10 @@ github_review_decide() { # private-work head close-parent [file of verified owne
                      ($r.tip_unknown or $r.at_tip or $r.commit.oid=="unknown")) or
                     ($close_parent!="" and ($r.commit.oid=="unknown" or
                         ($r.commit.oid==$close_parent and $r.tip_unknown))))
-                then .publisher_gap=true else . end) |
+                then .publisher_gap=$entry.reviewer
+                elif $r.role=="publisher" and $r.state=="APPROVED" and $r==$submissions[-1] and $r.publisher_origin
+                then .uncredited={reviewer:$entry.reviewer,origin:$r.publisher_origin}
+                else . end) |
                (if $r.commit.oid==$head then .approval=null else . end) |
                if $r.state=="CHANGES_REQUESTED" then .blocking += [$entry + {commit:$r.commit.oid}] else . end
            end))' "$work/pages")" || return 1
@@ -421,14 +425,24 @@ github_review_decide() { # private-work head close-parent [file of verified owne
     RC_ERROR=""
 }
 
-# Join only the evidence already selected by the gate. Never replay a page,
-# interpret report prose or test identity eligibility while formatting JSON.
+# Join selected evidence and unresolved candidates to the gate's trusted mapping.
+# Never replay a page or interpret report prose while formatting JSON.
 github_approval_facts() {
     printf '%s\n' "$1" "$approvals" "$approval_replay" "$areas" "${path_policy:-null}" "${owner_evidence:-null}" |
-        jq -ecs --arg head "$head" --argjson owner_gap "$owner_carry_gap" --argjson publisher_gap "$2" '
+        jq -ecs --arg head "$head" --argjson owner_gap "$owner_carry_gap" --arg lenses "$lenses" \
+        --rawfile gaps <(printf "%s" "$2") '
         . as [$items,$reviews,$replay,$areas,$policy,$carry] |
         ($owner_gap or any($replay[]; .rejected=="unknown")) as $owner_incomplete |
-        ($publisher_gap or any($replay[]; .publisher_gap)) as $publisher_incomplete |
+        ($gaps|split("\n")|map({key:.,value:true})|from_entries) as $unverified |
+        [$replay[] | (.publisher_gap // (.uncredited | select(.!=null and $unverified[.origin]) | .reviewer))
+            | tostring] as $pending |
+        # A tier-wide alternative includes every mapped publisher. A named lens
+        # can only be affected by an account mapped to that particular lens.
+        def publisher_incomplete:
+            .lens as $lens |
+            if $lens==null then ($pending|length)>0
+            else any($lenses|split(",")[]|split("=")|select(.[0]==$lens)|.[1]|split("|")[];
+                     . as $id | $pending|index($id)!=null) end;
         def publisher($review):
             first($replay[].approval | select(.role=="publisher" and .review==$review) | del(.role)) // null;
         def owner:
@@ -438,7 +452,7 @@ github_approval_facts() {
         def explain($evidence; $missing):
             if $evidence != null then . + {status:"satisfied",reason:$evidence.kind,evidence:$evidence}
             elif (.role=="owner" and $owner_incomplete) or
-                (.role=="publisher" and $publisher_incomplete and $missing!="exact-head-required")
+                (.role=="publisher" and $missing!="exact-head-required" and publisher_incomplete)
                 then .reason="carry-unavailable"
             else . + {status:"missing",reason:$missing} end;
         $items | map(
@@ -691,12 +705,11 @@ host_review_finish() {
         problems+=("T3 requires a review-lenses mapping for design")
     fi
     if $reviews_fetched; then
-        [ "$publisher_approval" = diff-carry ] || publisher_carry_gap=false
         [ "${#problems[@]}" -eq 0 ] || close_parent=""
         if [ "$tier" = T3 ] && [ "$owner_approval" = exact-head-opt-in ]; then
             if ! owner_opt_in="$(github_review_owner_opt_in "$work" 2>/dev/null)"; then
                 owner_opt_in='{}'; owner_opt_in_unavailable=true
-                approval_read_gap=true
+                owner_carry_gap=true
             fi
         fi
         if [ "$tier" = T3 ] && { [ "$owner_approval" = per-pr ] || [ "$owner_opt_in" != '{}' ]; }; then

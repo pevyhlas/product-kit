@@ -167,7 +167,7 @@ fi
 problems=(); warnings=(); tier=""; record_at=""; record_only=false; start=""
 authority=none; pr_head=""; approvals='[]'; blocking='[]'; head_is_pr_head=false
 lenses=""; areas='[]'; reviews_fetched=false; host_policy_known=false
-approval_read_gap=false; publisher_carry_gap=false
+publisher_carry_gaps=""
 owner_evidence=""; rejected_owner_commits='[]'; repointed='[]'
 publisher_approval=""; reviews_carried='[]'; close_parent=""; closes=false
 sweep_paths=""
@@ -1245,7 +1245,7 @@ approval_obligations() {
     if $online; then reason="host-unavailable"; fi
     items="$(approval_requirements "$reason")"
     if [ "$authority" = host ] && $head_is_pr_head && [ "$pr_head" = "$head" ] &&
-        ! $approval_read_gap && facts="$(github_approval_facts "$items" "$publisher_carry_gap")" && [ -n "$facts" ]; then
+        facts="$(github_approval_facts "$items" "$publisher_carry_gaps")" && [ -n "$facts" ]; then
         printf '%s' "$facts"
     else
         printf '{"coverage":"unknown","reason":"%s","items":%s}' "$reason" "$items"
