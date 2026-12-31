@@ -125,9 +125,13 @@ class Brief(unittest.TestCase):
         self.assertEqual(brief["parent"]["stays_owner"], {"line": 1, "text": "## Stays owner\n- None."})
         self.assertIsNone(brief["stays_owner"])
 
-        self.record.write_text(RECORD.replace("## Tasks", "## Escalate if\n- <!-- hidden -->\n"
-                                               "### Example\n- Not a direct bullet.\n## Tasks"))
+        example = RECORD.replace("## Tasks", "## Escalate if\n- <!-- hidden -->\n"
+                                 "### Example\n- Not a direct bullet.\n## Tasks")
+        self.record.write_text(example)
         self.parent.write_text("## Bounds\n- Delivery paths\n")
+        self.run_brief(self.commit(), reject=True)
+
+        self.record.write_text(example.replace("- <!-- hidden -->", "<!-- hidden -->"))
         brief = json.loads(self.run_brief(self.commit()))["brief"]
         for field in ("stays_owner", "escalate_if", "parent_stays_owner", "parent_escalate_if"):
             self.assertIn(field, brief["unknowns"])
