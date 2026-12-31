@@ -79,6 +79,71 @@ class Brief(unittest.TestCase):
         self.assertEqual(brief["task"]["text"], TASK)
         self.assertEqual(brief["bounds"]["text"], "## Bounds" + bounds.split("## Bounds")[1].rstrip())
 
+    def test_owner_restrictions(self):
+        for path, target in ((self.record, "task"), (self.parent, "parent")):
+            with self.subTest(target=target):
+                original = path.read_text()
+                limits = {"Stays owner": "## Stays owner\n- Cancellation fees.\n+ Changing the refund period.",
+                          "Escalate if": "## Escalate if\n* Replacement requires a fee.\n  Stop before charging."}
+                boundary = "## Tasks" if target == "task" else "## State"
+                source = original.replace(boundary, "\n".join(limits.values()) + "\n" + boundary)
+                if target == "task":
+                    source = source.replace("## Bounds", '## Bounds\n- Delivery paths: ["src/**"]')
+                    source = source.replace("**Step**: build", "**Step**: specified\n**Feature status**: pending")
+                path.write_text(source)
+                rows = [r.split("\x1f") for r in self.reference("spec_change_metadata", path, "decision")]
+                owners = [int(row[2]) for row in rows if row[0] == "owner"]
+                self.assertEqual(len(owners), 3)
+                pin = self.commit()
+                path.write_text(original)
+                brief = json.loads(self.run_brief(pin))["brief"]
+                context = brief if target == "task" else brief["parent"]
+                self.assertEqual(brief["authority"], "none")
+                blob = self.git("rev-parse", pin + ":" + str(path.relative_to(self.repo)))
+                self.assertEqual(context["record"]["blob"], blob)
+                for label, expected in limits.items():
+                    start, = [int(r[2]) for r in rows if r[:2] == ["section", label]]
+                    key = label.lower().replace(" ", "_")
+                    self.assertIn(key, context)
+                    quote = context[key]
+                    self.assertEqual(quote["line"], start)
+                    self.assertEqual(quote["text"], expected)
+                    for row in rows:
+                        if row[:2] == ["owner", label]:
+                            line = int(row[2])
+                            self.assertEqual(quote["text"].splitlines()[line - start], source.splitlines()[line - 1])
+                    self.assertNotIn(("" if target == "task" else "parent_") + key, brief["unknowns"])
+
+    def test_missing_restrictions(self):
+        self.record.write_text(RECORD.replace("## Bounds", '## Bounds\n- Delivery paths: ["src/**"]')
+                               .replace("**Step**: build", "**Step**: specified\n**Feature status**: pending"))
+        self.parent.write_text("## Stays owner\n- None.\n## Escalate if\n<!-- - Hidden -->\n- [ ] Example\n")
+        brief = json.loads(self.run_brief(self.commit()))["brief"]
+        for field in ("stays_owner", "escalate_if", "parent_escalate_if"):
+            self.assertIn(field, brief["unknowns"])
+        self.assertNotIn("parent_stays_owner", brief["unknowns"])
+        self.assertEqual(brief["parent"]["stays_owner"], {"line": 1, "text": "## Stays owner\n- None."})
+        self.assertIsNone(brief["stays_owner"])
+
+        self.record.write_text(RECORD.replace("## Tasks", "## Escalate if\n- <!-- hidden -->\n"
+                                               "### Example\n- Not a direct bullet.\n## Tasks"))
+        self.parent.write_text("## Bounds\n- Delivery paths\n")
+        brief = json.loads(self.run_brief(self.commit()))["brief"]
+        for field in ("stays_owner", "escalate_if", "parent_stays_owner", "parent_escalate_if"):
+            self.assertIn(field, brief["unknowns"])
+
+    def test_ambiguous_restrictions(self):
+        for path in (self.record, self.parent):
+            original = path.read_text()
+            for title in ("Stays owner", "Escalate if"):
+                for marker in ("  ## " + title, "## " + title + " ##", "## " + title + "\n- One.\n## " + title):
+                    with self.subTest(record=path.name, marker=marker):
+                        path.write_text(original + marker + "\n- Check before charging.\n")
+                        rows = self.reference("spec_change_metadata", path, "decision")
+                        self.assertTrue(any(r.startswith("owner\x1f" + title + "\x1f") for r in rows))
+                        self.run_brief(self.commit(), reject=True)
+            path.write_text(original)
+
     def test_task_scope(self):
         for header, prefix, issue in (
             ("**Parts**: P1", "(P2) ", "outside"),

@@ -174,7 +174,16 @@ Anyone can recalculate a digest; confirm the assignment with its issuer.
   `Parent` can share a header line with other fields separated by `·`.
   Use the full ID, plain, in backticks or linked to its matching sibling
   record. `parent: null` means explicit `none`, `N/A` or `—`.
-  `holds` quotes visible HOLD rows
+- For [delegated delivery](../workflows/review.md#approval-and-delegated-delivery),
+  `stays_owner` and `escalate_if` quote the reserved decisions and stop
+  conditions with their starting lines. Check these on the task record
+  and its parent. Use exact `## Stays owner` and `## Escalate if` headings
+  and direct prose bullets. With either section, delivery paths, a specified
+  step or a feature status, a missing section gives `null` and a missing
+  prose bullet adds the field to `unknowns` (`parent_` for a parent).
+  Ambiguous sections stop the brief. Other records omit these fields.
+  An omitted field never delegates a decision.
+- `holds` quotes visible HOLD rows
   from `records`, across all scopes, even after reminder dates. Missing
   context appears in `unknowns`; absent records give `holds: null`.
   An unfinished comment or code fence in the change, parent or records

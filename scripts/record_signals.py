@@ -477,6 +477,9 @@ def brief_lines(lines, *, assignment=False):
         raise ValueError("Unclosed comment or code fence at end of input")
 
 
+BRIEF_LIMITS = {"Stays owner": "stays_owner", "Escalate if": "escalate_if"}
+
+
 def brief_sections(lines, *, assignment=False):
     """Use column-zero record headings, preserving nested examples in each span."""
     rows = []
@@ -498,7 +501,7 @@ def brief_sections(lines, *, assignment=False):
         rows.append((n, raw, section, level))
     sections = {}
     for (start, name), (end, _) in zip(headings, headings[1:] + [(len(lines) + 1, "")]):
-        if name not in ("Intent", "Bounds", "Tasks", "Acceptance", "State"):
+        if name not in ("Intent", "Bounds", "Tasks", "Acceptance", "State") and name not in BRIEF_LIMITS:
             continue
         if name in sections:
             raise ValueError(f"Ambiguous {name} section")
@@ -558,6 +561,47 @@ def check_task_part(rows, part):
         raise ValueError(f"Expected task part {part} in one explicit Parts field")
 
 
+def brief_restrictions(lines, sections, unknowns, prefix=""):
+    """Keep delegated delivery limits separate from holds and from permission."""
+    # Decision delivery uses record_signals visibility and exact headings.
+    # Compare with the brief's own scan before quoting either source span.
+    headings = set()
+    bullets = set()
+    delegated = False
+    active = None
+    end = 0
+    for n, raw, _, level, title in record_lines(lines):
+        if level:
+            if active and level <= 2 and n != end + 1:
+                raise ValueError(f"Ambiguous {active} section boundary at line {n}")
+            active = None
+            if level == 2 and title in BRIEF_LIMITS:
+                if (lines[n - 1] != "## " + title or title in headings
+                        or sections.get(title, {}).get("line") != n):
+                    raise ValueError(f"Ambiguous {title} section at line {n}")
+                headings.add(title)
+                active = title
+                end = n + sections[active]["text"].count("\n")
+        elif active:
+            if n > end:
+                raise ValueError(f"Ambiguous {active} section boundary at line {n}")
+            if re.match(r"^[-+*][ \t]+[^ \t]", raw) and not re.match(r"^[-+*][ \t]+\[[ xX]\]", raw):
+                bullets.add(active)
+        if ("**Feature status**:" in raw or re.search(r"\*\*Step\*\*:[ \t]*specified\b", raw)
+                or re.match(r"^[ \t]*(?:[-+*][ \t]+)?(?:\*\*)?Delivery paths(?:\*\*)?[ \t]*(?:[:=]|$)", raw)):
+            delegated = True
+    if headings != BRIEF_LIMITS.keys() & sections.keys():
+        raise ValueError("Ambiguous owner restriction headings")
+    if not headings and not delegated:
+        return {}
+    result = {}
+    for title, field in BRIEF_LIMITS.items():
+        result[field] = sections.get(title)
+        if title not in bullets:
+            unknowns.append(prefix + field)
+    return result
+
+
 def brief_parent(git, commit, change, rows, unknowns):
     values = [value for label, value in header_fields(rows) if label == "Parent"]
     if not values:
@@ -596,7 +640,8 @@ def brief_parent(git, commit, change, rows, unknowns):
     if not outcome:
         unknowns.append("parent_outcome")
     return dict(id=parent, record=source, outcome=outcome, intent=sections.get("Intent"),
-                bounds=sections.get("Bounds"), state=sections.get("State"))
+                bounds=sections.get("Bounds"), state=sections.get("State"),
+                **brief_restrictions(lines, sections, unknowns, "parent_"))
 
 
 def task_brief(change, commit, key):
@@ -636,6 +681,7 @@ def task_brief(change, commit, key):
         brief[name.lower()] = sections.get(name)
         if not any(raw.strip() for _, raw, section, level in rows if section == name and not level):
             unknowns.append(name.lower())
+    brief.update(brief_restrictions(lines, sections, unknowns))
     encoded = json.dumps(brief, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
     return dict(brief=brief, sha256=hashlib.sha256(encoded).hexdigest())
 
