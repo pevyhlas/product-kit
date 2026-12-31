@@ -49,20 +49,30 @@ P2.B-03 serves R-03 and R-04. Preserve P2.I-02 and authority. No new invariant.
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P2.B-03 | Installed playbooks and local focused status after three trials | 1 | PASS |
-| A2 | P2.I-02 | Fresh reader compares obligations, reversal and reading cost | 1 | FAIL |
+| A1 | P2.B-03 | Installed playbooks and local focused status after three trials | 2 | PASS |
+| A2 | P2.I-02 | Fresh reader compares obligations, reversal and reading cost | 2 | PASS |
 
 ## State
 
-**Step**: build
-**Waiting on**: nothing
-**Next**: Repeat the trial with controls and the original decision preserved.
+**Step**: review
+**Waiting on**: independent design review and hosted checks
+**Next**: Verify the closed revision and review the local-only handoff.
 
 On Linux at f0d439b, 167 workflow assertions passed. In a host-none trial
 the fresh reader recovered both tasks, the failed check, one remaining
 attempt, the reversal and the pilot hold from 30 lines including expansion.
 The history omitted the original allocation, dates and some controls.
-Keep those details and direct run links in the next comparison.
+
+At 9fa5fe7, 169 workflow assertions passed. A second reader in an offline
+clone (synthetic dc48415) recovered those details, the decision to restore
+the second version and the same next action: one local replay including four
+new cases, then stop. The failed third attempt and unrun pilot remain open.
+The installed bounds check identified the local-only constraint omitted from
+both versions of the fixture record. The first trial date remains unknown.
+
+Decision reading fell from 44 nonblank lines (2,273 bytes) to 25 plus 5
+linked lines (1,720 bytes). Four run summaries (496 bytes), policy, guidance
+and project checks were separate. This does not measure real project uptake.
 
 The owner approved #495 within the plan, subject to independent review
 and green CI. No release or adoption change.
