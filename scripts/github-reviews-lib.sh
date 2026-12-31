@@ -374,7 +374,7 @@ github_review_decide() { # private-work head close-parent [file of verified owne
             # A marker can enable only a live owner approval. Comments
             # preserve it under opt-in replay; objections and dismissals revoke it.
             (if $marker_gap and $r.role=="owner" and $r.author.__typename=="User" and $r.state!="COMMENTED"
-             then .marker_pending=($r.state=="APPROVED") else . end) |
+             then .marker_candidate=(if $r.state=="APPROVED" then $r.commit.oid else null end) else . end) |
             if $per_pr and $r.role=="owner" and
                 ($mode!="exact-head-opt-in" or
                     ($r.author.__typename=="User" and ($opt_in | has($r.author.databaseId|tostring)))) then
@@ -442,7 +442,7 @@ github_approval_facts() {
         # Neither newline-separated list of commit IDs can contain a colon.
         ($gap_lists|split(":")) as [$gaps,$owner_gaps] |
         ($owner_gaps|split("\n")|map({key:.,value:true})|from_entries) as $unreadable |
-        ($owner_gap or any($replay[]; .marker_pending or .rejected=="unknown" or
+        ($owner_gap or any($replay[]; .rejected=="unknown" or
             (.rejected!=null and $unreadable[.rejected]))) as $owner_incomplete |
         ($gaps|split("\n")|map({key:.,value:true})|from_entries) as $unverified |
         [$replay[] | (.publisher_gap // (.uncredited | select(.!=null and $unverified[.origin]) | .reviewer))
@@ -503,7 +503,7 @@ github_review_per_pr_owners() { # root private-work head close-parent
         while IFS= read -r commit; do
             if GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 git -C "$root" merge-base --is-ancestor "$commit" "$head" 2>/dev/null; then
                 printf '%s\n' "$commit" >> "$work/owner-ancestors" || return 1
-            elif [ "$?" != 1 ]; then
+            elif [ "$?" != 1 ] || [ "$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null)" != false ]; then
                 owner_ancestry_gaps+="$commit"$'\n'
             fi
         done <<< "$candidates"
@@ -703,6 +703,30 @@ owner_policy_change_since() { # approved head merge-base (empty: no base) -> set
     return 1
 }
 
+# With comments unavailable, rule out only candidates that would fail even
+# with a marker. Keep these hypothetical policy checks out of the gate result.
+github_owner_markers_irrelevant() {
+    local candidates commit owner_policy_change owner_policy_problem owner_policy_base
+    local GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""
+    export GIT_NO_REPLACE_OBJECTS GIT_NO_LAZY_FETCH GIT_ALLOW_PROTOCOL
+    candidates="$(jq -r '[.[].marker_candidate // empty] | unique[]' <<< "$approval_replay")" || return 1
+    [ -n "$candidates" ] || return 0
+    spec_objects_local "$root" &&
+        [ "$(git -C "$root" rev-parse --is-shallow-repository)" = false ] || return 1
+    while IFS= read -r commit; do
+        [ "$commit" != unknown ] && [ "$commit" != "$head" ] || return 1
+        if git -C "$root" merge-base --is-ancestor "$commit" "$head"; then
+            $base_trusted && [ -n "$start" ] || return 1
+            owner_policy_change=""
+            owner_policy_change_since "$commit" "$head" "$start" "$close_entry_path" &&
+                [ -n "$owner_policy_change" ] || return 1
+        elif [ "$?" != 1 ]; then
+            return 1
+        fi
+    done <<< "$candidates"
+    return 0
+}
+
 host_review_finish() {
     local root="$1" policy_at="$2" start="$4" head="$5" tier="$6" close_parent="$7" work="$8"
     local close_entry_path="$9" carried_owner=null owner_policy_problem="" owner_policy_base=""
@@ -792,6 +816,9 @@ host_review_finish() {
                     else
                         owner_required="T3 also requires a review-owner APPROVED review on the exact PR head $head"
                         if $owner_opt_in_unavailable; then
+                            if [ "${json:-false}" = true ] && ! github_owner_markers_irrelevant >/dev/null 2>&1; then
+                                owner_carry_gap=true
+                            fi
                             problems+=("$owner_required; the owner approval opt-in could not be read")
                         else
                             problems+=("$owner_required")

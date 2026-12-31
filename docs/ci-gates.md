@@ -683,9 +683,11 @@ approval minimum at that observation. Refresh it when reviews or refs change.
   For example, if push activity cannot establish the tip when a review
   was submitted, an approval that depends on carrying that review can be
   `unknown` only for requirements that reviewer could satisfy. An unreadable
-  opt-in matters only if an owner approval could carry. With no such
-  approval, the owner requirement is `missing`. A publisher approval is
-  also `missing` when verified history rules out carry, for example after
+  opt-in matters only if an owner approval could carry. For example, if
+  local history proves the only approved commit is no longer an ancestor
+  after a rewrite, the owner requirement is `missing` even when comments
+  are unavailable. A missing commit object leaves carry `unknown`. A publisher
+  approval is also `missing` when verified history rules out carry, for example after
   an extra commit on top of a base merge. Unavailable history leaves the
   affected requirement `unknown`. Verified exact-head approvals still count.
 

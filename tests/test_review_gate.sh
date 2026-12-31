@@ -848,6 +848,35 @@ for state in absent CHANGES_REQUESTED DISMISSED; do
         [.coverage,.items[0].status,.items[1].status,.items[1].reason]' <<< "$OUTPUT")" "$state"
 done
 
+it 'an unreadable marker matters only for approvals that local history has not ruled out'
+owner_facts() {
+    jq -c '.approval_obligations |
+        [.coverage,.items[0].status,.items[1].status,.items[1].reason,.items[1].evidence]' <<< "$OUTPUT"
+}
+obsolete='["complete","satisfied","missing","no-qualifying-review",null]'
+uncertain='["partial","satisfied","unknown","carry-unavailable",null]'
+prior_tip="$(git commit-tree "$h^{tree}" -p "$opt_approved" -m 'before amending the tip')"
+run git merge-base --is-ancestor "$prior_tip" "$h"
+assert_eq 1 "$STATUS" 'both tips exist but the approved tip is off the branch'
+reset_opt_in "$opt_approved"
+fx_owner_review 7 APPROVED "$prior_tip"
+fx_owner_review 7 COMMENTED "$h"
+owner_comment "$carry" "$t1"
+assert_opt_in_exact_required
+assert_eq "$obsolete" "$(owner_facts)" 'readable marker'
+GH_STUB_FAIL=graphql:PrdkitOwnerComments assert_opt_in_exact_required
+assert_eq "$obsolete" "$(owner_facts)" 'unreadable marker after rewrite'
+assert_not_contains "$OUTPUT" '"owner_approval_not_ancestors"'
+fx_owner_review 7 APPROVED "$opt_approved" '{"author":{"databaseId":1005}}'
+GH_STUB_FAIL=graphql:PrdkitOwnerComments assert_opt_in_exact_required
+assert_eq "$uncertain" "$(owner_facts)" 'a different owner could carry'
+reset_opt_in 1111111111111111111111111111111111111111
+owner_comment "$carry" "$t1"
+assert_opt_in_exact_required
+assert_eq "$uncertain" "$(owner_facts)" 'missing object with marker'
+GH_STUB_FAIL=graphql:PrdkitOwnerComments assert_opt_in_exact_required
+assert_eq "$uncertain" "$(owner_facts)" 'missing object and unreadable marker'
+
 it 'unavailable or incomplete comment pages discard even a valid marker'
 reset_opt_in "$opt_approved"
 owner_comment "$carry" "$t1"
@@ -898,6 +927,9 @@ printf 'name: PR workflow change\n' > .github/workflows/new.yml
 git add .github/workflows/new.yml; git commit -qm 'edit review policy'
 carry_reviews "$merge_approved"
 assert_policy_carry_refused "$h" .github/workflows/new.yml
+GH_STUB_FAIL=graphql:PrdkitOwnerComments assert_opt_in_exact_required
+assert_eq "$obsolete" "$(owner_facts)" 'a marker cannot override a proven policy change'
+assert_not_contains "$OUTPUT" '"owner_approval_policy_change"'
 git checkout -q --detach "$merged_head"
 printf 'fix a review finding\n' > source.txt
 git add source.txt; git commit -qm 'fix review finding'
