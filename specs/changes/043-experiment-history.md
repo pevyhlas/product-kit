@@ -49,14 +49,20 @@ P2.B-03 serves R-03 and R-04. Preserve P2.I-02 and authority. No new invariant.
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P2.B-03 | Installed playbooks and local focused status after three trials | 0 | NOT_RUN |
-| A2 | P2.I-02 | Fresh reader compares obligations, reversal and reading cost | 0 | NOT_RUN |
+| A1 | P2.B-03 | Installed playbooks and local focused status after three trials | 1 | PASS |
+| A2 | P2.I-02 | Fresh reader compares obligations, reversal and reading cost | 1 | FAIL |
 
 ## State
 
 **Step**: build
 **Waiting on**: nothing
-**Next**: Verify the installed local route for 043-experiment-history.
+**Next**: Repeat the trial with controls and the original decision preserved.
+
+On Linux at f0d439b, 167 workflow assertions passed. In a host-none trial
+the fresh reader recovered both tasks, the failed check, one remaining
+attempt, the reversal and the pilot hold from 30 lines including expansion.
+The history omitted the original allocation, dates and some controls.
+Keep those details and direct run links in the next comparison.
 
 The owner approved #495 within the plan, subject to independent review
 and green CI. No release or adoption change.

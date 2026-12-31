@@ -79,8 +79,9 @@ next decision, link one short history from State to the PR or to durable
 [local evidence](review.md#local-review-closing-and-integration). Keep raw logs
 outside the spec. Use one entry per trial:
 
-- Acceptance ID, hypothesis, variable changed and sample selection.
-- Before → after with units, sample counts, revision, environment and evidence link.
+- Date, acceptance ID, hypothesis, variable changed, controls and sample selection.
+- Before → after with units, sample counts, revision, environment and a direct
+  link to the run. Preserve the source and scope of each owner decision.
 - Keep, reject or revert; name the alternative and why it lost. Link a reversal
   to the original trial and identify the restored revision and any retest.
 

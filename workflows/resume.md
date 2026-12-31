@@ -52,6 +52,7 @@ merge commit and original PR evidence; check remaining tasks even if merged.
 For [experiments](change.md#experiment-history), start with State. Check the
 linked trial and any reversal behind the next decision against current requirements.
 Report which approach remains, why, attempts left and what still needs testing.
+Check any stall signal against sourced limits and holds before acting.
 If the evidence is missing or conflicts, mark that conclusion unknown and
 recover the source before relying on it.
 

@@ -183,6 +183,8 @@ for file in planning implementation compact resume; do
 done
 assert_contains "$change" '## Experiment history' "the linked section exists"
 assert_contains "$change" 'Ordinary changes need no experiment history' "no extra record by default"
+assert_contains "$change" 'variable changed, controls and sample selection' "keep the comparison interpretable"
+assert_contains "$change" 'Preserve the source and scope of each owner decision' "retain earlier authorizations"
 assert_contains "$change" 'A revert never restores attempts' "failures survive a reversal"
 assert_contains "$change" 'Earlier evidence cannot clear a changed requirement' "rerun after a changed promise"
 assert_contains "$compact" 'verify the link from the receiving checkout' "recovery must work away from the author"
