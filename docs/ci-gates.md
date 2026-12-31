@@ -680,6 +680,9 @@ approval minimum at that observation. Refresh it when reviews or refs change.
   or `exact-head-opt-in`). Otherwise evidence is null. Missing means
   `no-qualifying-review` or `exact-head-required` for an explicit lens.
   Unknown reasons include `preview`, `host-unavailable` and `carry-unavailable`.
+  For example, if push activity cannot establish the tip when a review
+  was submitted, an approval that depends on carrying that review can be
+  `unknown`. A verified exact-head approval still counts.
 
 For example, list the outstanding actions without interpreting messages:
 

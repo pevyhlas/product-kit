@@ -177,6 +177,7 @@ github_review_bind_pushes() { # private work directory and PR head
                     carry_chain(.submittedAt) then $tip else null end)
             else . end) |
             # The close exception also needs the commit to have been the tip at submission.
+            .tip_unknown = ($tip=="unknown") |
             .at_tip = ($tip!="unknown" and $tip==.commit.oid);
         {pages: ($reviews | map(.reviews.nodes |= map(bind))),
          repointed: [$reviews[].reviews.nodes[] | select(moved) |
@@ -388,6 +389,14 @@ github_review_decide() { # private-work head close-parent [file of verified owne
                      $entry + {given_on:$close_parent,kind:"close-parent"}
                      else $entry + {given_on:$r.publisher_origin,kind:"diff-carry"} end) | .blocking=[]
            else
+               # A latest approval may lack an observable tip or a continuous
+               # push chain. Preserve this distinction only for the explanation.
+               (if $r.role=="publisher" and $r.state=="APPROVED" and $r==$submissions[-1] and
+                   ((($r|has("publisher_origin")) and $r.publisher_origin==null and
+                     ($r.tip_unknown or $r.at_tip or $r.commit.oid=="unknown")) or
+                    ($close_parent!="" and ($r.commit.oid=="unknown" or
+                        ($r.commit.oid==$close_parent and $r.tip_unknown))))
+                then .publisher_gap=true else . end) |
                (if $r.commit.oid==$head then .approval=null else . end) |
                if $r.state=="CHANGES_REQUESTED" then .blocking += [$entry + {commit:$r.commit.oid}] else . end
            end))' "$work/pages")" || return 1
@@ -418,6 +427,8 @@ github_approval_facts() {
     printf '%s\n' "$1" "$approvals" "$approval_replay" "$areas" "${path_policy:-null}" "${owner_evidence:-null}" |
         jq -ecs --arg head "$head" --argjson owner_gap "$owner_carry_gap" --argjson publisher_gap "$2" '
         . as [$items,$reviews,$replay,$areas,$policy,$carry] |
+        ($owner_gap or any($replay[]; .rejected=="unknown")) as $owner_incomplete |
+        ($publisher_gap or any($replay[]; .publisher_gap)) as $publisher_incomplete |
         def publisher($review):
             first($replay[].approval | select(.role=="publisher" and .review==$review) | del(.role)) // null;
         def owner:
@@ -426,8 +437,8 @@ github_approval_facts() {
                 else {reviewer,review,given_on:$head,kind:"exact-head"} end) // null;
         def explain($evidence; $missing):
             if $evidence != null then . + {status:"satisfied",reason:$evidence.kind,evidence:$evidence}
-            elif (.role=="owner" and $owner_gap) or
-                (.role=="publisher" and $publisher_gap and $missing!="exact-head-required")
+            elif (.role=="owner" and $owner_incomplete) or
+                (.role=="publisher" and $publisher_incomplete and $missing!="exact-head-required")
                 then .reason="carry-unavailable"
             else . + {status:"missing",reason:$missing} end;
         $items | map(

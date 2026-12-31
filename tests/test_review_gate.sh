@@ -971,6 +971,8 @@ assert_eq "per-pr $given" "$(jq -r '.owner_approval | "\(.mode) \(.commit)"' <<<
 pushed "$given" 2026-01-01T00:00:00Z "$moved" 2026-01-02T00:00:00Z # a push in the submission second
 online; assert_eq 1 "$STATUS" 'a review from the second of a push counts on no commit, not the earlier tip'
 assert_eq "unknown unknown" "$(jq -r '[.reviews_repointed[].given_on] | join(" ")' <<< "$OUTPUT")"
+assert_eq '["partial","satisfied","unknown","carry-unavailable"]' "$(jq -c \
+    '.approval_obligations | [.coverage,.items[0].status,.items[1].status,.items[1].reason]' <<< "$OUTPUT")"
 pushed "$moved" 2026-01-02T00:00:00Z # the activity no longer shows the given head; a tie is not later
 online; assert_eq 1 "$STATUS" 'a review from the same second as the push is moved, to an unknown commit'
 assert_eq "unknown unknown" "$(jq -r '[.reviews_repointed[].given_on] | join(" ")' <<< "$OUTPUT")"
@@ -1095,6 +1097,7 @@ online; assert_eq 1 "$STATUS" 'first arrival alone cannot establish the close ca
 assert_eq 0 "$(jq '.reviews | length' <<< "$OUTPUT")"
 pushed "$close_approved" "$t2" "$close_head" "$t3"
 online; assert_eq 1 "$STATUS" 'a push in the submission second leaves the origin unknown'
+assert_eq unknown "$(jq -r '.approval_obligations.items[0].status' <<< "$OUTPUT")"
 pushed "$close_approved" "$t1" "$close_head" "$t3"
 online; assert_eq 0 "$STATUS" "control: the parent was the tip at submission: $OUTPUT"
 
@@ -1460,16 +1463,23 @@ pushed "$given" "$t1" "$moved" "$t3"
 cp "$f.diff-carry" "$f"
 
 it 'an unknown or non-ancestor given-on commit cannot carry a publisher approval'
+assert_publisher_origin_unknown() {
+    assert_eq '["partial","unknown","carry-unavailable",null,"satisfied","exact-head"]' "$(jq -c \
+        '.approval_obligations | [.coverage,(.items[0]|.status,.reason,.evidence),(.items[1]|.status,.reason)]' <<< "$OUTPUT")"
+}
 pushed "$given" "$t1" "$moved" "$t2"
 assert_publisher_carry_refused 'the ref moved in the submission second'
 assert_eq unknown "$(jq -r '.reviews_repointed[0].given_on' <<< "$OUTPUT")"
+assert_publisher_origin_unknown
 pushed "$moved" "$t3"
 assert_publisher_carry_refused 'activity has no tip from before the moved review was submitted'
 assert_eq unknown "$(jq -r '.reviews_repointed[0].given_on' <<< "$OUTPUT")"
+assert_publisher_origin_unknown
 other="$(git commit-tree "$given^{tree}" -p "$carry_base" -m 'same diff on a rewritten branch')"
 pushed "$other" "$t1" "$moved" "$t3"
 assert_publisher_carry_refused 'same diff on a non-ancestor'
 assert_eq "$other" "$(jq -r '.reviews_repointed[0].given_on' <<< "$OUTPUT")"
+assert_eq missing "$(jq -r '.approval_obligations.items[0].status' <<< "$OUTPUT")"
 pushed "$given" "$t1" "$moved" "$t3"
 
 it 'publisher carry needs the submission tip even when the reported SHA arrived earlier'
@@ -1545,6 +1555,9 @@ while IFS= read -r fixture; do
         assert_eq "$reported" "$(jq -r '.reviews_carried[].given_on' <<< "$OUTPUT")" "$label: carry origin"
     elif jq -e --arg head "$moved" 'any(.[]; .after==$head)' <<< "$events" >/dev/null; then
         assert_publisher_carry_refused "$label"
+        case "$label" in
+            'missing transition across submission'|'push in the submission second') assert_publisher_origin_unknown ;;
+        esac
     else
         online; assert_eq 1 "$STATUS" "$label"
         assert_contains "$OUTPUT" 'Cannot read the push activity' "$label"
@@ -1556,6 +1569,7 @@ push_activity "$(jq -c 'select(.label=="missing transition across submission") |
 publisher_review APPROVED "$moved" '{"submittedAt":"2026-01-07T00:00:00Z"}'
 online; assert_eq 0 "$STATUS"
 assert_eq true "$(jq '.reviews_carried == [] and [.reviews[].role] == ["publisher","owner"]' <<< "$OUTPUT")"
+assert_eq complete "$(jq -r '.approval_obligations.coverage' <<< "$OUTPUT")"
 
 git checkout -q --detach "$reported"; moved="$reported"
 pushed "$given" "$t1" "$moved" "$t3"
