@@ -1,0 +1,1 @@
+- 2026-12-31 045-dependency-evidence: Trace installed artifacts to affected downstream checks — P6.B-06 — implemented — commit de3efc1122bc88216142e7da1d3035e5218d3d8d
