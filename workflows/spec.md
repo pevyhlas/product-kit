@@ -351,8 +351,11 @@ bash .prdkit/scripts/bash/split-spec.sh --preview
    prose or subheadings, separate requirements from qualities and constraints
    from non-goals first. Combined headings link to any items moved to a second
    page. Follow these links from open changes and check the intended item.
-   Resolve unfamiliar sections, duplicate headings (including generated titles) and
-   competing files with the maintainer. Never overwrite another layout.
+   Use plain headings, including template titles and journey names. Markup or
+   character references such as `&#83;` can make two headings share an anchor.
+   If preview stops, simplify the headings with the maintainer and update their
+   links, or map the move by hand. Resolve unfamiliar sections, duplicate
+   headings and competing files together. Never overwrite another layout.
 2. Use a complete checkout so no tracked document is hidden. Check local inline
    Markdown links in `SPEC.md`, open changes, design, inbox and
    other project `.md` files. Use plain `[label](path#heading)` links. Expand

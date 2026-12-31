@@ -32,6 +32,12 @@ in the maintainer conversation on 2026-12-31. One additional correction
 limited to passing a valid directory to the reader. A1 six total, A2 five
 total, fix 4/4. Repeat validation and independent review.
 
+IN-7de2fa8da310 rev 1: owner selected “Guard ambiguous headings (Recommended)”
+in the maintainer conversation on 2026-12-31. Grant one more correction
+(five total, A1 seven total, A2 six total). Stop before confirmation when
+anchors are uncertain, keep manual mapping, add regression tests, and repeat
+validation and independent review. No new runtime dependency.
+
 ## Spec edits
 
 | Level | ID | Edit | Note |
@@ -58,6 +64,18 @@ design review and the final owner gate for the new part contract.
 ## Tasks
 
 ### Alternatives for T001
+
+The [review of 79342ad](https://github.com/pevyhlas/product-kit/pull/489#pullrequestreview-6574001026)
+found a custom title containing `&#83;upport` renders as `Support`. It takes
+the moved rule's anchor. Doctor passes but the link opens the page title.
+The installed tests passed without this case. Which other forms of inline
+markup change the rendered destination is unknown.
+
+The helper now requires plain headings before confirmation, including
+generated titles. Manual mapping remains available. A full
+Markdown renderer would add a dependency and still need platform-specific
+anchor rules. Alternatively pause automatic splitting and keep single-file
+specs until the owner revisits the supported heading syntax.
 
 The third correction printed both new links but passed a missing root to
 the heading reader's subprocess. The installed suite stopped with 11 failed
@@ -95,12 +113,18 @@ After the reader repair, Linux passed 174 split and 55 spec-only assertions.
 Check both combined headings, journey and index collisions, reference coverage,
 whitespace and cancellation rollback. Retain all previous failures with PR #489.
 
+The first template fixture stopped at a malformed table boundary. Moving
+the rule below the table reproduced the unsafe plan on 79342ad (28 failed,
+217 passed). The corrected helper passed all 245 assertions, including the
+open change, entities, links, comments, HTML, nested headings and generated
+journey titles. Spec-only passed 55 assertions. No live consumer trial.
+
 ## Acceptance
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P1.B-04 | test_split_spec.sh: open changes reach journeys and both halves of combined sections, Doctor, repeat | 6 | PASS |
-| A2 | P1.B-04 | test_split_spec.sh: small project, ambiguity, duplicate headings, references, conflict and rollback | 5 | PASS |
+| A1 | P1.B-04 | test_split_spec.sh: open changes reach journeys and both halves of combined sections, Doctor, repeat | 7 | PASS |
+| A2 | P1.B-04 | test_split_spec.sh: small project, ambiguity, duplicate headings, references, conflict and rollback | 6 | PASS |
 
 ## State
 
@@ -109,6 +133,6 @@ whitespace and cancellation rollback. Retain all previous failures with PR #489.
 **Next**: Repeat full validation and independent design review on the closing revision.
 
 037-split-spec, [draft #489](https://github.com/pevyhlas/product-kit/pull/489).
-T001: review fixes 4/4; A1 6/6, A2 5/5. No further corrections authorized.
+T001: review fixes 5/5; A1 7/7, A2 6/6. No further corrections authorized.
 The owner approved the planned T3 scope subject to green CI and independent
-review. Prior review failed on 69f4a755. No release.
+review. Prior review failed on 69f4a755 and 79342ad. No release.

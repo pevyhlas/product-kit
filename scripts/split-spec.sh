@@ -70,11 +70,23 @@ def links(root, files, data=None):
 
 def headings(root, path, text=None):
     command = '''awk "$SPEC_SKIP_AWK $SPEC_HEADING_AWK"'
-        !spec_skip($0) && (depth=spec_heading($0)) {
-            print NR "\\037" depth "\\037" heading_title
+        { raw = $0 }
+        !spec_skip($0) {
+            depth = spec_heading($0)
+            if (depth)
+                print NR "\\037" depth "\\037" (raw == $0 ? heading_title : "")
+            else if ($0 ~ /^([ \\t]|>|([-+*]|[0-9]+[.)])[ \\t]+)+#+([ \\t]|$)/)
+                print NR "\\037" 0 "\\037"
         }' "$2"'''
     filename, data = (Path(root) / path, None) if text is None else ("-", text.encode())
-    return {int(n): (int(depth), title) for n, depth, title in rows(command, root, [filename], data)}
+    result = {}
+    for n, depth, title in rows(command, root, [filename], data):
+        # A renderer can decode entities, drop markup or hide a link destination.
+        # Only derive anchors from plain text, including generated page titles.
+        require(anchor(title) and all(c.isalpha() or c.isdecimal() or c in " -—–.,:;!?()/’'" for c in title),
+                f"{path}:{n}: use a plain heading at column one or map the split by hand")
+        result[int(n)] = (int(depth), title)
+    return result
 
 def anchor(title):
     return re.sub(r"[^\w -]", "", title).lower().replace(" ", "-")

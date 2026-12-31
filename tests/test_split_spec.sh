@@ -151,6 +151,8 @@ if [ ! -f specs/SPEC.md ]; then finish; exit 1; fi
 
 it 'unsupported groupings and references require a decision before migration'
 refuse_preview() {
+    local before
+    before=$(git diff -- specs)
     run split --preview
     assert_eq 1 "$STATUS" "$1"
     assert_contains "$OUTPUT" "$1" "$1"
@@ -159,6 +161,7 @@ refuse_preview() {
     assert_eq 1 "$STATUS" "$1"
     assert_contains "$OUTPUT" "$1" "$1"
     assert_file specs/SPEC.md
+    assert_eq "$before" "$(git diff -- specs)"
     git restore specs/SPEC.md README.md specs/changes/001-book.md
 }
 sed '/^## Requirements and qualities/a\
@@ -221,6 +224,29 @@ sed '/^## Problem and users/a\
 ### Linked pages
 ' specs/SPEC.md > .git/edit && mv .git/edit specs/SPEC.md
 refuse_preview 'ambiguous specs/product.md#linked-pages'
+assert_eq '' "$(git status --porcelain)"
+
+it 'a rendered template title cannot take the anchor of a linked rule'
+template=.prdkit/templates/architecture-template.md
+cp "$template" .git/architecture-original
+for title in '&#83;upport' '&#x53;upport' '<em>Support</em>' '[Support](design.md)' 'S<!-- note -->upport'; do
+    printf '# <Product> %s\n' "$title" > "$template"
+    sed '/^## P1 Calendar/i\
+\
+### Booking Support\
+Only account owners are eligible.
+' specs/SPEC.md > .git/edit && mv .git/edit specs/SPEC.md
+    echo '[Eligibility](../SPEC.md#booking-support)' >> specs/changes/001-book.md
+    refuse_preview 'specs/architecture.md:1: use a plain heading'
+done
+cp .git/architecture-original "$template"
+it 'the same guard covers source headings and titles generated from journey bullets'
+printf '\n### Booking &#83;upport\n' >> specs/SPEC.md
+refuse_preview 'use a plain heading'
+sed 's/J-01 Reschedule/J-01 Re\&amp;schedule/' specs/SPEC.md > .git/edit && mv .git/edit specs/SPEC.md
+refuse_preview 'use a plain heading'
+printf '\n- ### Booking Support\n' >> specs/SPEC.md
+refuse_preview 'use a plain heading'
 assert_eq '' "$(git status --porcelain)"
 
 it 'cancelling while retiring the source restores the entire checkpoint'
