@@ -39,9 +39,6 @@ to bind input and output. Missing information leaves scope unresolved.
 
 ## Tasks
 
-- [ ] T001 Distinguish changed, unknown and unrelated inputs; installed tests
-- [ ] T002 Trace affected checks in a fresh offline reading after T001
-
 ## Checks
 
 Preserve P6.I-01. No pin, installation, host, review or release action.
@@ -50,13 +47,20 @@ Preserve P6.I-01. No pin, installation, host, review or release action.
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P6.B-06 | Installed synthetic artifact comparisons | 0 | NOT_RUN |
-| A2 | P6.I-01 | Fresh reading of the offline report | 0 | NOT_RUN |
+| A1 | P6.B-06 | Installed synthetic artifact comparisons | 1 | PASS |
+| A2 | P6.I-01 | Fresh reading of the offline report | 1 | PASS |
 
 ## State
 
-**Step**: build
-**Waiting on**: nothing
-**Next**: Test exact, renamed, missing, transformed and divergent outputs.
+**Step**: review
+**Waiting on**: independent design review and CI
+**Next**: Verify the final revision of 045-dependency-evidence.
+
+The base lacked the installed helper. The new suite passed 71 assertions.
+Both host modes produced identical reports without changing the files.
+From 3,410 bytes alone a fresh reader selected export, screenshot and
+integration for refresh after a tool change. Integration and font preview
+still needed platform evidence. Contrast needed a mapping. The independent
+simulation stayed separate. No downstream run or authorship was verified.
 
 Owner approved the plan within #497, subject to independent review and CI.
