@@ -39,8 +39,6 @@ independent of input changes. Do not select a winning run.
 
 ## Tasks
 
-- [ ] T001 Show affected checks and preserve unresolved observations; installed evidence trials
-
 ## Checks
 
 P6.B-05 supports J-06, R-04 and R-11. No new quality or invariant.
@@ -49,14 +47,25 @@ P6.B-05 supports J-06, R-04 and R-11. No new quality or invariant.
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P6.B-05 | Synthetic Git revisions, input changes and missing evidence | 0 | NOT_RUN |
-| A2 | R-11 | Mixed outcomes, local-only operation and fresh-reader comparison | 0 | NOT_RUN |
+| A1 | P6.B-05 | Synthetic Git revisions, input changes and missing evidence | 1 | PASS |
+| A2 | R-11 | Mixed outcomes, local-only operation and fresh-reader comparison | 1 | PASS |
 
 ## State
 
-**Step**: build
-**Waiting on**: nothing
-**Next**: Exercise an installed comparison on synthetic histories.
+**Step**: review
+**Waiting on**: independent design review and hosted checks
+**Next**: Verify the closed revision and repeat the trial on macOS in CI.
 
-042-evidence-freshness. Approved #494 design within the plan, subject to
-independent design review and green CI. No release or consumer action.
+042-evidence-freshness at dd9a1d2 on Linux: baseline lacked the command.
+The installed helper passed 59 assertions including cancellation and local
+object reads. All 27 existing evidence scope assertions still passed.
+
+A separate host-none installation produced identical reports twice without
+changing any files. On synthetic 001-book at 199ba0b a fresh reviewer read
+six summary lines (314 bytes) without expansion, identified the changed rule,
+current pass, failed inspection and missing trial, and reserved judgment on
+the prior pass. Checking the full report and source (7,136 bytes) uncovered
+no other blocker. This measures a projection of five checks, not project uptake.
+
+Owner approved #494 design within the plan, subject to independent review
+and green CI. No release or consumer action.
