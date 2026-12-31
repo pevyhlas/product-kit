@@ -38,8 +38,6 @@ record sections, parent and recorded stops to the same tree. Keep gaps visible.
 
 ## Tasks
 
-- [ ] T001 Recover one pinned task and its limits offline; record signals
-
 ## Checks
 
 The new behavior supports J-02 and R-03. No new quality or invariant.
@@ -49,16 +47,20 @@ The new behavior supports J-02 and R-03. No new quality or invariant.
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
 | A1 | P2.B-07 | Installed record signals: repeatability, selection, pins and stops | 1 | PASS |
-| A2 | R-03 | Recover the assignment and limits from the brief; existing PR route | 0 | NOT_RUN |
+| A2 | R-03 | Recover the assignment and limits from the brief; existing PR route | 1 | PASS |
 
 ## State
 
-**Step**: build
+**Step**: review
 **Waiting on**: nothing
-**Next**: Confirm hosted assignment compatibility and prepare review.
+**Next**: Full validation and fresh independent design review on the closing revision.
 
 Linux, reader blob a937b30a9f65c07ddabdef2801efaf887b7db52a:
 test_record_signals.sh passed 54 assertions. The baseline lacked task-brief.
+At c49dacd, a clean host-none installation reproduced the synthetic brief
+byte for byte. It shows T003 after T002, H-1 still in force and two attempts
+with a failed check. Existing test_review_lenses.sh passed 391 assertions.
+Verify fresh-reader understanding during independent review. Live use unknown.
 
 Owner approved #484 design and source delivery, conditional on additive scope,
 green CI and independent review. No holds recorded. No release or rollout.
