@@ -1,0 +1,1 @@
+- 2026-12-31 042-evidence-freshness: Compare declared inputs and keep missing acceptance evidence visible — R-04, R-11 — implemented (#494) — commit 434eb01bb84a8242f5d2132e5464c69c7c6599e5

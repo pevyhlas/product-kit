@@ -33,6 +33,11 @@ promises and policies. Product-Kit does not certify external standards.
   groups obligations by control. Unknown scope, a different revision or policy,
   and missing or stale references stay visible. A match invites inspection;
   it cannot prove the obligation. Test: `tests/test_evidence_scope.sh`.
+- **P6.B-05 Identify checks to repeat**: [acceptance evidence](../../docs/evidence-scope.md#which-checks-need-repeating)
+  distinguishes observations on the candidate from older results with changed,
+  unchanged or unknown inputs. Failed inspections, inconclusive runs and missing
+  human trials remain visible even when automation passes.
+  Test: `tests/test_evidence_freshness.sh`.
 - **P6.I-01 Report the actual authority**: a local structural result checks the
   record and applicable policy. A GitHub preview lacks live approval. Only a
   successful live evaluation can report host-verified review. Enforced by:
