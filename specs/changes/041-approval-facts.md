@@ -37,8 +37,6 @@ project the tier minimum, any-of groups, path requirements and owner separately.
 
 ## Tasks
 
-- [ ] T001 Identify outstanding roles and evidence gaps; review gate and lens cases
-
 ## Checks
 
 The explanation supports J-06 and preserves P5.I-01. No new quality or invariant.
@@ -47,19 +45,20 @@ The explanation supports J-06 and preserves P5.I-01. No new quality or invariant
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P3.B-04 | Review lenses and gate: role, alternatives, paths and carry | 0 | NOT_RUN |
-| A2 | P5.I-01 | Owner scope, preview, objections and incomplete evidence | 0 | NOT_RUN |
+| A1 | P3.B-04 | Review lenses and gate: role, alternatives, paths and carry | 2 | PASS |
+| A2 | P5.I-01 | Owner scope, preview, objections and incomplete evidence | 2 | PASS |
 
 ## State
 
-**Step**: build
-**Waiting on**: nothing
-**Next**: Finish installed gate and lens checks on 041-approval-facts.
+**Step**: review
+**Waiting on**: hosted checks and independent design review
+**Next**: Verify the closing head of 041-approval-facts.
 
 The baseline missed 31 lens assertions. Initial gate and lens runs were
 interrupted by edits to the running test files. The missing-tool fixture
-also omitted od, which prevented reading the record. Retain the logs and
-recheck the complete suites. The owner scope suite passed 96 assertions.
+also omitted od, which prevented reading the record. Counting those runs
+as attempt one, the full reruns passed on 7bf9217: 1,264 gate assertions
+and 424 lens assertions. The owner scope suite passed 96 assertions.
 
 On Linux, 12 paired synthetic observations against 1524284 had identical
 exit codes, text, diagnostics and prior JSON fields. A design review filled
