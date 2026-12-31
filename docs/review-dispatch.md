@@ -163,7 +163,10 @@ Anyone can recalculate a digest; confirm the assignment with its issuer.
   newer commits are ignored. Unavailable objects fail without fetching.
 - `intent`, `bounds`, `acceptance` and `state` quote the record. A named
   `parent` has its own source and State including the outcome checkpoint.
-  `parent: null` means explicit `none`. `holds` quotes visible HOLD rows
+  `Parent` can share a header line with other fields separated by `·`.
+  Use the full ID, plain, in backticks or linked to its matching sibling
+  record. `parent: null` means explicit `none`, `N/A` or `—`.
+  `holds` quotes visible HOLD rows
   from `records`, across all scopes, even after reminder dates. Missing
   context appears in `unknowns`; absent records give `holds: null`.
   Source files must be regular LF-terminated UTF-8 text within the record

@@ -91,6 +91,37 @@ class Brief(unittest.TestCase):
         self.assertIn("current_authority", brief["unknowns"])
         self.assertIn("hold_applicability", brief["unknowns"])
 
+    def test_parent_header(self):
+        expected = json.loads(self.run_brief(self.head))["brief"]["parent"]
+        for header in (
+            "**Opened**: 2026-10-16 · **Parent**: 001-plan · **Tier**: T1",
+            "**Parent**: 001-plan · **Tier**: T1",
+            "   **Tags**: batch·**Parent**:`001-plan`·**Tier**: T1",
+            "**Parent**: [001-plan](001-plan.md)",
+            "**Parts**: P1 · **Parent**: [001-plan](./001-plan.md)",
+            "**Tags**: prose **Parent**: none\n**Parent**: 001-plan",
+        ):
+            with self.subTest(header=header):
+                self.record.write_text(RECORD.replace("**Parent**: `001-plan`", header))
+                brief = json.loads(self.run_brief(self.commit()))["brief"]
+                self.assertEqual(brief["parent"], expected)
+                self.assertNotIn("parent_outcome", brief["unknowns"])
+        for header in ("**Parent**: none · **Parent**: 001-plan",
+                       "**Tags**: batch·**Parent**: 001-plan\n**Parent**: none",
+                       "**Tags**: batch · **Parent**: 001-plan extra",
+                       "**Parent**: [001-plan](other.md)", "**Parent**: [001-plan](../001-plan.md)"):
+            with self.subTest(header=header):
+                self.record.write_text(RECORD.replace("**Parent**: `001-plan`", header))
+                self.run_brief(self.commit(), reject=True)
+        for header in ("**Parent**: N/A", "**Tier**: T1·**Parent**: —", "**Parent**: None"):
+            self.record.write_text(RECORD.replace("**Parent**: `001-plan`", header))
+            self.assertIsNone(json.loads(self.run_brief(self.commit()))["brief"]["parent"])
+        self.record.write_text(RECORD.replace("**Parent**: `001-plan`", "**Tags**: text **Parent**: none")
+                               + "\n# Example\n**Parent**: 001-plan\n")
+        incomplete = json.loads(self.run_brief(self.commit()))["brief"]
+        self.assertEqual(incomplete["parent"], {"id": None})
+        self.assertIn("parent_outcome", incomplete["unknowns"])
+
     def test_repeatability(self):
         first = self.run_brief(self.head)
         clone = self.root / "other checkout"

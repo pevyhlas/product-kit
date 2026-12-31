@@ -447,19 +447,32 @@ def select_task(rows, key):
     return matches[0]
 
 
+def header_fields(rows):
+    """Match spec-lib.sh metadata_header: only a complete field can start a row."""
+    for _, line, _, level, _ in rows:
+        if level >= 2:
+            break
+        if not re.match(r"^ {0,3}\*\*[^*]+\*\*:", line):
+            continue
+        fields = re.split(r"(?:^ {0,3}|·[ \t]*)\*\*([^*]+)\*\*:", line)
+        for label, value in zip(fields[1::2], fields[2::2]):
+            yield label, value.strip()
+
+
 def brief_parent(git, commit, change, rows, unknowns):
-    values = [line.partition(":")[2].strip() for _, line, section, level, _ in rows
-              if not section and not level and line.startswith("**Parent**:")]
+    values = [value for label, value in header_fields(rows) if label == "Parent"]
     if not values:
         unknowns.append("parent_outcome")
         return {"id": None}
     if len(values) != 1:
         raise ValueError("Ambiguous parent")
     parent = values[0]
+    if parent.lower() in ("none", "n/a", "—") or parent == "`none`":
+        return None
     if parent.startswith("`") and parent.endswith("`"):
         parent = parent[1:-1]
-    if parent == "none":
-        return None
+    elif link := re.fullmatch(r"\[([a-z0-9-]+)\]\((?:\./)?\1\.md\)", parent):
+        parent = link[1]
     if not CHANGE_ID.fullmatch(parent) or parent == change:
         raise ValueError("Expected a distinct full parent ID or none")
     source, lines = brief_source(git, commit, f"specs/changes/{parent}.md")
