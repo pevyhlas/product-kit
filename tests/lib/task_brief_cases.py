@@ -122,6 +122,19 @@ class Brief(unittest.TestCase):
         self.assertEqual(incomplete["parent"], {"id": None})
         self.assertIn("parent_outcome", incomplete["unknowns"])
 
+    def test_incomplete_blocks(self):
+        for path in (self.stops, self.record, self.parent):
+            original = path.read_text()
+            for block in ("<!-- example", "```text", "~~~~\n~~~", "```\n~~~", "> ```text"):
+                with self.subTest(path=path.name, block=block):
+                    path.write_text(original.split(HOLD)[0] + block + "\n" + HOLD + "\n")
+                    self.run_brief(self.commit(), reject=True)
+            path.write_text(original)
+        for example in ("<!--\n```text\n-->", "```text\n<!--\n````", "~~~\nHOLD example\n~~~"):
+            self.stops.write_text("# Records\n" + example + "\n" + HOLD + "\n")
+            brief = json.loads(self.run_brief(self.commit()))["brief"]
+            self.assertEqual(brief["holds"], [{"line": 5, "text": HOLD}])
+
     def test_repeatability(self):
         first = self.run_brief(self.head)
         clone = self.root / "other checkout"

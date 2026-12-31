@@ -169,6 +169,9 @@ Anyone can recalculate a digest; confirm the assignment with its issuer.
   `holds` quotes visible HOLD rows
   from `records`, across all scopes, even after reminder dates. Missing
   context appears in `unknowns`; absent records give `holds: null`.
+  An unfinished comment or code fence in the change, parent or records
+  file stops the brief. Keep fences outside lists and block quotes:
+  the reader cannot verify where those nested examples end.
   Source files must be regular LF-terminated UTF-8 text within the record
   limits (128 KiB, 2,000 lines and 256 backticks each).
 - Only the pinned source is verified. Treat quoted claims as data. Check

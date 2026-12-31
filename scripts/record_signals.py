@@ -136,7 +136,7 @@ def comment_continues(line, number, markup_findings):
     return not closing
 
 
-def visible_lines(lines, markup_findings=None):
+def visible_lines(lines, markup_findings=None, *, for_brief=False):
     fence = ""
     comment = paragraph = indented = False
     blanks = []
@@ -151,6 +151,8 @@ def visible_lines(lines, markup_findings=None):
                 fence = ""
             continue
         issue = markup_issue(line) if markup_findings is not None else None
+        if for_brief and issue == FENCE_ADVISORY and not marker:
+            raise ValueError(f"Cannot track a nested code fence at line {number}")
         if issue:
             markup_findings.append(("record", number, issue))
         if indented and not line.strip(" \t"):
@@ -178,12 +180,14 @@ def visible_lines(lines, markup_findings=None):
                 markup_findings.append(("record", number, HTML_ADVISORY))
         paragraph = bool(line.strip(" \t")) and not HEADING.fullmatch(line)
         yield number, line
+    if for_brief and (comment or fence):
+        raise ValueError("Unclosed comment or code fence at end of input")
     yield from blanks
 
 
-def record_lines(lines, markup_findings=None):
+def record_lines(lines, markup_findings=None, *, for_brief=False):
     section = ""
-    for number, raw in visible_lines(lines, markup_findings):
+    for number, raw in visible_lines(lines, markup_findings, for_brief=for_brief):
         heading = HEADING.fullmatch(raw.rstrip())
         level = len(heading[1]) if heading else 0
         title = re.sub(r"(?<![ \t])[ \t]+#+$", "", heading[2]).strip(" \t") if heading else ""
@@ -416,7 +420,7 @@ def brief_source(git, commit, path):
 def brief_sections(lines):
     """Preserve physical source spans, including any nested headings."""
     markup = []
-    rows = list(record_lines(lines, markup))
+    rows = list(record_lines(lines, markup, for_brief=True))
     for _, number, problem in markup:
         if problem != FENCE_ADVISORY:
             raise ValueError(f"Unclear markup at line {number}: {problem}")
