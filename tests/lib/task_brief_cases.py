@@ -58,6 +58,58 @@ class Brief(unittest.TestCase):
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "snapshot")
         return self.git("rev-parse", "HEAD")
 
+    def reference(self, function, path, *args):
+        return subprocess.check_output(
+            ["bash", "-c", 'source "$1" && shift && "$@"', "_", READER.with_name("spec-lib.sh"),
+             function, path, *args], cwd=self.repo, text=True).splitlines()
+
+    def test_recorded_section_boundaries(self):
+        example = "\n  ## Tasks\n  - [ ] T003 Sample assignment\n"
+        bounds = RECORD.split("## Tasks")[0] + example
+        self.record.write_text(bounds + "## State\nStop\n")
+        rows = self.reference("spec_change_metadata", self.record, "carrier")
+        self.assertFalse(any(row.startswith("task\x1f") for row in rows))
+        self.run_brief(self.commit(), reject=True)
+
+        self.record.write_text(bounds + "## Tasks\n" + TASK + "\n")
+        rows = self.reference("spec_change_metadata", self.record, "carrier")
+        task, = [row.split("\x1f") for row in rows if row.startswith("task\x1f")]
+        brief = json.loads(self.run_brief(self.commit()))["brief"]
+        self.assertEqual(brief["task"]["line"], int(task[3]))
+        self.assertEqual(brief["task"]["text"], TASK)
+        self.assertEqual(brief["bounds"]["text"], "## Bounds" + bounds.split("## Bounds")[1].rstrip())
+
+    def test_checkpoint_syntax(self):
+        for separator in ("", " ", "\t"):
+            field = "**Outcome**:" + separator + "No double booking"
+            self.parent.write_text("## State\n### Outcome checkpoint\n" + field + "\n")
+            value = self.reference("spec_change_progress", self.parent)[0].split("\x1f")[0]
+            self.assertEqual(value, "No double booking")
+            brief = json.loads(self.run_brief(self.commit()))["brief"]
+            self.assertEqual(brief["parent"]["outcome"], {"line": 3, "text": field})
+            self.assertNotIn("parent_outcome", brief["unknowns"])
+        for header in ("  ### Outcome checkpoint", "### Outcome checkpoint ###"):
+            self.parent.write_text("## State\n" + header + "\n" + field + "\n")
+            self.assertEqual(self.reference("spec_change_progress", self.parent), [])
+            brief = json.loads(self.run_brief(self.commit()))["brief"]
+            self.assertIsNone(brief["parent"]["outcome"])
+        for extra in ("**Outcome**:", "**Outcome**: Conflict", "### Outcome checkpoint"):
+            self.parent.write_text("## State\n### Outcome checkpoint\n" + field + "\n" + extra + "\n")
+            self.assertEqual(self.reference("spec_change_progress", self.parent)[0].split("\x1f")[-1], "invalid")
+            self.run_brief(self.commit(), reject=True)
+
+    def test_ambiguous_assignment(self):
+        for heading in ("## Tasks ##", "## Tasks <!-- example -->", "  ## Tasks", "```inline```\n## Tasks"):
+            with self.subTest(heading=heading):
+                self.record.write_text(RECORD.replace("## Tasks", heading))
+                rows = self.reference("spec_change_metadata", self.record, "carrier")
+                self.assertFalse(any(row.startswith("task\x1f") for row in rows))
+                self.run_brief(self.commit(), reject=True)
+        for task in ("  " + TASK, "- [ ] **T003** Example", "- [ ] T0<!-- -->03 Example",
+                     TASK + "\n\n    - [x] T003 Duplicate"):
+            self.record.write_text(RECORD.replace(TASK, task))
+            self.run_brief(self.commit(), reject=True)
+
     def run_brief(self, pin, key="T003", change="002-replace", *, reject=False, repo=None):
         proc = subprocess.run([sys.executable, "-IB", READER, "task-brief", change, pin, key],
                               cwd=repo or self.repo, capture_output=True)

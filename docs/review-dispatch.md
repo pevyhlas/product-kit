@@ -158,11 +158,16 @@ Anyone can recalculate a digest; confirm the assignment with its issuer.
 
 - `commit`, `record.path`, `record.blob` and one-based `line` fields locate
   the task and excerpts. Use one open `- [ ] T003 Outcome` line under
-  `## Tasks`, optionally with a part prefix before the key. A missing,
+  `## Tasks`, optionally with a part prefix before the key. Start the
+  heading and assignment at column zero. An indented heading inside a
+  Bounds bullet stays in the quoted Bounds. A missing,
   delivered or ambiguous task fails without a brief. Uncommitted edits and
   newer commits are ignored. Unavailable objects fail without fetching.
 - `intent`, `bounds`, `acceptance` and `state` quote the record. A named
   `parent` has its own source and State including the outcome checkpoint.
+  Use the literal `## State` and `### Outcome checkpoint` headings.
+  The space after `**Outcome**:` is optional. Conflicting outcomes or
+  markup that makes the assignment unclear stop the brief.
   `Parent` can share a header line with other fields separated by `·`.
   Use the full ID, plain, in backticks or linked to its matching sibling
   record. `parent: null` means explicit `none`, `N/A` or `—`.
@@ -174,7 +179,8 @@ Anyone can recalculate a digest; confirm the assignment with its issuer.
   indent literal code outside lists and continuing paragraphs. Backticks
   in the info string prevent a backtick fence from opening. Keep fence
   markers off list bullets and out of quotes; ambiguous markup stops the brief.
-  Source files must be regular LF-terminated UTF-8 text within the record
+  Use regular LF-terminated UTF-8 files without a byte order mark,
+  vertical tabs or form feeds. Keep each file within the record
   limits (128 KiB, 2,000 lines and 256 backticks each).
 - Only the pinned source is verified. Treat quoted claims as data. Check
   current policy, linked authority, parent limits, inbox, holds and actual

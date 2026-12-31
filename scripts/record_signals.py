@@ -181,10 +181,9 @@ def visible_lines(lines, markup_findings=None):
     yield from blanks
 
 
-def record_lines(lines, markup_findings=None, *, for_brief=False):
+def record_lines(lines, markup_findings=None):
     section = ""
-    visible = brief_lines(lines) if for_brief else visible_lines(lines, markup_findings)
-    for number, raw in visible:
+    for number, raw in visible_lines(lines, markup_findings):
         heading = HEADING.fullmatch(raw.rstrip())
         level = len(heading[1]) if heading else 0
         title = re.sub(r"(?<![ \t])[ \t]+#+$", "", heading[2]).strip(" \t") if heading else ""
@@ -410,11 +409,13 @@ def brief_source(git, commit, path):
         raise ValueError(f"Expected LF-terminated text: {path}")
     if data.count(b"\n") > MAX_RECORD_LINES or data.count(b"`") > MAX_BACKTICKS:
         raise ValueError(f"Record exceeds the line or markup budget: {path}")
-    lines = data.decode("utf-8").removeprefix("\ufeff")[:-1].split("\n")
+    if data.startswith(b"\xef\xbb\xbf") or b"\v" in data or b"\f" in data:
+        raise ValueError(f"Ambiguous record whitespace: {path}")
+    lines = data.decode("utf-8")[:-1].split("\n")
     return {"path": path, "blob": blob}, lines
 
 
-def brief_lines(lines):
+def brief_lines(lines, *, assignment=False):
     """Follow spec-lib.sh's SPEC_SKIP_AWK, refusing ambiguous or unfinished blocks."""
     fence = ""
     comment = paragraph = in_list = blank = table = False
@@ -422,6 +423,11 @@ def brief_lines(lines):
         if SEP in line:
             raise ValueError(f"Unexpected record separator at line {number}")
         marker = FENCE.fullmatch(line)
+        # metadata_skip (the task reader) only strips three spaces and
+        # accepts backticks in info strings. Don't guess between readers.
+        if assignment and not comment and marker and (
+                CODE_INDENT.match(line) or (not fence and marker[1][0] == "`" and "`" in marker[2])):
+            raise ValueError(f"Ambiguous task fence at line {number}")
         if fence:
             if marker and marker[1].startswith(fence) and not marker[2].strip(" \t"):
                 fence = ""
@@ -438,6 +444,8 @@ def brief_lines(lines):
             blank = False
             # An indented example can contain a literal fence or comment opener.
             if not in_list and not paragraph and CODE_INDENT.match(line):
+                if assignment and (BULLET.match(line) or line.lstrip().startswith("<!--")):
+                    raise ValueError(f"Ambiguous indented example at line {number}")
                 table = False
                 continue
             if marker and (marker[1][0] == "~" or "`" not in marker[2]):
@@ -445,6 +453,8 @@ def brief_lines(lines):
                 paragraph = table = False
                 continue
             if line.lstrip(" \t").startswith("<!--"):
+                if assignment and line.lstrip(" \t").startswith(("<!-->", "<!--->")):
+                    raise ValueError(f"Ambiguous comment at line {number}")
                 comment = True
                 line = line.lstrip(" \t")[4:]
             elif not marker and markup_issue(line):
@@ -467,10 +477,25 @@ def brief_lines(lines):
         raise ValueError("Unclosed comment or code fence at end of input")
 
 
-def brief_sections(lines):
-    """Preserve physical source spans, including any nested headings."""
-    rows = list(record_lines(lines, for_brief=True))
-    headings = [(n, section) for n, _, section, level, _ in rows if level in (1, 2)]
+def brief_sections(lines, *, assignment=False):
+    """Use column-zero record headings, preserving nested examples in each span."""
+    rows = []
+    headings = []
+    section = ""
+    for n, raw in brief_lines(lines, assignment=assignment):
+        if assignment and raw != lines[n - 1] and (
+                not headings or section == "Tasks" or raw.startswith("#") or lines[n - 1].startswith("#")):
+            raise ValueError(f"Ambiguous inline comment at line {n}")
+        heading = re.match(r"^(##+)[ \t]", raw)
+        level = len(heading[1]) if heading else 0
+        if level == 2:
+            # spec_change_metadata trims titles; spec_change_progress
+            # requires a literal "## State" and space-delimited boundaries.
+            if not assignment and not raw.startswith("## "):
+                raise ValueError(f"Ambiguous parent section at line {n}")
+            section = raw[2:].strip(" \t") if assignment else raw[3:]
+            headings.append((n, section))
+        rows.append((n, raw, section, level))
     sections = {}
     for (start, name), (end, _) in zip(headings, headings[1:] + [(len(lines) + 1, "")]):
         if name not in ("Intent", "Bounds", "Tasks", "Acceptance", "State"):
@@ -483,13 +508,14 @@ def brief_sections(lines):
 
 def select_task(rows, key):
     matches = []
-    for number, line, section, level, _ in rows:
+    for number, line, section, level in rows:
         if section != "Tasks" or level:
             continue
         _, text, checkbox, task = task_line(line.rstrip())
         token = NUMBERED_TASK.match(task)
         if token and token[1] == key:
-            if not checkbox or task_advisory(text, checkbox, task) or not re.match(key + r"[ \t]+\S", task):
+            if (not checkbox or line[0] in " \t" or task_advisory(text, checkbox, task)
+                    or not re.match(key + r"[ \t]+\S", PART.sub("", checkbox[2]))):
                 raise ValueError(f"Expected an open task with an outcome at line {number}")
             matches.append(dict(key=key, line=number, text=line))
     if len(matches) != 1:
@@ -499,7 +525,7 @@ def select_task(rows, key):
 
 def header_fields(rows):
     """Match spec-lib.sh metadata_header: only a complete field can start a row."""
-    for _, line, _, level, _ in rows:
+    for _, line, _, level in rows:
         if level >= 2:
             break
         if not re.match(r"^ {0,3}\*\*[^*]+\*\*:", line):
@@ -532,14 +558,18 @@ def brief_parent(git, commit, change, rows, unknowns):
     checkpoints = []
     outcomes = []
     active = False
-    for n, raw, name, level, title in rows:
-        if 0 < level <= 3:
-            active = name == "State" and level == 3 and title == "Outcome checkpoint"
+    for n, raw, name, level in rows:
+        if level == 2 or raw.startswith("### "):
+            active = name == "State" and raw == "### Outcome checkpoint"
             if active:
                 checkpoints.append(n)
-        elif active and re.match(r"^\*\*Outcome\*\*:[ \t]+\S", raw):
+        elif active and raw.startswith("**Outcome**:"):
             outcomes.append(dict(line=n, text=raw))
+    if len(checkpoints) > 1 or len(outcomes) > 1:
+        raise ValueError("Ambiguous parent outcome")
     outcome = outcomes[0] if len(checkpoints) == len(outcomes) == 1 else None
+    if outcome and not outcome["text"].partition(":")[2].strip():
+        outcome = None
     if not outcome:
         unknowns.append("parent_outcome")
     return dict(id=parent, record=source, outcome=outcome, intent=sections.get("Intent"),
@@ -563,15 +593,14 @@ def task_brief(change, commit, key):
     source, lines = brief_source(git, commit, f"specs/changes/{change}.md")
     if not lines:
         raise ValueError("Change record absent at this commit")
-    rows, sections = brief_sections(lines)
+    rows, sections = brief_sections(lines, assignment=True)
     task = select_task(rows, key)
     unknowns = ["current_authority", "working_copy", "hold_applicability", "owner_inbox", "acceptance_evidence"]
     parent = brief_parent(git, commit, change, rows, unknowns)
     records, log = brief_source(git, commit, "specs/records.md")
     holds = None
     if records["blob"]:
-        log_rows, _ = brief_sections(log)
-        holds = [dict(line=n, text=log[n - 1]) for n, line, *_ in log_rows if re.match(r"^HOLD(?:\s|$)", line)]
+        holds = [dict(line=n, text=log[n - 1]) for n, line in brief_lines(log) if re.match(r"^HOLD(?:\s|$)", line)]
     else:
         unknowns.append("recorded_holds")
     brief = dict(version=1, commit=commit, change=change, record=source, task=task, parent=parent,
@@ -582,7 +611,7 @@ def task_brief(change, commit, key):
                       "Quoted claims do not establish eligibility, completion or a passing check.")
     for name in ("Intent", "Bounds", "Acceptance", "State"):
         brief[name.lower()] = sections.get(name)
-        if not any(raw.strip() for _, raw, section, level, _ in rows if section == name and not level):
+        if not any(raw.strip() for _, raw, section, level in rows if section == name and not level):
             unknowns.append(name.lower())
     encoded = json.dumps(brief, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
     return dict(brief=brief, sha256=hashlib.sha256(encoded).hexdigest())
