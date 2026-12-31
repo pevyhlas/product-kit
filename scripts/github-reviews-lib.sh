@@ -437,8 +437,10 @@ github_review_decide() { # private-work head close-parent [file of verified owne
 github_approval_facts() {
     printf '%s\n' "$1" "$approvals" "$approval_replay" "$areas" "${path_policy:-null}" "${owner_evidence:-null}" |
         jq -ecs --arg head "$head" --argjson owner_gap "$owner_carry_gap" --arg lenses "$lenses" \
-        --rawfile gaps <(printf "%s" "$2") --rawfile owner_gaps <(printf "%s" "$owner_ancestry_gaps") '
+        --rawfile gap_lists <(printf "%s:%s" "$2" "$owner_ancestry_gaps") '
         . as [$items,$reviews,$replay,$areas,$policy,$carry] |
+        # Neither newline-separated list of commit IDs can contain a colon.
+        ($gap_lists|split(":")) as [$gaps,$owner_gaps] |
         ($owner_gaps|split("\n")|map({key:.,value:true})|from_entries) as $unreadable |
         ($owner_gap or any($replay[]; .marker_pending or .rejected=="unknown" or
             (.rejected!=null and $unreadable[.rejected]))) as $owner_incomplete |
