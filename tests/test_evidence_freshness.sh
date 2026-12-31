@@ -17,8 +17,8 @@ cat > "$record" <<'EOF'
 | A1 | R-01 | Preserve booking | 1 | PASS |
 | A2 | R-02 | Read time unaided | 0 | NOT_RUN |
 EOF
-for f in requirement code 'a fixture' prose; do echo original > "$f"; done
-git add "$record" requirement code 'a fixture' prose
+for f in requirement code 'a fixture' prose guide; do echo original > "$f"; done
+git add "$record" requirement code 'a fixture' prose guide
 git commit -qm scenario || exit 1
 original=$(git rev-parse HEAD)
 head=$original
@@ -132,6 +132,40 @@ assert_eq null "$(jq -c .acceptance <<< "$OUTPUT")"
 head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 check
 assert_contains "$OUTPUT" 'restore'
+
+it 'a historical human result outside the table cannot establish a match at either commit'
+git show "$original:$record" > clean-record || exit 1
+for gap in history blank comment separator; do
+    awk -v gap="$gap" '
+        gap == "separator" && /^\|-/ {print ""}
+        /^\| A2 / {
+            if (gap == "history") print "\nPrevious table row for reference:"
+            if (gap == "blank") print ""
+            if (gap == "comment") print "<!-- previous result -->"
+            sub(/0 \| NOT_RUN/, "1 | PASS")
+        }
+        {print}
+    ' clean-record > "$record"
+    git commit -qm "$gap" -- "$record" || exit 1
+    head=$(git rev-parse HEAD)
+    jq --arg head "$head" '.head=$head | .checks=[(.checks[0] | .item="A2" | .kind="human"
+        | .inputs.paths=["guide"] | .runs[0].inputs.paths=["guide"])]' example > detached
+    check detached
+    assert_eq 0 "$STATUS" "$OUTPUT"
+    assert_eq '[null,true,"unknown","resolve"]' "$(jq -c \
+        '[.acceptance,(.problems|length>0),.checks[0].runs[0].freshness,.checks[0].runs[0].action]' <<< "$OUTPUT")" "$gap"
+done
+cp clean-record "$record"
+printf '\nSee the previous trial for details.\n' >> "$record"
+git commit -qm 'evidence below a complete table' -- "$record" || exit 1
+head=$(git rev-parse HEAD)
+jq --arg head "$head" --arg old "$(git rev-parse HEAD^)" \
+    '.checks[0].runs += [(.checks[0].runs[0] | .head=$old)] | .head=$head' detached > comparison
+check comparison
+assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq '["NOT_RUN","unchanged","unknown"]' "$(jq -c \
+    '[.acceptance[1].result,.checks[0].runs[].freshness]' <<< "$OUTPUT")"
+
 head=$original
 it 'reject malformed observations without a partial result'
 for edit in '.version=true' '.change="002-book"' '.checks+=.checks' '.checks[0].inputs.paths=["../other"]' \

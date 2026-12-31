@@ -60,6 +60,9 @@ If the use changes, reconsider scope before relying on any earlier result.
 From the project root, compare **declared** inputs offline with Python 3.11+.
 Supply a full candidate commit. Omit `runs.json` to list the committed
 acceptance rows and their recorded results without any run claims.
+Keep the header, separator and rows together in one uninterrupted table.
+Put evidence below it as prose or links. A detached row makes the table
+ambiguous, so the helper reports unknown inputs for that revision.
 
 ```bash
 bash .prdkit/scripts/bash/evidence-freshness.sh 001-book "$(git rev-parse HEAD)" runs.json

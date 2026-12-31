@@ -140,7 +140,8 @@ def table(data):
     findings = []
     rows = {}
     headings = 0
-    header = separator = False
+    previous_row = None
+    separator = False
     for number, line, section, level, title in records.record_lines(lines, findings):
         if section != "Acceptance":
             continue
@@ -150,11 +151,13 @@ def table(data):
         if not line.strip().startswith("|"):
             require(not re.match(r"\s*A[0-9]+\s*\|", line), "ambiguous acceptance")
             continue
+        # Use physical lines: the record reader skips comments and code blocks.
+        # A detached row could be a historical example below the live table.
+        require(previous_row is None or number == previous_row + 1, "disconnected acceptance row")
         cells = [cell.strip() for cell in line.strip()[1:-1].split("|")]
         require(line.rstrip().endswith("|") and len(cells) == 5, "invalid acceptance row")
-        if not header:
+        if previous_row is None:
             require(cells == ["Item", "Proves", "Check", "Attempts", "Result"], "unsupported table")
-            header = True
         elif not separator:
             require(all(re.fullmatch(":?-+:?", x) for x in cells), "invalid table separator")
             separator = True
@@ -165,6 +168,7 @@ def table(data):
                     and result in ("NOT_RUN", "PASS", "FAIL", "BLOCKED", "NOT_APPLICABLE"),
                     "ambiguous acceptance")
             rows[item] = dict(line=number, item=item, proves=proves, check=check, attempts=attempts, result=result)
+        previous_row = number
     require(not findings and headings == 1 and rows, "missing or ambiguous acceptance")
     return rows
 
