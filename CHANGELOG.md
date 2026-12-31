@@ -20,6 +20,11 @@ change by change.
   GitHub PR. Only verified deletions use a T2 minimum in place of the old
   tiers. Carrier history, path rules and required reviews still apply (#464).
 
+### Changed
+
+- The offline evidence tools now include `evidence-freshness.sh` to compare
+  acceptance observations with a candidate revision and flag checks to repeat (#494).
+
 ### Fixed
 
 - The shutdown fixture waits for all three guards before sending TERM.
