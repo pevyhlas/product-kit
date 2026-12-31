@@ -136,7 +136,7 @@ def comment_continues(line, number, markup_findings):
     return not closing
 
 
-def visible_lines(lines, markup_findings=None, *, for_brief=False):
+def visible_lines(lines, markup_findings=None):
     fence = ""
     comment = paragraph = indented = False
     blanks = []
@@ -151,8 +151,6 @@ def visible_lines(lines, markup_findings=None, *, for_brief=False):
                 fence = ""
             continue
         issue = markup_issue(line) if markup_findings is not None else None
-        if for_brief and issue == FENCE_ADVISORY and not marker:
-            raise ValueError(f"Cannot track a nested code fence at line {number}")
         if issue:
             markup_findings.append(("record", number, issue))
         if indented and not line.strip(" \t"):
@@ -180,14 +178,13 @@ def visible_lines(lines, markup_findings=None, *, for_brief=False):
                 markup_findings.append(("record", number, HTML_ADVISORY))
         paragraph = bool(line.strip(" \t")) and not HEADING.fullmatch(line)
         yield number, line
-    if for_brief and (comment or fence):
-        raise ValueError("Unclosed comment or code fence at end of input")
     yield from blanks
 
 
 def record_lines(lines, markup_findings=None, *, for_brief=False):
     section = ""
-    for number, raw in visible_lines(lines, markup_findings, for_brief=for_brief):
+    visible = brief_lines(lines) if for_brief else visible_lines(lines, markup_findings)
+    for number, raw in visible:
         heading = HEADING.fullmatch(raw.rstrip())
         level = len(heading[1]) if heading else 0
         title = re.sub(r"(?<![ \t])[ \t]+#+$", "", heading[2]).strip(" \t") if heading else ""
@@ -417,13 +414,62 @@ def brief_source(git, commit, path):
     return {"path": path, "blob": blob}, lines
 
 
+def brief_lines(lines):
+    """Follow spec-lib.sh's SPEC_SKIP_AWK, refusing ambiguous or unfinished blocks."""
+    fence = ""
+    comment = paragraph = in_list = blank = table = False
+    for number, line in enumerate(lines, 1):
+        if SEP in line:
+            raise ValueError(f"Unexpected record separator at line {number}")
+        marker = FENCE.fullmatch(line)
+        if fence:
+            if marker and marker[1].startswith(fence) and not marker[2].strip(" \t"):
+                fence = ""
+            continue
+        if not comment:
+            if not line.strip(" \t"):
+                paragraph = table = False
+                blank = True
+                continue
+            if re.match(r"^ {0,3}(?:[-+*]|[0-9]+[.)])(?:[ \t]|$)", line):
+                in_list = True
+            elif line[0] not in " \t" and (blank or re.match(r"^(?:#+(?:[ \t]|$)|```|~~~|<!--)", line)):
+                in_list = False
+            blank = False
+            # An indented example can contain a literal fence or comment opener.
+            if not in_list and not paragraph and CODE_INDENT.match(line):
+                table = False
+                continue
+            if marker and (marker[1][0] == "~" or "`" not in marker[2]):
+                fence = marker[1]
+                paragraph = table = False
+                continue
+            if line.lstrip(" \t").startswith("<!--"):
+                comment = True
+                line = line.lstrip(" \t")[4:]
+            elif not marker and markup_issue(line):
+                raise ValueError(f"Unclear markup at line {number}")
+        if comment:
+            _, end, trailing = line.partition("-->")
+            if trailing.strip(" \t"):
+                raise ValueError(f"Text after a comment at line {number}")
+            comment = not end
+            paragraph = table = False
+            continue
+        if "<!--" in line:
+            line, unfinished = without_comments(line)
+            if unfinished:
+                raise ValueError(f"Unclosed inline comment at line {number}")
+        table = line.lstrip(" \t").startswith("|") or (table and "|" in line)
+        paragraph = not table and not re.match(r"^ {0,3}#+(?:[ \t]|$)", line)
+        yield number, line
+    if comment or fence:
+        raise ValueError("Unclosed comment or code fence at end of input")
+
+
 def brief_sections(lines):
     """Preserve physical source spans, including any nested headings."""
-    markup = []
-    rows = list(record_lines(lines, markup, for_brief=True))
-    for _, number, problem in markup:
-        if problem != FENCE_ADVISORY:
-            raise ValueError(f"Unclear markup at line {number}: {problem}")
+    rows = list(record_lines(lines, for_brief=True))
     headings = [(n, section) for n, _, section, level, _ in rows if level in (1, 2)]
     sections = {}
     for (start, name), (end, _) in zip(headings, headings[1:] + [(len(lines) + 1, "")]):

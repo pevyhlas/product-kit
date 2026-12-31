@@ -135,6 +135,34 @@ class Brief(unittest.TestCase):
             brief = json.loads(self.run_brief(self.commit()))["brief"]
             self.assertEqual(brief["holds"], [{"line": 5, "text": HOLD}])
 
+    def test_literal_fences_do_not_hide_holds(self):
+        for prefix, indent, marker in (("# Records\n\n", "    ", "```"), ("# Records\n", "\t", "~~~"),
+                                       ("| Example |\n| --- |\n", "    ", "````")):
+            with self.subTest(prefix=prefix, indent=indent, marker=marker):
+                text = prefix + indent + marker + "text\n\n" + HOLD + "\n\n" + indent + marker + "\n"
+                self.stops.write_text(text)
+                brief = json.loads(self.run_brief(self.commit()))["brief"]
+                self.assertEqual(brief["holds"], [{"line": text.splitlines().index(HOLD) + 1, "text": HOLD}])
+
+    def test_backticks_in_info_are_not_an_opener(self):
+        for path, anchor in ((self.record, "## Acceptance"), (self.parent, "## State"), (self.stops, HOLD)):
+            with self.subTest(file=path.name):
+                original = path.read_text()
+                path.write_text(original.replace(anchor, "```inline```\n" + anchor) + "```\n")
+                self.run_brief(self.commit(), reject=True)
+                path.write_text(original)
+
+    def test_fence_context(self):
+        for prefix in ("Paragraph\n", "- List\n\n"):
+            self.stops.write_text(prefix + "    ```text\nHOLD example\n    ```\n" + HOLD + "\n")
+            brief = json.loads(self.run_brief(self.commit()))["brief"]
+            self.assertEqual([row["text"] for row in brief["holds"]], [HOLD])
+        self.stops.write_text("```literal```\n" + HOLD + "\n~~~`example`\nHOLD example\n~~~\n")
+        brief = json.loads(self.run_brief(self.commit()))["brief"]
+        self.assertEqual(brief["holds"], [{"line": 2, "text": HOLD}])
+        self.stops.write_text("<!-->\n" + HOLD + "\n")
+        self.run_brief(self.commit(), reject=True)
+
     def test_repeatability(self):
         first = self.run_brief(self.head)
         clone = self.root / "other checkout"
