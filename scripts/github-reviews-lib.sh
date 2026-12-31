@@ -297,8 +297,7 @@ github_review_publisher_patch() { # root merge-base reviewed-commit
 
 github_review_publisher_diffs() { # root private-work head trusted-target (empty if untrusted) trusted-policy
     [ "$REVIEW_PUBLISHER_APPROVAL" = diff-carry ] || return 0
-    local root="$1" work="$2" head="$3" target_oid="$4" policy_at="$5" candidates commit base detail
-    local runtime_error="Cannot verify history; reinstall the GitHub adapter with Python 3.11+ or request fresh review."
+    local root="$1" work="$2" head="$3" target_oid="$4" policy_at="$5" candidates
     RC_ERROR="Cannot evaluate publisher approval carry"
     : > "$work/publisher-diffs" || return 1
     [ -n "$target_oid" ] || return 0
@@ -309,6 +308,15 @@ github_review_publisher_diffs() { # root private-work head trusted-target (empty
          select((.author.databaseId|tostring) as $id | ($pub|index($id)!=null) and ($own|index($id)==null))] |
         group_by(.author.databaseId) | map(sort_by(.submittedAt) | last | select(.state=="APPROVED") |
             .publisher_origin // empty | select(.!=$head)) | unique[]' "$work/pages")" || return 1
+    github_review_publisher_history "$root" "$work" "$head" "$target_oid" "$policy_at" "$candidates" "$work/publisher-diffs"
+}
+
+# Check local eligibility independently of push continuity. Only the gate's
+# verified submission tips may populate publisher-diffs.
+github_review_publisher_history() {
+    local root="$1" work="$2" head="$3" target_oid="$4" policy_at="$5" candidates="$6" verified="$7"
+    local commit base detail
+    local runtime_error="Cannot verify history; reinstall the GitHub adapter with Python 3.11+ or request fresh review."
     [ -n "$candidates" ] || return 0
     local GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""
     export GIT_NO_REPLACE_OBJECTS GIT_NO_LAZY_FETCH GIT_ALLOW_PROTOCOL
@@ -340,7 +348,7 @@ github_review_publisher_diffs() { # root private-work head trusted-target (empty
         fi
         if detail="$(python3 -IB -X utf8 "$SCRIPT_DIR/review_merge.py" carry-status "$root" "$policy_at" "$target_oid" "$commit" "$head" 2>&1)" &&
             [ "$detail" = "history-ok $commit $head" ]; then
-            printf '%s\n' "$commit" >> "$work/publisher-diffs" || return 1
+            printf '%s\n' "$commit" >> "$verified" || return 1
         else
             # Only a proven history mismatch rules out carry. A missing
             # runtime, malformed response or incomplete proof leaves a gap.
@@ -404,7 +412,11 @@ github_review_decide() { # private-work head close-parent [file of verified owne
                      ($r.tip_unknown or $r.at_tip or $r.commit.oid=="unknown")) or
                     ($close_parent!="" and ($r.commit.oid=="unknown" or
                         ($r.commit.oid==$close_parent and $r.tip_unknown))))
-                then .publisher_gap=$entry.reviewer
+                then .publisher_gap=$entry.reviewer |
+                    # A known commit may be ineligible even with a complete
+                    # feed. The separate close exception needs no diff proof.
+                    if $r.commit.oid!="unknown" and $r.commit.oid!=$close_parent
+                    then .possible_origin=$r.commit.oid else . end
                 elif $r.role=="publisher" and $r.state=="APPROVED" and $r==$submissions[-1] and $r.publisher_origin
                 then .uncredited={reviewer:$entry.reviewer,origin:$r.publisher_origin}
                 else . end) |
@@ -432,20 +444,42 @@ github_review_decide() { # private-work head close-parent [file of verified owne
     RC_ERROR=""
 }
 
+# Incomplete pushes never grant carry. Keep a gap for every origin that
+# passes the local check or lacks proof. Isolate both results and warnings
+# from the gate's actual credits and diagnostics.
+github_possible_publishers() {
+    local candidates="$1" dir="$work/possible-publishers" publisher_carry_gaps=""
+    local -a warnings=()
+    [ -n "$import_base" ] && mkdir "$dir" && : > "$dir/eligible" || return 1
+    github_review_publisher_history "$root" "$dir" "$head" "$import_base" "$policy_at" "$candidates" "$dir/eligible" ||
+        return 1
+    printf '%s\n' "$publisher_carry_gaps"
+    cat "$dir/eligible"
+}
+
 # Join selected evidence and unresolved candidates to the gate's trusted mapping.
 # Never replay a page or interpret report prose while formatting JSON.
 github_approval_facts() {
+    local candidates possible=""
+    if [ "$publisher_approval" = diff-carry ]; then
+        candidates="$(jq -r '[.[].possible_origin // empty] | unique[]' <<< "$approval_replay")" || return 1
+        if [ -n "$candidates" ]; then
+            possible="$(github_possible_publishers "$candidates" 2>/dev/null)" || possible="$candidates"
+        fi
+    fi
     printf '%s\n' "$1" "$approvals" "$approval_replay" "$areas" "${path_policy:-null}" "${owner_evidence:-null}" |
         jq -ecs --arg head "$head" --argjson owner_gap "$owner_carry_gap" --arg lenses "$lenses" \
-        --rawfile gap_lists <(printf "%s:%s" "$2" "$owner_ancestry_gaps") '
+        --rawfile gap_lists <(printf "%s:%s:%s" "$2" "$owner_ancestry_gaps" "$possible") '
         . as [$items,$reviews,$replay,$areas,$policy,$carry] |
-        # Neither newline-separated list of commit IDs can contain a colon.
-        ($gap_lists|split(":")) as [$gaps,$owner_gaps] |
+        # Newline-separated lists of commit IDs cannot contain a colon.
+        ($gap_lists|split(":")) as [$gaps,$owner_gaps,$possible] |
+        ($possible|split("\n")|map({key:.,value:true})|from_entries) as $plausible |
         ($owner_gaps|split("\n")|map({key:.,value:true})|from_entries) as $unreadable |
         ($owner_gap or any($replay[]; .rejected=="unknown" or
             (.rejected!=null and $unreadable[.rejected]))) as $owner_incomplete |
         ($gaps|split("\n")|map({key:.,value:true})|from_entries) as $unverified |
-        [$replay[] | (.publisher_gap // (.uncredited | select(.!=null and $unverified[.origin]) | .reviewer))
+        [$replay[] | select(.possible_origin==null or $plausible[.possible_origin]) |
+            (.publisher_gap // (.uncredited | select(.!=null and $unverified[.origin]) | .reviewer))
             | tostring] as $pending |
         # A tier-wide alternative includes every mapped publisher. A named lens
         # can only be affected by an account mapped to that particular lens.

@@ -1516,9 +1516,39 @@ fx_owner_review 7 APPROVED "$moved" '{"submittedAt":"2026-01-08T00:00:00Z"}'
 assert_publisher_carry_refused 'an empty follow-up cannot bypass the refused merge'
 assert_publisher_history_refusal 'empty follow-up'
 assert_contains "$(jq -r '.warnings[]' <<< "$OUTPUT")" 'direct base merge'
+
+it 'a missing push cannot rescue an explicit approval already ruled out by local history'
+printf '[]\n' > "$f"
+publisher_review APPROVED "$given" "{\"submittedAt\":\"$t2\"}"
+fx_owner_review 7 APPROVED "$moved" '{"submittedAt":"2026-01-08T00:00:00Z"}'
+assert_publisher_carry_refused 'explicit approval with a complete feed'
+assert_publisher_history_refusal 'complete feed'
+partial_feed() {
+    push_activity "$(jq -cn --arg origin "$1" --arg before "$2" --arg head "$moved" --arg t1 "$t1" '
+        [{before:("0"*40),after:$origin,timestamp:$t1},
+         {before:$before,after:$head,timestamp:"2026-01-07T00:00:00Z"}]')"
+}
+partial_feed "$given" "$refused_merge"
+assert_publisher_carry_refused 'explicit approval with the intermediate push missing'
+assert_publisher_history_refusal 'missing push after approval'
+assert_not_contains "$OUTPUT" 'direct base merge' 'hypothetical proof does not add gate diagnostics'
+mv "$entry" "$compat_dir/entry" || exit 1
+assert_publisher_carry_refused 'missing push and unavailable proof'
+assert_eq unknown "$(jq -r '.approval_obligations.items[0].status' <<< "$OUTPUT")"
+assert_not_contains "$OUTPUT" 'Publisher diff-carry unavailable'
+mv "$compat_dir/entry" "$entry" || exit 1
 git checkout -q --detach "$pure_update"; moved="$pure_update"
 git update-ref refs/remotes/origin/main "$enabled_base"
+partial_feed "$given" "$refused_merge"
+printf '[]\n' > "$f"
+publisher_review APPROVED "$given" "{\"submittedAt\":\"$t2\"}"
+fx_owner_review 7 APPROVED "$moved" '{"submittedAt":"2026-01-08T00:00:00Z"}'
+assert_publisher_carry_refused 'local proof alone cannot grant carry across a gap'
+assert_eq '["partial","unknown","carry-unavailable",null]' "$(jq -c \
+    '.approval_obligations | [.coverage,(.items[0]|.status,.reason,.evidence)]' <<< "$OUTPUT")"
 pushed "$given" "$t1" "$moved" "$t3"
+online; assert_eq 0 "$STATUS" 'complete evidence for the same clean merge grants carry'
+assert_eq diff-carry "$(jq -r '.approval_obligations.items[0].reason' <<< "$OUTPUT")"
 cp "$f.diff-carry" "$f"
 
 it 'an unknown or non-ancestor given-on commit cannot carry a publisher approval'

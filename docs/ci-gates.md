@@ -687,9 +687,12 @@ approval minimum at that observation. Refresh it when reviews or refs change.
   local history proves the only approved commit is no longer an ancestor
   after a rewrite, the owner requirement is `missing` even when comments
   are unavailable. A missing commit object leaves carry `unknown`. A publisher
-  approval is also `missing` when verified history rules out carry, for example after
-  an extra commit on top of a base merge. Unavailable history leaves the
-  affected requirement `unknown`. Verified exact-head approvals still count.
+  approval is also `missing` when verified history rules out carry from
+  the known review commit, for example after an extra commit on top of a
+  base merge. A missing push after submission cannot undo that refusal.
+  If the commit could carry or the local proof is unavailable, the gap
+  leaves the requirement `unknown`. Local history alone cannot grant
+  approval. Verified exact-head approvals still count.
 
 For example, list the outstanding actions without interpreting messages:
 
