@@ -478,14 +478,41 @@ def brief_lines(lines, *, assignment=False):
 
 
 BRIEF_LIMITS = {"Stays owner": "stays_owner", "Escalate if": "escalate_if"}
+CHECKPOINT_FIELD = re.compile(r"^\*\*(Outcome|Milestone|Critical path|Allocation|Progress|Selection|"
+                              r"No-progress changes|Progress limit)\*\*:")
+
+
+def brief_record(lines, *, assignment=False):
+    """Bound every projection to one record while validating the entire input."""
+    visible = []
+    end = len(lines)
+    for n, raw in brief_lines(lines, assignment=assignment):
+        # Neither metadata reader can distinguish a Setext heading from
+        # prose. A later section must never reopen a possible appendix.
+        if re.fullmatch(r" {0,3}(?:=+|-+)[ \t]*", raw):
+            raise ValueError(f"Possible heading underline at line {n}")
+        heading = HEADING.fullmatch(raw)
+        if n > end:
+            # A second set of sections, assignments or stops may still be
+            # live to another reader. Don't silently discard those either.
+            if (heading or BULLET.match(raw) or decision_marker(raw) or CHECKPOINT_FIELD.match(raw)
+                    or re.match(r"^\*\*(?:Step|Waiting on|Next)\*\*:", raw)):
+                raise ValueError(f"Ambiguous record after top-level heading at line {n}")
+            continue
+        if visible and heading and heading[1] == "#":
+            end = n - 1
+            continue
+        visible.append((n, raw))
+    return lines[:end], visible
 
 
 def brief_sections(lines, *, assignment=False):
     """Use column-zero record headings, preserving nested examples in each span."""
+    lines, visible = brief_record(lines, assignment=assignment)
     rows = []
     headings = []
     section = ""
-    for n, raw in brief_lines(lines, assignment=assignment):
+    for n, raw in visible:
         if assignment and raw != lines[n - 1] and (
                 not headings or section == "Tasks" or raw.startswith("#") or lines[n - 1].startswith("#")):
             raise ValueError(f"Ambiguous inline comment at line {n}")
@@ -506,24 +533,15 @@ def brief_sections(lines, *, assignment=False):
         if name in sections:
             raise ValueError(f"Ambiguous {name} section")
         sections[name] = dict(line=start, text="\n".join(lines[start - 1:end - 1]))
-    return rows, sections
+    return lines, rows, sections
 
 
 def task_section_lines(lines):
     """Cross-check the carrier's column-zero sections against the decision heading grammar."""
-    seen_heading = appendix = direct = False
+    direct = False
     for number, raw, section, level, _ in record_lines(lines):
         if level:
-            # Only the initial title belongs to the record. A later title can
-            # introduce a whole example record, including its own Tasks heading.
-            if level == 1 and seen_heading:
-                appendix = True
-            seen_heading = True
-            direct = level == 2 and raw.startswith("##") and not appendix
-        elif section == "Tasks" and re.fullmatch(r" {0,3}(?:=+|-+)[ \t]*", raw):
-            # Neither metadata reader distinguishes a Setext heading from
-            # prose here. The following lines could belong to an example.
-            direct = False
+            direct = level == 2 and raw.startswith("##")
         elif section == "Tasks" and raw.startswith(("-", "+", "*")):
             yield number, direct
 
@@ -665,8 +683,7 @@ def parent_outcome(rows):
             continue
         if name != "State":
             continue
-        field = re.match(r"^\*\*(Outcome|Milestone|Critical path|Allocation|Progress|Selection|"
-                         r"No-progress changes|Progress limit)\*\*:", raw)
+        field = CHECKPOINT_FIELD.match(raw)
         if not field:
             continue
         key = field[1]
@@ -702,7 +719,7 @@ def brief_parent(git, commit, change, rows, unknowns):
     if not CHANGE_ID.fullmatch(parent) or parent == change:
         raise ValueError("Expected a distinct full parent ID or none")
     source, lines = brief_source(git, commit, f"specs/changes/{parent}.md")
-    rows, sections = brief_sections(lines)
+    lines, rows, sections = brief_sections(lines)
     outcome = parent_outcome(rows)
     if not outcome:
         unknowns.append("parent_outcome")
@@ -728,7 +745,7 @@ def task_brief(change, commit, key):
     source, lines = brief_source(git, commit, f"specs/changes/{change}.md")
     if not lines:
         raise ValueError("Change record absent at this commit")
-    rows, sections = brief_sections(lines, assignment=True)
+    lines, rows, sections = brief_sections(lines, assignment=True)
     task = select_task(lines, rows, key)
     unknowns = ["current_authority", "working_copy", "hold_applicability", "owner_inbox", "acceptance_evidence"]
     parent = brief_parent(git, commit, change, rows, unknowns)

@@ -132,6 +132,63 @@ class Brief(unittest.TestCase):
                 brief = json.loads(self.run_brief(self.commit()))["brief"]
                 self.assertEqual(brief["task"], {"key": "T003", "line": line, "text": TASK})
 
+    def test_appendix_tasks(self):
+        for heading in ("# Examples", "  # Examples", "Examples\n========", "Examples\n  ---"):
+            with self.subTest(heading=heading):
+                record = RECORD.split("## Tasks")[0] + heading + "\n## Tasks\n" + TASK + "\n"
+                self.record.write_text(record)
+                for mode in ("carrier", "decision"):
+                    self.assertEqual(self.task_positions(mode), [record.splitlines().index(TASK) + 1])
+                self.run_brief(self.commit(), reject=True)
+
+    def test_appendix_context(self):
+        sample = RECORD.split("## Acceptance")[1].split("## State")[0].replace("FAIL", "PASS")
+        for heading in ("# Examples", " #\tExamples #", "Examples\n========", "Examples\n---"):
+            for section in ("## Acceptance" + sample, "## State\n**Step**: done\n",
+                            "## Stays owner\n- Sample decision\n", "## Escalate if\n- Sample trigger\n"):
+                with self.subTest(heading=heading, section=section):
+                    record = RECORD.split("## Acceptance")[0] + heading + "\n" + section
+                    self.record.write_text(record)
+                    for mode in ("carrier", "decision"):
+                        self.assertEqual(self.task_positions(mode), [record.splitlines().index(TASK) + 1])
+                    self.run_brief(self.commit(), reject=True)
+
+    def test_parent_appendix(self):
+        checkpoint = "## State\n### Outcome checkpoint\n**Outcome**: Sample\n**Progress limit**: 9\n"
+        for heading in ("# Examples", "Examples\n========", "Examples\n---"):
+            with self.subTest(heading=heading):
+                self.parent.write_text("# Change: Plan\n## Intent\nKeep the original.\n" + heading + "\n" + checkpoint)
+                self.assertEqual(self.reference("spec_change_progress", self.parent)[0].split("\x1f")[0], "Sample")
+                self.run_brief(self.commit(), reject=True)
+
+    def test_appendix_stops(self):
+        for path in (self.parent, self.record):
+            original = path.read_text()
+            for marker in ("**Waiting on**: owner", "**Progress limit**: 9", "**Feature status**: pending",
+                           "- [ ] T003 Sample", "```text", "<!--"):
+                with self.subTest(path=path.name, marker=marker):
+                    path.write_text(original + "# Examples\n" + marker + "\n")
+                    self.run_brief(self.commit(), reject=True)
+            path.write_text(original)
+
+    def test_record_spans(self):
+        # A plain appendix cannot fill an empty section or extend its source span.
+        self.record.write_text(RECORD.split("## Acceptance")[0] + "## Acceptance\n# Examples\nSample PASS\n")
+        self.parent.write_text("# Change: Plan\n## State\n# Notes\nSample plan\n")
+        brief = json.loads(self.run_brief(self.commit()))["brief"]
+        self.assertEqual(brief["acceptance"]["text"], "## Acceptance")
+        self.assertIn("acceptance", brief["unknowns"])
+        self.assertIn("parent_outcome", brief["unknowns"])
+        self.assertEqual(brief["parent"]["state"]["text"], "## State")
+        for block in ("```\n# Examples\nTitle\n===\n## Tasks\n```", "<!--\n# Examples\nTitle\n---\n-->"):
+            with self.subTest(block=block):
+                self.record.write_text(RECORD.replace("## Tasks", block + "\n## Tasks"))
+                self.parent.write_text("# Change: Plan\n" + block + "\n## State\n### Outcome checkpoint\n**Outcome**: Real\n")
+                brief = json.loads(self.run_brief(self.commit()))["brief"]
+                self.assertEqual(brief["task"]["text"], TASK)
+                self.assertIn("FAIL", brief["acceptance"]["text"])
+                self.assertEqual(brief["parent"]["outcome"]["text"], "**Outcome**: Real")
+
     def test_owner_restrictions(self):
         for path, target in ((self.record, "task"), (self.parent, "parent")):
             with self.subTest(target=target):

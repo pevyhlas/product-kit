@@ -158,9 +158,12 @@ Anyone can recalculate a digest; confirm the assignment with its issuer.
 
 - `commit`, `record.path`, `record.blob` and one-based `line` fields locate
   the task and excerpts. Put one open `- [ ] T003 Outcome` line directly
-  under `## Tasks`, before any subheading. A new top-level heading such
-  as `# Examples` ends the record for task selection. Avoid `---` and `===`
-  underlines before a task. Fence examples so they cannot compete with it.
+  under `## Tasks`, before any subheading. In both the change and its
+  parent, a later top-level heading such as `# Examples` ends the record
+  for the task, quoted sections and gaps. The brief refuses further
+  headings, list items, decision markers or State fields there. It also refuses
+  visible lines of only `-` or `=` that could underline a heading anywhere
+  in either record. Fence examples to keep them out of the assignment.
   An optional prefix such as `(P2.1)` before the key must
   appear as an exact ID in a single `**Parts**:` header field. Listing
   `P2` alone does not include `P2.1`. Omit the prefix for an unassigned
