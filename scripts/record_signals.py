@@ -509,10 +509,32 @@ def brief_sections(lines, *, assignment=False):
     return rows, sections
 
 
-def select_task(rows, key):
+def task_section_lines(lines):
+    """Cross-check the carrier's column-zero sections against the decision heading grammar."""
+    seen_heading = appendix = direct = False
+    for number, raw, section, level, _ in record_lines(lines):
+        if level:
+            # Only the initial title belongs to the record. A later title can
+            # introduce a whole example record, including its own Tasks heading.
+            if level == 1 and seen_heading:
+                appendix = True
+            seen_heading = True
+            direct = level == 2 and raw.startswith("##") and not appendix
+        elif section == "Tasks" and re.fullmatch(r" {0,3}(?:=+|-+)[ \t]*", raw):
+            # Neither metadata reader distinguishes a Setext heading from
+            # prose here. The following lines could belong to an example.
+            direct = False
+        elif section == "Tasks" and raw.startswith(("-", "+", "*")):
+            yield number, direct
+
+
+def select_task(lines, rows, key):
+    positions = dict(task_section_lines(lines))
     matches = []
     for number, line, section, level in rows:
-        if section != "Tasks" or level:
+        # A competing key in either reading matters. Only a direct task
+        # recognized in both can be handed to the recipient.
+        if level or (section != "Tasks" and number not in positions):
             continue
         _, text, checkbox, task = task_line(line.rstrip())
         # task_line strips one valid part. A remaining ID-like prefix
@@ -525,6 +547,8 @@ def select_task(rows, key):
                 raise ValueError(f"Ambiguous task part for {key} at line {number}")
         token = NUMBERED_TASK.match(task)
         if token and token[1] == key:
+            if section != "Tasks" or not positions.get(number):
+                raise ValueError(f"Ambiguous Tasks section for {key} at line {number}")
             if (not checkbox or line[0] in " \t" or task_advisory(text, checkbox, task)
                     or not re.match(key + r"[ \t]+\S", PART.sub("", checkbox[2]))):
                 raise ValueError(f"Expected an open task with an outcome at line {number}")
@@ -705,7 +729,7 @@ def task_brief(change, commit, key):
     if not lines:
         raise ValueError("Change record absent at this commit")
     rows, sections = brief_sections(lines, assignment=True)
-    task = select_task(rows, key)
+    task = select_task(lines, rows, key)
     unknowns = ["current_authority", "working_copy", "hold_applicability", "owner_inbox", "acceptance_evidence"]
     parent = brief_parent(git, commit, change, rows, unknowns)
     records, log = brief_source(git, commit, "specs/records.md")

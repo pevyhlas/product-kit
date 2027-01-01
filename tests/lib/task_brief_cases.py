@@ -79,6 +79,59 @@ class Brief(unittest.TestCase):
         self.assertEqual(brief["task"]["text"], TASK)
         self.assertEqual(brief["bounds"]["text"], "## Bounds" + bounds.split("## Bounds")[1].rstrip())
 
+    def task_positions(self, mode):
+        rows = [row.split("\x1f") for row in self.reference("spec_change_metadata", self.record, mode)]
+        if mode == "carrier":
+            return [int(r[3]) for r in rows if r[0] == "task" and r[5].startswith("T003 ")]
+        return [int(r[2]) for r in rows if r[:2] == ["decision-task", "T003"]]
+
+    def test_assignment_boundaries(self):
+        for heading, carrier, decision in (
+            ("# Examples", True, False), ("#\tExamples #", True, False), ("#", True, False),
+            ("  # Examples", True, False), ("  ## Examples", True, False), ("##", True, False),
+            ("## Examples", False, False), ("## Examples ##", False, False),
+            ("### Examples", True, True), ("#### Examples", True, True),
+            ("##### Examples", True, True), ("###### Examples", True, True),
+            ("Examples\n========", True, True), ("Examples\n---", True, True),
+            ("# Appendix\n## Tasks ##", False, True),
+        ):
+            with self.subTest(heading=heading):
+                record = RECORD.replace(TASK, heading + "\n" + TASK)
+                self.record.write_text(record)
+                line = record.splitlines().index(TASK) + 1
+                self.assertEqual(self.task_positions("carrier"), [line] if carrier else [])
+                self.assertEqual(self.task_positions("decision"), [line] if decision else [])
+                self.run_brief(self.commit(), reject=True)
+
+    def test_competing_sections(self):
+        other = "- [ ] T003 Cancel the booking"
+        for heading in ("## Examples\n  ## Tasks", "## Tasks ##", "## Examples\n## Tasks ###"):
+            with self.subTest(heading=heading):
+                record = RECORD.replace(TASK, TASK + "\n" + heading + "\n" + other)
+                self.record.write_text(record)
+                lines = record.splitlines()
+                first = lines.index(TASK) + 1
+                self.assertEqual(self.task_positions("carrier"), [first])
+                self.assertEqual(self.task_positions("decision"), [first, lines.index(other) + 1])
+                self.run_brief(self.commit(), reject=True)
+        record = RECORD.replace("## Tasks", "# Appendix\n## Tasks")
+        self.record.write_text(record)
+        for mode in ("carrier", "decision"):
+            self.assertEqual(self.task_positions(mode), [record.splitlines().index(TASK) + 1])
+        self.run_brief(self.commit(), reject=True)
+
+    def test_assignment_examples(self):
+        for example in ("```\n# Examples\n" + TASK + "\n```", "<!--\n## Examples\n" + TASK + "\n-->",
+                        "See `# Examples`.", "#123 is the issue.", "####### Seven hashes"):
+            with self.subTest(example=example):
+                record = RECORD.replace(TASK, example + "\n" + TASK + "\n### Notes\nKeep the original.")
+                self.record.write_text(record)
+                line = len(record.split("### Notes")[0].splitlines())
+                for mode in ("carrier", "decision"):
+                    self.assertEqual(self.task_positions(mode), [line])
+                brief = json.loads(self.run_brief(self.commit()))["brief"]
+                self.assertEqual(brief["task"], {"key": "T003", "line": line, "text": TASK})
+
     def test_owner_restrictions(self):
         for path, target in ((self.record, "task"), (self.parent, "parent")):
             with self.subTest(target=target):
