@@ -689,9 +689,12 @@ approval minimum at that observation. Refresh it when reviews or refs change.
   are unavailable. A missing commit object leaves carry `unknown`. A publisher
   approval is also `missing` when verified history rules out carry from
   the known review commit, for example after an extra commit on top of a
-  base merge. A missing push after submission cannot undo that refusal.
-  If the commit could carry or the local proof is unavailable, the gap
-  leaves the requirement `unknown`. Local history alone cannot grant
+  base merge. A missing push cannot undo that refusal.
+  If the last push before submission ends at A and the next starts at B,
+  the feed cannot establish which commit was current at submission.
+  If the review could carry or local proof is unavailable, check the
+  missing activity before requesting another review. The requirement
+  stays `unknown`. Local history alone cannot grant
   approval. Verified exact-head approvals still count.
 
 For example, list the outstanding actions without interpreting messages:

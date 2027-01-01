@@ -1181,6 +1181,15 @@ assert_eq "close-parent:$lens_parent per-pr:$lens_parent" "$(jq -r \
 assert_eq "per-pr $lens_parent 1" \
     "$(jq -r '.owner_approval | [.mode,.commit,(.commits_since|length)] | join(" ")' <<< "$OUTPUT")"
 
+it 'a missing push to the closing parent leaves the submission tip unresolved'
+push_activity "$(jq -cn --arg earlier "$close_approved" --arg parent "$lens_parent" --arg head "$moved" \
+    --arg t1 "$t1" --arg t3 "$t3" '
+    [{before:("0"*40),after:$earlier,timestamp:$t1},{before:$parent,after:$head,timestamp:$t3}]')"
+online; assert_eq 1 "$STATUS"
+assert_eq '["partial","unknown","carry-unavailable","satisfied"]' "$(jq -c \
+    '.approval_obligations | [.coverage,.items[0].status,.items[0].reason,.items[1].status]' <<< "$OUTPUT")"
+pushed "$lens_parent" "$t1" "$moved" "$t3"
+
 it 'only the built-in T3 lens can carry from the closing parent'
 close_config="$(git rev-parse origin/main)"
 for explicit in false true; do
@@ -1532,6 +1541,10 @@ partial_feed "$given" "$refused_merge"
 assert_publisher_carry_refused 'explicit approval with the intermediate push missing'
 assert_publisher_history_refusal 'missing push after approval'
 assert_not_contains "$OUTPUT" 'direct base merge' 'hypothetical proof does not add gate diagnostics'
+partial_feed "$carry_base" "$given"
+assert_publisher_carry_refused 'the push to the approved commit is absent'
+assert_publisher_history_refusal 'missing push before approval cannot undo a proven refusal'
+partial_feed "$given" "$refused_merge"
 mv "$entry" "$compat_dir/entry" || exit 1
 assert_publisher_carry_refused 'missing push and unavailable proof'
 assert_eq unknown "$(jq -r '.approval_obligations.items[0].status' <<< "$OUTPUT")"
@@ -1549,13 +1562,35 @@ assert_eq '["partial","unknown","carry-unavailable",null]' "$(jq -c \
 pushed "$given" "$t1" "$moved" "$t3"
 online; assert_eq 0 "$STATUS" 'complete evidence for the same clean merge grants carry'
 assert_eq diff-carry "$(jq -r '.approval_obligations.items[0].reason' <<< "$OUTPUT")"
-cp "$f.diff-carry" "$f"
 
-it 'an unknown or non-ancestor given-on commit cannot carry a publisher approval'
 assert_publisher_origin_unknown() {
     assert_eq '["partial","unknown","carry-unavailable",null,"satisfied","exact-head"]' "$(jq -c \
         '.approval_obligations | [.coverage,(.items[0]|.status,.reason,.evidence),(.items[1]|.status,.reason)]' <<< "$OUTPUT")"
 }
+it 'distinguish a missing push to the reviewed commit from a known different tip'
+pushed "$carry_base" 2026-01-02T00:00:00Z "$given" "$t1" "$moved" "$t3"
+online; assert_eq 0 "$STATUS" 'control: the approved commit arrived before submission'
+assert_eq diff-carry "$(jq -r '.approval_obligations.items[0].reason' <<< "$OUTPUT")"
+partial_feed "$carry_base" "$given"
+assert_publisher_carry_refused 'missing arrival of the approved commit'
+assert_publisher_origin_unknown
+assert_not_contains "$OUTPUT" 'reviews_repointed'
+mv "$entry" "$compat_dir/entry" || exit 1
+assert_publisher_carry_refused 'missing arrival and unavailable proof'
+assert_publisher_origin_unknown
+mv "$compat_dir/entry" "$entry" || exit 1
+partial_feed "$carry_base" "$carry_base"
+assert_publisher_carry_refused 'continuous history proves the explicit approval was off-tip'
+assert_publisher_history_refusal 'known different submission tip'
+cp "$f.diff-carry" "$f"
+push_activity "$(jq -cn --arg earlier "$carry_base" --arg reviewed "$given" --arg head "$moved" \
+    --arg t1 "$t1" --arg t3 "$t3" '
+    [{before:("0"*40),after:$earlier,timestamp:$t1},{before:$reviewed,after:$head,timestamp:$t3}]')"
+assert_publisher_carry_refused 'a repointed review cannot establish the omitted submission tip'
+assert_eq "$carry_base" "$(jq -r '.reviews_repointed[0].given_on' <<< "$OUTPUT")"
+assert_publisher_origin_unknown
+
+it 'an unknown or non-ancestor given-on commit cannot carry a publisher approval'
 pushed "$given" "$t1" "$moved" "$t2"
 assert_publisher_carry_refused 'the ref moved in the submission second'
 assert_eq unknown "$(jq -r '.reviews_repointed[0].given_on' <<< "$OUTPUT")"
@@ -1610,6 +1645,7 @@ chain_fixtures="$(jq -cn --arg given "$given" --arg reviewed "$reported" --arg c
      push("30"; $reviewed; $changed), push("40"; $changed; $head)] as $chain |
     {label:"transition after submission", events:$chain},
     {label:"transition before submission", events:($chain | .[2].timestamp |= sub("30Z"; "18Z"))},
+    {label:"missing arrival before submission", events:($chain | del(.[1]))},
     {label:"missing transition across submission", events:($chain | del(.[2]))},
     {label:"gap before the submission-tip event", events:($chain | .[0].after = $side)},
     {label:"gap after the first post-submission event", events:($chain | .[3].before = $given)},
@@ -1645,7 +1681,9 @@ while IFS= read -r fixture; do
     elif jq -e --arg head "$moved" 'any(.[]; .after==$head)' <<< "$events" >/dev/null; then
         assert_publisher_carry_refused "$label"
         case "$label" in
-            'missing transition across submission'|'push in the submission second') assert_publisher_origin_unknown ;;
+            'missing arrival before submission'|'missing transition across submission'|'push in the submission second')
+                assert_publisher_origin_unknown ;;
+            'transition before submission') assert_publisher_history_refusal "$label" ;;
         esac
     else
         online; assert_eq 1 "$STATUS" "$label"

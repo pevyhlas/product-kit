@@ -156,6 +156,11 @@ github_review_bind_pushes() { # private work directory and PR head
         def tip($at): if any($pushes[]; .timestamp == $at) then "unknown" else
             [$pushes[] | select(.timestamp < $at)] | last | .after // $none |
             if .==$none then "unknown" else . end end;
+        # A different observed tip rules out an explicit review only if
+        # the events bracketing submission agree. A later gap cannot change it.
+        def submission_gap($at; $tip):
+            (first($pushes[] | select(.timestamp > $at)) // {before:$head}) as $next |
+            $tip=="unknown" or $next.before!=$tip;
         def carry_chain($at):
             ($pushes | map(select(.timestamp < $at)) | last | .timestamp) as $start |
             ($pushes | map(select(.timestamp >= $start))) as $chain |
@@ -170,6 +175,10 @@ github_review_bind_pushes() { # private work directory and PR head
         # existing binding for exact-head and owner decisions; require the tip for carry.
         def bind:
             tip(.submittedAt) as $tip |
+            # Explanation only. A repointed review relies on the inferred
+            # tip; across a gap even the origin for local proof is uncertain.
+            .submission_gap = (.state=="APPROVED" and submission_gap(.submittedAt; $tip)) |
+            .origin_unknown = (.submission_gap and moved) |
             (if moved then .commit.oid = (if $tip==$head and .state=="APPROVED" then "unknown" else $tip end)
              else . end) |
             (if $mode=="diff-carry" and .state=="APPROVED" then
@@ -177,7 +186,6 @@ github_review_bind_pushes() { # private work directory and PR head
                     carry_chain(.submittedAt) then $tip else null end)
             else . end) |
             # The close exception also needs the commit to have been the tip at submission.
-            .tip_unknown = ($tip=="unknown") |
             .at_tip = ($tip!="unknown" and $tip==.commit.oid);
         {pages: ($reviews | map(.reviews.nodes |= map(bind))),
          repointed: [$reviews[].reviews.nodes[] | select(moved) |
@@ -409,13 +417,13 @@ github_review_decide() { # private-work head close-parent [file of verified owne
                # push chain. Preserve this distinction only for the explanation.
                (if $r.role=="publisher" and $r.state=="APPROVED" and $r==$submissions[-1] and
                    ((($r|has("publisher_origin")) and $r.publisher_origin==null and
-                     ($r.tip_unknown or $r.at_tip or $r.commit.oid=="unknown")) or
-                    ($close_parent!="" and ($r.commit.oid=="unknown" or
-                        ($r.commit.oid==$close_parent and $r.tip_unknown))))
+                      ($r.submission_gap or $r.at_tip or $r.commit.oid=="unknown")) or
+                    ($close_parent!="" and ($r.commit.oid=="unknown" or $r.origin_unknown or
+                        ($r.commit.oid==$close_parent and $r.submission_gap))))
                 then .publisher_gap=$entry.reviewer |
                     # A known commit may be ineligible even with a complete
                     # feed. The separate close exception needs no diff proof.
-                    if $r.commit.oid!="unknown" and $r.commit.oid!=$close_parent
+                    if ($r.origin_unknown|not) and $r.commit.oid!="unknown" and $r.commit.oid!=$close_parent
                     then .possible_origin=$r.commit.oid else . end
                 elif $r.role=="publisher" and $r.state=="APPROVED" and $r==$submissions[-1] and $r.publisher_origin
                 then .uncredited={reviewer:$entry.reviewer,origin:$r.publisher_origin}
