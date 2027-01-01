@@ -63,14 +63,20 @@ class Brief(unittest.TestCase):
             ["bash", "-c", 'source "$1" && shift && "$@"', "_", READER.with_name("spec-lib.sh"),
              function, path, *args], cwd=self.repo, text=True).splitlines()
 
-    def focused(self, path, title):
+    def focused(self, path, title, *, refusal=None):
         # Use the same scanner and physical source lines as read-spec.sh --section.
         data = path.read_bytes()
-        output = subprocess.check_output(
+        result = subprocess.run(
             ["bash", "-c", 'source "$1" && source "$2" && shift 2 && spec_focused "$@"', "_",
              READER.with_name("spec-lib.sh"), READER.with_name("spec-focused-lib.sh"),
-             path, "section", title, str(data.count(b"\n")), str(len(data))], cwd=self.repo, text=True)
-        numbered = [row.split(": ", 1) for row in output.splitlines()]
+             path, "section", title, str(data.count(b"\n")), str(len(data))],
+            cwd=self.repo, text=True, stdout=subprocess.PIPE)
+        if refusal:
+            self.assertEqual(result.returncode, 10)
+            self.assertIn(refusal, result.stdout)
+            return
+        result.check_returncode()
+        numbered = [row.split(": ", 1) for row in result.stdout.splitlines()]
         start = int(numbered[0][0])
         self.assertEqual([int(n) for n, _ in numbered], list(range(start, start + len(numbered))))
         return {"line": start, "text": "\n".join(text for _, text in numbered)}
@@ -203,6 +209,52 @@ class Brief(unittest.TestCase):
                     self.run_brief(self.commit(), reject=True)
             path.write_text(original)
 
+    def test_indented_headings(self):
+        sample = RECORD.split("## Acceptance\n")[1].split("## State")[0].replace("FAIL", "PASS")
+        for path, base, title, body in (
+            (self.parent, "# Change: Plan\n## State\n### Outcome checkpoint\n", "State", "**Outcome**: Sample\n"),
+            (self.record, RECORD.split("## Acceptance")[0] + "## Acceptance\n", "Acceptance", sample),
+        ):
+            original = path.read_text()
+            for depth in range(1, 7):
+                for prefix in (" ", "  ", "\t", "- Notes\n   ", "1. Notes\n \t"):
+                    with self.subTest(path=path.name, depth=depth, prefix=prefix):
+                        path.write_text(base + prefix + "#" * depth + " Example\n" + body)
+                        line = base.count("\n") + prefix.count("\n") + 1
+                        self.focused(path, title, refusal=f"{line}: Indented ATX heading is ambiguous.")
+                        if path == self.parent:
+                            progress, = self.reference("spec_change_progress", path)
+                            self.assertEqual(progress.split("\x1f")[0], "Sample")
+                        self.run_brief(self.commit(), reject=True)
+            path.write_text(original)
+
+    def test_nested_headings(self):
+        for path in (self.parent, self.record):
+            original = path.read_text()
+            for heading in ("  ###", " \t#\tNotes", "    #### Example", "- ### Example",
+                            "1. + ## Example", "> ### Example", "- Notes\n    ###### Example"):
+                with self.subTest(path=path.name, heading=heading):
+                    path.write_text(original + heading + "\n")
+                    if heading.startswith(">"):
+                        self.focused(path, "State", refusal="Block quotes are not supported.")
+                    self.run_brief(self.commit(), reject=True)
+            path.write_text(original)
+
+    def test_fenced_heading_gaps(self):
+        for opener, closer in (("```", "```"), ("<!--", "-->")):
+            with self.subTest(opener=opener):
+                example = opener + "\n- Notes\n  ### Example\n\t## Tasks\n> # Title\n"
+                self.parent.write_text("## State\n### Outcome checkpoint\n" + example +
+                                       "**Outcome**: Sample\n" + closer + "\n")
+                self.record.write_text(RECORD.split("## Acceptance")[0] + "## Acceptance\n" + example +
+                                       "| A1 | R-01 | Sample | 1 | PASS |\n" + closer + "\n")
+                brief = json.loads(self.run_brief(self.commit()))["brief"]
+                self.assertEqual(brief["acceptance"], self.focused(self.record, "Acceptance"))
+                self.assertEqual(brief["parent"]["state"], self.focused(self.parent, "State"))
+                self.assertIsNone(brief["parent"]["outcome"])
+                self.assertIn("parent_outcome", brief["unknowns"])
+                self.assertIn("acceptance", brief["unknowns"])
+
     def test_recorded_section_boundaries(self):
         example = "\n  ## Tasks\n  - [ ] T003 Sample assignment\n"
         bounds = RECORD.split("## Tasks")[0] + example
@@ -211,6 +263,12 @@ class Brief(unittest.TestCase):
         self.assertFalse(any(row.startswith("task\x1f") for row in rows))
         self.run_brief(self.commit(), reject=True)
 
+        self.record.write_text(bounds + "## Tasks\n" + TASK + "\n")
+        self.assertEqual(self.task_positions("carrier"), [len(bounds.splitlines()) + 2])
+        self.focused(self.record, "Bounds", refusal="Indented ATX heading is ambiguous.")
+        self.run_brief(self.commit(), reject=True)
+
+        bounds = RECORD.split("## Tasks")[0] + "```" + example + "```\n"
         self.record.write_text(bounds + "## Tasks\n" + TASK + "\n")
         rows = self.reference("spec_change_metadata", self.record, "carrier")
         task, = [row.split("\x1f") for row in rows if row.startswith("task\x1f")]
@@ -501,6 +559,10 @@ class Brief(unittest.TestCase):
         for header in ("  ### Outcome checkpoint", "### Outcome checkpoint ###"):
             self.parent.write_text("## State\n" + header + "\n" + field + "\n")
             self.assertEqual(self.reference("spec_change_progress", self.parent), [])
+            if header.startswith(" "):
+                self.focused(self.parent, "State", refusal="Indented ATX heading is ambiguous.")
+                self.run_brief(self.commit(), reject=True)
+                continue
             brief = json.loads(self.run_brief(self.commit()))["brief"]
             self.assertIsNone(brief["parent"]["outcome"])
         for extra in ("**Outcome**:", "**Outcome**: Conflict", "### Outcome checkpoint"):

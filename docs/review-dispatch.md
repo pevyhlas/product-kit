@@ -175,14 +175,17 @@ Anyone can recalculate a digest; confirm the assignment with its issuer.
   appear as an exact ID in a single `**Parts**:` header field. Listing
   `P2` alone does not include `P2.1`. Omit the prefix for an unassigned
   task. Check the part against the project spec separately. Start the
-  heading and assignment at column zero. An indented heading inside a
-  Bounds bullet stays in the quoted Bounds. A missing,
-  delivered or ambiguous task fails without a brief. This includes a
+  assignment at column zero. A missing, delivered or ambiguous task
+  fails without a brief. This includes a
   competing row like `- [ ] (P1.) T003 Cancel the booking` where a
   malformed part precedes the requested key. Uncommitted edits and
   newer commits are ignored. Unavailable objects fail without fetching.
 - `intent`, `bounds`, `acceptance` and `state` quote the record. In both
-  records, give each heading a title after one space. Avoid trailing
+  records, start every heading (`#` through `######`) at column zero
+  and give it a title after one space. Spaces, tabs, list markers or
+  quote markers before a heading stop the brief. Fence sample headings
+  even inside lists: an indented `### Example` can otherwise make a
+  sample outcome appear to belong to an empty checkpoint. Avoid trailing
   whitespace, inline comments in headings and closing hashes on `##`
   headings. A bare `##` or `###` stops the brief because the section
   and task or progress readers disagree about where the quote ends. A named

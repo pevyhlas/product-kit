@@ -415,6 +415,14 @@ def brief_source(git, commit, path):
     return {"path": path, "blob": blob}, lines
 
 
+def nested_heading(line):
+    """Recognize ATX headings behind indentation, list or quote prefixes."""
+    start = len(line) - len(line.lstrip(" \t"))
+    while container := CONTAINER.match(line, start):
+        start = container.end()
+    return start > 0 and HEADING.fullmatch(line[start:]) is not None
+
+
 def brief_lines(lines, *, holds=False):
     """Follow spec-lib.sh's SPEC_SKIP_AWK, refusing ambiguous or unfinished blocks."""
     fence = ""
@@ -441,6 +449,10 @@ def brief_lines(lines, *, holds=False):
                 paragraph = table = False
                 blank = True
                 continue
+            # The focused reader checks every heading depth before
+            # treating indentation (including a tab) as literal code.
+            if not holds and nested_heading(line):
+                raise ValueError(f"Ambiguous nested heading at line {number}; start at column zero or fence examples")
             if re.match(r"^ {0,3}(?:[-+*]|[0-9]+[.)])(?:[ \t]|$)", line):
                 in_list = True
             elif line[0] not in " \t" and (blank or re.match(r"^(?:#+(?:[ \t]|$)|```|~~~|<!--)", line)):
@@ -454,10 +466,6 @@ def brief_lines(lines, *, holds=False):
                     raise ValueError(f"Ambiguous indented example at line {number}")
                 table = False
                 continue
-            # A list can contain an indented example. Outside it the
-            # focused reader refuses a shallow indented sibling heading.
-            if not holds and not in_list and re.match(r"^[ \t]{1,3}##(?:[ \t]|$)", line):
-                raise ValueError(f"Ambiguous indented section at line {number}")
             if marker and (marker[1][0] == "~" or "`" not in marker[2]):
                 fence = marker[1]
                 paragraph = table = False
