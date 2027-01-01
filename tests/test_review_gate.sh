@@ -325,7 +325,7 @@ rewritten="$(git commit-tree "$approved^{tree}" -p "$BASE" -m 'old version of th
 fx_owner_review 7 APPROVED "$approved"; fx_owner_review 7 APPROVED "$rewritten"
 online; assert_eq 1 "$STATUS" 'latest approval on rewritten history cannot carry or restore the prior one'
 assert_eq "$rewritten" "$(jq -r '.owner_approval_not_ancestors[]' <<< "$OUTPUT")"
-assert_eq missing "$(jq -r '.approval_obligations.items[1].status' <<< "$OUTPUT")"
+assert_eq unknown "$(jq -r '.approval_obligations.items[1].status' <<< "$OUTPUT")"
 run bash "$CHECK" --pr "$PR" 001-reviewed
 assert_contains "$OUTPUT" "approval on $rewritten does not carry over: not a verified ancestor of $h"
 fx_owner_review 7 APPROVED "$approved" '{"author":{"databaseId":1005}}'
@@ -848,13 +848,12 @@ for state in absent CHANGES_REQUESTED DISMISSED; do
         [.coverage,.items[0].status,.items[1].status,.items[1].reason]' <<< "$OUTPUT")" "$state"
 done
 
-it 'an unreadable marker matters only for approvals that local history has not ruled out'
+it 'an uncredited owner review leaves carry to the gate diagnostics'
 owner_facts() {
     jq -c '.approval_obligations |
         [.coverage,.items[0].status,.items[1].status,.items[1].reason,.items[1].evidence]' <<< "$OUTPUT"
 }
-obsolete='["complete","satisfied","missing","no-qualifying-review",null]'
-uncertain='["partial","satisfied","unknown","carry-unavailable",null]'
+uncertain='["partial","satisfied","unknown","carry-unverified",null]'
 prior_tip="$(git commit-tree "$h^{tree}" -p "$opt_approved" -m 'before amending the tip')"
 run git merge-base --is-ancestor "$prior_tip" "$h"
 assert_eq 1 "$STATUS" 'both tips exist but the approved tip is off the branch'
@@ -863,9 +862,9 @@ fx_owner_review 7 APPROVED "$prior_tip"
 fx_owner_review 7 COMMENTED "$h"
 owner_comment "$carry" "$t1"
 assert_opt_in_exact_required
-assert_eq "$obsolete" "$(owner_facts)" 'readable marker'
+assert_eq "$uncertain" "$(owner_facts)" 'readable marker'
 GH_STUB_FAIL=graphql:PrdkitOwnerComments assert_opt_in_exact_required
-assert_eq "$obsolete" "$(owner_facts)" 'unreadable marker after rewrite'
+assert_eq "$uncertain" "$(owner_facts)" 'unreadable marker after rewrite'
 assert_not_contains "$OUTPUT" '"owner_approval_not_ancestors"'
 fx_owner_review 7 APPROVED "$opt_approved" '{"author":{"databaseId":1005}}'
 GH_STUB_FAIL=graphql:PrdkitOwnerComments assert_opt_in_exact_required
@@ -886,7 +885,7 @@ for fault in graphql:PrdkitOwnerComments graphql:PrdkitOwnerComments:cursor-1; d
     GH_STUB_FAIL="$fault" GH_STUB_PAGE_SIZE=1 assert_opt_in_exact_required
     assert_contains "$OUTPUT" 'owner approval opt-in could not be read'
     assert_eq unknown "$(jq -r '.approval_obligations.items[]|select(.role=="owner").status' <<< "$OUTPUT")"
-    assert_eq '["partial","satisfied","exact-head","carry-unavailable"]' "$(jq -c '.approval_obligations |
+    assert_eq '["partial","satisfied","exact-head","carry-unverified"]' "$(jq -c '.approval_obligations |
         [.coverage,.items[0].status,.items[0].reason,.items[1].reason]' <<< "$OUTPUT")"
     assert_not_contains "$OUTPUT" "$hint"
     if [[ "$fault" == *cursor-1 ]]; then
@@ -928,7 +927,7 @@ git add .github/workflows/new.yml; git commit -qm 'edit review policy'
 carry_reviews "$merge_approved"
 assert_policy_carry_refused "$h" .github/workflows/new.yml
 GH_STUB_FAIL=graphql:PrdkitOwnerComments assert_opt_in_exact_required
-assert_eq "$obsolete" "$(owner_facts)" 'a marker cannot override a proven policy change'
+assert_eq "$uncertain" "$(owner_facts)" 'the summary does not retry a missing marker'
 assert_not_contains "$OUTPUT" '"owner_approval_policy_change"'
 git checkout -q --detach "$merged_head"
 printf 'fix a review finding\n' > source.txt
@@ -1023,7 +1022,7 @@ assert_eq "per-pr $given" "$(jq -r '.owner_approval | "\(.mode) \(.commit)"' <<<
 pushed "$given" 2026-01-01T00:00:00Z "$moved" 2026-01-02T00:00:00Z # a push in the submission second
 online; assert_eq 1 "$STATUS" 'a review from the second of a push counts on no commit, not the earlier tip'
 assert_eq "unknown unknown" "$(jq -r '[.reviews_repointed[].given_on] | join(" ")' <<< "$OUTPUT")"
-assert_eq '["partial","satisfied","unknown","carry-unavailable"]' "$(jq -c \
+assert_eq '["partial","satisfied","unknown","carry-unverified"]' "$(jq -c \
     '.approval_obligations | [.coverage,.items[0].status,.items[1].status,.items[1].reason]' <<< "$OUTPUT")"
 pushed "$moved" 2026-01-02T00:00:00Z # the activity no longer shows the given head; a tie is not later
 online; assert_eq 1 "$STATUS" 'a review from the same second as the push is moved, to an unknown commit'
@@ -1186,7 +1185,7 @@ push_activity "$(jq -cn --arg earlier "$close_approved" --arg parent "$lens_pare
     --arg t1 "$t1" --arg t3 "$t3" '
     [{before:("0"*40),after:$earlier,timestamp:$t1},{before:$parent,after:$head,timestamp:$t3}]')"
 online; assert_eq 1 "$STATUS"
-assert_eq '["partial","unknown","carry-unavailable","satisfied"]' "$(jq -c \
+assert_eq '["partial","unknown","carry-unverified","satisfied"]' "$(jq -c \
     '.approval_obligations | [.coverage,.items[0].status,.items[0].reason,.items[1].status]' <<< "$OUTPUT")"
 pushed "$lens_parent" "$t1" "$moved" "$t3"
 
@@ -1465,7 +1464,7 @@ it 'a clean merge needs the trusted proof and valid policy, but a fresh approval
 entry=.prdkit/scripts/bash/review_merge.py
 if [ -f "$entry" ]; then mv "$entry" "$compat_dir/entry" || exit 1; fi
 assert_publisher_carry_refused 'the installed carry entry is missing'
-assert_eq '["partial","unknown","carry-unavailable","satisfied"]' "$(jq -c \
+assert_eq '["partial","unknown","carry-unverified","satisfied"]' "$(jq -c \
     '.approval_obligations | [.coverage,.items[0].status,.items[0].reason,.items[1].status]' <<< "$OUTPUT")"
 assert_contains "$(jq -r '.warnings[]' <<< "$OUTPUT")" 'Publisher diff-carry unavailable'
 printf 'pass\n' > "$entry"
@@ -1489,7 +1488,7 @@ assert_eq unknown "$(jq -r '.approval_obligations.items[0].status' <<< "$OUTPUT"
 
 it 'even identical endpoint trees cannot hide imported edits or a merge behind an empty commit'
 assert_publisher_history_refusal() {
-    assert_eq '["complete","missing","no-qualifying-review","satisfied"]' "$(jq -c '.approval_obligations |
+    assert_eq '["partial","unknown","carry-unverified","satisfied"]' "$(jq -c '.approval_obligations |
         [.coverage,.items[0].status,.items[0].reason,.items[1].status]' <<< "$OUTPUT")" "$1"
 }
 pure_update="$moved"
@@ -1557,17 +1556,17 @@ printf '[]\n' > "$f"
 publisher_review APPROVED "$given" "{\"submittedAt\":\"$t2\"}"
 fx_owner_review 7 APPROVED "$moved" '{"submittedAt":"2026-01-08T00:00:00Z"}'
 assert_publisher_carry_refused 'local proof alone cannot grant carry across a gap'
-assert_eq '["partial","unknown","carry-unavailable",null]' "$(jq -c \
+assert_eq '["partial","unknown","carry-unverified",null]' "$(jq -c \
     '.approval_obligations | [.coverage,(.items[0]|.status,.reason,.evidence)]' <<< "$OUTPUT")"
 pushed "$given" "$t1" "$moved" "$t3"
 online; assert_eq 0 "$STATUS" 'complete evidence for the same clean merge grants carry'
 assert_eq diff-carry "$(jq -r '.approval_obligations.items[0].reason' <<< "$OUTPUT")"
 
 assert_publisher_origin_unknown() {
-    assert_eq '["partial","unknown","carry-unavailable",null,"satisfied","exact-head"]' "$(jq -c \
+    assert_eq '["partial","unknown","carry-unverified",null,"satisfied","exact-head"]' "$(jq -c \
         '.approval_obligations | [.coverage,(.items[0]|.status,.reason,.evidence),(.items[1]|.status,.reason)]' <<< "$OUTPUT")"
 }
-it 'distinguish a missing push to the reviewed commit from a known different tip'
+it 'leave both missing pushes and off-tip reviews to the existing carry diagnostics'
 pushed "$carry_base" 2026-01-02T00:00:00Z "$given" "$t1" "$moved" "$t3"
 online; assert_eq 0 "$STATUS" 'control: the approved commit arrived before submission'
 assert_eq diff-carry "$(jq -r '.approval_obligations.items[0].reason' <<< "$OUTPUT")"
@@ -1603,7 +1602,7 @@ other="$(git commit-tree "$given^{tree}" -p "$carry_base" -m 'same diff on a rew
 pushed "$other" "$t1" "$moved" "$t3"
 assert_publisher_carry_refused 'same diff on a non-ancestor'
 assert_eq "$other" "$(jq -r '.reviews_repointed[0].given_on' <<< "$OUTPUT")"
-assert_eq missing "$(jq -r '.approval_obligations.items[0].status' <<< "$OUTPUT")"
+assert_eq unknown "$(jq -r '.approval_obligations.items[0].status' <<< "$OUTPUT")"
 pushed "$given" "$t1" "$moved" "$t3"
 
 it 'publisher carry needs the submission tip even when the reported SHA arrived earlier'

@@ -156,11 +156,6 @@ github_review_bind_pushes() { # private work directory and PR head
         def tip($at): if any($pushes[]; .timestamp == $at) then "unknown" else
             [$pushes[] | select(.timestamp < $at)] | last | .after // $none |
             if .==$none then "unknown" else . end end;
-        # A different observed tip rules out an explicit review only if
-        # the events bracketing submission agree. A later gap cannot change it.
-        def submission_gap($at; $tip):
-            (first($pushes[] | select(.timestamp > $at)) // {before:$head}) as $next |
-            $tip=="unknown" or $next.before!=$tip;
         def carry_chain($at):
             ($pushes | map(select(.timestamp < $at)) | last | .timestamp) as $start |
             ($pushes | map(select(.timestamp >= $start))) as $chain |
@@ -175,10 +170,6 @@ github_review_bind_pushes() { # private work directory and PR head
         # existing binding for exact-head and owner decisions; require the tip for carry.
         def bind:
             tip(.submittedAt) as $tip |
-            # Explanation only. A repointed review relies on the inferred
-            # tip; across a gap even the origin for local proof is uncertain.
-            .submission_gap = (.state=="APPROVED" and submission_gap(.submittedAt; $tip)) |
-            .origin_unknown = (.submission_gap and moved) |
             (if moved then .commit.oid = (if $tip==$head and .state=="APPROVED" then "unknown" else $tip end)
              else . end) |
             (if $mode=="diff-carry" and .state=="APPROVED" then
@@ -305,7 +296,8 @@ github_review_publisher_patch() { # root merge-base reviewed-commit
 
 github_review_publisher_diffs() { # root private-work head trusted-target (empty if untrusted) trusted-policy
     [ "$REVIEW_PUBLISHER_APPROVAL" = diff-carry ] || return 0
-    local root="$1" work="$2" head="$3" target_oid="$4" policy_at="$5" candidates
+    local root="$1" work="$2" head="$3" target_oid="$4" policy_at="$5" candidates commit base detail
+    local runtime_error="Cannot verify history; reinstall the GitHub adapter with Python 3.11+ or request fresh review."
     RC_ERROR="Cannot evaluate publisher approval carry"
     : > "$work/publisher-diffs" || return 1
     [ -n "$target_oid" ] || return 0
@@ -316,51 +308,30 @@ github_review_publisher_diffs() { # root private-work head trusted-target (empty
          select((.author.databaseId|tostring) as $id | ($pub|index($id)!=null) and ($own|index($id)==null))] |
         group_by(.author.databaseId) | map(sort_by(.submittedAt) | last | select(.state=="APPROVED") |
             .publisher_origin // empty | select(.!=$head)) | unique[]' "$work/pages")" || return 1
-    github_review_publisher_history "$root" "$work" "$head" "$target_oid" "$policy_at" "$candidates" "$work/publisher-diffs"
-}
-
-# Check local eligibility independently of push continuity. Only the gate's
-# verified submission tips may populate publisher-diffs.
-github_review_publisher_history() {
-    local root="$1" work="$2" head="$3" target_oid="$4" policy_at="$5" candidates="$6" verified="$7"
-    local commit base detail
-    local runtime_error="Cannot verify history; reinstall the GitHub adapter with Python 3.11+ or request fresh review."
     [ -n "$candidates" ] || return 0
     local GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""
     export GIT_NO_REPLACE_OBJECTS GIT_NO_LAZY_FETCH GIT_ALLOW_PROTOCOL
-    if ! spec_objects_local "$root" ||
-        [ "$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null)" != false ] ||
-        ! base="$(git -C "$root" merge-base --all "$target_oid" "$head" 2>/dev/null)" ||
-        ! [[ "$base" =~ ^[0-9a-f]{40}$ ]] ||
-        ! github_review_publisher_patch "$root" "$base" "$head" > "$work/head-patch" 2>/dev/null; then
-        publisher_carry_gaps="$candidates"
-        return 0
-    fi
+    spec_objects_local "$root" &&
+        [ "$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null)" = false ] || return 0
+    base="$(git -C "$root" merge-base --all "$target_oid" "$head" 2>/dev/null)" &&
+        [[ "$base" =~ ^[0-9a-f]{40}$ ]] &&
+        github_review_publisher_patch "$root" "$base" "$head" > "$work/head-patch" 2>/dev/null || return 0
     while IFS= read -r commit; do
-        git -C "$root" merge-base --is-ancestor "$commit" "$head" 2>/dev/null ||
-            { [ "$?" = 1 ] || publisher_carry_gaps+="$commit"$'\n'; continue; }
-        base="$(git -C "$root" merge-base --all "$target_oid" "$commit" 2>/dev/null)" ||
-            { publisher_carry_gaps+="$commit"$'\n'; continue; }
+        git -C "$root" merge-base --is-ancestor "$commit" "$head" 2>/dev/null || continue
+        base="$(git -C "$root" merge-base --all "$target_oid" "$commit" 2>/dev/null)" || continue
         [[ "$base" =~ ^[0-9a-f]{40}$ ]] || continue
-        github_review_publisher_patch "$root" "$base" "$commit" > "$work/given-patch" 2>/dev/null ||
-            { publisher_carry_gaps+="$commit"$'\n'; continue; }
-        cmp -s "$work/given-patch" "$work/head-patch" ||
-            { [ "$?" = 1 ] || publisher_carry_gaps+="$commit"$'\n'; continue; }
+        github_review_publisher_patch "$root" "$base" "$commit" > "$work/given-patch" 2>/dev/null || continue
+        cmp -s "$work/given-patch" "$work/head-patch" || continue
         # Only the trusted entry can establish a linear range or prove the merge.
         # Failure denies this carry, not the host evidence or an independent approval.
         if [ ! -s "$SCRIPT_DIR/review_merge.py" ] || ! command -v python3 >/dev/null; then
-            # The runtime is unavailable for this candidate and every remaining tip.
-            publisher_carry_gaps+="$commit"$'\n'"$(cat)"
             warnings+=("Publisher diff-carry unavailable: $runtime_error")
             return 0
         fi
-        if detail="$(python3 -IB -X utf8 "$SCRIPT_DIR/review_merge.py" carry-status "$root" "$policy_at" "$target_oid" "$commit" "$head" 2>&1)" &&
+        if detail="$(python3 -IB -X utf8 "$SCRIPT_DIR/review_merge.py" carry "$root" "$policy_at" "$target_oid" "$commit" "$head" 2>&1)" &&
             [ "$detail" = "history-ok $commit $head" ]; then
-            printf '%s\n' "$commit" >> "$verified" || return 1
+            printf '%s\n' "$commit" >> "$work/publisher-diffs" || return 1
         else
-            # Only a proven history mismatch rules out carry. A missing
-            # runtime, malformed response or incomplete proof leaves a gap.
-            [ "$?" = 3 ] || publisher_carry_gaps+="$commit"$'\n'
             case "$detail" in ''|*[[:cntrl:]]*) detail="$runtime_error" ;; esac
             warnings+=("Publisher diff-carry from $commit refused: $detail")
         fi
@@ -376,7 +347,7 @@ github_review_decide() { # private-work head close-parent [file of verified owne
     # GitHub marks the original review DISMISSED, so only still-live requests open blockers.
     decisions="$(jq -sc --arg publishers "$REVIEW_PUBLISHERS" --arg owners "$REVIEW_OWNERS" --arg head "$expected" \
         --argjson per_pr "$per_pr" --arg mode "$REVIEW_OWNER_APPROVAL" --argjson opt_in "${owner_opt_in:-"{}"}" \
-        --argjson marker_gap "$owner_opt_in_unavailable" \
+        --argjson marker_gap "$owner_opt_in_unavailable" --arg publisher_mode "$REVIEW_PUBLISHER_APPROVAL" \
         --arg close_parent "$close_parent" --rawfile ancestors "$ancestors" --rawfile publisher_diffs "$publisher_diffs" '
         ($ancestors|split("\n")|map({key:.,value:true})|from_entries) as $verified |
         ($publisher_diffs|split("\n")|map({key:.,value:true})|from_entries) as $diff_verified |
@@ -387,10 +358,9 @@ github_review_decide() { # private-work head close-parent [file of verified owne
         group_by(.author.databaseId) | map(sort_by(.submittedAt) as $submissions | reduce $submissions[] as $r
            ({approval:null,blocking:[]};
             ($r | {reviewer:.author.databaseId,review:(.fullDatabaseId|tostring),role}) as $entry |
-            # A marker can enable only a live owner approval. Comments
-            # preserve it under opt-in replay; objections and dismissals revoke it.
+            # Keep uncertainty local to the account that could use a missing opt-in.
             (if $marker_gap and $r.role=="owner" and $r.author.__typename=="User" and $r.state!="COMMENTED"
-             then .marker_candidate=(if $r.state=="APPROVED" then $r.commit.oid else null end) else . end) |
+             then .owner_gap=($r.state=="APPROVED") else . end) |
             if $per_pr and $r.role=="owner" and
                 ($mode!="exact-head-opt-in" or
                     ($r.author.__typename=="User" and ($opt_in | has($r.author.databaseId|tostring)))) then
@@ -413,26 +383,14 @@ github_review_decide() { # private-work head close-parent [file of verified owne
                      $entry + {given_on:$close_parent,kind:"close-parent"}
                      else $entry + {given_on:$r.publisher_origin,kind:"diff-carry"} end) | .blocking=[]
            else
-               # A latest approval may lack an observable tip or a continuous
-               # push chain. Preserve this distinction only for the explanation.
+               # The gate did not credit this approval. The view does not
+               # reconstruct the push chain or retry the history proof.
                (if $r.role=="publisher" and $r.state=="APPROVED" and $r==$submissions[-1] and
-                   ((($r|has("publisher_origin")) and $r.publisher_origin==null and
-                      ($r.submission_gap or $r.at_tip or $r.commit.oid=="unknown")) or
-                    ($close_parent!="" and ($r.commit.oid=="unknown" or $r.origin_unknown or
-                        ($r.commit.oid==$close_parent and $r.submission_gap))))
-                then .publisher_gap=$entry.reviewer |
-                    # A known commit may be ineligible even with a complete
-                    # feed. The separate close exception needs no diff proof.
-                    if ($r.origin_unknown|not) and $r.commit.oid!="unknown" and $r.commit.oid!=$close_parent
-                    then .possible_origin=$r.commit.oid else . end
-                elif $r.role=="publisher" and $r.state=="APPROVED" and $r==$submissions[-1] and $r.publisher_origin
-                then .uncredited={reviewer:$entry.reviewer,origin:$r.publisher_origin}
-                else . end) |
+                   ($publisher_mode=="diff-carry" or $close_parent!="")
+                then .uncredited=$entry.reviewer else . end) |
                (if $r.commit.oid==$head then .approval=null else . end) |
                if $r.state=="CHANGES_REQUESTED" then .blocking += [$entry + {commit:$r.commit.oid}] else . end
            end))' "$work/pages")" || return 1
-    # Keep the original provenance for JSON reporting. The established reviews
-    # array deliberately omits publisher carry details.
     approval_replay="$decisions"
     approvals="$(jq -c '[.[].approval | select(.!=null and .commit==null) | del(.given_on,.kind)]' <<< "$decisions")" || return 1
     blocking="$(jq -c '[.[].blocking[]]' <<< "$decisions")" || return 1
@@ -452,45 +410,13 @@ github_review_decide() { # private-work head close-parent [file of verified owne
     RC_ERROR=""
 }
 
-# Incomplete pushes never grant carry. Keep a gap for every origin that
-# passes the local check or lacks proof. Isolate both results and warnings
-# from the gate's actual credits and diagnostics.
-github_possible_publishers() {
-    local candidates="$1" dir="$work/possible-publishers" publisher_carry_gaps=""
-    local -a warnings=()
-    [ -n "$import_base" ] && mkdir "$dir" && : > "$dir/eligible" || return 1
-    github_review_publisher_history "$root" "$dir" "$head" "$import_base" "$policy_at" "$candidates" "$dir/eligible" ||
-        return 1
-    printf '%s\n' "$publisher_carry_gaps"
-    cat "$dir/eligible"
-}
-
-# Join selected evidence and unresolved candidates to the gate's trusted mapping.
-# Never replay a page or interpret report prose while formatting JSON.
+# Format only the gate's final selections. Never fetch, run Git, or parse warnings.
 github_approval_facts() {
-    local candidates possible=""
-    if [ "$publisher_approval" = diff-carry ]; then
-        candidates="$(jq -r '[.[].possible_origin // empty] | unique[]' <<< "$approval_replay")" || return 1
-        if [ -n "$candidates" ]; then
-            possible="$(github_possible_publishers "$candidates" 2>/dev/null)" || possible="$candidates"
-        fi
-    fi
     printf '%s\n' "$1" "$approvals" "$approval_replay" "$areas" "${path_policy:-null}" "${owner_evidence:-null}" |
-        jq -ecs --arg head "$head" --argjson owner_gap "$owner_carry_gap" --arg lenses "$lenses" \
-        --rawfile gap_lists <(printf "%s:%s:%s" "$2" "$owner_ancestry_gaps" "$possible") '
+        jq -ecs --arg head "$head" --arg lenses "$lenses" '
         . as [$items,$reviews,$replay,$areas,$policy,$carry] |
-        # Newline-separated lists of commit IDs cannot contain a colon.
-        ($gap_lists|split(":")) as [$gaps,$owner_gaps,$possible] |
-        ($possible|split("\n")|map({key:.,value:true})|from_entries) as $plausible |
-        ($owner_gaps|split("\n")|map({key:.,value:true})|from_entries) as $unreadable |
-        ($owner_gap or any($replay[]; .rejected=="unknown" or
-            (.rejected!=null and $unreadable[.rejected]))) as $owner_incomplete |
-        ($gaps|split("\n")|map({key:.,value:true})|from_entries) as $unverified |
-        [$replay[] | select(.possible_origin==null or $plausible[.possible_origin]) |
-            (.publisher_gap // (.uncredited | select(.!=null and $unverified[.origin]) | .reviewer))
-            | tostring] as $pending |
-        # A tier-wide alternative includes every mapped publisher. A named lens
-        # can only be affected by an account mapped to that particular lens.
+        any($replay[]; .owner_gap or .rejected!=null or .approval.commit!=null) as $owner_incomplete |
+        [$replay[].uncredited | select(.!=null) | tostring] as $pending |
         def publisher_incomplete:
             .lens as $lens |
             if $lens==null then ($pending|length)>0
@@ -506,7 +432,7 @@ github_approval_facts() {
             if $evidence != null then . + {status:"satisfied",reason:$evidence.kind,evidence:$evidence}
             elif (.role=="owner" and $owner_incomplete) or
                 (.role=="publisher" and $missing!="exact-head-required" and publisher_incomplete)
-                then .reason="carry-unavailable"
+                then .reason="carry-unverified"
             else . + {status:"missing",reason:$missing} end;
         $items | map(
             if .role=="owner" then explain(owner; "no-qualifying-review")
@@ -545,12 +471,8 @@ github_review_per_pr_owners() { # root private-work head close-parent
         while IFS= read -r commit; do
             if GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 git -C "$root" merge-base --is-ancestor "$commit" "$head" 2>/dev/null; then
                 printf '%s\n' "$commit" >> "$work/owner-ancestors" || return 1
-            elif [ "$?" != 1 ] || [ "$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null)" != false ]; then
-                owner_ancestry_gaps+="$commit"$'\n'
             fi
         done <<< "$candidates"
-    elif [ -n "$candidates" ]; then
-        owner_ancestry_gaps="$candidates"
     fi
     github_review_decide "$work" "$head" "$close_parent" "$work/owner-ancestors"
 }
@@ -745,36 +667,11 @@ owner_policy_change_since() { # approved head merge-base (empty: no base) -> set
     return 1
 }
 
-# With comments unavailable, rule out only candidates that would fail even
-# with a marker. Keep these hypothetical policy checks out of the gate result.
-github_owner_markers_irrelevant() {
-    local candidates commit owner_policy_change owner_policy_problem owner_policy_base
-    local GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""
-    export GIT_NO_REPLACE_OBJECTS GIT_NO_LAZY_FETCH GIT_ALLOW_PROTOCOL
-    candidates="$(jq -r '[.[].marker_candidate // empty] | unique[]' <<< "$approval_replay")" || return 1
-    [ -n "$candidates" ] || return 0
-    spec_objects_local "$root" &&
-        [ "$(git -C "$root" rev-parse --is-shallow-repository)" = false ] || return 1
-    while IFS= read -r commit; do
-        [ "$commit" != unknown ] && [ "$commit" != "$head" ] || return 1
-        if git -C "$root" merge-base --is-ancestor "$commit" "$head"; then
-            $base_trusted && [ -n "$start" ] || return 1
-            owner_policy_change=""
-            owner_policy_change_since "$commit" "$head" "$start" "$close_entry_path" &&
-                [ -n "$owner_policy_change" ] || return 1
-        elif [ "$?" != 1 ]; then
-            return 1
-        fi
-    done <<< "$candidates"
-    return 0
-}
-
 host_review_finish() {
     local root="$1" policy_at="$2" start="$4" head="$5" tier="$6" close_parent="$7" work="$8"
     local close_entry_path="$9" carried_owner=null owner_policy_problem="" owner_policy_base=""
     local owner_opt_in='{}' owner_opt_in_unavailable=false
     local approved changed_at owner_required base_trusted=false
-    approval_replay='[]'; owner_carry_gap=false; owner_ancestry_gaps=""
     [ -z "$3" ] || base_trusted=true
     # Apply the minimum to the effective tier, after trusted floor and path validation.
     if [ "${path_route:-absent}" != active ] && [ -n "$lenses" ] && [ "$tier" = T3 ] && [[ ",$lenses," != *,design=* ]]; then
@@ -813,7 +710,6 @@ host_review_finish() {
                         # Keep the reviews entry shape used by the trusted launcher.
                         approvals="$(jq -c --argjson owner "$carried_owner" '. + [$owner | del(.commit)] | sort_by(.reviewer)' <<< "$approvals")"
                     else
-                        owner_carry_gap=true
                         problems+=("Cannot list the commits since the per-PR owner approval: fetch the complete local history")
                     fi
                 fi
@@ -850,7 +746,6 @@ host_review_finish() {
             fi
             if [ "$tier" = T3 ]; then
                 if [ -n "$owner_policy_problem" ]; then
-                    [ -n "$owner_policy_change" ] || owner_carry_gap=true
                     problems+=("$owner_policy_problem")
                 elif ! jq -e 'any(.[]; .role=="owner")' <<< "$approvals" >/dev/null; then
                     if [ "$owner_approval" = per-pr ]; then
@@ -858,9 +753,6 @@ host_review_finish() {
                     else
                         owner_required="T3 also requires a review-owner APPROVED review on the exact PR head $head"
                         if $owner_opt_in_unavailable; then
-                            if [ "${json:-false}" = true ] && ! github_owner_markers_irrelevant >/dev/null 2>&1; then
-                                owner_carry_gap=true
-                            fi
                             problems+=("$owner_required; the owner approval opt-in could not be read")
                         else
                             problems+=("$owner_required")

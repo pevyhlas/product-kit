@@ -679,23 +679,16 @@ approval minimum at that observation. Refresh it when reviews or refs change.
   gives the same kind (`exact-head`, `close-parent`, `diff-carry`, `per-pr`
   or `exact-head-opt-in`). Otherwise evidence is null. Missing means
   `no-qualifying-review` or `exact-head-required` for an explicit lens.
-  Unknown reasons include `preview`, `host-unavailable` and `carry-unavailable`.
-  For example, if push activity cannot establish the tip when a review
-  was submitted, an approval that depends on carrying that review can be
-  `unknown` only for requirements that reviewer could satisfy. An unreadable
-  opt-in matters only if an owner approval could carry. For example, if
-  local history proves the only approved commit is no longer an ancestor
-  after a rewrite, the owner requirement is `missing` even when comments
-  are unavailable. A missing commit object leaves carry `unknown`. A publisher
-  approval is also `missing` when verified history rules out carry from
-  the known review commit, for example after an extra commit on top of a
-  base merge. A missing push cannot undo that refusal.
-  If the last push before submission ends at A and the next starts at B,
-  the feed cannot establish which commit was current at submission.
-  If the review could carry or local proof is unavailable, check the
-  missing activity before requesting another review. The requirement
-  stays `unknown`. Local history alone cannot grant
-  approval. Verified exact-head approvals still count.
+  Unknown reasons include `preview`, `host-unavailable` and `carry-unverified`.
+- `carry-unverified` means the gate did not credit an earlier approval
+  under a policy that allows carry. **Check the gate diagnostics** before
+  requesting another review. For example, a missing push and a rejected
+  merge can both leave the design item `unknown`. The gate may already
+  explain why it refused the merge. This summary does not retry history
+  checks or predict whether more evidence would change the verdict.
+  Only requirements mapped to that reviewer are affected. Verified
+  approvals still count and explicit path requirements still need the
+  current head.
 
 For example, list the outstanding actions without interpreting messages:
 

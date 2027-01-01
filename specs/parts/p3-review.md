@@ -66,7 +66,8 @@ for T3 review.
 
 - **P3.B-04 Explain outstanding approvals**: [review JSON](../../docs/ci-gates.md#approval-obligations)
   identifies the required roles, alternative and mandatory lenses, and which
-  have evidence on this revision. Missing evidence can leave coverage unknown.
+  have evidence on this revision. When the gate does not credit an earlier
+  approval, the summary can leave carry unknown and refer to gate diagnostics.
   Objections stay separate. Tests: `tests/test_review_gate.sh` and `tests/test_review_lenses.sh`.
 - **P3.I-01 Separate authority from evidence**: a local structural pass never
   establishes independent approval. Enforced by: `tests/test_self_host.sh`

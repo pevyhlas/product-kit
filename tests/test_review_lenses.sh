@@ -162,7 +162,7 @@ for reviewer in 1001 1004; do
     assert_eq 1 "$STATUS" "$OUTPUT"
     assert_contains "$OUTPUT" 'approval for the design area'
     expected='["complete","missing","no-qualifying-review","satisfied"]'
-    if [ "$reviewer" = 1004 ]; then expected='["partial","unknown","carry-unavailable","satisfied"]'; fi
+    if [ "$reviewer" = 1004 ]; then expected='["partial","unknown","carry-unverified","satisfied"]'; fi
     assert_eq "$expected" "$(jq -c '.approval_obligations |
         [.coverage,.items[0].status,.items[0].reason,.items[1].status]' <<< "$OUTPUT")" "$OUTPUT"
 done

@@ -22,15 +22,6 @@ DIFF = ("--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=n
 RAW = ("--raw", "-r", "-t", "-z", "--no-abbrev", *DIFF)
 
 
-class HistoryRefusal(ValueError):
-    """Observed history contradicts carry, independently of any missing evidence."""
-
-
-def require_history(condition, reason):
-    if not condition:
-        raise HistoryRefusal(reason)
-
-
 def require(condition, reason):
     if not condition:
         raise ValueError(reason)
@@ -157,7 +148,7 @@ def _refuse(reason, paths, action="request fresh review"):
     # not have an exact common entry in the two leaf inventories.
     path = min(paths, default=None)
     detail = f": {ascii(os.fsdecode(path))[:160]}" if path else " (path prefix)"
-    raise HistoryRefusal(f"{reason}{detail}; {action}.")
+    raise ValueError(f"{reason}{detail}; {action}.")
 
 
 def _imported(store, head, second, own, protected, *, stale=False):
@@ -229,9 +220,8 @@ def prove(root, reviewed, merge, target, protected_paths, policy_paths=()):
 def _prove(store, head, merge, target, protected, policy):
     git = store.git
     ids = git("merge parents", "log", "-1", "--format=%H %T %P", merge, "--").decode("ascii").split()
-    reason = "Expected exactly two merge parents with the reviewed head first; request fresh review."
-    require(len(ids) >= 3 and all(map(oid, ids)) and ids[0] == merge, reason)
-    require_history(len(ids) == 4 and ids[2] == head, reason)
+    require(len(ids) == 4 and all(map(oid, ids)) and ids[0] == merge and ids[2] == head,
+            "Expected exactly two merge parents with the reviewed head first; request fresh review.")
     _, tree, _, second = ids
     chain = git("verified target", "rev-list", "--first-parent", f"--max-count={HISTORY_LIMIT + 1}",
                 target).decode("ascii").splitlines()
@@ -239,12 +229,11 @@ def _prove(store, head, merge, target, protected, policy):
     if second not in chain[:HISTORY_LIMIT]:
         require(len(chain) <= HISTORY_LIMIT, f"Target first-parent walk exceeds {HISTORY_LIMIT} commits; "
                 "request fresh review.")
-        raise HistoryRefusal("Second parent is off the verified target first-parent chain; request fresh review.")
+        raise ValueError("Second parent is off the verified target first-parent chain; request fresh review.")
     bases = git("unique merge base", "merge-base", "--all", head, second).decode("ascii").splitlines()
-    require(bases and all(map(oid, bases)), "Ambiguous merge base; request fresh review.")
-    require_history(len(bases) == 1, "Ambiguous merge base; request fresh review.")
+    require(len(bases) == 1 and oid(bases[0]), "Ambiguous merge base; request fresh review.")
     base = bases[0]
-    require_history(base not in (head, second), "Expected divergent merge parents; request fresh review.")
+    require(base not in (head, second), "Expected divergent merge parents; request fresh review.")
     own = _files(store.delta("reviewed paths", base, head))
     incoming = _files(store.delta("target paths", base, second))
     if collisions(own, incoming):
@@ -254,13 +243,12 @@ def _prove(store, head, merge, target, protected, policy):
         _refuse("Merged protected paths differ from the second parent", (protected | policy).intersection(applied))
     count, history = _imported(store, head, second, own, protected)
     store.isolate(head, second, history | {head, merge, base, target})
-    require_history(not git("remerge diff", "show", "--format=", "--remerge-diff", *DIFF, merge, "--"),
-                    "Nonempty remerge diff; request fresh review.")
+    require(not git("remerge diff", "show", "--format=", "--remerge-diff", *DIFF, merge, "--"),
+            "Nonempty remerge diff; request fresh review.")
     actual = git("clean merge-tree", "merge-tree", "--write-tree", head, second)
-    require_history(actual == (tree + "\n").encode("ascii"),
-                    "Merge tree differs from clean merge-tree; request fresh review.")
+    require(actual == (tree + "\n").encode("ascii"), "Merge tree differs from clean merge-tree; request fresh review.")
     patch_id = store.patch_id("incoming patch", base, second)
-    require_history(store.patch_id("applied patch", head, merge) == patch_id,
-                    "Stable patch IDs differ; request fresh review.")
+    require(store.patch_id("applied patch", head, merge) == patch_id,
+            "Stable patch IDs differ; request fresh review.")
     return dict(reviewed=head, merge=merge, target=target, second_parent=second, merge_base=base,
                 tree=tree, patch_id=patch_id, imported_commits=count)
