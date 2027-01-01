@@ -49,6 +49,7 @@ tier() {
 }
 gate() { run bash .prdkit/scripts/bash/check-review.sh --json --pr https://github.com/owner/repo/pull/7 001-reviewed; }
 unresolved_policy() {
+    assert_eq '["unknown",null]' "$(jq -c '.approval_obligations|[.coverage,.items]' <<< "$OUTPUT")" "$OUTPUT"
     assert_eq true "$(jq '.review_tier=={tier:null,required_lenses:null,owner_approval_required:null} and
         .owner_decision=={advisory:true,status:"unproven",reason:"unresolved-review-tier"}' <<< "$OUTPUT")" "$OUTPUT"
 }
@@ -80,11 +81,18 @@ for executable in none "$record" .prdkit/history/log.md .prdkit/history/log/001-
     fi
 done
 
+# Product-Kit covers: P3.B-04, P5.I-01
 it 'T0 needs no area approval; T1 needs any mapped non-author publisher'
 policy "$separate"
 tier T0; gate; assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq '["complete",[]]' "$(jq -c '.approval_obligations|[.coverage,.items]' <<< "$OUTPUT")"
 tier T1; review APPROVED 1009; gate; assert_eq 1 "$STATUS" 'unmapped account cannot approve'
+assert_eq '[["publisher",["code","design"],null,"missing","no-qualifying-review",null]]' \
+    "$(jq -c '[.approval_obligations.items[]|[.role,.any_of,.lens,.status,.reason,.evidence]]' <<< "$OUTPUT")"
 review APPROVED 1004; gate; assert_eq 0 "$STATUS" "$OUTPUT"
+assert_eq true "$(jq '. as $gate | .approval_obligations.items | length==1 and
+    .[0].status=="satisfied" and .[0].evidence.review==$gate.areas[1].review and
+    .[0].evidence.given_on==$gate.pr_head and .[0].evidence.reviewer==1004' <<< "$OUTPUT")"
 
 it 'one bundled approval covers each mapped concern using the same review ID'
 tier T2
@@ -98,6 +106,8 @@ it 'T2 retains the 2.x minimum but never credits a different area'
 policy "$separate" '- review-publishers: user:1006, user:1004, bot:1001'
 gate; assert_eq 0 "$STATUS" "$OUTPUT"
 assert_eq '[{"area":"design","reviewer":null,"review":null}]' "$(jq -c '[.areas[]|select(.area=="design")]' <<< "$OUTPUT")"
+assert_eq '[[["code","design"],"satisfied",1001]]' "$(jq -c \
+    '[.approval_obligations.items[]|[.any_of,.status,.evidence.reviewer]]' <<< "$OUTPUT")"
 review APPROVED 1006; gate
 assert_eq 0 "$STATUS" "$OUTPUT"
 assert_eq '1001,1006' "$(jq -r '[.areas[].reviewer|tostring]|join(",")' <<< "$OUTPUT")"
@@ -120,6 +130,8 @@ tier T3
 policy "$separate"
 review APPROVED 1001; review APPROVED 1003; gate
 assert_eq 1 "$STATUS"; assert_contains "$OUTPUT" 'approval for the design area'
+assert_eq '[["publisher","design","missing"],["owner",null,"satisfied"]]' \
+    "$(jq -c '[.approval_obligations.items[]|[.role,.lens,.status]]' <<< "$OUTPUT")"
 policy '- review-lenses: design=user:1003'
 gate; assert_eq 1 "$STATUS" 'owner-only mapping does not satisfy design'
 policy '- review-lenses: code=bot:1001'
@@ -129,11 +141,31 @@ policy "$separate"
 printf '[]\n' > "$GH_STUB_DIR/reviews/7.json"
 review APPROVED 1004; gate
 assert_eq 1 "$STATUS"; assert_contains "$OUTPUT" 'also requires a review-owner'
+assert_eq '["owner"]' "$(jq -c '[.approval_obligations.items[]|select(.status=="missing").role]' <<< "$OUTPUT")"
 assert_eq '["T3",["design"],true,"reserved"]' "$(jq -c '[.review_tier.tier,.review_tier.required_lenses,
     .review_tier.owner_approval_required,.owner_decision.status]' <<< "$OUTPUT")"
 review APPROVED 1003; gate; assert_eq 0 "$STATUS" "$OUTPUT"
 review CHANGES_REQUESTED 1001; gate
 assert_eq 1 "$STATUS"; assert_eq '1001' "$(jq -r '.blocking[].reviewer' <<< "$OUTPUT")"
+assert_eq true "$(jq '(.blocking|length)==1 and .result=="fail" and
+    ([.approval_obligations.items[].status]==["satisfied","satisfied"])' <<< "$OUTPUT")"
+
+it 'only a possible design approval leaves T3 design carry unresolved'
+policy "$separate" '- publisher-approval: diff-carry'
+for reviewer in 1001 1004; do
+    tier T3
+    fx_pr 7 "$head" "{\"pushes\":[{\"before\":\"0000000000000000000000000000000000000000\",
+        \"after\":\"$head\",\"timestamp\":\"2026-01-02T00:00:00Z\"}]}"
+    review APPROVED "$reviewer"
+    fx_owner_review 7 APPROVED "$head" '{"submittedAt":"2026-01-03T00:00:00Z"}'
+    gate
+    assert_eq 1 "$STATUS" "$OUTPUT"
+    assert_contains "$OUTPUT" 'approval for the design area'
+    expected='["complete","missing","no-qualifying-review","satisfied"]'
+    if [ "$reviewer" = 1004 ]; then expected='["partial","unknown","carry-unverified","satisfied"]'; fi
+    assert_eq "$expected" "$(jq -c '.approval_obligations |
+        [.coverage,.items[0].status,.items[0].reason,.items[1].status]' <<< "$OUTPUT")" "$OUTPUT"
+done
 
 it 'T3 per-PR owner approval does not carry forward an independent design approval'
 tier T3
@@ -370,6 +402,12 @@ assert_eq 3 "$STATUS" 'configured base qualifies for structural preview'
 it 'trusted path policy lifts T1 evidence to T3 and checks each exact-head lens'
 git show "$base:$registry" | trusted_edit "$ref" "$registry"
 tier T1
+policy "$separate" '- review-path-policy: {"paths":[{"glob":"**","min_tier":"T1","require":["code"]}]}'
+review APPROVED 1004; gate
+assert_eq 1 "$STATUS" "$OUTPUT"
+assert_eq '[[["code","design"],null,"satisfied"],[[],"code","missing"]]' \
+    "$(jq -c '[.approval_obligations.items[]|[.any_of,.lens,.status]]' <<< "$OUTPUT")"
+printf '[]\n' > "$GH_STUB_DIR/reviews/7.json"
 mkdir -p docs; printf 'note\n' > docs/note
 git add docs/note && git commit -qm protected || exit 1
 head="$(git rev-parse HEAD)"; fx_pr 7 "$head"
@@ -381,6 +419,8 @@ assert_eq '["host","T3","T1","satisfied","missing"]' "$(jq -c \
     '[.authority,.tier,.review_path_policy.declared_tier,.review_path_policy.required_lenses[].state]' <<< "$OUTPUT")"
 assert_contains "$OUTPUT" 'T3 also requires a review-owner'
 assert_contains "$OUTPUT" 'Missing required lens design'
+assert_eq '[["code","satisfied","exact-head"],["design","missing",null],[null,"missing",null]]' \
+    "$(jq -c '[.approval_obligations.items[]|[.lens,.status,.evidence.kind]]' <<< "$OUTPUT")"
 review APPROVED 1003; review APPROVED 1006; review APPROVED 1004; gate
 assert_eq 0 "$STATUS" "$OUTPUT"
 assert_eq 'code:1001:exact-head design:1004:exact-head' "$(jq -r \
@@ -434,6 +474,8 @@ gate
 rm "$partial_page"
 assert_eq 1 "$STATUS"; assert_eq unavailable "$(jq -r .authority <<< "$OUTPUT")"
 assert_eq '["not-checked","not-checked"]' "$(jq -c '[.review_path_policy.required_lenses[].state]' <<< "$OUTPUT")"
+assert_eq '["unknown",["code","design",null],["unknown","unknown","unknown"]]' \
+    "$(jq -c '.approval_obligations|[.coverage,[.items[].lens],[.items[].status]]' <<< "$OUTPUT")"
 assert_not_contains "$OUTPUT" 'Missing required lens'
 for identity in unknown implementation duplicate; do
     policy "- review-lenses: $identity=bot:1001, design=user:1004" "$lift"
@@ -445,6 +487,7 @@ tier T0
 policy "$separate" '- review-t0-paths: docs/' \
     '- review-path-policy: {"paths":[{"glob":"**","min_tier":"T0","require":["code"]}]}'
 gate; assert_eq 1 "$STATUS"; assert_contains "$OUTPUT" 'Missing required lens code'
+assert_eq '[["publisher","code","missing"]]' "$(jq -c '[.approval_obligations.items[]|[.role,.lens,.status]]' <<< "$OUTPUT")"
 review APPROVED 1001; gate; assert_eq 0 "$STATUS" "$OUTPUT"
 printf 'implementation\n' > outside-docs
 git add outside-docs && git commit -qm outside-docs || exit 1

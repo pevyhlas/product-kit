@@ -1,0 +1,1 @@
+- 2026-12-31 041-approval-facts: Show approval requirements and supporting reviews in gate JSON — R-11, R-12 — implemented (#485) — commit 58785c1108bdb819ebcc5d5fd012130b67c68013

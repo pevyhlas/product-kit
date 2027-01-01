@@ -657,6 +657,50 @@ preserves existing tiers for ordinary spec edits. L0 stays at T3 in either setti
 The gate refuses a malformed trusted `review-layer-floors` setting in `## Configuration`,
 including a missing `:`, a blank or unsupported value, or a duplicate setting.
 
+### Approval obligations
+
+Use `check-review.sh --json` to show who still needs to act. Read
+`approval_obligations` together with the top-level `pr`, `head`, `pr_head`,
+`authority`, `base_trusted` and `policy_at`. The view describes the gate's
+approval minimum at that observation. Refresh it when reviews or refs change.
+
+- `coverage` is `complete`, `partial` or `unknown`. A complete assessment
+  can include missing approvals. If the tier or range is unresolved, `items`
+  is null (`unresolved-review-tier`). A local check, preview or failed review
+  lookup can list known requirements but leaves their status `unknown`.
+  Treat an absent field from an older installation as unknown too.
+- Each item names `role` (`owner` or independent `publisher`). A nonempty
+  `any_of` lists alternative lenses for **one** requirement. A named `lens`
+  is mandatory in its own right. For example, approving design can satisfy a
+  code-or-design group while a separate code requirement remains missing.
+  At T0 the list can be empty, or contain mandatory lenses.
+- `status` is `satisfied`, `missing` or `unknown`. A satisfied item's
+  `evidence` identifies `reviewer`, `review`, `given_on` and `kind`; `reason`
+  gives the same kind (`exact-head`, `close-parent`, `diff-carry`, `per-pr`
+  or `exact-head-opt-in`). Otherwise evidence is null. Missing means
+  `no-qualifying-review` or `exact-head-required` for an explicit lens.
+  Unknown reasons include `preview`, `host-unavailable` and `carry-unverified`.
+- `carry-unverified` means the gate did not credit an earlier approval
+  under a policy that allows carry. **Check the gate diagnostics** before
+  requesting another review. For example, a missing push and a rejected
+  merge can both leave the design item `unknown`. The gate may already
+  explain why it refused the merge. This summary does not retry history
+  checks or predict whether more evidence would change the verdict.
+  Only requirements mapped to that reviewer are affected. Verified
+  approvals still count and explicit path requirements still need the
+  current head.
+
+For example, list the outstanding actions without interpreting messages:
+
+```bash
+jq '.approval_obligations | {coverage, reason,
+    outstanding: [.items[]? | select(.status != "satisfied")]}' result.json
+```
+
+Inspect `blocking` separately even when every approval is satisfied. Check
+the verdict, exit code, required checks and any additional project reviews
+before integration. The explanation cannot authorize it.
+
 ### Owner scope
 
 Use the [owner brief](../templates/pr-summary-template.md#owner-brief) on the decision PR

@@ -347,6 +347,7 @@ github_review_decide() { # private-work head close-parent [file of verified owne
     # GitHub marks the original review DISMISSED, so only still-live requests open blockers.
     decisions="$(jq -sc --arg publishers "$REVIEW_PUBLISHERS" --arg owners "$REVIEW_OWNERS" --arg head "$expected" \
         --argjson per_pr "$per_pr" --arg mode "$REVIEW_OWNER_APPROVAL" --argjson opt_in "${owner_opt_in:-"{}"}" \
+        --argjson marker_gap "$owner_opt_in_unavailable" --arg publisher_mode "$REVIEW_PUBLISHER_APPROVAL" \
         --arg close_parent "$close_parent" --rawfile ancestors "$ancestors" --rawfile publisher_diffs "$publisher_diffs" '
         ($ancestors|split("\n")|map({key:.,value:true})|from_entries) as $verified |
         ($publisher_diffs|split("\n")|map({key:.,value:true})|from_entries) as $diff_verified |
@@ -357,6 +358,9 @@ github_review_decide() { # private-work head close-parent [file of verified owne
         group_by(.author.databaseId) | map(sort_by(.submittedAt) as $submissions | reduce $submissions[] as $r
            ({approval:null,blocking:[]};
             ($r | {reviewer:.author.databaseId,review:(.fullDatabaseId|tostring),role}) as $entry |
+            # Keep uncertainty local to the account that could use a missing opt-in.
+            (if $marker_gap and $r.role=="owner" and $r.author.__typename=="User" and $r.state!="COMMENTED"
+             then .owner_gap=($r.state=="APPROVED") else . end) |
             if $per_pr and $r.role=="owner" and
                 ($mode!="exact-head-opt-in" or
                     ($r.author.__typename=="User" and ($opt_in | has($r.author.databaseId|tostring)))) then
@@ -379,10 +383,16 @@ github_review_decide() { # private-work head close-parent [file of verified owne
                      $entry + {given_on:$close_parent,kind:"close-parent"}
                      else $entry + {given_on:$r.publisher_origin,kind:"diff-carry"} end) | .blocking=[]
            else
+               # The gate did not credit this approval. The view does not
+               # reconstruct the push chain or retry the history proof.
+               (if $r.role=="publisher" and $r.state=="APPROVED" and $r==$submissions[-1] and
+                   ($publisher_mode=="diff-carry" or $close_parent!="")
+                then .uncredited=$entry.reviewer else . end) |
                (if $r.commit.oid==$head then .approval=null else . end) |
                if $r.state=="CHANGES_REQUESTED" then .blocking += [$entry + {commit:$r.commit.oid}] else . end
            end))' "$work/pages")" || return 1
-     approvals="$(jq -c '[.[].approval | select(.!=null and .commit==null) | del(.given_on,.kind)]' <<< "$decisions")" || return 1
+    approval_replay="$decisions"
+    approvals="$(jq -c '[.[].approval | select(.!=null and .commit==null) | del(.given_on,.kind)]' <<< "$decisions")" || return 1
     blocking="$(jq -c '[.[].blocking[]]' <<< "$decisions")" || return 1
     if [ "$REVIEW_PUBLISHER_APPROVAL" = diff-carry ]; then
         reviews_carried="$(jq -c --arg head "$expected" '
@@ -398,6 +408,51 @@ github_review_decide() { # private-work head close-parent [file of verified owne
         rejected_owner_commits="$(jq -c '[.[].rejected | select(.!=null and .!="unknown")] | unique' <<< "$decisions")" || return 1
     fi
     RC_ERROR=""
+}
+
+# Format only the gate's final selections. Never fetch, run Git, or parse warnings.
+github_approval_facts() {
+    printf '%s\n' "$1" "$approvals" "$approval_replay" "$areas" "${path_policy:-null}" "${owner_evidence:-null}" |
+        jq -ecs --arg head "$head" --arg lenses "$lenses" '
+        . as [$items,$reviews,$replay,$areas,$policy,$carry] |
+        any($replay[]; .owner_gap or .rejected!=null or .approval.commit!=null) as $owner_incomplete |
+        [$replay[].uncredited | select(.!=null) | tostring] as $pending |
+        def publisher_incomplete:
+            .lens as $lens |
+            if $lens==null then ($pending|length)>0
+            else any($lenses|split(",")[]|split("=")|select(.[0]==$lens)|.[1]|split("|")[];
+                     . as $id | $pending|index($id)!=null) end;
+        def publisher($review):
+            first($replay[].approval | select(.role=="publisher" and .review==$review) | del(.role)) // null;
+        def owner:
+            first($reviews[] | select(.role=="owner") |
+                if .review==$carry.review then {reviewer,review,given_on:$carry.commit,kind:$carry.mode}
+                else {reviewer,review,given_on:$head,kind:"exact-head"} end) // null;
+        def explain($evidence; $missing):
+            if $evidence != null then . + {status:"satisfied",reason:$evidence.kind,evidence:$evidence}
+            elif (.role=="owner" and $owner_incomplete) or
+                (.role=="publisher" and $missing!="exact-head-required" and publisher_incomplete)
+                then .reason="carry-unverified"
+            else . + {status:"missing",reason:$missing} end;
+        $items | map(
+            if .role=="owner" then explain(owner; "no-qualifying-review")
+            elif .lens!=null and $policy!=null then
+                .lens as $lens | first($policy.required_lenses[]|select(.lens==$lens)) as $row |
+                if $row.state=="satisfied" then explain($row.approval; null)
+                elif $row.state=="missing" then
+                    explain(null; if any($row.reasons[]; .kind!="builtin-tier") then "exact-head-required"
+                                  else "no-qualifying-review" end)
+                else . end
+            else
+                .lens as $lens |
+                (if $lens!=null then first($areas[]|select(.area==$lens).review)
+                 elif .any_of!=[] then first($areas[]|select(.review!=null).review)
+                 else first($reviews[]|select(.role=="publisher").review) end // null) as $review |
+                explain(publisher($review); "no-qualifying-review")
+            end) |
+        if length!=($items|length) then error("Incomplete approval projection")
+        elif any(.[]; .status=="unknown") then {coverage:"partial",reason:"incomplete-evidence",items:.}
+        else {coverage:"complete",reason:null,items:.} end'
 }
 
 github_review_per_pr_owners() { # root private-work head close-parent

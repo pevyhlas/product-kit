@@ -345,6 +345,7 @@ for query in PrdkitReviews PrdkitOwnerScope; do
     rc=1; [ "$query" != PrdkitOwnerScope ] || rc=0
     PATH="$FIX/move:$PATH" MOVE_REPO="$PROJ" MOVE_QUERY="$query" MOVE_TO="$advanced" check "$rc" unproven
     assert_eq "$advanced" "$(git rev-parse origin/main)"
+    assert_eq '["unknown",null]' "$(jq -c '.approval_obligations|[.coverage,.items]' "$FIX/result")"
     if [ "$query" = PrdkitReviews ]; then
         assert_eq '["T3","unbound-range","T2"]' \
             "$(jq -c '[.tier,.decision_delivery.reason,.review_path_policy.effective_tier]' "$FIX/result")"
