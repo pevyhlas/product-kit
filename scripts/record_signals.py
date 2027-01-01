@@ -415,7 +415,7 @@ def brief_source(git, commit, path):
     return {"path": path, "blob": blob}, lines
 
 
-def brief_lines(lines, *, assignment=False):
+def brief_lines(lines, *, assignment=False, holds=False):
     """Follow spec-lib.sh's SPEC_SKIP_AWK, refusing ambiguous or unfinished blocks."""
     fence = ""
     comment = paragraph = in_list = blank = table = False
@@ -448,6 +448,10 @@ def brief_lines(lines, *, assignment=False):
                     raise ValueError(f"Ambiguous indented example at line {number}")
                 table = False
                 continue
+            # A list can contain an indented example. Outside it the
+            # focused reader refuses a shallow indented sibling heading.
+            if not holds and not in_list and re.match(r"^[ \t]{1,3}##(?:[ \t]|$)", line):
+                raise ValueError(f"Ambiguous indented section at line {number}")
             if marker and (marker[1][0] == "~" or "`" not in marker[2]):
                 fence = marker[1]
                 paragraph = table = False
@@ -492,6 +496,15 @@ def brief_record(lines, *, assignment=False):
         if re.fullmatch(r" {0,3}(?:=+|-+)[ \t]*", raw):
             raise ValueError(f"Possible heading underline at line {n}")
         heading = HEADING.fullmatch(raw)
+        # read-spec ends a section at a bare sibling. The carrier and
+        # progress readers require a separator, and disagree about tabs.
+        # Do not let a disputed boundary change any quote or gap.
+        level = len(heading[1]) if heading and raw.startswith("#") else 0
+        if level:
+            title = heading[2].strip(" \t")
+            if (not title.strip("#") or raw != lines[n - 1] or raw != heading[1] + " " + title
+                    or (level == 2 and re.search(r"[ \t]#+$", title))):
+                raise ValueError(f"Ambiguous record heading at line {n}")
         if n > end:
             # A second set of sections, assignments or stops may still be
             # live to another reader. Don't silently discard those either.
@@ -502,7 +515,7 @@ def brief_record(lines, *, assignment=False):
         if visible and heading and heading[1] == "#":
             end = n - 1
             continue
-        visible.append((n, raw))
+        visible.append((n, raw, level))
     return lines[:end], visible
 
 
@@ -512,18 +525,12 @@ def brief_sections(lines, *, assignment=False):
     rows = []
     headings = []
     section = ""
-    for n, raw in visible:
+    for n, raw, level in visible:
         if assignment and raw != lines[n - 1] and (
                 not headings or section == "Tasks" or raw.startswith("#") or lines[n - 1].startswith("#")):
             raise ValueError(f"Ambiguous inline comment at line {n}")
-        heading = re.match(r"^(##+)[ \t]", raw)
-        level = len(heading[1]) if heading else 0
         if level == 2:
-            # spec_change_metadata trims titles; spec_change_progress
-            # requires a literal "## State" and space-delimited boundaries.
-            if not assignment and not raw.startswith("## "):
-                raise ValueError(f"Ambiguous parent section at line {n}")
-            section = raw[2:].strip(" \t") if assignment else raw[3:]
+            section = raw[3:]
             headings.append((n, section))
         rows.append((n, raw, section, level))
     sections = {}
@@ -675,7 +682,7 @@ def parent_outcome(rows):
     checkpoint = active = False
     fields = {}
     for n, raw, name, level in rows:
-        if level == 2 or raw.startswith("### "):
+        if level in (2, 3):
             active = name == "State" and raw == "### Outcome checkpoint"
             if active and checkpoint:
                 raise ValueError(f"Duplicate parent checkpoint at line {n}")
@@ -752,7 +759,8 @@ def task_brief(change, commit, key):
     records, log = brief_source(git, commit, "specs/records.md")
     holds = None
     if records["blob"]:
-        holds = [dict(line=n, text=log[n - 1]) for n, line in brief_lines(log) if re.match(r"^HOLD(?:\s|$)", line)]
+        holds = [dict(line=n, text=log[n - 1]) for n, line in brief_lines(log, holds=True)
+                 if re.match(r"^HOLD(?:\s|$)", line)]
     else:
         unknowns.append("recorded_holds")
     brief = dict(version=1, commit=commit, change=change, record=source, task=task, parent=parent,

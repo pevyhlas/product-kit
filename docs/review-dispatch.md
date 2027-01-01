@@ -174,7 +174,11 @@ Anyone can recalculate a digest; confirm the assignment with its issuer.
   competing row like `- [ ] (P1.) T003 Cancel the booking` where a
   malformed part precedes the requested key. Uncommitted edits and
   newer commits are ignored. Unavailable objects fail without fetching.
-- `intent`, `bounds`, `acceptance` and `state` quote the record. A named
+- `intent`, `bounds`, `acceptance` and `state` quote the record. In both
+  records, give each heading a title after one space. Avoid trailing
+  whitespace, inline comments in headings and closing hashes on `##`
+  headings. A bare `##` or `###` stops the brief because the section
+  and task or progress readers disagree about where the quote ends. A named
   `parent` has its own source and State including the outcome checkpoint.
   Use the literal `## State` and `### Outcome checkpoint` headings.
   The space after `**Outcome**:` is optional. Duplicate checkpoint fields,

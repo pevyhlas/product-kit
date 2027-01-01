@@ -63,6 +63,75 @@ class Brief(unittest.TestCase):
             ["bash", "-c", 'source "$1" && shift && "$@"', "_", READER.with_name("spec-lib.sh"),
              function, path, *args], cwd=self.repo, text=True).splitlines()
 
+    def focused(self, path, title):
+        # Use the same scanner and physical source lines as read-spec.sh --section.
+        data = path.read_bytes()
+        output = subprocess.check_output(
+            ["bash", "-c", 'source "$1" && source "$2" && shift 2 && spec_focused "$@"', "_",
+             READER.with_name("spec-lib.sh"), READER.with_name("spec-focused-lib.sh"),
+             path, "section", title, str(data.count(b"\n")), str(len(data))], cwd=self.repo, text=True)
+        numbered = [row.split(": ", 1) for row in output.splitlines()]
+        start = int(numbered[0][0])
+        self.assertEqual([int(n) for n, _ in numbered], list(range(start, start + len(numbered))))
+        return {"line": start, "text": "\n".join(text for _, text in numbered)}
+
+    def test_quoted_section_spans(self):
+        sample = RECORD.split("## Acceptance\n")[1].split("## State")[0].replace("FAIL", "PASS")
+        for path, prefix in ((self.record, ""), (self.parent, "parent_")):
+            original = path.read_text()
+            base = "# Change: Plan\n" if prefix else RECORD.split("## Intent")[0] + "## Tasks\n" + TASK + "\n"
+            for title in ("Intent", "Bounds", "State", "Stays owner", "Escalate if", "Acceptance"):
+                if prefix and title == "Acceptance":
+                    continue
+                field = title.lower().replace(" ", "_")
+                body = "- Real limit.\n"
+                if prefix and title == "State":
+                    body = "### Outcome checkpoint\n**Outcome**: Real\n"
+                for content in ("", body):
+                    for sibling in ("## Examples", "##"):
+                        with self.subTest(path=path.name, title=title, content=content, sibling=sibling):
+                            section = "## " + title + "\n" + content
+                            path.write_text(base + section + sibling + "\n" + sample + "- Sample limit.\n")
+                            expected = self.focused(path, title)
+                            self.assertEqual(expected["text"], section.rstrip("\n"))
+                            # A bare sibling ends the quote but not the legacy carrier/progress scan.
+                            output = self.run_brief(self.commit(), reject=sibling == "##")
+                            if not output:
+                                continue
+                            brief = json.loads(output)["brief"]
+                            context = brief["parent"] if prefix else brief
+                            self.assertEqual(context[field], expected)
+                            if prefix and title == "State":
+                                self.assertEqual("parent_outcome" in brief["unknowns"], not content)
+                                self.assertEqual(context["outcome"] is None, not content)
+                            elif not prefix or title in ("Stays owner", "Escalate if"):
+                                self.assertEqual(prefix + field in brief["unknowns"], not content)
+            path.write_text(original)
+
+    def test_checkpoint_section_spans(self):
+        state = "## State\n### Outcome checkpoint\n"
+        for heading in ("###", "### Example", "##", "## Example"):
+            with self.subTest(heading=heading):
+                self.parent.write_text(state + heading + "\n**Outcome**: Sample\n")
+                self.assertEqual(self.focused(self.parent, "Outcome checkpoint")["text"], "### Outcome checkpoint")
+                observed = self.reference("spec_change_progress", self.parent)[0].split("\x1f")[0]
+                self.assertEqual(observed, "Sample" if " " not in heading else "")
+                output = self.run_brief(self.commit(), reject=bool(observed))
+                if output:
+                    brief = json.loads(output)["brief"]
+                    self.assertIsNone(brief["parent"]["outcome"])
+                    self.assertIn("parent_outcome", brief["unknowns"])
+
+    def test_unclear_section_titles(self):
+        for path in (self.record, self.parent):
+            original = path.read_text()
+            for heading in ("##\tExample", "## ", "## State ##", "##  State", "## State <!-- example -->",
+                            "  ##", "  ## Example"):
+                with self.subTest(path=path.name, heading=heading):
+                    path.write_text(original + heading + "\n**Waiting on**: nobody\n")
+                    self.run_brief(self.commit(), reject=True)
+            path.write_text(original)
+
     def test_recorded_section_boundaries(self):
         example = "\n  ## Tasks\n  - [ ] T003 Sample assignment\n"
         bounds = RECORD.split("## Tasks")[0] + example
