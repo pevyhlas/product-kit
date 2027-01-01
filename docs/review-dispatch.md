@@ -169,8 +169,10 @@ Anyone can recalculate a digest; confirm the assignment with its issuer.
 - `intent`, `bounds`, `acceptance` and `state` quote the record. A named
   `parent` has its own source and State including the outcome checkpoint.
   Use the literal `## State` and `### Outcome checkpoint` headings.
-  The space after `**Outcome**:` is optional. Conflicting outcomes or
-  markup that makes the assignment unclear stop the brief.
+  The space after `**Outcome**:` is optional. Duplicate checkpoint fields,
+  invalid progress counts or limits, and ambiguous assignments stop the
+  brief. Check the quoted State for the no-progress count and limit
+  before starting another change.
   `Parent` can share a header line with other fields separated by `·`.
   Use the full ID, plain, in backticks or linked to its matching sibling
   record. `parent: null` means explicit `none`, `N/A` or `—`.
@@ -181,7 +183,9 @@ Anyone can recalculate a digest; confirm the assignment with its issuer.
   and direct prose bullets. With either section, delivery paths, a specified
   step or a feature status, a missing section gives `null` and a missing
   prose bullet adds the field to `unknowns` (`parent_` for a parent).
-  Ambiguous sections stop the brief. Other records omit these fields.
+  An inline example of `**Feature status**: pending` in prose does not
+  declare a field. Ambiguous sections stop the brief. Other records omit
+  these fields.
   An omitted field never delegates a decision.
 - `holds` quotes visible HOLD rows
   from `records`, across all scopes, even after reminder dates. Missing

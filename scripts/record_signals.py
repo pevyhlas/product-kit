@@ -561,6 +561,25 @@ def check_task_part(rows, part):
         raise ValueError(f"Expected task part {part} in one explicit Parts field")
 
 
+def decision_marker(raw):
+    """Recognize decision fields at row and combined-field boundaries, not in prose."""
+    if re.match(r"^[ \t]*(?:[-+*][ \t]+)?(?:\*\*)?Delivery paths(?:\*\*)?[ \t]*(?:[:=]|$)", raw):
+        return True
+    # decision_scan strips up to three spaces, then a list or quote prefix.
+    # metadata_header also projects a malformed Feature status without a colon.
+    row = re.sub(r"^ {0,3}", "", raw)
+    row = re.sub(r"^[ \t]*(?:[-+*][ \t]+|>[ \t]*)", "", row)
+    row = re.sub(r"^ {0,3}", "", row)
+    if row.startswith("**Feature status**"):
+        return True
+    if not re.match(r"^\*\*[^*]+\*\*:", row):
+        return False
+    for field in re.split(r"·[ \t]*(?=\*\*[^*]+\*\*:|\*\*Feature status\*\*)", row):
+        if field.startswith("**Feature status**") or re.fullmatch(r"\*\*Step\*\*:[ \t]*specified[ \t]*", field):
+            return True
+    return False
+
+
 def brief_restrictions(lines, sections, unknowns, prefix=""):
     """Keep delegated delivery limits separate from holds and from permission."""
     # Decision delivery uses record_signals visibility and exact headings.
@@ -587,8 +606,7 @@ def brief_restrictions(lines, sections, unknowns, prefix=""):
                 raise ValueError(f"Ambiguous {active} section boundary at line {n}")
             if re.match(r"^[-+*][ \t]+[^ \t]", raw) and not re.match(r"^[-+*][ \t]+\[[ xX]\]", raw):
                 bullets.add(active)
-        if ("**Feature status**:" in raw or re.search(r"\*\*Step\*\*:[ \t]*specified\b", raw)
-                or re.match(r"^[ \t]*(?:[-+*][ \t]+)?(?:\*\*)?Delivery paths(?:\*\*)?[ \t]*(?:[:=]|$)", raw)):
+        if decision_marker(raw):
             delegated = True
     if headings != BRIEF_LIMITS.keys() & sections.keys():
         raise ValueError("Ambiguous owner restriction headings")
@@ -600,6 +618,40 @@ def brief_restrictions(lines, sections, unknowns, prefix=""):
         if title not in bullets:
             unknowns.append(prefix + field)
     return result
+
+
+def parent_outcome(rows):
+    """Follow spec_change_progress. Quote the checkpoint without deciding whether work can resume."""
+    checkpoint = active = False
+    fields = {}
+    unscoped_stop = False
+    for n, raw, name, level in rows:
+        if level == 2 or raw.startswith("### "):
+            active = name == "State" and raw == "### Outcome checkpoint"
+            if active and checkpoint:
+                raise ValueError(f"Duplicate parent checkpoint at line {n}")
+            checkpoint = checkpoint or active
+            continue
+        if name != "State":
+            continue
+        field = re.match(r"^\*\*(Outcome|Milestone|Critical path|Allocation|Progress|Selection|"
+                         r"No-progress changes|Progress limit)\*\*:", raw)
+        if not field:
+            continue
+        key = field[1]
+        if not active:
+            if key in ("No-progress changes", "Progress limit"):
+                unscoped_stop = True
+            continue
+        value = raw[field.end():].strip(" \t")
+        if (key in fields
+                or (key == "Progress limit" and not re.fullmatch(r"[1-9][0-9]*", value))
+                or (key == "No-progress changes" and not re.fullmatch(r"unknown|0|[1-9][0-9]*", value))):
+            raise ValueError(f"Ambiguous parent {key} at line {n}")
+        fields[key] = dict(line=n, text=raw) if value else None
+    if unscoped_stop and not checkpoint:
+        raise ValueError("Parent progress fields need an Outcome checkpoint")
+    return fields.get("Outcome")
 
 
 def brief_parent(git, commit, change, rows, unknowns):
@@ -622,21 +674,7 @@ def brief_parent(git, commit, change, rows, unknowns):
         raise ValueError("Expected a distinct full parent ID or none")
     source, lines = brief_source(git, commit, f"specs/changes/{parent}.md")
     rows, sections = brief_sections(lines)
-    checkpoints = []
-    outcomes = []
-    active = False
-    for n, raw, name, level in rows:
-        if level == 2 or raw.startswith("### "):
-            active = name == "State" and raw == "### Outcome checkpoint"
-            if active:
-                checkpoints.append(n)
-        elif active and raw.startswith("**Outcome**:"):
-            outcomes.append(dict(line=n, text=raw))
-    if len(checkpoints) > 1 or len(outcomes) > 1:
-        raise ValueError("Ambiguous parent outcome")
-    outcome = outcomes[0] if len(checkpoints) == len(outcomes) == 1 else None
-    if outcome and not outcome["text"].partition(":")[2].strip():
-        outcome = None
+    outcome = parent_outcome(rows)
     if not outcome:
         unknowns.append("parent_outcome")
     return dict(id=parent, record=source, outcome=outcome, intent=sections.get("Intent"),

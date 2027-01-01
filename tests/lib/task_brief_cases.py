@@ -136,6 +136,33 @@ class Brief(unittest.TestCase):
         for field in ("stays_owner", "escalate_if", "parent_stays_owner", "parent_escalate_if"):
             self.assertIn(field, brief["unknowns"])
 
+    def test_decision_fields_and_examples(self):
+        for path, prefix in ((self.record, ""), (self.parent, "parent_")):
+            original = path.read_text()
+            status = "**Feature status**: pending"
+            for line, field in (
+                ("Example: `" + status + "`", False),
+                ("`**Step**: specified`", False),
+                ("**Note**: use " + status, False),
+                ("- Check `" + status + "`", False),
+                (status, True),
+                ("**Feature status** pending", True),
+                ("   **Tags**: sample · " + status, True),
+                ("> " + status, True),
+                ("- " + status, True),
+            ):
+                with self.subTest(path=path.name, line=line):
+                    path.write_text(original.replace("## State", "## Intent\n" + line + "\n## State")
+                                    if prefix else original.replace("## Intent", "## Intent\n" + line))
+                    rows = self.reference("spec_change_metadata", path, "decision")
+                    self.assertEqual(any(row.startswith("field\x1fFeature status\x1f") for row in rows), field)
+                    self.assertEqual(any(row.startswith("feature-status\x1f") for row in rows), field)
+                    brief = json.loads(self.run_brief(self.commit()))["brief"]
+                    for key in ("stays_owner", "escalate_if"):
+                        self.assertEqual(key in (brief["parent"] if prefix else brief), field)
+                        self.assertEqual(prefix + key in brief["unknowns"], field)
+            path.write_text(original)
+
     def test_ambiguous_restrictions(self):
         for path in (self.record, self.parent):
             original = path.read_text()
@@ -207,6 +234,32 @@ class Brief(unittest.TestCase):
             self.parent.write_text("## State\n### Outcome checkpoint\n" + field + "\n" + extra + "\n")
             self.assertEqual(self.reference("spec_change_progress", self.parent)[0].split("\x1f")[-1], "invalid")
             self.run_brief(self.commit(), reject=True)
+
+    def test_parent_checkpoint_stops(self):
+        original = self.parent.read_text()
+        count = "**No-progress changes**: 3\n"
+        limit = "**Progress limit**: 3\n"
+        for rows, signal in (
+            (count, "reassess"),
+            (count + limit, "reassess"),
+            (count + "**Progress limit**:\t6\n", "below-limit"),
+            ("**No-progress changes**: unknown\n", "unknown"),
+            (count + limit + "**Progress limit**: 6\n", "invalid"),
+            (count + "**No-progress changes**: 0\n", "invalid"),
+            (count + "**Progress limit**: 0\n", "invalid"),
+            ("**No-progress changes**: -1\n", "invalid"),
+            (count + "**Progress limit**: 03\n", "invalid"),
+            (count + "**Milestone**: A\n**Milestone**: B\n", "invalid"),
+            (count + limit + "### Example\n**Progress limit**: 6\n", "reassess"),
+        ):
+            with self.subTest(rows=rows):
+                self.parent.write_text(original + rows)
+                self.assertEqual(self.reference("spec_change_progress", self.parent)[0].split("\x1f")[-1], signal)
+                output = self.run_brief(self.commit(), reject=signal == "invalid")
+                if output:
+                    parent = json.loads(output)["brief"]["parent"]
+                    self.assertTrue(parent["state"]["text"].endswith(rows.rstrip()))
+                    self.assertEqual(parent["outcome"]["line"], 4)
 
     def test_ambiguous_assignment(self):
         for heading in ("## Tasks ##", "## Tasks <!-- example -->", "  ## Tasks", "```inline```\n## Tasks"):
