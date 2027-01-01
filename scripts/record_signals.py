@@ -415,7 +415,7 @@ def brief_source(git, commit, path):
     return {"path": path, "blob": blob}, lines
 
 
-def brief_lines(lines, *, assignment=False, holds=False):
+def brief_lines(lines, *, holds=False):
     """Follow spec-lib.sh's SPEC_SKIP_AWK, refusing ambiguous or unfinished blocks."""
     fence = ""
     comment = paragraph = in_list = blank = table = False
@@ -423,11 +423,15 @@ def brief_lines(lines, *, assignment=False, holds=False):
         if SEP in line:
             raise ValueError(f"Unexpected record separator at line {number}")
         marker = FENCE.fullmatch(line)
-        # metadata_skip (the task reader) only strips three spaces and
-        # accepts backticks in info strings. Don't guess between readers.
-        if assignment and not comment and marker and (
-                CODE_INDENT.match(line) or (not fence and marker[1][0] == "`" and "`" in marker[2])):
-            raise ValueError(f"Ambiguous task fence at line {number}")
+        # Both records need the intersection of focused, metadata and
+        # progress visibility. Only the HOLD log uses spec_skip alone.
+        if not holds and not comment and marker:
+            # The focused reader treats an indented opener as possibly
+            # literal. A tab or four spaces can hide a closer from it and
+            # the carrier, while progress and decision readers close it.
+            if CODE_INDENT.match(line) or (not fence and (
+                    line.startswith(" ") or (marker[1][0] == "`" and "`" in marker[2]))):
+                raise ValueError(f"Ambiguous record fence at line {number}")
         if fence:
             if marker and marker[1].startswith(fence) and not marker[2].strip(" \t"):
                 fence = ""
@@ -442,9 +446,11 @@ def brief_lines(lines, *, assignment=False, holds=False):
             elif line[0] not in " \t" and (blank or re.match(r"^(?:#+(?:[ \t]|$)|```|~~~|<!--)", line)):
                 in_list = False
             blank = False
-            # An indented example can contain a literal fence or comment opener.
+            # Metadata can start a comment even inside indented code.
+            if not holds and CODE_INDENT.match(line) and line.lstrip(" \t").startswith("<!--"):
+                raise ValueError(f"Ambiguous indented comment at line {number}")
             if not in_list and not paragraph and CODE_INDENT.match(line):
-                if assignment and (BULLET.match(line) or line.lstrip().startswith("<!--")):
+                if not holds and BULLET.match(line):
                     raise ValueError(f"Ambiguous indented example at line {number}")
                 table = False
                 continue
@@ -457,13 +463,15 @@ def brief_lines(lines, *, assignment=False, holds=False):
                 paragraph = table = False
                 continue
             if line.lstrip(" \t").startswith("<!--"):
-                if assignment and line.lstrip(" \t").startswith(("<!-->", "<!--->")):
+                if not holds and line.lstrip(" \t").startswith(("<!-->", "<!--->")):
                     raise ValueError(f"Ambiguous comment at line {number}")
                 comment = True
                 line = line.lstrip(" \t")[4:]
             elif not marker and markup_issue(line):
                 raise ValueError(f"Unclear markup at line {number}")
         if comment:
+            if not holds and "<!--" in line:
+                raise ValueError(f"Nested comment at line {number}")
             _, end, trailing = line.partition("-->")
             if trailing.strip(" \t"):
                 raise ValueError(f"Text after a comment at line {number}")
@@ -471,9 +479,12 @@ def brief_lines(lines, *, assignment=False, holds=False):
             paragraph = table = False
             continue
         if "<!--" in line:
-            line, unfinished = without_comments(line)
+            visible, unfinished = without_comments(line)
             if unfinished:
                 raise ValueError(f"Unclosed inline comment at line {number}")
+            if not holds and visible != line:
+                raise ValueError(f"Ambiguous inline comment at line {number}")
+            line = visible
         table = line.lstrip(" \t").startswith("|") or (table and "|" in line)
         paragraph = not table and not re.match(r"^ {0,3}#+(?:[ \t]|$)", line)
         yield number, line
@@ -486,11 +497,11 @@ CHECKPOINT_FIELD = re.compile(r"^\*\*(Outcome|Milestone|Critical path|Allocation
                               r"No-progress changes|Progress limit)\*\*:")
 
 
-def brief_record(lines, *, assignment=False):
+def brief_record(lines):
     """Bound every projection to one record while validating the entire input."""
     visible = []
     end = len(lines)
-    for n, raw in brief_lines(lines, assignment=assignment):
+    for n, raw in brief_lines(lines):
         # Neither metadata reader can distinguish a Setext heading from
         # prose. A later section must never reopen a possible appendix.
         if re.fullmatch(r" {0,3}(?:=+|-+)[ \t]*", raw):
@@ -502,7 +513,7 @@ def brief_record(lines, *, assignment=False):
         level = len(heading[1]) if heading and raw.startswith("#") else 0
         if level:
             title = heading[2].strip(" \t")
-            if (not title.strip("#") or raw != lines[n - 1] or raw != heading[1] + " " + title
+            if (not title.strip("#") or raw != heading[1] + " " + title
                     or (level == 2 and re.search(r"[ \t]#+$", title))):
                 raise ValueError(f"Ambiguous record heading at line {n}")
         if n > end:
@@ -519,16 +530,13 @@ def brief_record(lines, *, assignment=False):
     return lines[:end], visible
 
 
-def brief_sections(lines, *, assignment=False):
+def brief_sections(lines):
     """Use column-zero record headings, preserving nested examples in each span."""
-    lines, visible = brief_record(lines, assignment=assignment)
+    lines, visible = brief_record(lines)
     rows = []
     headings = []
     section = ""
     for n, raw, level in visible:
-        if assignment and raw != lines[n - 1] and (
-                not headings or section == "Tasks" or raw.startswith("#") or lines[n - 1].startswith("#")):
-            raise ValueError(f"Ambiguous inline comment at line {n}")
         if level == 2:
             section = raw[3:]
             headings.append((n, section))
@@ -752,7 +760,7 @@ def task_brief(change, commit, key):
     source, lines = brief_source(git, commit, f"specs/changes/{change}.md")
     if not lines:
         raise ValueError("Change record absent at this commit")
-    lines, rows, sections = brief_sections(lines, assignment=True)
+    lines, rows, sections = brief_sections(lines)
     task = select_task(lines, rows, key)
     unknowns = ["current_authority", "working_copy", "hold_applicability", "owner_inbox", "acceptance_evidence"]
     parent = brief_parent(git, commit, change, rows, unknowns)

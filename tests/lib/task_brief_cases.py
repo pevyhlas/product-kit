@@ -122,6 +122,77 @@ class Brief(unittest.TestCase):
                     self.assertIsNone(brief["parent"]["outcome"])
                     self.assertIn("parent_outcome", brief["unknowns"])
 
+    def test_disputed_fence_closers(self):
+        state = "## State\n### Outcome checkpoint\n"
+        for path in (self.parent, self.record):
+            original = path.read_text()
+            base = original.split("## State")[0]
+            for fence, indent in (("```", "    "), ("~~~", "\t"), ("````", "  \t")):
+                marker = indent + fence
+                for sample in ("## Bounds\n- Sample", "**Outcome**: Sample", "## Stays owner\n- Sample"):
+                    with self.subTest(path=path.name, marker=marker, sample=sample):
+                        block = "\n".join((fence, marker, sample, marker, fence))
+                        path.write_text(base + state + block + "\n")
+                        # The focused reader keeps the entire example inside State.
+                        self.assertEqual(self.focused(path, "State")["text"], state + block)
+                        if sample.startswith("**"):
+                            progress, = self.reference("spec_change_progress", path)
+                            self.assertEqual(progress.split("\x1f")[0], "Sample")
+                        if sample.startswith("## Stays"):
+                            rows = self.reference("spec_change_metadata", path, "decision")
+                            self.assertTrue(any(r.startswith("owner\x1fStays owner\x1f") for r in rows))
+                        self.run_brief(self.commit(), reject=True)
+            path.write_text(original)
+
+    def test_literal_quotes_and_gaps(self):
+        sample = "**Outcome**: Sample\n## Stays owner\n- Sample\n## Tasks\n" + TASK
+        for opener, closer in (("```example", "   ````"), ("~~~~", "~~~~"),
+                               ("<!--", "\t-->"), ("   <!--", "    -->")):
+            with self.subTest(opener=opener):
+                block = "\n".join((opener, sample, closer))
+                self.record.write_text(RECORD.split("## Acceptance")[0] + "## Acceptance\n" + block + "\n")
+                self.parent.write_text("## State\n### Outcome checkpoint\n" + block + "\n")
+                for path in (self.record, self.parent):
+                    rows = self.reference("spec_change_metadata", path, "decision")
+                    self.assertFalse(any(row.startswith("owner\x1f") for row in rows))
+                for mode in ("decision", "carrier"):
+                    self.assertEqual(self.task_positions(mode), [RECORD.splitlines().index(TASK) + 1])
+                progress, = self.reference("spec_change_progress", self.parent)
+                self.assertEqual(progress.split("\x1f")[0], "")
+                brief = json.loads(self.run_brief(self.commit()))["brief"]
+                self.assertEqual(brief["acceptance"], self.focused(self.record, "Acceptance"))
+                self.assertEqual(brief["parent"]["state"], self.focused(self.parent, "State"))
+                self.assertNotIn("stays_owner", brief)
+                self.assertNotIn("stays_owner", brief["parent"])
+                self.assertIsNone(brief["parent"]["outcome"])
+                self.assertIn("parent_outcome", brief["unknowns"])
+                self.assertIn("acceptance", brief["unknowns"])
+
+    def test_disputed_comments(self):
+        for path in (self.record, self.parent):
+            original = path.read_text()
+            base = original.split("## State")[0] + "## State\n"
+            for opener in ("    <!--", "\t<!--", "<!-->", "<!--->"):
+                with self.subTest(path=path.name, opener=opener):
+                    path.write_text(base + opener + "\n## Stays owner\n- Sample\n-->\n")
+                    # Indented code or a short, already closed comment for read-spec.
+                    self.assertEqual(self.focused(path, "State")["text"], "## State\n" + opener)
+                    rows = self.reference("spec_change_metadata", path, "decision")
+                    self.assertFalse(any(row.startswith("owner\x1f") for row in rows))
+                    self.run_brief(self.commit(), reject=True)
+            path.write_text(original)
+
+    def test_unclear_literal_markers(self):
+        for path in (self.record, self.parent):
+            original = path.read_text()
+            for block in (" ```\n## Bounds\n```", "   ~~~\n## Bounds\n~~~", "    ```\n    ```",
+                          "```inline```\n", "<!--\n<!-->\n-->", "<!--\n--> <!--\n-->",
+                          "**Out<!-- example -->come**: Sample", "> ~~~", "- <!-- example -->"):
+                with self.subTest(path=path.name, block=block):
+                    path.write_text(original + block + "\n")
+                    self.run_brief(self.commit(), reject=True)
+            path.write_text(original)
+
     def test_unclear_section_titles(self):
         for path in (self.record, self.parent):
             original = path.read_text()

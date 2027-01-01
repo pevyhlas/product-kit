@@ -164,6 +164,13 @@ Anyone can recalculate a digest; confirm the assignment with its issuer.
   headings, list items, decision markers or State fields there. It also refuses
   visible lines of only `-` or `=` that could underline a heading anywhere
   in either record. Fence examples to keep them out of the assignment.
+  Start fences at column zero in both records. Indent a closer by at
+  most three spaces. A tab or four spaces before a fence marker can
+  make readers disagree about whether an example has ended. Keep
+  backticks out of backtick fence annotations. Put comments on their
+  own lines, with at most three spaces before the opener. Inline or
+  nested comments stop the brief. Literal examples stay in the quoted
+  source but cannot fill a missing outcome or supply an assignment.
   An optional prefix such as `(P2.1)` before the key must
   appear as an exact ID in a single `**Parts**:` header field. Listing
   `P2` alone does not include `P2.1`. Omit the prefix for an unassigned
