@@ -515,6 +515,14 @@ def select_task(rows, key):
         if section != "Tasks" or level:
             continue
         _, text, checkbox, task = task_line(line.rstrip())
+        # task_line strips one valid part. A remaining ID-like prefix
+        # (change_task_fields in spec-lib.sh) can hide a second assignment.
+        # Only the first task ID can name it; later IDs can be dependencies.
+        if checkbox and re.match(r"^\((?:P[^A-Za-z]|p[0-9])", task):
+            body = re.sub(r"^\([^)]*\)[ \t]*", "", task)
+            hidden = NUMBERED_TASK.match(body) or re.search(r"\bT[0-9]+\b", task)
+            if hidden and hidden[0] == key:
+                raise ValueError(f"Ambiguous task part for {key} at line {number}")
         token = NUMBERED_TASK.match(task)
         if token and token[1] == key:
             if (not checkbox or line[0] in " \t" or task_advisory(text, checkbox, task)
@@ -624,7 +632,6 @@ def parent_outcome(rows):
     """Follow spec_change_progress. Quote the checkpoint without deciding whether work can resume."""
     checkpoint = active = False
     fields = {}
-    unscoped_stop = False
     for n, raw, name, level in rows:
         if level == 2 or raw.startswith("### "):
             active = name == "State" and raw == "### Outcome checkpoint"
@@ -641,7 +648,7 @@ def parent_outcome(rows):
         key = field[1]
         if not active:
             if key in ("No-progress changes", "Progress limit"):
-                unscoped_stop = True
+                raise ValueError(f"Parent {key} outside the Outcome checkpoint at line {n}")
             continue
         value = raw[field.end():].strip(" \t")
         if (key in fields
@@ -649,8 +656,6 @@ def parent_outcome(rows):
                 or (key == "No-progress changes" and not re.fullmatch(r"unknown|0|[1-9][0-9]*", value))):
             raise ValueError(f"Ambiguous parent {key} at line {n}")
         fields[key] = dict(line=n, text=raw) if value else None
-    if unscoped_stop and not checkpoint:
-        raise ValueError("Parent progress fields need an Outcome checkpoint")
     return fields.get("Outcome")
 
 

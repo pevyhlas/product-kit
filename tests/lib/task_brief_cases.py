@@ -207,6 +207,29 @@ class Brief(unittest.TestCase):
                 if not issue:
                     self.assertEqual(json.loads(output)["brief"]["task"]["text"], task)
 
+    def test_competing_task_prefix(self):
+        for prefix in ("(P1.) ", "(p1) ", "(P1 ", "(P1)", "(P1.2.3.4)\t", "(P 1) "):
+            with self.subTest(prefix=prefix):
+                other = "- [ ] " + prefix + "T003 Cancel the booking"
+                record = RECORD.replace(TASK, TASK + "\n" + other)
+                self.record.write_text(record)
+                number = str(record.splitlines().index(other) + 1)
+                for mode, kind, column, issue in (
+                    ("carrier", "task", 3, "malformed"),
+                    ("decision", "decision-task", 2, "malformed task part"),
+                ):
+                    rows = self.reference("spec_change_metadata", self.record, mode)
+                    fields = (row.split("\x1f") for row in rows)
+                    row, = [r for r in fields if r[0] == kind and r[column] == number]
+                    self.assertEqual(row[column + 1], issue)
+                self.run_brief(self.commit(), reject=True)
+
+        for other in ("(optional) Check T003", "(P1.) T0030 Longer", "(P1.) T004 After T003",
+                      "(P1) T004 After T003"):
+            with self.subTest(other=other):
+                self.record.write_text(RECORD.replace(TASK, "- [ ] " + other + "\n" + TASK))
+                self.assertEqual(json.loads(self.run_brief(self.commit()))["brief"]["task"]["text"], TASK)
+
     def test_unclear_scope(self):
         for header in ("  ## Example\n**Parts**: P1", "# Another title\n**Parts**: P1",
                        "**Parts**: P1\n- **Parts**: P2", "**Parts**: P1\n> **Parts**: P2"):
@@ -250,7 +273,6 @@ class Brief(unittest.TestCase):
             ("**No-progress changes**: -1\n", "invalid"),
             (count + "**Progress limit**: 03\n", "invalid"),
             (count + "**Milestone**: A\n**Milestone**: B\n", "invalid"),
-            (count + limit + "### Example\n**Progress limit**: 6\n", "reassess"),
         ):
             with self.subTest(rows=rows):
                 self.parent.write_text(original + rows)
@@ -260,6 +282,24 @@ class Brief(unittest.TestCase):
                     parent = json.loads(output)["brief"]["parent"]
                     self.assertTrue(parent["state"]["text"].endswith(rows.rstrip()))
                     self.assertEqual(parent["outcome"]["line"], 4)
+
+    def test_misplaced_parent_stops(self):
+        state, checkpoint = self.parent.read_text().split("### Outcome checkpoint")
+        checkpoint = "### Outcome checkpoint" + checkpoint + "**No-progress changes**: 3\n**Progress limit**: 3\n"
+        for field in ("**Progress limit**: 6\n", "**No-progress changes**: 0\n"):
+            for body in (field + checkpoint, checkpoint + "### Example\n" + field):
+                with self.subTest(body=body):
+                    self.parent.write_text(state + body)
+                    signal, = self.reference("spec_change_progress", self.parent)
+                    self.assertEqual(signal.split("\x1f")[-3:], ["3", "3", "reassess"])
+                    warning, = self.reference("spec_change_progress", self.parent, "false", "advisories")
+                    self.assertIn("unscoped keys are ignored", warning)
+                    self.run_brief(self.commit(), reject=True)
+
+        example = "```\n**Progress limit**: 6\n```\n"
+        self.parent.write_text(state + example + checkpoint)
+        self.assertEqual(self.reference("spec_change_progress", self.parent, "false", "advisories"), [])
+        self.assertEqual(json.loads(self.run_brief(self.commit()))["brief"]["parent"]["outcome"]["line"], 7)
 
     def test_ambiguous_assignment(self):
         for heading in ("## Tasks ##", "## Tasks <!-- example -->", "  ## Tasks", "```inline```\n## Tasks"):
