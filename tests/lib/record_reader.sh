@@ -88,6 +88,64 @@ MD
     printf '~~~\nHOLD sample\n~~~\nHOLD H-1 owner=team scope=all since=2026-01-01 until=decision\n' > specs/records.md
     check '4 HOLD' "$(spec_records . | awk -F "$SPEC_SEP" '{print $1,$2}')"
     check '4 HOLD' "$(facts records specs/records.md | awk -F "$SPEC_SEP" '$1=="record"{print $2,$3}')"
+    cat > specs/records.md <<'MD'
+# Records
+
+Hlod H-1 owner=team scope=all since=2026-01-01 until=decision
+HOLD H-2 owner=team scope=all since=2026-01-01 until=decision
+HOLD H-3
+<!-- Hlod example -->
+~~~
+Hlod example
+~~~
+WAIVER W-1 owner=team check=manual scope=all expires=2026-10-10 — Pending
+MD
+    records="$(spec_records .)" || exit 1
+    snapshot="$(facts records specs/records.md)" || exit 1
+    check $'3 INVALID\n4 HOLD\n5 INVALID\n10 WAIVER' \
+        "$(awk -F "$SPEC_SEP" '$1=="record"{print $2,$3}' <<< "$snapshot")"
+    check "$(awk -F "$SPEC_SEP" '$2=="INVALID"{print $1,$11}' <<< "$records")" \
+        "$(awk -F "$SPEC_SEP" '$1=="record" && $4!=""{print $2,$4}' <<< "$snapshot")"
+    code=0
+    report="$(bash "$bin/status.sh" --local-only --json 2>&1)" || code=$?
+    check 1 "$code"
+    check 1 "$(grep -c 'Malformed record at specs/records.md:3:' <<< "$report")"
+    printf '# Records\n' > specs/records.md
+    cat > "$file" <<'MD'
+# Change: Replacement
+## Acceptance <!-- Local checks -->
+| Item | Proves | Check | Attempts | Result |
+| :--- | :----: | :---- | -------: | -----: |
+| A1 | R-01 | manual | 3 | BLOCKED |
+## State
+MD
+    report="$(bash "$bin/status.sh" --local-only --json)" || exit 1
+    check '1 1 3 A1' "$(jq -r '.changes[0].acceptance | [.total,.failed_or_blocked,.max_attempts,.stalled] | join(" ")' <<< "$report")"
+    snapshot="$(facts change "$file")" || exit 1
+    check '2 acceptance' "$(awk -F "$SPEC_SEP" '$1=="heading" && $2==2{print $2,$5}' <<< "$snapshot")"
+    check '2 edited' "$(awk -F "$SPEC_SEP" '$1=="line" && $2==2{print $2,$3}' <<< "$snapshot")"
+    check '5 A1 3 BLOCKED' "$(awk -F "$SPEC_SEP" '$1=="acceptance"{print $2,$3,$4,$5}' <<< "$snapshot")"
+    for selector in Acceptance 'Acceptance <!-- Local checks -->'; do
+        selected="$(bash "$bin/read-spec.sh" --section "$selector" "$file")" || exit 1
+        check "$(awk 'NR>=2 && NR<=5{print NR ": " $0}' "$file")" "$(tail -n +2 <<< "$selected")"
+    done
+    cat >> "$file" <<'MD'
+## Accep<!-- note -->tance ## <!-- audience -->
+## Example `<!-- code -->`
+## Example \<!-- escaped -->
+##<!-- marker --> Acceptance
+MD
+    code=0
+    selected="$(bash "$bin/read-spec.sh" --section acceptance "$file" 2>&1)" || code=$?
+    check 2 "$code"
+    check 2 "$(grep -c '^[[:space:]]*[27]: ' <<< "$selected")"
+    snapshot="$(facts change "$file")" || exit 1
+    check '10 heading' "$(awk -F "$SPEC_SEP" '$1=="ambiguous"{print $2,$3}' <<< "$snapshot")"
+    check '7 acceptance' "$(awk -F "$SPEC_SEP" '$1=="heading" && $2==7{print $2,$5}' <<< "$snapshot")"
+    code=0
+    selected="$(bash "$bin/read-spec.sh" --section Example "$file" 2>&1)" || code=$?
+    check 2 "$code"
+    check 1 "$(grep -c 'No match for section selector' <<< "$selected")"
     cat > "$file" <<'MD'
 **Parts**: P1
 ## Tasks

@@ -9,7 +9,7 @@ spec_focused() { # snapshot index|section|role-ranges selector expected-lines ex
     fi
     LC_ALL=C PRDKIT_FOCUS_SELECTOR="$3" awk -v mode="$2" -v omit_start="$start" -v omit_end="$end" \
         -v expected_lines="$4" -v expected_bytes="$5" \
-        "$SPEC_BLOCK_AWK $SPEC_HEADING_AWK $SPEC_TABLE_AWK $SPEC_PART_AWK $SPEC_RECORD_ROW_AWK"'
+        "$SPEC_BLOCK_AWK $SPEC_INLINE_AWK $SPEC_HEADING_AWK $SPEC_TABLE_AWK $SPEC_PART_AWK $SPEC_RECORD_ROW_AWK"'
         function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
         function ltrim(s) { sub(/^[ \t]+/, "", s); return s }
         function fail(message) { if (!problem) { problem = message; problem_line = line_no } }
@@ -67,6 +67,10 @@ spec_focused() { # snapshot index|section|role-ranges selector expected-lines ex
             tree[section] = d ? tree[open[d]] "  " : ""
             split(heading_title,word," "); sub(/:$/, "", word[1])
             if (word[1] ~ /^[A-Za-z][A-Za-z0-9._-]*-[0-9]+$/ || spec_part_id(word[1])) alias(word[1])
+            # Keep the original label and selector. Also match the visible title
+            # used by status, removing comments before trimming closing hashes.
+            if (mode == "section" && index(raw[line_no], "<!--") && spec_atx(spec_inline(raw[line_no])))
+                visible_title[section] = spec_selector(heading_title)
         }
         function thematic(s) {
             gsub(/[ \t]/, "", s); return s ~ /^(---+|\*\*\*+|___+)$/
@@ -227,7 +231,8 @@ spec_focused() { # snapshot index|section|role-ranges selector expected-lines ex
         function select_section(   selector,key,n,found,count,i) {
             selector = ENVIRON["PRDKIT_FOCUS_SELECTOR"]; key = spec_selector(selector)
             for (n = 1; n <= section; n++)
-                if (key != "" && ("x" spec_selector(titles[n]) == "x" key || (n,key) in aliases)) {
+                if (key != "" && ("x" spec_selector(titles[n]) == "x" key ||
+                    "x" visible_title[n] == "x" key || (n,key) in aliases)) {
                     matched[n] = 1; found = n; count++
                 }
             if (count != 1) {

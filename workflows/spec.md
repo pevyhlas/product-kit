@@ -448,7 +448,10 @@ at the first unsupported line with a `--raw` hint. Column zero excludes spaces a
   Indented headings (one to three spaces or tabs), Setext underlines after paragraphs,
   block quotes and CommonMark HTML block openers except comments (zero to three leading
   spaces, even after prose) are refused. Keep inline HTML inside sentences. Angle-bracket
-  prose that doesn't start a block is allowed.
+  prose that doesn't start a block is allowed. A heading matches its original
+  title or its visible title after removing same-line comments outside code
+  spans and escapes. Multiple matching sections are ambiguous. The index and
+  selected source retain the comments.
 - Thematic breaks end paragraphs without defining headings or IDs: zero to three leading
   spaces, then at least three identical `-`, `*` or `_`, optionally separated by spaces or tabs.
 - Only column-zero `-`, `*` or `+` bullets followed by exactly one space then `**ID**`

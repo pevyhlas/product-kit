@@ -91,7 +91,8 @@ function spec_selector(s) {
     gsub(/[ \t]+/, " ", s)
     return tolower(s)
 }
-function spec_atx(s) { return s ~ /^#+( |$)/ ? spec_heading(s) : 0 }
+function spec_atx_marker(s) { return s ~ /^#+( |$)/ }
+function spec_atx(s) { return spec_atx_marker(s) ? spec_heading(s) : 0 }
 # First and last lines include the heading and all deeper subsections.
 function spec_span(depth, at, n, open, first, last_line,   d) {
     for (d = 6; d >= depth; d--) if (d in open) {
@@ -164,6 +165,12 @@ SPEC_RECORD_ROW_AWK='
         row["rev"] = (type == "ATTEST") ? kv["version"] : kv["rev"]
         row["check"] = (type == "ATTEST") ? kv["what"] : kv["check"]; row["reason"] = reason
         return ""
+    }
+    # Every visible records-file entry needs a verdict, even an unknown keyword.
+    function spec_record_entry(line, row) {
+        if (line ~ /^[[:space:]]*$/ || line ~ /^#/) return ""
+        row["error"] = spec_record_row(line, row)
+        return row["error"] != "" ? "INVALID" : row["type"]
     }'
 
 source "$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/spec-navigation-lib.sh"
@@ -319,14 +326,43 @@ function spec_block(line, focused,    t,k,shallow) {
     spec_open = FNR; return 1
 }'
 
+# shellcheck disable=SC2016 # literal backticks in awk
+SPEC_INLINE_AWK='
+function spec_inline(rest,    t,text,pos,size,token,ending) {
+    # After prose, a comment hides text only up to a "-->" on the same line; an opener without
+    # one, in a code span or escaped stays literal.
+    while (index(rest, "<!--") && match(rest, /\\[\\`<]|`+|<!--/)) {
+        pos = RSTART; size = RLENGTH; token = substr(rest, pos, size)
+        if (token == "<!--") {
+            text = text substr(rest, 1, pos - 1)
+            rest = substr(rest, pos + size)
+            if (!(ending = index(rest, "-->"))) { spec_inline_open = 1; text = text "<!--"; continue }
+            rest = substr(rest, ending + 3)
+            continue
+        }
+        ending = pos + size - 1
+        if (substr(token, 1, 1) == "`") {
+            t = substr(rest, ending + 1); pos = ending
+            while (match(t, /`+/)) {
+                pos += RSTART + RLENGTH - 1
+                if (RLENGTH == size) { ending = pos; break }
+                t = substr(t, RSTART + RLENGTH)
+            }
+        }
+        text = text substr(rest, 1, ending)
+        rest = substr(rest, ending + 1)
+    }
+    return text rest
+}'
+
 # What Markdown renders as an example is never content: fenced and indented code, and HTML
 # comments. spec_skip returns 1 for a hidden line and strips a comment closed on its own line
 # from a live $0; it also tracks tables for part rows. spec_open is the line that opened a fence
 # or comment still open. workflows/spec.md states the supported Markdown subset.
 # shellcheck disable=SC2016 # awk expressions are literal
-SPEC_SKIP_AWK="$SPEC_BLOCK_AWK"'
+SPEC_SKIP_AWK="$SPEC_BLOCK_AWK $SPEC_INLINE_AWK"'
 function spec_hidden() { spec_para = spec_blank = 0; spec_table = ""; return 1 }
-function spec_skip(line,    t, rest, visible, pos, size, token, ending) {
+function spec_skip(line,    visible) {
     if (FILENAME != spec_file || FNR < spec_fnr) {
         fence = comment = spec_code = spec_list = spec_para = spec_blank = 0; spec_table = ""; spec_file = FILENAME
     }
@@ -340,31 +376,7 @@ function spec_skip(line,    t, rest, visible, pos, size, token, ending) {
         if (!spec_list && !spec_para && line ~ /^(    | ? ? ?\t)/) { spec_code = 1; return spec_hidden() }
     }
     if (spec_block(line, 0)) return spec_hidden()
-    rest = line
-    # After prose, a comment hides text only up to a "-->" on the same line; an opener without
-    # one, in a code span or escaped stays literal.
-    while (index(rest, "<!--") && match(rest, /\\[\\`<]|`+|<!--/)) {
-        pos = RSTART; size = RLENGTH; token = substr(rest, pos, size)
-        if (token == "<!--") {
-            visible = visible substr(rest, 1, pos - 1)
-            rest = substr(rest, pos + size)
-            if (!(ending = index(rest, "-->"))) { spec_inline_open = 1; visible = visible "<!--"; continue }
-            rest = substr(rest, ending + 3)
-            continue
-        }
-        ending = pos + size - 1
-        if (substr(token, 1, 1) == "`") {
-            t = substr(rest, ending + 1); pos = ending
-            while (match(t, /`+/)) {
-                pos += RSTART + RLENGTH - 1
-                if (RLENGTH == size) { ending = pos; break }
-                t = substr(t, RSTART + RLENGTH)
-            }
-        }
-        visible = visible substr(rest, 1, ending)
-        rest = substr(rest, ending + 1)
-    }
-    visible = visible rest
+    visible = spec_inline(line)
     if (visible !~ /[^ \t]/) return spec_hidden()
     if (visible != $0) $0 = visible
     spec_blank = 0
@@ -2550,10 +2562,10 @@ spec_records() { # root
     rows="$(awk -v expected="$expected" "$SPEC_SKIP_AWK $SPEC_RECORD_ROW_AWK"'
         function bad(why) { print NR "\037INVALID\037\037\037\037\037\037\037\037\037" why; }
         { gsub(/\037/, " "); if (spec_skip($0)) next }
-        /^[[:space:]]*$/ || /^#/ { next }
         {
-            error = spec_record_row($0, row)
-            if (error != "") { bad(error); next }
+            kind = spec_record_entry($0, row)
+            if (kind == "") next
+            if (kind == "INVALID") { bad(row["error"]); next }
             print NR "\037" row["type"] "\037" row["name"] "\037" row["owner"] "\037" row["scope"] "\037" row["env"] \
                 "\037" row["rev"] "\037" row["date"] "\037" row["until"] "\037" row["check"] "\037" row["reason"]
         }
@@ -2670,10 +2682,12 @@ spec_record_facts() { # change|records expected-lines expected-bytes
             original = $0
             if (!record_line()) { print "literal", NR, literal, boundary; next }
             if (input == "records") {
-                kind = spec_record_kind($0)
-                if (kind) print "record", NR, kind, spec_record_row($0, parsed)
+                kind = spec_record_entry($0, parsed)
+                if (kind != "") print "record", NR, kind, parsed["error"]
             } else {
                 if (depth) {
+                    # Removing a comment can manufacture an ATX marker.
+                    if (!spec_atx_marker(original) && dispute == "") print "ambiguous", NR, "heading"
                     spec_span(depth, NR, ++headings, open, first, last_line)
                     print "heading", NR, depth, heading_title, spec_selector(heading_title)
                 }
