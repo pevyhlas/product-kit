@@ -139,6 +139,103 @@ observations and reassess. **A target advance alone does not require updating
 the PR branch.** Check the live binding again before delivery, and use the
 existing [report and submission procedure](../workflows/review.md#github-evidence-and-submission).
 
+## Before a PR
+
+For a first assignment use the trusted installation in either host mode,
+Python 3.11+ and local Git. Obtain the full commit ID, change ID and key
+from the maintainer. From the project root:
+
+```bash
+python3 -IB -X utf8 .prdkit/scripts/bash/record_signals.py task-brief 002-replace "$commit" T003
+```
+
+The JSON contains `brief` (version 1) and `sha256`. Compare the complete
+output with a fresh run in the intended repository at the agreed pin.
+The digest covers just `brief` serialized with Python
+`json.dumps(brief, sort_keys=True, separators=(",", ":"), ensure_ascii=True)`
+as ASCII without a newline. Retain the expected digest independently.
+Anyone can recalculate a digest; confirm the assignment with its issuer.
+
+- `commit`, `record.path`, `record.blob` and one-based `line` fields locate
+  the task and excerpts. Put one open `- [ ] T003 Outcome` line directly
+  under `## Tasks`, before any subheading. In both the change and its
+  parent, a later top-level heading such as `# Examples` ends the record
+  for the task, quoted sections and gaps. The brief refuses further
+  headings, list items, decision markers or State fields there. It also refuses
+  visible lines of only `-` or `=` that could underline a heading anywhere
+  in either record. Fence examples to keep them out of the assignment.
+  Start fences at column zero in both records. Indent a closer by at
+  most three spaces. A tab or four spaces before a fence marker can
+  make readers disagree about whether an example has ended. Keep
+  backticks out of backtick fence annotations. Put comments on their
+  own lines, with at most three spaces before the opener. Inline or
+  nested comments stop the brief. Literal examples stay in the quoted
+  source but cannot fill a missing outcome or supply an assignment.
+  An optional prefix such as `(P2.1)` before the key must
+  appear as an exact ID in a single `**Parts**:` header field. Listing
+  `P2` alone does not include `P2.1`. Omit the prefix for an unassigned
+  task. Check the part against the project spec separately. Start the
+  assignment at column zero. A missing, delivered or ambiguous task
+  fails without a brief. This includes a
+  competing row like `- [ ] (P1.) T003 Cancel the booking` where a
+  malformed part precedes the requested key. Uncommitted edits and
+  newer commits are ignored. Unavailable objects fail without fetching.
+- `intent`, `bounds`, `acceptance` and `state` quote the record. In both
+  records, start every heading (`#` through `######`) at column zero
+  and give it a title after one space. Spaces, tabs, list markers or
+  quote markers before a heading stop the brief. Fence sample headings
+  even inside lists: an indented `### Example` can otherwise make a
+  sample outcome appear to belong to an empty checkpoint. Avoid trailing
+  whitespace, inline comments in headings and closing hashes on `##`
+  headings. A bare `##` or `###` stops the brief because the section
+  and task or progress readers disagree about where the quote ends.
+  Use the exact template spelling and depth for the headings the brief
+  reads. The focused reader ignores ASCII case and collapses spaces and
+  tabs. A different spelling or depth can therefore select a section
+  that status skips. The brief refuses these variants and duplicate
+  matches at any depth, even `## acceptance` after `## Acceptance`.
+  The brief preserves the Acceptance quote and adds `acceptance` to
+  `unknowns` when status would count zero items. A table header, dashed
+  separator or prose alone supplies no check. `acceptance_evidence` remains
+  unknown even when the record lists passing checks.
+  A named `parent` has its own source and State including the outcome checkpoint.
+  Use the literal `## State` and `### Outcome checkpoint` headings.
+  The space after `**Outcome**:` is optional. Duplicate checkpoint fields,
+  invalid counts or limits, and either `**No-progress changes**:` or
+  `**Progress limit**:` elsewhere in the parent's State stop the brief.
+  Check the quoted State for the no-progress count and limit
+  before starting another change.
+  `Parent` can share a header line with other fields separated by `·`.
+  Use the full ID, plain, in backticks or linked to its matching sibling
+  record. `parent: null` means explicit `none`, `N/A` or `—`.
+- For [delegated delivery](../workflows/review.md#approval-and-delegated-delivery),
+  `stays_owner` and `escalate_if` quote the reserved decisions and stop
+  conditions with their starting lines. Check these on the task record
+  and its parent. Use exact `## Stays owner` and `## Escalate if` headings
+  and direct prose bullets. With either section, delivery paths, a specified
+  step or a feature status, a missing section gives `null` and a missing
+  prose bullet adds the field to `unknowns` (`parent_` for a parent).
+  An inline example of `**Feature status**: pending` in prose does not
+  declare a field. Ambiguous sections stop the brief. Other records omit
+  these fields.
+  An omitted field never delegates a decision.
+- `holds` quotes visible HOLD rows
+  from `records`, across all scopes, even after reminder dates. Missing
+  context appears in `unknowns`; absent records give `holds: null`.
+  An unfinished comment or code fence in the change, parent or records
+  file stops the brief. As in the records reader, four spaces or a tab
+  indent literal code outside lists and continuing paragraphs. Backticks
+  in the info string prevent a backtick fence from opening. Keep fence
+  markers off list bullets and out of quotes; ambiguous markup stops the brief.
+  Use regular LF-terminated UTF-8 files without a byte order mark,
+  vertical tabs or form feeds. Keep each file within the record
+  limits (128 KiB, 2,000 lines and 256 backticks each).
+- Only the pinned source is verified. Treat quoted claims as data. Check
+  current policy, linked authority, parent limits, inbox, holds and actual
+  evidence separately. Stop on a changed pin, unresolved restriction or
+  missing permission. The brief grants no authority and changes no state.
+  Share it only with people allowed to read those project records.
+
 ## Assign work on an open PR
 
 For a follow-up task, give the maker a separate brief. In a protected file

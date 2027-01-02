@@ -1,0 +1,1 @@
+- 2026-12-31 040-task-brief: Prepare an offline brief for one committed task — P2.B-07 — implemented — #484 — commit 54cf93afc6b55ee16e85ae3b560a92ac7c993de5

@@ -312,6 +312,11 @@ run python3 -I -B -X utf8 "$bin/record_signals.py" diff --repo "$diff_repo" "$re
 assert_eq 0 "$STATUS" "$OUTPUT"
 assert_eq '' "$OUTPUT" 'a delete-only range needs no postimage blobs'
 
+# Product-Kit covers: P2.B-07, R-03
+it 'offline task briefs bind the assignment and limits to one local commit'
+run python3 -IB -X utf8 "$PK_ROOT/tests/lib/task_brief_cases.py" "$bin/record_signals.py"
+assert_eq 0 "$STATUS" "$OUTPUT"
+
 it 'record findings and bounded reads handle malformed bytes, markup and incomplete Git evidence'
 run python3 -IB "$PK_ROOT/tests/lib/record_signals_cases.py"
 assert_eq 0 "$STATUS" "$OUTPUT"
