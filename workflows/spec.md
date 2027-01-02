@@ -448,7 +448,10 @@ at the first unsupported line with a `--raw` hint. Column zero excludes spaces a
   Indented headings (one to three spaces or tabs), Setext underlines after paragraphs,
   block quotes and CommonMark HTML block openers except comments (zero to three leading
   spaces, even after prose) are refused. Keep inline HTML inside sentences. Angle-bracket
-  prose that doesn't start a block is allowed.
+  prose that doesn't start a block is allowed. A heading matches its original
+  title or its visible title after removing same-line comments outside code
+  spans and escapes. Multiple matching sections are ambiguous. The index and
+  selected source retain the comments.
 - Thematic breaks end paragraphs without defining headings or IDs: zero to three leading
   spaces, then at least three identical `-`, `*` or `_`, optionally separated by spaces or tabs.
 - Only column-zero `-`, `*` or `+` bullets followed by exactly one space then `**ID**`
@@ -468,7 +471,7 @@ at the first unsupported line with a `--raw` hint. Column zero excludes spaces a
   heading, ID bullet, table row, fence or comment opener is refused except the closer.
 
 **Examples the other spec readers skip:** status, doctor, bounds, lifecycle and change
-readers share a different scanner. Change State fields and config treat inline `<!--` as
+readers apply these rules. Change State fields and config treat inline `<!--` as
 field text. Outside this subset rendering may differ (block quotes, multiline code spans,
 lazy continuations, comments crossing lines after prose, fences ended by list items).
 
@@ -485,3 +488,7 @@ lazy continuations, comments crossing lines after prose, fences ended by list it
   headed `Part` in the first cell supply part rows. Such a header always starts a new
   table. Leave a blank line before it, lead every row with a pipe and keep comments and
   blank lines out of the table.
+- In a change's level-two Acceptance section, status uses the focused heading
+  comparison and table cells. Start checks with `|`. Blank item names, the
+  `Item` header and separator rows (including `:---`, `---:` and `:---:`)
+  do not count. Escape a pipe inside a cell as `\|`.

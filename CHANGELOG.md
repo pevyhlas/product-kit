@@ -22,6 +22,9 @@ change by change.
 
 ### Fixed
 
+- Status recognizes Acceptance headings regardless of case, skips aligned
+  table separators and keeps `\|` inside a check description (#504).
+- `read-spec --section` also matches titles with inline comments removed (#504).
 - The shutdown fixture waits for all three guards before sending TERM.
   Queue tests report startup failures from the current invocation without
   exposing private stderr or changing the launcher's deadlines (#363).

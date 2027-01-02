@@ -9,14 +9,13 @@ spec_focused() { # snapshot index|section|role-ranges selector expected-lines ex
     fi
     LC_ALL=C PRDKIT_FOCUS_SELECTOR="$3" awk -v mode="$2" -v omit_start="$start" -v omit_end="$end" \
         -v expected_lines="$4" -v expected_bytes="$5" \
-        "$SPEC_HEADING_AWK $SPEC_PART_AWK $SPEC_RECORD_ROW_AWK"'
+        "$SPEC_BLOCK_AWK $SPEC_INLINE_AWK $SPEC_HEADING_AWK $SPEC_TABLE_AWK $SPEC_PART_AWK $SPEC_RECORD_ROW_AWK"'
         function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
         function ltrim(s) { sub(/^[ \t]+/, "", s); return s }
-        function norm(s) { s = trim(s); gsub(/[ \t]+/, " ", s); return tolower(s) }
         function fail(message) { if (!problem) { problem = message; problem_line = line_no } }
         function alias(id,   key) {
             if (!section || mode != "section" || id == "") return
-            key = norm(id)
+            key = spec_selector(id)
             if (!((section,key) in aliases)) {
                 aliases[section,key] = 1
                 ids[section] = ids[section] (ids[section] == "" ? "" : ", ") id
@@ -36,36 +35,20 @@ spec_focused() { # snapshot index|section|role-ranges selector expected-lines ex
             sub(/[ \t]$/, "", id)
             return id
         }
-        # GFM protects pipes (also in inline code) with a preceding backslash.
-        # Outer pipes are optional and not counted as cells.
-        function cells(s, field,   n,cell,chunk,outer) {
-            s = trim(s); has_pipe = sub(/^\|/, "", s); n = 1
-            while (match(s, /\|/)) {
-                chunk = substr(s,1,RSTART-1); s = substr(s,RSTART+1)
-                if (sub(/\\$/, "", chunk)) cell = cell chunk "|"
-                else {
-                    has_pipe = 1
-                    field[n++] = trim(cell chunk); cell = ""
-                    if (s == "") outer = 1
-                }
-            }
-            if (outer) return n - 1
-            field[n] = trim(cell s); return n
-        }
-        function table_header(s, at,   next_line,f,d,n,m,i) {
+        function table_header(s, at,   next_line,f,d,n,m) {
             if (at == NR) return 0
             next_line = raw[at+1]
             if (next_line ~ /^[ \t]/) return 0
             if (next_line ~ /^-+[ \t]*$/) return 0 # This is a Setext underline, not a delimiter.
-            m = cells(next_line, d)
-            for (i = 1; i <= m; i++) if (d[i] !~ /^:?-+:?$/) return 0
-            n = cells(s, f)
+            m = spec_cells(next_line, d)
+            if (!spec_delimiter(d, m)) return 0
+            n = spec_cells(s, f)
             if (m != n) return 0
             first_cell = f[1]
             return 1
         }
         function table_row(s,   f,id,row,r) {
-            cells(s, f)
+            spec_cells(s, f)
             if (parts) {
                 id = f[1]; sub(/[ \t].*/, "", id)
                 if (spec_part_id(id)) alias(id)
@@ -78,26 +61,19 @@ spec_focused() { # snapshot index|section|role-ranges selector expected-lines ex
             alias(row["name"])
         }
         function heading(depth,   d,word) {
-            for (d = 6; d >= depth; d--) if (d in open) {
-                last_line[open[d]] = line_no - 1; delete open[d]
-            }
+            spec_span(depth, line_no, ++section, open, first, last_line)
             for (d = depth - 1; d > 0 && !(d in open); d--) {}
-            section++
-            first[section] = line_no; levels[section] = depth; titles[section] = heading_title
+            levels[section] = depth; titles[section] = heading_title
             tree[section] = d ? tree[open[d]] "  " : ""
-            open[depth] = section
             split(heading_title,word," "); sub(/:$/, "", word[1])
             if (word[1] ~ /^[A-Za-z][A-Za-z0-9._-]*-[0-9]+$/ || spec_part_id(word[1])) alias(word[1])
+            # Keep the original label and selector. Also match the visible title
+            # used by status, removing comments before trimming closing hashes.
+            if (mode == "section" && index(raw[line_no], "<!--") && spec_atx(spec_inline(raw[line_no])))
+                visible_title[section] = spec_selector(heading_title)
         }
         function thematic(s) {
             gsub(/[ \t]/, "", s); return s ~ /^(---+|\*\*\*+|___+)$/
-        }
-        function fence_run(s) {
-            if (!match(s, /^```+|^~~~+/)) return 0
-            return RLENGTH
-        }
-        function atx(s) {
-            return s ~ /^#+( |$)/ ? spec_heading(s) : 0
         }
         # CommonMark HTML blocks 1 and 3–7. Type 2 is the allowed comment block.
         # Type 7 needs a complete tag and is refused even after paragraph text.
@@ -115,7 +91,7 @@ spec_focused() { # snapshot index|section|role-ranges selector expected-lines ex
         }
         function shallow_spaces(s) { return s !~ /^    |^ *\t/ }
         function reference_boundary(s, t, at) {
-            return fence_run(t) || (length(s) - length(t) <= 3 && atx(t)) ||
+            return spec_fence_run(t) || (length(s) - length(t) <= 3 && spec_atx(t)) ||
                 (shallow_spaces(s) && (thematic(t) ||
                     t ~ /^([-+*]([ \t]|$)|[0-9]+[.)][ \t]|>|<!--|-+[ \t]*$)/ || html_block(t))) ||
                 (s == t && table_header(t, at))
@@ -167,38 +143,28 @@ spec_focused() { # snapshot index|section|role-ranges selector expected-lines ex
             line_no = at
             return 1
         }
-        function scan(s,   t,k,depth,indent,short_spaces,id,fields) {
+        function scan(s,   t,depth,indent,short_spaces,id,fields) {
             t = ltrim(s); indent = length(s) - length(t)
             short_spaces = shallow_spaces(s)
-            k = fence_run(t)
-            if (fence != "") {
-                if ((fence_indented || short_spaces) && k >= fence_size &&
-                    substr(t,1,1) == fence && t ~ /^(`+|~+)[ \t]*$/) {
-                    fence = ""; return
-                }
-                if (fence_indented && !indent) {
-                    cells(s, fields)
-                    if (atx(s) || item_id(s) != "" || k || s ~ /^<!--/ ||
+            if (fence || comment) {
+                spec_block(s, 1)
+                if (fence && fence_indented && !indent) {
+                    spec_cells(s, fields)
+                    if (spec_atx(s) || item_id(s) != "" || spec_fence_run(t) || s ~ /^<!--/ ||
                         has_pipe || table_header(s, line_no))
                         fail("Column-zero structure inside a possibly literal indented fence.")
                 }
                 return
             }
-            if (comment) { if (index(s,"-->")) comment = 0; return }
             if (t == "") { previous = "blank"; table = paragraph = 0; return }
-            depth = atx(t)
+            depth = spec_atx(t)
             if (depth && indent && indent <= 3) { fail("Indented ATX heading is ambiguous."); return }
             if (short_spaces && paragraph && t ~ /^(=+|-+)[ \t]*$/) {
                 fail("Setext (underlined) headings are not supported."); return
             }
-            if (short_spaces && t ~ /^<!--/) {
-                comment = !index(t,"-->")
+            if (spec_block(s, 1)) {
                 if (s == "<!-- prdkit:navigation:v1 begin -->") footer_start = line_no
                 if (s == "<!-- prdkit:navigation:v1 end -->") footer_end = line_no
-                previous = "literal"; paragraph = table = 0; return
-            }
-            if (k && (indent || substr(t,1,1) == "~" || !index(substr(t,k+1),"`"))) {
-                fence = substr(t,1,1); fence_size = k; fence_indented = indent > 0
                 previous = "literal"; paragraph = table = 0; return
             }
             if (short_spaces && t ~ /^>/) { fail("Block quotes are not supported."); return }
@@ -263,9 +229,10 @@ spec_focused() { # snapshot index|section|role-ranges selector expected-lines ex
             }
         }
         function select_section(   selector,key,n,found,count,i) {
-            selector = ENVIRON["PRDKIT_FOCUS_SELECTOR"]; key = norm(selector)
+            selector = ENVIRON["PRDKIT_FOCUS_SELECTOR"]; key = spec_selector(selector)
             for (n = 1; n <= section; n++)
-                if (key != "" && ("x" norm(titles[n]) == "x" key || (n,key) in aliases)) {
+                if (key != "" && ("x" spec_selector(titles[n]) == "x" key ||
+                    "x" visible_title[n] == "x" key || (n,key) in aliases)) {
                     matched[n] = 1; found = n; count++
                 }
             if (count != 1) {
@@ -302,7 +269,7 @@ spec_focused() { # snapshot index|section|role-ranges selector expected-lines ex
             }
             for (line_no = 1; line_no <= NR && !problem; line_no++) scan(raw[line_no])
             if (problem) { printf "%d: %s Please use --raw to inspect the source.\n", problem_line, problem; exit 10 }
-            for (d in open) last_line[open[d]] = NR
+            spec_span(0, NR+1, 0, open, first, last_line)
             if (mode == "index") {
                 for (i = 1; i <= NR; i++) {
                     s = raw[i]; gsub(/[\200-\277]/, "", s)

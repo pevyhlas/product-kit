@@ -1,0 +1,1 @@
+- 2027-01-02 047-shared-reader: Share record facts and skip alignment when counting acceptance checks — P2.B-03 — implemented — commit b715c65cf09f31c1145c606fd3b5faf8d9f2cb25

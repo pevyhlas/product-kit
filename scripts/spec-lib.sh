@@ -85,13 +85,56 @@ SPEC_HEADING_AWK='function spec_heading(line,   depth) {
     sub(/[ \t]+#+[ \t]*$/, "", heading_title)
     gsub(/^[ \t]+|[ \t]+$/, "", heading_title)
     return depth
+}
+function spec_selector(s) {
+    gsub(/^[ \t]+|[ \t]+$/, "", s)
+    gsub(/[ \t]+/, " ", s)
+    return tolower(s)
+}
+function spec_atx_marker(s) { return s ~ /^#+( |$)/ }
+function spec_atx(s) { return spec_atx_marker(s) ? spec_heading(s) : 0 }
+# First and last lines include the heading and all deeper subsections.
+function spec_span(depth, at, n, open, first, last_line,   d) {
+    for (d = 6; d >= depth; d--) if (d in open) {
+        last_line[open[d]] = at - 1; delete open[d]
+    }
+    if (depth) { first[n] = at; open[depth] = n }
+}'
+
+# Shared with focused selection. Outer pipes are optional. A backslash
+# protects a pipe even in inline code. Only fields through the returned
+# count belong to this row.
+SPEC_TABLE_AWK='
+function cell_trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+function spec_cells(s, columns,   n,cell,chunk,outer) {
+    s = cell_trim(s); has_pipe = sub(/^\|/, "", s); n = 1
+    while (match(s, /\|/)) {
+        chunk = substr(s,1,RSTART-1); s = substr(s,RSTART+1)
+        if (sub(/\\$/, "", chunk)) cell = cell chunk "|"
+        else {
+            has_pipe = 1
+            columns[n++] = cell_trim(cell chunk); cell = ""
+            if (s == "") outer = 1
+        }
+    }
+    if (outer) return n - 1
+    columns[n] = cell_trim(cell s); return n
+}
+function spec_delimiter(columns, n,   i) {
+    for (i = 1; i <= n; i++) if (columns[i] !~ /^:?-+:?$/) return 0
+    return n > 0
 }'
 
 # Parse a record row without consulting authority files. Return a diagnostic or fill row.
 SPEC_RECORD_ROW_AWK='
+    function spec_record_kind(line) {
+        if (line !~ /^(HOLD|WAIVER|ATTEST|DEPLOY)([[:space:]]|$)/) return ""
+        sub(/[[:space:]].*/, "", line)
+        return line
+    }
     function spec_record_date(s) { return s ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ }
     function spec_record_row(line, row,   n, f, type, name, kv, need, date, until, who, i, k, stray, m, req, missing, reason) {
-        if (line !~ /^(HOLD|WAIVER|ATTEST|DEPLOY)([[:space:]]|$)/) return "not a HOLD, WAIVER, ATTEST or DEPLOY record"
+        if (!spec_record_kind(line)) return "not a HOLD, WAIVER, ATTEST or DEPLOY record"
         if (match(line, /[[:space:]]—([[:space:]]|$)/)) {
             reason = substr(line, RSTART + RLENGTH); line = substr(line, 1, RSTART - 1)
             sub(/^[[:space:]]+/, "", reason)
@@ -122,6 +165,12 @@ SPEC_RECORD_ROW_AWK='
         row["rev"] = (type == "ATTEST") ? kv["version"] : kv["rev"]
         row["check"] = (type == "ATTEST") ? kv["what"] : kv["check"]; row["reason"] = reason
         return ""
+    }
+    # Every visible records-file entry needs a verdict, even an unknown keyword.
+    function spec_record_entry(line, row) {
+        if (line ~ /^[[:space:]]*$/ || line ~ /^#/) return ""
+        row["error"] = spec_record_row(line, row)
+        return row["error"] != "" ? "INVALID" : row["type"]
     }'
 
 source "$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/spec-navigation-lib.sh"
@@ -248,52 +297,46 @@ SPEC_CHANGE_PARENT_AWK="$SPEC_CHANGE_TAG_AWK $CHANGE_ID_AWK"'
         return change_key(v) != "" ? v : ""
     }'
 
-# What Markdown renders as an example is never content: fenced and indented code, and HTML
-# comments. spec_skip returns 1 for a hidden line and strips a comment closed on its own line
-# from a live $0; it also tracks tables for part rows. spec_open is the line that opened a fence
-# or comment still open. workflows/spec.md states the supported Markdown subset.
-# shellcheck disable=SC2016 # awk expressions are literal
-SPEC_SKIP_AWK='function spec_hidden() { spec_para = spec_blank = 0; spec_table = ""; return 1 }
-function spec_skip(line,    t, rest, visible, pos, size, token, ending) {
-    if (FILENAME != spec_file || FNR < spec_fnr) {
-        fence = comment = spec_code = spec_list = spec_para = spec_blank = 0; spec_table = ""; spec_file = FILENAME
-    }
-    spec_fnr = FNR; spec_table_row = 0
+# Shared fence and comment transitions. Focused selection treats an
+# indented fence as uncertain and restricts indentation of ordinary
+# closers. Legacy readers check indented code before opening a block.
+# shellcheck disable=SC2016 # literal backticks in awk
+SPEC_BLOCK_AWK='
+function spec_fence_run(s) {
+    if (!match(s, /^```+|^~~~+/)) return 0
+    return RLENGTH
+}
+function spec_block(line, focused,    t,k,shallow) {
+    if (comment) { if (index(line, "-->")) comment = 0; return 1 }
+    t = line; sub(/^[ \t]+/, "", t)
+    shallow = line !~ /^    |^ *\t/
     if (fence) {
-        t = line; sub(/^[ \t]+/, "", t)
-        if (index(t, fence) == 1) {
-            if (substr(fence, 1, 1) == "~") sub(/^~+/, "", t); else sub(/^`+/, "", t)
-            if (t !~ /[^ \t]/) fence = ""
-        }
-        return spec_hidden()
+        if ((!focused || fence_indented || shallow) && index(t, fence) == 1 &&
+            t ~ /^(`+|~+)[ \t]*$/) fence = ""
+        return 1
     }
-    if (!comment) {
-        if (spec_code && (line !~ /[^ \t]/ || line ~ /^(    | ? ? ?\t)/)) return spec_hidden()
-        spec_code = 0
-        if (line !~ /[^ \t]/) { spec_para = 0; spec_blank = 1; spec_table = ""; return 0 }
-        if (line ~ /^ ? ? ?([-+*]|[0-9]+[.)])([ \t]|$)/) spec_list = 1
-        else if (line ~ /^[^ \t]/ && (spec_blank || line ~ /^(#+([ \t]|$)|```|~~~|<!--)/)) spec_list = 0
-        if (!spec_list && !spec_para && line ~ /^(    | ? ? ?\t)/) { spec_code = 1; return spec_hidden() }
-        t = line; sub(/^[ \t]+/, "", t)
-        if (match(t, /^(```+|~~~+)/) && (substr(t, 1, 1) == "~" || !index(substr(t, RLENGTH + 1), "`"))) {
-            fence = substr(t, 1, RLENGTH); spec_open = FNR; return spec_hidden()
-        }
-        if (index(t, "<!--") == 1) { comment = 1; spec_open = FNR; line = substr(t, 5) }
+    if ((!focused || shallow) && index(t, "<!--") == 1) {
+        comment = !index(focused ? t : substr(t,5), "-->")
+        spec_open = FNR; return 1
     }
-    # A comment that starts a line hides each line through the first one with "-->".
-    if (comment) {
-        if (index(line, "-->")) comment = 0
-        return spec_hidden()
-    }
-    rest = line
+    k = spec_fence_run(t)
+    if (!k) return 0
+    if ((!focused || t == line) && substr(t,1,1) == "`" && index(substr(t,k+1),"`")) return 0
+    fence = substr(t,1,k); fence_indented = (t != line)
+    spec_open = FNR; return 1
+}'
+
+# shellcheck disable=SC2016 # literal backticks in awk
+SPEC_INLINE_AWK='
+function spec_inline(rest,    t,text,pos,size,token,ending) {
     # After prose, a comment hides text only up to a "-->" on the same line; an opener without
     # one, in a code span or escaped stays literal.
     while (index(rest, "<!--") && match(rest, /\\[\\`<]|`+|<!--/)) {
         pos = RSTART; size = RLENGTH; token = substr(rest, pos, size)
         if (token == "<!--") {
-            visible = visible substr(rest, 1, pos - 1)
+            text = text substr(rest, 1, pos - 1)
             rest = substr(rest, pos + size)
-            if (!(ending = index(rest, "-->"))) { visible = visible "<!--"; continue }
+            if (!(ending = index(rest, "-->"))) { spec_inline_open = 1; text = text "<!--"; continue }
             rest = substr(rest, ending + 3)
             continue
         }
@@ -306,10 +349,34 @@ function spec_skip(line,    t, rest, visible, pos, size, token, ending) {
                 t = substr(t, RSTART + RLENGTH)
             }
         }
-        visible = visible substr(rest, 1, ending)
+        text = text substr(rest, 1, ending)
         rest = substr(rest, ending + 1)
     }
-    visible = visible rest
+    return text rest
+}'
+
+# What Markdown renders as an example is never content: fenced and indented code, and HTML
+# comments. spec_skip returns 1 for a hidden line and strips a comment closed on its own line
+# from a live $0; it also tracks tables for part rows. spec_open is the line that opened a fence
+# or comment still open. workflows/spec.md states the supported Markdown subset.
+# shellcheck disable=SC2016 # awk expressions are literal
+SPEC_SKIP_AWK="$SPEC_BLOCK_AWK $SPEC_INLINE_AWK"'
+function spec_hidden() { spec_para = spec_blank = 0; spec_table = ""; return 1 }
+function spec_skip(line,    visible) {
+    if (FILENAME != spec_file || FNR < spec_fnr) {
+        fence = comment = spec_code = spec_list = spec_para = spec_blank = 0; spec_table = ""; spec_file = FILENAME
+    }
+    spec_fnr = FNR; spec_table_row = spec_inline_open = 0
+    if (!fence && !comment) {
+        if (spec_code && (line !~ /[^ \t]/ || line ~ /^(    | ? ? ?\t)/)) return spec_hidden()
+        spec_code = 0
+        if (line !~ /[^ \t]/) { spec_para = 0; spec_blank = 1; spec_table = ""; return 0 }
+        if (line ~ /^ ? ? ?([-+*]|[0-9]+[.)])([ \t]|$)/) spec_list = 1
+        else if (line ~ /^[^ \t]/ && (spec_blank || line ~ /^(#+([ \t]|$)|```|~~~|<!--)/)) spec_list = 0
+        if (!spec_list && !spec_para && line ~ /^(    | ? ? ?\t)/) { spec_code = 1; return spec_hidden() }
+    }
+    if (spec_block(line, 0)) return spec_hidden()
+    visible = spec_inline(line)
     if (visible !~ /[^ \t]/) return spec_hidden()
     if (visible != $0) $0 = visible
     spec_blank = 0
@@ -347,6 +414,28 @@ function change_task_fields(line, scoped, result,    s, part, issue) {
 function change_task_scope(parts, scoped,    n, i, ids) {
     n = split(parts, ids, /[[:space:],]+/)
     for (i = 1; i <= n; i++) scoped[ids[i]] = 1
+}'
+
+# The carrier keeps tasks under subheadings. Decision policy separately
+# decides which tasks can be assigned. Keep both source locations available.
+SPEC_CARRIER_AWK='
+function carrier_scan(line, view,    task, body) {
+    if (metadata_skip(line)) return
+    if (line ~ /^##+[[:space:]]/) {
+        if (!section) {
+            section = 1
+            if (fields["Parts"] == 1) change_task_scope(header["Parts"], scoped)
+        }
+        if (line ~ /^##[[:space:]]/) tasks = (metadata_trim(substr(line, 3)) == "Tasks")
+        return
+    }
+    if (!section) { metadata_header(line); return }
+    if ((view == "" || view == "status" || view == "carrier") && tasks && change_task(line)) {
+        change_task_fields(line, scoped, task)
+        body = task["body"]; gsub(/\037/, " ", body)
+        print "task\037" task["part"] "\037" (task["checked"] ? 1 : 0) "\037" NR "\037" task["issue"] \
+            (view == "carrier" ? "\037" body : "")
+    }
 }'
 
 # shellcheck disable=SC2016 # the awk program uses $0
@@ -2473,10 +2562,10 @@ spec_records() { # root
     rows="$(awk -v expected="$expected" "$SPEC_SKIP_AWK $SPEC_RECORD_ROW_AWK"'
         function bad(why) { print NR "\037INVALID\037\037\037\037\037\037\037\037\037" why; }
         { gsub(/\037/, " "); if (spec_skip($0)) next }
-        /^[[:space:]]*$/ || /^#/ { next }
         {
-            error = spec_record_row($0, row)
-            if (error != "") { bad(error); next }
+            kind = spec_record_entry($0, row)
+            if (kind == "") next
+            if (kind == "INVALID") { bad(row["error"]); next }
             print NR "\037" row["type"] "\037" row["name"] "\037" row["owner"] "\037" row["scope"] "\037" row["env"] \
                 "\037" row["rev"] "\037" row["date"] "\037" row["until"] "\037" row["check"] "\037" row["reason"]
         }
@@ -2503,6 +2592,122 @@ spec_records() { # root
     done <<< "$rows"
 }
 
+# Scan one physical line. spec_skip projects visible text into $0. Keep
+# the original line number even when the caller only wants a summary.
+# shellcheck disable=SC2016 # awk fields
+SPEC_CHANGE_LINES_AWK="$SPEC_SKIP_AWK $SPEC_HEADING_AWK $SPEC_TABLE_AWK"'
+function record_line(    in_fence,in_comment) {
+    in_fence = fence; in_comment = comment
+    if (spec_skip($0)) {
+        literal = (in_fence || fence) ? "fence" : (in_comment || comment || /^[ \t]*<!--/) ? "comment" : "code"
+        boundary = (in_fence || in_comment) ? (fence || comment ? "inside" : "end") : \
+            (fence || comment ? "start" : "single")
+        return 0
+    }
+    depth = spec_atx($0)
+    if (depth == 1) area = ""
+    if (depth == 2) {
+        area = $0; sub(/^##[[:space:]]*/, "", area); sub(/[[:space:]]+$/, "", area)
+        if (spec_selector(heading_title) == "acceptance") area = "Acceptance"
+    }
+    # Checkpoints require literal template headings, even in older records.
+    if (/^## /) {
+        state = ($0 == "## State"); block = 0
+    } else if (state && /^### /) {
+        block = ($0 == "### Outcome checkpoint")
+        if (block) blocks++
+    }
+    return 1
+}
+function acceptance_row(line,   c,n) {
+    if (area != "Acceptance" || line !~ /^\|/) return 0
+    n = spec_cells(line, c)
+    if (c[1] == "" || c[1] == "Item" || spec_delimiter(c, n)) return 0
+    item = c[1]; att = c[4] + 0; res = toupper(c[5])
+    return 1
+}
+function checkpoint_field(line) {
+    if (!state || line !~ /^\*\*[^*]+\*\*:/) return 0
+    key = line; sub(/^\*\*/, "", key); sub(/\*\*:.*/, "", key)
+    if (key !~ /^(Outcome|Milestone|Critical path|Allocation|Progress|Selection|No-progress changes|Progress limit)$/) return 0
+    value = line; sub(/^\*\*[^*]+\*\*:[[:space:]]*/, "", value)
+    gsub(/\037/, " ", value); sub(/[[:space:]]+$/, "", value)
+    return 1
+}'
+
+# Differences between supported projections matter when quoting a record.
+# Report them as facts; status and focused selection keep their own policies.
+# shellcheck disable=SC2016 # awk expressions
+SPEC_RECORD_BOUNDARY_AWK='
+function record_boundary(s,    t,k) {
+    if (comment) {
+        if (index(s,"<!--") || s ~ /-->.*[^ \t]/) return "comment"
+        return ""
+    }
+    t = s; sub(/^[ \t]+/, "", t)
+    k = spec_fence_run(t)
+    if (k && s ~ /^    |^ *\t/) return "fence"
+    if (fence) return ""
+    if (k && (s != t || (substr(t,1,1) == "`" && index(substr(t,k+1),"`")))) return "fence"
+    if (t ~ /^<!--/) {
+        if (s ~ /^    |^ *\t/ || t ~ /^<!---?>/ || index(substr(t,5),"<!--") ||
+            t ~ /-->.*[^ \t]/) return "comment"
+        return ""
+    }
+    while (sub(/^(>[ \t]*|([-+*]|[0-9]+[.)])[ \t]+)/, "", t)) {}
+    if (spec_heading(t) && (s != t || !spec_atx(t))) return "heading"
+    if (s ~ /^ ? ? ?(=+|-+)[ \t]*$/) return "underline"
+    return ""
+}'
+
+# Read one already bounded LF snapshot on stdin. The caller retains the
+# original bytes for quotes. Unit-separated events carry physical lines,
+# including the existing decision and carrier rows. Discard all rows on
+# error; the final count distinguishes a complete stream from a prefix.
+spec_record_facts() { # change|records expected-lines expected-bytes
+    case "$1" in change|records) ;; *) return 1 ;; esac
+    LC_ALL=C awk -v input="$1" -v expected="$2" -v size="$3" -v mode=decision \
+        "$SPEC_CHANGE_LINES_AWK $SPEC_RECORD_ROW_AWK $SPEC_CHANGE_PARENT_AWK $SPEC_RECORD_BOUNDARY_AWK
+        $SPEC_PART_AWK $SPEC_CHANGE_TASK_AWK $SPEC_CARRIER_AWK $SPEC_DECISION_AWK"'
+        BEGIN { OFS = "\037" }
+        {
+            if (index($0, OFS) || index($0, "\r")) { bad = 1; exit 1 }
+            bytes += length($0) + 1
+            if (input == "change") {
+                decision_scan(metadata_visible($0))
+                carrier_scan($0, "carrier")
+                dispute = record_boundary($0)
+                if (dispute != "") print "ambiguous", NR, dispute
+            }
+            original = $0
+            if (!record_line()) { print "literal", NR, literal, boundary; next }
+            if (input == "records") {
+                kind = spec_record_entry($0, parsed)
+                if (kind != "") print "record", NR, kind, parsed["error"]
+            } else {
+                if (depth) {
+                    # Removing a comment can manufacture an ATX marker.
+                    if (!spec_atx_marker(original) && dispute == "") print "ambiguous", NR, "heading"
+                    spec_span(depth, NR, ++headings, open, first, last_line)
+                    print "heading", NR, depth, heading_title, spec_selector(heading_title)
+                }
+                if (acceptance_row($0)) print "acceptance", NR, item, att, res
+                if (checkpoint_field($0)) print "checkpoint", NR, block+0, key, value
+            }
+            print "line", NR, (spec_inline_open ? "open-comment" : $0 != original ? "edited" : "raw")
+        }
+        END {
+            if (bad || NR != expected || bytes+0 != size || fence || comment) exit 1
+            if (input == "change") {
+                spec_span(0, NR+1, 0, open, first, last_line)
+                for (i = 1; i <= headings; i++) print "span", first[i], last_line[i]
+                print "parent", fields["Parent"]+0, change_parent(), header["Parent"], field_line["Parent"]
+                print "parts", fields["Parts"]+0, header["Parts"], field_line["Parts"]
+            }
+            print "end", NR
+        }'
+}
+
 # Open changes: id, title, opened, step, waiting on, next, parent, acceptance total, passed,
 # failed or blocked, highest attempts, stalled items (not passed, and attempts >= 3 or BLOCKED;
 # comma-separated), Waiting on and Next field status. Focus also flags records
@@ -2526,7 +2731,7 @@ spec_changes() { # root [current checkout] [scope]
         verify_lf_file "$path" || { printf 'Invalid change record text: %s\n' "$path" >&2; return 1; }
         expected="$(wc -l < "$path")" || return 1
         awk -v expected="$expected" -v id="$(spec_field "$(basename "$path" .md)")" -v scope="${3:-}" \
-            "$SPEC_SKIP_AWK $SPEC_CHANGE_PARENT_AWK $SPEC_SPECIFIED_LINES_AWK"'
+            "$SPEC_CHANGE_LINES_AWK $SPEC_CHANGE_PARENT_AWK $SPEC_SPECIFIED_LINES_AWK"'
             BEGIN { gsub(/[\037\r\n]/, " ", id) }
             function trim(s) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); return s }
             function field(line, name,   v) {
@@ -2552,11 +2757,11 @@ spec_changes() { # root [current checkout] [scope]
                 # Only visible Markdown can declare a parent. Inline comments
                 # in State values are literal field text, as before.
                 raw = $0
-                if (spec_skip($0)) next
+                if (!record_line()) next
                 # Match visible keys, including words split by inline comments.
                 if (scope == "focus" && /^\*\*(Outcome|No-progress changes|Progress limit)\*\*:/) checkpoint = 1
                 $0 = change_without_tags($0)
-                if (sec == "State" && raw ~ /^\*\*(Step|Waiting on|Next)\*\*:/) $0 = raw
+                if (area == "State" && raw ~ /^\*\*(Step|Waiting on|Next)\*\*:/) $0 = raw
             }
             FNR == 1 && /^# / { title = $0; sub(/^#[[:space:]]+(Change:[[:space:]]*)?/, "", title) }
             /\*\*Opened\*\*:/ { opened = field($0, "Opened") }
@@ -2567,14 +2772,9 @@ spec_changes() { # root [current checkout] [scope]
                 if (change_key(note) ~ /^[0-9]+$/) { note_parent = note; note_count++ }
             }
             /^\*\*Step\*\*:/ { step = field($0, "Step") }
-            sec == "State" && /^\*\*Waiting on\*\*:/ { nw++; waiting = field($0, "Waiting on") }
-            sec == "State" && /^\*\*Next\*\*:/ { nn++; nxt = field($0, "Next") }
-            /^# / { sec = ""; next }
-            /^## / { sec = $0; sub(/^##[[:space:]]+/, "", sec); sec = trim(sec); next }
-            sec == "Acceptance" && /^\|/ {
-                n = split($0, c, "|"); item = trim(c[2])
-                if (item == "" || item == "Item" || item ~ /^-+$/) next
-                att = trim(c[5]) + 0; res = toupper(trim(c[6]))
+            area == "State" && /^\*\*Waiting on\*\*:/ { nw++; waiting = field($0, "Waiting on") }
+            area == "State" && /^\*\*Next\*\*:/ { nn++; nxt = field($0, "Next") }
+            acceptance_row($0) {
                 total++; if (res == "PASS" || res == "NOT_APPLICABLE") passed++
                 if (res == "FAIL" || res == "BLOCKED") failed++
                 if (att > maxatt) maxatt = att
@@ -2620,7 +2820,7 @@ spec_change_metadata() { # file [tags|status|create|scope|carrier|decision|decis
     # shellcheck disable=SC2016 # the single-quoted program uses awk fields
     rows="$(verify_lines awk -v expected="$expected" -v mode="$mode" -v projection="$projection" \
         "$SPEC_METADATA_SKIP_AWK $SPEC_HEADER_AWK $SPEC_CHANGE_TASK_AWK $SPEC_SPECIFIED_LINES_AWK
-        $SPEC_PART_AWK $SPEC_HEADING_AWK $SPEC_DECISION_AWK"'
+        $SPEC_PART_AWK $SPEC_HEADING_AWK $SPEC_DECISION_AWK $SPEC_CARRIER_AWK"'
         function tag_list(value,   a, i, n, tag, out) {
             n = split(value, a, ",")
             for (i = 1; i <= n; i++) {
@@ -2634,22 +2834,7 @@ spec_change_metadata() { # file [tags|status|create|scope|carrier|decision|decis
             if (mode == "status" || projection == "true") specified_line($0)
             if (projection == "true")
                 decision_scan(mode ~ /^(decision-visible|readiness)$/ ? $0 : metadata_visible($0))
-            if (mode ~ /^(decision|decision-visible|readiness|feature|link)$/ || metadata_skip($0)) next
-        }
-        /^##+[[:space:]]/ {
-            if (!section) {
-                section = 1
-                if (fields["Parts"] == 1) change_task_scope(header["Parts"], scoped)
-            }
-            if ($0 ~ /^##[[:space:]]/) tasks = (metadata_trim(substr($0, 3)) == "Tasks")
-            next
-        }
-        !section { metadata_header($0); next }
-        (mode == "" || mode == "status" || mode == "carrier") && tasks && change_task($0) {
-            change_task_fields($0, scoped, task)
-            body = task["body"]; gsub(/\037/, " ", body)
-            print "task\037" task["part"] "\037" (task["checked"] ? 1 : 0) "\037" NR "\037" task["issue"] \
-                (mode == "carrier" ? "\037" body : "")
+            if (mode !~ /^(decision|decision-visible|readiness|feature|link)$/) carrier_scan($0, mode)
         }
         END {
             if (NR != expected) exit 1
@@ -2692,24 +2877,12 @@ spec_change_progress() { # file [required=true] [advisories] -> outcome, milesto
         [ -f "$file" ] && verify_lf_file "$file" || return 1
         expected="$(wc -l < "$file")" || return 1
     fi
-    awk -v expected="$expected" -v required="${2:-false}" -v report="${3:-}" "$SPEC_SKIP_AWK"'
-        function trim(s) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); return s }
+    awk -v expected="$expected" -v required="${2:-false}" -v report="${3:-}" "$SPEC_CHANGE_LINES_AWK"'
         function uint(s) { return s ~ /^(0|[1-9][0-9]*)$/ }
         # Compare decimal strings without machine-integer overflow or floating-point rounding.
         function reached(a, b) { return length(a) > length(b) || (length(a) == length(b) && "x" a >= "x" b) }
-        { if (spec_skip($0)) next }
-        /^## / { sec = $0; block = 0; next }
-        sec == "## State" && /^### / {
-            block = ($0 == "### Outcome checkpoint")
-            if (block) blocks++
-            next
-        }
-        sec == "## State" && /^\*\*[^*]+\*\*:/ {
-            key = $0; sub(/^\*\*/, "", key); sub(/\*\*:.*/, "", key)
-            if (key !~ /^(Outcome|Milestone|Critical path|Allocation|Progress|Selection|No-progress changes|Progress limit)$/) next
-            value = $0; sub(/^\*\*[^*]+\*\*:[[:space:]]*/, "", value)
-            gsub(/\037/, " ", value)
-            data[block, key] = trim(value)
+        record_line() && checkpoint_field($0) {
+            data[block, key] = value
             counts[block, key]++
             if (!block) outside = 1
         }

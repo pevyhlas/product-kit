@@ -8,6 +8,14 @@ PROJ="$(make_inited_project)"; track_tmp "$PROJ"
 PROJ="$(cd "$PROJ" && pwd -P)"
 STATUS_SH="$PROJ/.prdkit/scripts/bash/status.sh"
 export PRDKIT_TODAY=2026-10-17
+# Product-Kit covers: P2.B-03, Q-02
+source "$PK_ROOT/tests/lib/record_reader.sh"
+for host in none github; do
+    reader_project="$(make_inited_project --host "$host" --harness agents)"
+    track_tmp "$reader_project"
+    run record_reader_cases "$reader_project"
+    assert_eq 0 "$STATUS" "shared record facts ($host): $OUTPUT"
+done
 cd "$PROJ" || exit 1
 
 it "an empty project says there is no spec yet"
