@@ -418,7 +418,10 @@ def brief_source(git, commit, path):
 def nested_heading(line):
     """Recognize ATX headings behind indentation, list or quote prefixes."""
     start = len(line) - len(line.lstrip(" \t"))
-    while container := CONTAINER.match(line, start):
+    while True:
+        container = CONTAINER.match(line, start)
+        if not container:
+            break
         start = container.end()
     return start > 0 and HEADING.fullmatch(line[start:]) is not None
 
