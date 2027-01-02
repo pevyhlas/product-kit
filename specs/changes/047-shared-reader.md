@@ -40,23 +40,29 @@ Leave selection policy to each caller. Never execute input from the snapshot.
 
 ## Tasks
 
-- [ ] T001 Share record facts and correct status counts.
-- [ ] T002 Compare consumers on common installed examples.
+Delivered in 12cb59b. The brief integration belongs to #484.
 
 ## Checks
+
+`tests/test_status.sh` runs `tests/lib/record_reader.sh` against both host
+modes. Before the fix a header and `:---` counted as one check. The first
+pass shared the row and span rules. The second shared block transitions
+and tested both commands, ambiguous boundaries and malformed tasks.
+Installed cases passed with gawk and mawk. Navigation: 830 assertions.
+Script safety: 100 assertions. These checks cover synthetic records only.
 
 ## Acceptance
 
 | Item | Proves | Check | Attempts | Result |
 |------|--------|-------|----------|--------|
-| A1 | P2.B-03 | Installed status and focused reading agree on empty and real checks | 0 | NOT_RUN |
-| A2 | Q-02 | Compare snapshot facts with the installed readers offline in both modes | 0 | NOT_RUN |
+| A1 | P2.B-03 | Installed status and focused reading agree on empty and real checks | 2 | PASS |
+| A2 | Q-02 | Compare snapshot facts with the installed readers offline in both modes | 2 | PASS |
 
 ## State
 
-**Step**: implementation
+**Step**: review
 **Waiting on**: nothing
-**Next**: Compare projections before integrating the task brief.
+**Next**: Verify the closed revision, independent review and maintainer decision.
 
 Owner requested the shared reader on 2027-01-02. Prerequisite for #484.
 Its 18/18 failed attempts remain recorded separately. No release decision.
