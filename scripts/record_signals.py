@@ -504,6 +504,8 @@ def brief_lines(lines, *, holds=False):
 
 
 BRIEF_LIMITS = {"Stays owner": "stays_owner", "Escalate if": "escalate_if"}
+BRIEF_SECTIONS = ("Intent", "Bounds", "Tasks", "Acceptance", "State", *BRIEF_LIMITS)
+BRIEF_SELECTORS = {name.lower(): name for name in (*BRIEF_SECTIONS, "Outcome checkpoint")}
 CHECKPOINT_FIELD = re.compile(r"^\*\*(Outcome|Milestone|Critical path|Allocation|Progress|Selection|"
                               r"No-progress changes|Progress limit)\*\*:")
 
@@ -511,6 +513,7 @@ CHECKPOINT_FIELD = re.compile(r"^\*\*(Outcome|Milestone|Critical path|Allocation
 def brief_record(lines):
     """Bound every projection to one record while validating the entire input."""
     visible = []
+    seen = set()
     end = len(lines)
     for n, raw in brief_lines(lines):
         # Neither metadata reader can distinguish a Setext heading from
@@ -527,6 +530,16 @@ def brief_record(lines):
             if (not title.strip("#") or raw != heading[1] + " " + title
                     or (level == 2 and re.search(r"[ \t]#+$", title))):
                 raise ValueError(f"Ambiguous record heading at line {n}")
+            # Focused selection compares titles at every depth, including
+            # before the first section and at the start of an appendix.
+            label = re.sub(r"[ \t]#+$", "", title).rstrip(" \t")
+            key = re.sub(r"[ \t]+", " ", label).lower() if label.isascii() else ""
+            name = BRIEF_SELECTORS.get(key)
+            if name:
+                depth = 3 if name == "Outcome checkpoint" else 2
+                if name in seen or level != depth or label != name:
+                    raise ValueError(f"Ambiguous {name} heading at line {n}")
+                seen.add(name)
         if n > end:
             # A second set of sections, assignments or stops may still be
             # live to another reader. Don't silently discard those either.
@@ -554,10 +567,8 @@ def brief_sections(lines):
         rows.append((n, raw, section, level))
     sections = {}
     for (start, name), (end, _) in zip(headings, headings[1:] + [(len(lines) + 1, "")]):
-        if name not in ("Intent", "Bounds", "Tasks", "Acceptance", "State") and name not in BRIEF_LIMITS:
+        if name not in BRIEF_SECTIONS:
             continue
-        if name in sections:
-            raise ValueError(f"Ambiguous {name} section")
         sections[name] = dict(line=start, text="\n".join(lines[start - 1:end - 1]))
     return lines, rows, sections
 
@@ -754,6 +765,14 @@ def brief_parent(git, commit, change, rows, unknowns):
                 **brief_restrictions(lines, sections, unknowns, "parent_"))
 
 
+def acceptance_item(raw):
+    """Match spec_changes' total, independently of any recorded result."""
+    if not raw.startswith("|"):
+        return False
+    item = raw.split("|", 2)[1].strip(" \t")
+    return item not in ("", "Item") and not re.fullmatch(r"-+", item)
+
+
 def task_brief(change, commit, key):
     if not CHANGE_ID.fullmatch(change) or not re.fullmatch(r"T[0-9]{3}", key):
         raise ValueError("Expected a full change ID and a T### task key")
@@ -790,7 +809,8 @@ def task_brief(change, commit, key):
                       "Quoted claims do not establish eligibility, completion or a passing check.")
     for name in ("Intent", "Bounds", "Acceptance", "State"):
         brief[name.lower()] = sections.get(name)
-        if not any(raw.strip() for _, raw, section, level in rows if section == name and not level):
+        content = acceptance_item if name == "Acceptance" else str.strip
+        if not any(content(raw) for _, raw, section, level in rows if section == name and not level):
             unknowns.append(name.lower())
     brief.update(brief_restrictions(lines, sections, unknowns))
     encoded = json.dumps(brief, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()

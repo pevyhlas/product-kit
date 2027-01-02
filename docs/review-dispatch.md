@@ -188,8 +188,17 @@ Anyone can recalculate a digest; confirm the assignment with its issuer.
   sample outcome appear to belong to an empty checkpoint. Avoid trailing
   whitespace, inline comments in headings and closing hashes on `##`
   headings. A bare `##` or `###` stops the brief because the section
-  and task or progress readers disagree about where the quote ends. A named
-  `parent` has its own source and State including the outcome checkpoint.
+  and task or progress readers disagree about where the quote ends.
+  Use the exact template spelling and depth for the headings the brief
+  reads. The focused reader ignores ASCII case and collapses spaces and
+  tabs. A different spelling or depth can therefore select a section
+  that status skips. The brief refuses these variants and duplicate
+  matches at any depth, even `## acceptance` after `## Acceptance`.
+  The brief preserves the Acceptance quote and adds `acceptance` to
+  `unknowns` when status would count zero items. A table header, dashed
+  separator or prose alone supplies no check. `acceptance_evidence` remains
+  unknown even when the record lists passing checks.
+  A named `parent` has its own source and State including the outcome checkpoint.
   Use the literal `## State` and `### Outcome checkpoint` headings.
   The space after `**Outcome**:` is optional. Duplicate checkpoint fields,
   invalid counts or limits, and either `**No-progress changes**:` or

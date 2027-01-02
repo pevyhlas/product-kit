@@ -81,6 +81,76 @@ class Brief(unittest.TestCase):
         self.assertEqual([int(n) for n, _ in numbered], list(range(start, start + len(numbered))))
         return {"line": start, "text": "\n".join(text for _, text in numbered)}
 
+    def acceptance_counts(self):
+        rows = self.reference("spec_changes", self.repo)
+        change, = [row for row in rows if row.startswith("002-replace\x1f")]
+        return tuple(map(int, change.split("\x1f")[7:10]))
+
+    def test_acceptance_counts(self):
+        before, table = RECORD.split("## Acceptance\n")
+        header, delimiter, failed = table.split("## State")[0].splitlines()
+        shell = header + "\n" + delimiter + "\n"
+        passed = failed.replace("A1", "A2").replace("FAIL", "PASS")
+        for body, counts in (
+            (shell, (0, 0, 0)), (header + "\n", (0, 0, 0)),
+            (shell + "|   | R-01 | pending | 0 | PASS |\n", (0, 0, 0)),
+            ("No checks yet.\n", (0, 0, 0)), (shell + "```\n" + failed + "\n```\n", (0, 0, 0)),
+            (shell + "<!--\n" + failed + "\n-->\n", (0, 0, 0)),
+            (shell + failed + "\n", (1, 0, 1)), (shell + passed + "\n", (1, 1, 0)),
+            (shell + failed + "\n" + passed + "\n", (2, 1, 1)),
+            (shell + failed.replace("FAIL", "BLOCKED") + "\n", (1, 0, 1)),
+        ):
+            with self.subTest(body=body):
+                self.record.write_text(before + "## Acceptance\n" + body + "## State\n" + passed + "\n")
+                self.assertEqual(self.acceptance_counts(), counts)
+                expected = self.focused(self.record, "Acceptance")
+                brief = json.loads(self.run_brief(self.commit()))["brief"]
+                self.assertEqual(brief["acceptance"], expected)
+                self.assertIn("acceptance_evidence", brief["unknowns"])
+                self.assertEqual("acceptance" in brief["unknowns"], counts[0] == 0)
+
+    def test_duplicate_selectors(self):
+        for path in (self.record, self.parent):
+            original = path.read_text()
+            base = RECORD.replace("FAIL", "PASS").replace("## State\n", "## State\n### Outcome checkpoint\n")
+            base += "**Outcome**: Original\n## Stays owner\n- Fees.\n## Escalate if\n- Late.\n"
+            if path == self.parent:
+                base = base.replace("**Parent**: `001-plan`", "**Parent**: none")
+            path.write_text(base)
+            self.run_brief(self.commit())
+            for title in ("Intent", "Bounds", "Tasks", "Acceptance", "State",
+                          "Stays owner", "Escalate if", "Outcome checkpoint"):
+                for marker in ("## " + title.lower(), "# " + title, "### " + title.upper() + " ###",
+                               "###### " + title.replace(" ", "  \t")):
+                    with self.subTest(record=path.name, marker=marker):
+                        # The appendix title alone can also duplicate a selector.
+                        conflict = "" if marker.startswith("# ") else "| A3 | R-01 | conflict | 1 | FAIL |\n"
+                        path.write_text(base + marker + "\n" + conflict)
+                        self.focused(path, title, refusal="Ambiguous section selector")
+                        self.run_brief(self.commit(), reject=True)
+            path.write_text(original)
+
+    def test_noncanonical_selectors(self):
+        for path in (self.record, self.parent):
+            original = path.read_text()
+            for name, variant in (("State", "state"), ("Stays owner", "Stays \towner"),
+                                  ("Escalate if", "ESCALATE IF")):
+                with self.subTest(path=path.name, name=name):
+                    base = original.split("## State")[0]
+                    path.write_text(base + "## " + variant + "\n- Check before charging.\n")
+                    self.assertIn(variant, self.focused(path, name)["text"])
+                    self.run_brief(self.commit(), reject=True)
+            path.write_text(original)
+
+    def test_literal_selectors(self):
+        for path in (self.record, self.parent):
+            path.write_text(path.read_text() + "```\n## state\n## acceptance\n```\n"
+                            "<!--\n### OUTCOME  CHECKPOINT\n## STATE\n-->\n")
+        brief = json.loads(self.run_brief(self.commit()))["brief"]
+        self.assertEqual(brief["acceptance"], self.focused(self.record, "Acceptance"))
+        for path, context in ((self.record, brief), (self.parent, brief["parent"])):
+            self.assertEqual(context["state"], self.focused(path, "State"))
+
     def test_quoted_section_spans(self):
         sample = RECORD.split("## Acceptance\n")[1].split("## State")[0].replace("FAIL", "PASS")
         for path, prefix in ((self.record, ""), (self.parent, "parent_")):
@@ -110,6 +180,10 @@ class Brief(unittest.TestCase):
                             if prefix and title == "State":
                                 self.assertEqual("parent_outcome" in brief["unknowns"], not content)
                                 self.assertEqual(context["outcome"] is None, not content)
+                            elif title == "Acceptance":
+                                # A prose bullet remains quoted but supplies no status item.
+                                self.assertEqual(self.acceptance_counts(), (0, 0, 0))
+                                self.assertIn("acceptance", brief["unknowns"])
                             elif not prefix or title in ("Stays owner", "Escalate if"):
                                 self.assertEqual(prefix + field in brief["unknowns"], not content)
             path.write_text(original)
